@@ -674,5 +674,268 @@ class ExclusionTests(unittest.TestCase):
                 )
 
 
+# ---------------------------------------------------------------------------
+# The FIRST capture: igpu-results/tgl-capture-2026-08-16-022556.txt
+# ---------------------------------------------------------------------------
+#
+# Everything above gates IG_OBSERVED_* against the 2026-08-18 capture, and
+# DEFINE_RE only ever matched that prefix. So the one measured constant from the
+# 2026-08-16 boot, IG_PLANE_SIZE_OBSERVED_2026_08_16, sat outside every table
+# AND outside the subject-set arm. tests/test_intel_display.cpp pins it to a
+# bare literal, which catches a later edit to the header but not a
+# transcription that was wrong from the start: a literal retyped from the same
+# reading carries the same typo. Nothing compared either one to the capture.
+#
+# The 08-16 capture is laid out differently from the 08-18 one. It has no
+# SECTION 1 raw dump and no "@0x" named rows; the plane words appear only in its
+# Q3 block, as "pipe A @0x70000", then "plane 1 @0x70180", then a contiguous run
+# of "+0xDD 0xVALUE" rows. So it gets its own small parser rather than a second
+# use of the 08-18 parsers. The divider rule is the same: only text ABOVE
+# "READING NOTES" is the machine's output. The host-side table at the bottom of
+# that file also spells 0x0437077F next to 0x70190, and it must not be able to
+# satisfy this gate.
+
+FIRST_CAPTURE = os.path.join(
+    REPO, "igpu-results", "tgl-capture-2026-08-16-022556.txt"
+)
+
+FIRST_Q3_START = "==== Q3"
+FIRST_Q3_END = "==== Q4"
+
+# "pipe A     @0x70000  7 readable slots" -- pipe rows start in column 0.
+FIRST_PIPE_ROW_RE = re.compile(r"^pipe\s+(\S+)\s+@0x([0-9A-Fa-f]{5,6})\b")
+# "  plane 1 @0x70180 CTL=0x82009000 ..." -- the \s+@ keeps "plane 1" from
+# matching a "plane 10".
+FIRST_PLANE1_ROW_RE = re.compile(r"^\s+plane\s+1\s+@0x([0-9A-Fa-f]{5,6})\b")
+# "      +0x10 0x0437077F  +0x14 0x00000000 ..." -- one row of plane 1's dump.
+FIRST_DELTA_ROW_RE = re.compile(r"^\s+\+0x[0-9A-Fa-f]{2,3}\s+0x[0-9A-Fa-f]{8}")
+
+FIRST_PIPE_A_BASE_EXPECTED = 0x070000
+FIRST_PLANE_BASE_EXPECTED = 0x070180
+
+# delta from pipe A plane 1's base -> header macro. One entry, because
+# IntelDisplay.hpp holds exactly one _OBSERVED_ constant from this boot.
+FIRST_PLANE = {
+    0x10: "IG_PLANE_SIZE_OBSERVED_2026_08_16",
+}
+
+# Every *OBSERVED* define, whatever its prefix. Name-only on purpose: a define
+# whose value is not an 8-digit hex word still has to be accounted for, and a
+# value-matching pattern would drop it from the subject set without a word.
+OBSERVED_NAME_RE = re.compile(r"^#define\s+(\w*OBSERVED\w*)\b", re.MULTILINE)
+# Not end-anchored, for the same reason DEFINE_RE is not.
+ANY_OBSERVED_DEFINE_RE = re.compile(
+    r"^#define\s+(\w*OBSERVED\w*)\s+0x([0-9A-Fa-f]{8})u",
+    re.MULTILINE,
+)
+
+
+def first_machine_output():
+    """The 2026-08-16 capture ABOVE the divider, i.e. the silicon's own words."""
+    with open(FIRST_CAPTURE, "r", encoding="utf-8", errors="replace") as handle:
+        text = handle.read()
+    cut = text.find(DIVIDER)
+    if cut < 0:
+        raise AssertionError(
+            "REFUSAL: the READING NOTES divider is missing from %s, so this "
+            "gate cannot tell machine output from host analysis."
+            % FIRST_CAPTURE
+        )
+    return text[:cut]
+
+
+def first_plane_dwords():
+    """Pipe A's plane 1 out of the 2026-08-16 capture's Q3 block.
+
+    Returns ``(pipe_base, plane_base, {delta: [readings]})``. Both bases are
+    READ rather than assumed. Deltas are collected only from the contiguous
+    run of ``+0xDD`` rows directly under pipe A's ``plane 1`` row, so another
+    pipe's or another plane's dump can never answer for pipe A plane 1.
+    """
+    text = first_machine_output()
+    start = text.find(FIRST_Q3_START)
+    end = text.find(FIRST_Q3_END, start + 1) if start >= 0 else -1
+    if start < 0 or end < 0:
+        raise AssertionError(
+            "REFUSAL: could not bound the Q3 plane block in %s, so the "
+            "comparison below would measure nothing." % FIRST_CAPTURE
+        )
+    pipe_bases = []
+    plane_bases = []
+    deltas = {}
+    in_pipe_a = False
+    collecting = False
+    for line in text[start:end].splitlines():
+        pipe = FIRST_PIPE_ROW_RE.match(line)
+        if pipe:
+            in_pipe_a = pipe.group(1) == "A"
+            if in_pipe_a:
+                pipe_bases.append(int(pipe.group(2), 16))
+            collecting = False
+            continue
+        if not in_pipe_a:
+            continue
+        plane = FIRST_PLANE1_ROW_RE.match(line)
+        if plane:
+            plane_bases.append(int(plane.group(1), 16))
+            collecting = True
+            continue
+        if collecting and FIRST_DELTA_ROW_RE.match(line):
+            for delta, value in DELTA_RE.findall(line):
+                deltas.setdefault(int(delta, 16), []).append(int(value, 16))
+            continue
+        collecting = False
+    if len(pipe_bases) != 1 or len(plane_bases) != 1:
+        raise AssertionError(
+            "REFUSAL: Q3 of %s names pipe A %d time(s) and its plane 1 %d "
+            "time(s); exactly one of each is needed to resolve a delta to a "
+            "register." % (FIRST_CAPTURE, len(pipe_bases), len(plane_bases))
+        )
+    if not deltas:
+        raise AssertionError(
+            "REFUSAL: parsed ZERO plane 1 deltas out of Q3 of %s."
+            % FIRST_CAPTURE
+        )
+    return pipe_bases[0], plane_bases[0], deltas
+
+
+def all_observed_defines():
+    """``(names, values)`` for every ``#define *OBSERVED*`` in the header."""
+    with open(HEADER, "r", encoding="utf-8", errors="replace") as handle:
+        text = handle.read()
+    names = set(OBSERVED_NAME_RE.findall(text))
+    if not names:
+        raise AssertionError(
+            "REFUSAL: parsed ZERO *OBSERVED* defines out of %s." % HEADER
+        )
+    values = {
+        name: int(value, 16)
+        for name, value in ANY_OBSERVED_DEFINE_RE.findall(text)
+    }
+    return names, values
+
+
+class FirstCaptureTests(unittest.TestCase):
+    """IG_PLANE_SIZE_OBSERVED_2026_08_16 against the boot it is named for."""
+
+    def test_the_first_capture_file_exists(self):
+        self.assertTrue(
+            os.path.isfile(FIRST_CAPTURE),
+            "the 2026-08-16 capture is one of two irreplaceable artifacts "
+            "and it is missing",
+        )
+
+    def test_pipe_a_and_plane_1_are_where_the_header_believes(self):
+        pipe_base, plane_base, _ = first_plane_dwords()
+        self.assertEqual(
+            FIRST_PIPE_A_BASE_EXPECTED,
+            pipe_base,
+            "Q3 puts pipe A at 0x%06X, not 0x%06X"
+            % (pipe_base, FIRST_PIPE_A_BASE_EXPECTED),
+        )
+        self.assertEqual(
+            FIRST_PLANE_BASE_EXPECTED,
+            plane_base,
+            "Q3 puts pipe A plane 1 at 0x%06X, not 0x%06X -- every delta "
+            "below would resolve to the wrong register"
+            % (plane_base, FIRST_PLANE_BASE_EXPECTED),
+        )
+
+    def test_every_first_capture_delta_was_dumped(self):
+        _, _, deltas = first_plane_dwords()
+        missing = sorted(
+            "+0x%02X" % delta for delta in FIRST_PLANE if delta not in deltas
+        )
+        self.assertEqual(
+            [],
+            missing,
+            "REFUSAL: these plane 1 deltas are no longer in Q3 of the "
+            "2026-08-16 capture, so the comparison below would pass over an "
+            "empty set: %s" % missing,
+        )
+
+    def test_every_first_capture_macro_is_present(self):
+        _, values = all_observed_defines()
+        missing = sorted(m for m in FIRST_PLANE.values() if m not in values)
+        self.assertEqual(
+            [],
+            missing,
+            "header macros missing, or no longer an 8-digit hex word: %s"
+            % missing,
+        )
+
+    def test_each_first_capture_value_matches_the_capture(self):
+        _, plane_base, deltas = first_plane_dwords()
+        _, values = all_observed_defines()
+        for delta, macro in sorted(FIRST_PLANE.items()):
+            with self.subTest(register="0x%06X" % (plane_base + delta)):
+                readings = set(deltas[delta])
+                self.assertEqual(
+                    1,
+                    len(readings),
+                    "+0x%02X was read %d times and the readings DISAGREE "
+                    "(%s) -- it is a sample, not a constant, and must not be "
+                    "pinned as %s"
+                    % (
+                        delta,
+                        len(deltas[delta]),
+                        sorted("0x%08X" % v for v in readings),
+                        macro,
+                    ),
+                )
+                got = readings.pop()
+                self.assertNotEqual(
+                    0xFFFFFFFF,
+                    got,
+                    "0x%06X read all-ones on 2026-08-16: a refusal, not a "
+                    "reading, so %s has nothing to be a transcription of"
+                    % (plane_base + delta, macro),
+                )
+                self.assertEqual(
+                    got,
+                    values[macro],
+                    "0x%06X (+0x%02X): capture says 0x%08X, %s says 0x%08X"
+                    % (plane_base + delta, delta, got, macro, values[macro]),
+                )
+
+
+class ObservedSubjectSetTests(unittest.TestCase):
+    """Every *OBSERVED* define, whatever its prefix, answers to a capture.
+
+    SubjectSetTests above derives its subjects from DEFINE_RE, which sees only
+    IG_OBSERVED_*. That is how IG_PLANE_SIZE_OBSERVED_2026_08_16 went ungated:
+    the arm that exists to catch an uncovered constant could not see it.
+    """
+
+    def test_every_observed_define_is_gated_by_a_capture(self):
+        names, _ = all_observed_defines()
+        orphans = sorted(
+            names - set(header_defines()) - set(FIRST_PLANE.values())
+        )
+        self.assertEqual(
+            [],
+            orphans,
+            "these *OBSERVED* defines are gated by NEITHER capture. Add each "
+            "to a table in this module (or to EXEMPT, for an 08-18 value "
+            "that has no single dword to compare against): %s" % orphans,
+        )
+
+    def test_each_macro_is_gated_against_the_capture_its_name_dates(self):
+        for macro in sorted(header_defines()):
+            with self.subTest(macro=macro):
+                self.assertTrue(
+                    macro.endswith("_2026_08_18"),
+                    "%s is gated against the 2026-08-18 capture, but its "
+                    "name dates it to some other boot" % macro,
+                )
+        for macro in sorted(FIRST_PLANE.values()):
+            with self.subTest(macro=macro):
+                self.assertTrue(
+                    macro.endswith("_2026_08_16"),
+                    "%s is gated against the 2026-08-16 capture, but its "
+                    "name dates it to some other boot" % macro,
+                )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
