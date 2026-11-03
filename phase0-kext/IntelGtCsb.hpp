@@ -188,4 +188,75 @@ static inline bool igGtCsbEventRetiresContext(const IGGtCsbEvent &event,
            event.switchDetail == IG_GTCSB_SWITCH_DETAIL_COMPLETE_I915_0;
 }
 
+// Stale and torn CSB reads (t-13433d, TGL CSB ordering errata).
+//
+// i915 v6.12 csb_read() (intel_execlists_submission.c:1785-1808) treats an
+// all-ones qword as "not yet written": the GPU can publish the CSB write
+// pointer before the entry itself is globally observable (icl:HSDES#1806554093,
+// tgl:HSDES#22011248461). wa_csb_read() (:1752, called at :1801) then waits a
+// BOUNDED 10 us for the entry to land (tgl,dg1:HSDES#22011327657); it never
+// spins. This shell reads the entry over MMIO, where all-ones is also the
+// failed-read sentinel, and a pair whose re-read differs is torn. Note that an
+// all-ones low dword decodes as the idle context id 0x7FF, so it must be
+// refused before any field decode. Both cases retry the SAME slot (never
+// skipped, never interpreted) at most IG_GTCSB_STALE_RETRY_LIMIT_POLICY_10
+// times; the next stale read is a fault. The limit is policy, not an i915
+// value: each retry costs one sleepForInterrupt() step (<= 1 ms), so the worst
+// case is about 10 ms per slot, well inside the 1000-step retirement bound.
+#define IG_GTCSB_STALE_RETRY_LIMIT_POLICY_10      10u
+
+// Read actions. Zero remains the caller's uninitialised sentinel.
+#define IG_GTCSB_READ_NOT_ATTEMPTED               0u
+#define IG_GTCSB_READ_CONSUME                     1u
+#define IG_GTCSB_READ_RETRY                       2u
+#define IG_GTCSB_READ_FAULT_STALE                 3u
+#define IG_GTCSB_READ_FAULT_NULL_COUNTER          4u
+#define IG_GTCSB_READ_LIMIT                       5u
+
+static inline const char *igGtCsbReadActionName(IGU32 action)
+{
+    switch (action) {
+        case IG_GTCSB_READ_NOT_ATTEMPTED:      return "not attempted";
+        case IG_GTCSB_READ_CONSUME:            return "consume";
+        case IG_GTCSB_READ_RETRY:              return "retry same slot";
+        case IG_GTCSB_READ_FAULT_STALE:        return "stale entry retry limit reached";
+        case IG_GTCSB_READ_FAULT_NULL_COUNTER: return "null retry counter";
+        default:                               return "unknown CSB read action";
+    }
+}
+
+// True when a CSB pair cannot be trusted yet: either half is all-ones (not yet
+// written, or a failed MMIO read), or the re-read of either half differs.
+static inline bool igGtCsbEntryStale(IGU32 lower,
+                                     IGU32 upper,
+                                     IGU32 lowerAgain,
+                                     IGU32 upperAgain)
+{
+    if (lower == 0xFFFFFFFFu || upper == 0xFFFFFFFFu) return true;
+    return lower != lowerAgain || upper != upperAgain;
+}
+
+// One read attempt on the slot at the current CSB head. `retries` is the
+// caller-owned count of consecutive stale reads of that slot. CONSUME resets
+// it to zero; RETRY increments it; at the limit the verdict is FAULT_STALE and
+// the counter is left unchanged, so a caller that ignored the fault would keep
+// faulting rather than start a fresh retry budget.
+static inline IGU32 igGtCsbEntryReadAction(IGU32 lower,
+                                           IGU32 upper,
+                                           IGU32 lowerAgain,
+                                           IGU32 upperAgain,
+                                           IGU32 *retries)
+{
+    if (retries == 0) return IG_GTCSB_READ_FAULT_NULL_COUNTER;
+    if (!igGtCsbEntryStale(lower, upper, lowerAgain, upperAgain)) {
+        *retries = 0u;
+        return IG_GTCSB_READ_CONSUME;
+    }
+    if (*retries >= IG_GTCSB_STALE_RETRY_LIMIT_POLICY_10) {
+        return IG_GTCSB_READ_FAULT_STALE;
+    }
+    ++*retries;
+    return IG_GTCSB_READ_RETRY;
+}
+
 #endif // IntelGtCsb_hpp

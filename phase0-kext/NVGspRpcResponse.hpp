@@ -245,4 +245,39 @@ static inline NVGspRespU32 nvGspValidateRpcTransactionResponse(
     return verdict;
 }
 
+// GSP-RM -> kernel-RM event announcing that GSP-RM finished its own
+// initialization (NV_VGPU_MSG_EVENT_GSP_INIT_DONE; event functions start at
+// 0x1000).
+#define NV_GSP_MSG_EVENT_GSP_INIT_DONE          0x1001u
+
+// Recognize GSP_INIT_DONE in one received GSP-RM record. Pure: no queue,
+// memory or MMIO access, and the RX tail is never moved here.
+//
+// GSP_INIT_DONE is a GSP-originated event, not the reply to a sequenced CPU
+// request, so it is identified by FUNCTION alone (nouveau's r535 init waits
+// for it by matching rpc->function only). The observed sequence is recorded
+// but never judged. Once the function matches, rpc_result is judged like a
+// matched reply.
+//
+// Verdicts reuse the response vocabulary:
+//   MATCHED_SUCCESS - GSP_INIT_DONE with rpc_result == NV_OK (0).
+//   MATCHED_ERROR   - GSP_INIT_DONE carrying a nonzero init status.
+//   ASYNC_EVENT     - structurally valid but a different message; the caller
+//                     must dispatch/drain it and keep polling.
+//   anything else   - structural refusal; *out is left untouched.
+static inline NVGspRespU32 nvGspRecognizeInitDoneNoCc(
+    const NVGspRespU32 prefix[NV_GSP_RPC_PREFIX_DWORDS],
+    NVGspRespU32 recordBytes,
+    NVGspRpcResponsePlan *out)
+{
+    if (!prefix) return NV_GSP_RPC_RESPONSE_NULL_INPUT;
+    if (!out) return NV_GSP_RPC_RESPONSE_NULL_OUTPUT;
+
+    // Echoing the observed sequence as the expected one makes identity depend
+    // on the function only. prefix is a fixed NV_GSP_RPC_PREFIX_DWORDS array,
+    // so prefix[12] is in bounds before recordBytes is validated.
+    return nvGspValidateRpcResponseNoCc(NV_GSP_MSG_EVENT_GSP_INIT_DONE,
+                                        prefix[12], prefix, recordBytes, out);
+}
+
 #endif // NV_GSP_RPC_RESPONSE_HPP

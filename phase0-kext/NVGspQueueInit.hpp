@@ -132,26 +132,44 @@ static inline NVGspInitU32 nvGspPlanQueueTxInit(const NVGspQueuePlan *layout,
 }
 
 // Validate the MSGQ v2 header produced by GSP for the host RX/status queue using
-// the same compatibility rules as msgqRxLink(): size and msgSize must match,
-// major version must match, msgCount must equal floor((size-entryOff)/msgSize),
-// and entryOff must leave room for at least one message. Minor version is NOT
-// rejected by NVIDIA's source and therefore is intentionally not rejected here.
+// the same compatibility rules as msgqRxLink(): the whole version dword must
+// equal MSGQ_VERSION (0), size and msgSize must match, entryOff must clear our
+// TX header's rxHdrOff plus the 4-byte msgqRxHeader, and msgCount must equal
+// floor((size-entryOff)/msgSize). Two host-side checks are stricter than RM:
+// the peer rxHdrOff may not overlap its 32-byte TX header, and entryOff must
+// leave room for at least one message.
 static inline bool nvGspQueueRxHeaderAccepted(const NVGspQueuePlan *layout,
                                               const NVGspInitU32 dwords[NV_GSP_MSGQ_TX_HEADER_DWORDS],
                                               NVGspInitU32 *outMessageCount)
 {
     if (!layout || !dwords) return false;
 
-    const NVGspInitU32 major = dwords[0] & 0xffffu;
+    // msgqRxLink() in NVIDIA open RM msgq.c copies the peer msgqTxHeader and
+    // rejects it unless every check below holds. msgq_priv.h dword layout:
+    //   [0] version  [1] size   [2] msgSize   [3] msgCount
+    //   [4] writePtr [5] flags  [6] rxHdrOff  [7] entryOff
+    // RM compares the whole version word with MSGQ_VERSION (0), not just the
+    // low 16 bits. For the entryOff lower bound RM uses its own TX header's
+    // rxHdrOff (the RX header placed right after the 32-byte TX header) plus
+    // sizeof(msgqRxHeader) (one NvU32 readPtr).
+    const NVGspInitU32 rmMsgqVersion = 0u;
+    const NVGspInitU32 rxHeaderBytes = 4u;
+
+    const NVGspInitU32 version = dwords[0];
     const NVGspInitU32 size = dwords[1];
     const NVGspInitU32 msgSize = dwords[2];
     const NVGspInitU32 msgCount = dwords[3];
-    const NVGspInitU32 entryOff = dwords[4];
+    const NVGspInitU32 rxHdrOff = dwords[6];
+    const NVGspInitU32 entryOff = dwords[7];
 
     if (msgSize < 16u || msgSize > size) return false;
+    if (version != rmMsgqVersion) return false;
     if (size != layout->statusQueueBytes) return false;
     if (msgSize != NV_GSP_MSGQ_ENTRY_BYTES) return false;
-    if (major != NV_GSP_MSGQ_VERSION_MAJOR) return false;
+    if (rxHdrOff < NV_GSP_MSGQ_TX_HEADER_BYTES) return false;
+    if (entryOff < NV_GSP_MSGQ_TX_HEADER_BYTES + rxHeaderBytes) return false;
+    // Stricter than RM: RM's unsigned (size - entryOff) can wrap, so reject an
+    // entryOff that leaves no room for at least one entry.
     if (entryOff > size || msgSize > size - entryOff) return false;
     if (msgCount != (size - entryOff) / msgSize) return false;
 

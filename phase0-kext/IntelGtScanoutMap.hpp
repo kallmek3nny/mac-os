@@ -49,7 +49,7 @@ using IGGtScanU64 = unsigned long long;
 #define IG_GTSCAN_GPU_BASE_0x200000               0x00200000u
 #define IG_GTSCAN_WINDOW_BYTES_0x4000000          0x04000000u
 
-// The fill encoder's own limits (IntelGtBlitter.cpp fits(), gtEncodeFill32()).
+// The fill encoder's own limits (IntelGtBlitter.hpp fits(), gtEncodeFill32()).
 #define IG_GTSCAN_FILL_BYTES_PER_PIXEL_4                   4u
 #define IG_GTSCAN_FILL_MAX_EXTENT_16384                16384u
 #define IG_GTSCAN_FILL_MAX_PITCH_32767                 32767u

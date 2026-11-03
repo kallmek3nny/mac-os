@@ -15,3 +15,10 @@ __pycache__/
 reference/apple-extracted/
 dyld_shared_cache*
 *.metallib
+
+# Kexts, driver bundles and kernel collections copied read-only from guest volumes.
+# Only each extraction's MANIFEST.md (source paths, SHA-256) may be committed.
+reference/apple-kexts/macos-15.7.9-24G830-system/*
+!reference/apple-kexts/macos-15.7.9-24G830-system/MANIFEST.md
+reference/apple-kexts/sonoma-basesystem/*
+!reference/apple-kexts/sonoma-basesystem/MANIFEST.md

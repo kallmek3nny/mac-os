@@ -924,6 +924,27 @@ static void testRealFirmwareFiles(void)
     checkBool("  and the wrapper agrees on the real file",
               nvRiscvUcodeIsWellFormed(gFile, blLen), true);
 
+    //
+    // NV_PFALCON_FALCON_OS (NVFalcon.hpp:127) is staged from
+    // RM_RISCV_UCODE_DESC.appVersion, as tu102.c:587-588 does. The expected
+    // value was MEASURED with an independent struct.unpack parse of
+    // bootloader-570.144.bin (desc at hdrOffset 0x18, field +0x1C), not with
+    // this header, and it is ZERO. Zero is also what a stub that never reads
+    // the field would hand back, so the output is seeded with a sentinel and
+    // the value check fails unless the call actually wrote it. The synthetic
+    // sentinel case in testUcodeVerdict() is what proves the word comes from
+    // +0x1C rather than from a constant.
+    //
+    {
+        NVU32 falconOs = 0xDEADBEEFu;
+        checkVerdict("real FALCON_OS staging is OK",
+                     nvRiscvFalconOsValue(gFile, blLen, &falconOs),
+                     NV_RISCV_UCODE_OK);
+        checkU32("real FALCON_OS value (appVersion) is 0", falconOs, 0u);
+        checkU32("  and equals the raw desc word at +0x1C", falconOs,
+                 nvRiscvDescField(gFile, NV_RISCV_DESC_APP_VERSION, 0xFFFFFFFFu));
+    }
+
     // ---- the two booters: same container, a different structure inside ----
 
     static const struct {
@@ -1016,6 +1037,22 @@ static void testRealFirmwareFiles(void)
         std::snprintf(label, sizeof(label), "  and the wrapper refuses %s",
                       booters[i].name);
         checkBool(label, nvRiscvUcodeIsWellFormed(gFile, len), false);
+
+        //
+        // FALCON_OS staging refuses a booter for the same reason the verdict
+        // does, and leaves the caller's word alone when it does: a refused
+        // file is not a source for a register value.
+        //
+        {
+            NVU32 falconOs = 0xDEADBEEFu;
+            std::snprintf(label, sizeof(label), "%s FALCON_OS staging refused"
+                          " for VERSION", booters[i].name);
+            checkVerdict(label, nvRiscvFalconOsValue(gFile, len, &falconOs),
+                         NV_RISCV_UCODE_ERR_DESC_VERSION);
+            std::snprintf(label, sizeof(label), "  and %s leaves FALCON_OS"
+                          " unwritten", booters[i].name);
+            checkU32(label, falconOs, 0xDEADBEEFu);
+        }
     }
 
     //
@@ -1052,6 +1089,46 @@ static void testUcodeVerdict(void)
                  nvRiscvUcodeVerdict(gBlob, len), NV_RISCV_UCODE_OK);
     checkBool("  and the wrapper agrees",
               nvRiscvUcodeIsWellFormed(gBlob, len), true);
+
+    //
+    // FALCON_OS staging, synthetic. The real bootloader's appVersion is 0,
+    // so the real-file check alone cannot tell "read +0x1C" from "return 0".
+    // A sentinel written at NV_RISCV_DESC_APP_VERSION can.
+    //
+    {
+        NVU32 falconOs = 0xDEADBEEFu;
+        putDesc(NV_RISCV_DESC_APP_VERSION, 0x0BADF00Du);
+        checkVerdict("FALCON_OS: sentinel appVersion is still OK",
+                     nvRiscvFalconOsValue(gBlob, len, &falconOs),
+                     NV_RISCV_UCODE_OK);
+        checkU32("FALCON_OS: value is read from desc +0x1C", falconOs,
+                 0x0BADF00Du);
+        checkVerdict("FALCON_OS: NULL out pointer is tolerated",
+                     nvRiscvFalconOsValue(gBlob, len, NULL), NV_RISCV_UCODE_OK);
+
+        //
+        // Refusals: the staging verdict must BE the structural verdict (which
+        // the cases below pin to named codes), and the caller's word must not
+        // be written.
+        //
+        falconOs = 0xDEADBEEFu;
+        checkVerdict("FALCON_OS: length 0 passes the verdict through",
+                     nvRiscvFalconOsValue(gBlob, 0, &falconOs),
+                     nvRiscvUcodeVerdict(gBlob, 0));
+        checkU32("  and FALCON_OS is left unwritten", falconOs, 0xDEADBEEFu);
+
+        // A descriptor that ends exactly where appVersion would begin.
+        NVU32 shortLen = buildBlob(NV_RISCV_DESC_APP_VERSION);
+        NVRiscvUcodeVerdict shortV = nvRiscvUcodeVerdict(gBlob, shortLen);
+        checkBool("FALCON_OS: 7-field desc is refused",
+                  shortV == NV_RISCV_UCODE_OK, false);
+        falconOs = 0xDEADBEEFu;
+        checkVerdict("  and staging returns that same verdict",
+                     nvRiscvFalconOsValue(gBlob, shortLen, &falconOs), shortV);
+        checkU32("  and FALCON_OS is left unwritten", falconOs, 0xDEADBEEFu);
+
+        len = buildBlob(NV_RISCV_GA107_BL_DESC_BYTES);   // restore the fixture
+    }
 
     // Container header. Both roads into it, because a length test and a magic
     // test are different failures that happen to share a code.
@@ -1171,6 +1248,218 @@ static void testUcodeVerdict(void)
              (NVU32)NV_RISCV_UCODE_VERDICT_LIMIT, 8u);
 }
 
+//
+// nvRiscvFalconOsValue() -- table-driven, one row per verdict it can return
+// (t-dcf2eb, gap row 14).
+//
+// The function is nvRiscvUcodeVerdict() followed by one read, so the rows are:
+//
+//   - the REAL bootloader, the only input that reaches the read. Its expected
+//     value is assembled here from the file's raw bytes -- hdr_offset at
+//     container byte 0x0C, appVersion at descriptor +0x1C -- with literal
+//     offsets and a local byte assembler, never through nvRiscvDescField() or
+//     NV_RISCV_DESC_APP_VERSION. An expectation computed by the subject agrees
+//     with the subject by construction.
+//   - one SEPARATING synthetic blob per error code: the valid layout with one
+//     field broken, the same mutations testUcodeVerdict() pins to each code.
+//
+// Every row seeds the out word with kFalconOsSeed. On the real file that is
+// what makes the value check bite: the measured appVersion is 0, so a seed of
+// 0 would let a function that never writes pass. On the error rows the seed IS
+// the contract at NVRiscvUcode.hpp:525 -- *outFalconOs is written only on OK --
+// and appVersion is set to a second, different word, so a read that leaked
+// past a refusal would show up as kFalconOsAppVersion rather than as the seed.
+//
+// The real-file row SKIPS when reference/ga107-firmware/ is absent, the same
+// portability rule as testRealFirmwareFiles(). The error rows always run.
+//
+
+typedef bool (*FalconOsSetup)(const unsigned char **buf, NVU32 *len);
+
+static const NVU32 kFalconOsSeed       = 0xDEADBEEFu;   // caller's pre-initialised word
+static const NVU32 kFalconOsAppVersion = 0x0BADF00Du;   // what a leaked read would hand back
+
+//
+// Little-endian u32 straight from the bytes. Deliberately NOT nvRiscvRead32():
+// the real-file expectation must not route through the header under test.
+//
+static NVU32 rawLe32(const unsigned char *p, NVU32 off)
+{
+    return  (NVU32)p[off + 0]
+         | ((NVU32)p[off + 1] << 8)
+         | ((NVU32)p[off + 2] << 16)
+         | ((NVU32)p[off + 3] << 24);
+}
+
+static bool fosRealBootloader(const unsigned char **buf, NVU32 *len)
+{
+    *buf = gFile;
+    *len = loadFile("bootloader-570.144.bin", gFile, (NVU32)sizeof(gFile));
+    return *len != 0;
+}
+
+//
+// The valid GA107 layout with appVersion set to the leak word. Every error row
+// starts here and breaks exactly one thing.
+//
+static NVU32 fosValidBlob(void)
+{
+    NVU32 len = buildBlob(NV_RISCV_GA107_BL_DESC_BYTES);
+    putDesc(NV_RISCV_DESC_APP_VERSION, kFalconOsAppVersion);
+    return len;
+}
+
+static bool fosBadMagic(const unsigned char **buf, NVU32 *len)
+{
+    *len = fosValidBlob();
+    put32(NV_RISCV_BIN_HDR_MAGIC_OFFSET, 0xDEADBEEFu);
+    *buf = gBlob;
+    return true;
+}
+
+static bool fosDescShort(const unsigned char **buf, NVU32 *len)
+{
+    *len = fosValidBlob();
+    put32(NV_RISCV_BIN_HDR_DATA_OFFSET_OFFSET, NV_RISCV_GA107_BL_HDR_OFFSET + 16u);
+    *buf = gBlob;
+    return true;
+}
+
+static bool fosDescVersion(const unsigned char **buf, NVU32 *len)
+{
+    *len = fosValidBlob();
+    putDesc(NV_RISCV_DESC_VERSION_OFFSET, NV_RISCV_DESC_VERSION_5 + 1u);
+    *buf = gBlob;
+    return true;
+}
+
+static bool fosBlEmpty(const unsigned char **buf, NVU32 *len)
+{
+    *len = fosValidBlob();
+    putDesc(NV_RISCV_DESC_BOOTLOADER_SIZE, 0u);
+    *buf = gBlob;
+    return true;
+}
+
+static bool fosBlOutside(const unsigned char **buf, NVU32 *len)
+{
+    *len = fosValidBlob();
+    putDesc(NV_RISCV_DESC_BOOTLOADER_OFFSET, NV_RISCV_GA107_BL_DATA_SIZE);
+    *buf = gBlob;
+    return true;
+}
+
+static bool fosParamOutside(const unsigned char **buf, NVU32 *len)
+{
+    *len = fosValidBlob();
+    putDesc(NV_RISCV_DESC_BOOTLOADER_PARAM_OFFSET, NV_RISCV_GA107_BL_DATA_SIZE - 4u);
+    *buf = gBlob;
+    return true;
+}
+
+static bool fosRegionOutside(const unsigned char **buf, NVU32 *len)
+{
+    *len = fosValidBlob();
+    putDesc(NV_RISCV_DESC_MANIFEST_OFFSET, NV_RISCV_GA107_BL_DATA_SIZE - 4u);
+    putDesc(NV_RISCV_DESC_MANIFEST_SIZE, 64u);
+    *buf = gBlob;
+    return true;
+}
+
+static void testFalconOsValue(void)
+{
+    section("nvRiscvFalconOsValue -- one row per verdict it can return");
+
+    static const struct {
+        const char          *name;
+        FalconOsSetup        setup;
+        NVRiscvUcodeVerdict  expect;
+    } cases[] = {
+        { "real bootloader-570.144.bin",     fosRealBootloader, NV_RISCV_UCODE_OK                 },
+        { "wrong container magic",           fosBadMagic,       NV_RISCV_UCODE_ERR_HEADER         },
+        { "16-byte descriptor",              fosDescShort,      NV_RISCV_UCODE_ERR_DESC_SHORT     },
+        { "descriptor version 6",            fosDescVersion,    NV_RISCV_UCODE_ERR_DESC_VERSION   },
+        { "zero-length bootloader",          fosBlEmpty,        NV_RISCV_UCODE_ERR_BL_EMPTY       },
+        { "bootloader at the payload end",   fosBlOutside,      NV_RISCV_UCODE_ERR_BL_OUTSIDE     },
+        { "param region escapes payload",    fosParamOutside,   NV_RISCV_UCODE_ERR_PARAM_OUTSIDE  },
+        { "manifest region escapes payload", fosRegionOutside,  NV_RISCV_UCODE_ERR_REGION_OUTSIDE },
+    };
+    const size_t nCases = sizeof(cases) / sizeof(cases[0]);
+
+    //
+    // Coverage of the TABLE itself, checked before any row runs and regardless
+    // of the skip. Bounded on the family's own limit, so an error code added to
+    // the enum without a row here reddens on the commit that adds it.
+    //
+    bool covered[NV_RISCV_UCODE_VERDICT_LIMIT] = {};
+    for (size_t i = 0; i < nCases; ++i) {
+        if ((unsigned)cases[i].expect < (unsigned)NV_RISCV_UCODE_VERDICT_LIMIT)
+            covered[cases[i].expect] = true;
+    }
+    NVU32 missing = 0;
+    for (unsigned v = (unsigned)NV_RISCV_UCODE_OK + 1u;
+         v < (unsigned)NV_RISCV_UCODE_VERDICT_LIMIT; ++v) {
+        if (!covered[v]) {
+            std::printf("  (no row for %s)\n",
+                        nvRiscvUcodeVerdictName((NVRiscvUcodeVerdict)v));
+            missing++;
+        }
+    }
+    checkBool("the table has an OK row", covered[NV_RISCV_UCODE_OK], true);
+    checkU32("every error verdict has a row", missing, 0u);
+
+    char label[128];
+    for (size_t i = 0; i < nCases; ++i) {
+        const unsigned char *buf = nullptr;
+        NVU32 len = 0;
+
+        if (!cases[i].setup(&buf, &len)) {
+            std::printf("  SKIPPED  %s -- reference/ga107-firmware/ is not in"
+                        " this checkout. This row adds NO checks.\n",
+                        cases[i].name);
+            continue;
+        }
+
+        NVU32 falconOs = kFalconOsSeed;
+        std::snprintf(label, sizeof(label), "%s -> %s", cases[i].name,
+                      nvRiscvUcodeVerdictName(cases[i].expect));
+        checkVerdict(label, nvRiscvFalconOsValue(buf, len, &falconOs),
+                     cases[i].expect);
+
+        if (cases[i].expect != NV_RISCV_UCODE_OK) {
+            checkU32("  *outFalconOs left unchanged", falconOs, kFalconOsSeed);
+            continue;
+        }
+
+        //
+        // Expected value from the FILE: container hdr_offset at byte 0x0C
+        // (pinned to the README table in testObservedGeometry()), then the
+        // descriptor's version word at +0x00 and appVersion at +0x1C. The
+        // bound is written as a subtraction so a hostile hdr_offset cannot
+        // wrap the addition.
+        //
+        bool  inFile  = false;
+        NVU32 rawVer  = 0;
+        NVU32 rawAppV = 0;
+        if (len >= 0x10u) {
+            NVU32 rawHdrOff = rawLe32(buf, 0x0Cu);
+            if (rawHdrOff <= len && len - rawHdrOff >= 0x20u) {
+                inFile  = true;
+                rawVer  = rawLe32(buf, rawHdrOff + 0x00u);
+                rawAppV = rawLe32(buf, rawHdrOff + 0x1Cu);
+            }
+        }
+        checkBool("  raw desc +0x1C lies inside the file", inFile, true);
+        if (!inFile) {
+            continue;
+        }
+        checkU32("  raw desc version word is 5", rawVer, 5u);
+        checkBool("  the seed differs from the raw word (check can fail)",
+                  rawAppV != kFalconOsSeed, true);
+        checkU32("  FALCON_OS = raw file word at desc +0x1C", falconOs, rawAppV);
+    }
+}
+
 int main(void)
 {
     std::printf("NVRiscvUcode.hpp -- RM_RISCV_UCODE_DESC parsing tests\n");
@@ -1186,6 +1475,7 @@ int main(void)
     testUcodeVerdict();
     testRead32();
     testRealFirmwareFiles();
+    testFalconOsValue();
 
     std::printf("\n%d checks, %d failures\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;

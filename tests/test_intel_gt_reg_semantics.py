@@ -23,11 +23,15 @@ WHICH one broke:
             cite the lower_32_bits store and odd ones the upper, and the
             dwords form whole ports 0..n-1, each written once.
   kind      kindCite holds a store of the right shape: a masked idiom for
-            MASKED, none for PLAIN, the submit_reg store for WRITE_ONLY, the
-            ctrl_reg store for DOORBELL. An ENGINE_WRITE must name the
-            register. SELF_CLEARING has no rows.
+            MASKED, none for PLAIN, the submit_reg store or a store naming
+            the register for WRITE_ONLY, the ctrl_reg store or a store
+            naming the register for DOORBELL, and an unmasked store naming
+            the register for WRITE_1_TO_CLEAR and SELF_CLEARING (one row,
+            GEN6_GDRST). An ENGINE_WRITE must name the register.
   pair      the verification is one the kind permits.
-  verify    verifyCite says what the verification relies on.
+  verify    verifyCite says what the verification relies on; for
+            POLL_CLEARED it waits for exactly the bits a store to the
+            register set to read back 0.
   ack       ACK_REGISTER rows cite the matching FORCEWAKE_ACK_* define at
             ackOffset; every other row has ackOffset 0.
   hwowned   hwOwnedMask and hwOwnedCite come together, the cited define
@@ -69,20 +73,25 @@ READBACK_EQUAL = 'IG_GTRS_VERIFY_READBACK_EQUAL'
 MASKED_FIELD = 'IG_GTRS_VERIFY_MASKED_FIELD'
 ACK_REGISTER = 'IG_GTRS_VERIFY_ACK_REGISTER'
 INDIRECT_ONLY = 'IG_GTRS_VERIFY_INDIRECT_ONLY'
+POLL_CLEARED = 'IG_GTRS_VERIFY_POLL_CLEARED'
 BASE_ABSOLUTE = 'IG_GTRS_BASE_ABSOLUTE'
 BASE_ENGINE = 'IG_GTRS_BASE_ENGINE'
 BASE_GGTT_PTE = 'IG_GTRS_BASE_GGTT_PTE'
 
-# The verifications each kind permits. SELF_CLEARING has none on purpose.
+# The verifications each kind permits.
 # WRITE_1_TO_CLEAR: a stored 1 clears the bit and the hardware may set it
 # again at any time (i915_irq.c:548-550), so neither "reads back as written"
 # nor "reads back as 0" is evidence.
+# SELF_CLEARING: the store starts an operation and the hardware clears the
+# stored bits when it ends (intel_reset.c:299, :302-305), so a readback
+# equal to the write means "still running"; only polling for 0 is evidence.
 PAIRS = {
     PLAIN: (READBACK_EQUAL,),
     MASKED: (MASKED_FIELD, ACK_REGISTER),
     WRITE_ONLY: (INDIRECT_ONLY,),
     DOORBELL: (INDIRECT_ONLY,),
     WRITE_1_TO_CLEAR: (INDIRECT_ONLY,),
+    SELF_CLEARING: (POLL_CLEARED,),
 }
 
 Row = collections.namedtuple(
@@ -130,6 +139,14 @@ NAMED_STORE_RE = re.compile(r'\b(ENGINE_WRITE(?:_FW)?|raw_reg_write)\s*\(')
 READ_RE = re.compile(
     r'\b(?:raw_reg_read|intel_uncore_read(?:_fw)?|ENGINE_READ(?:_FW)?)'
     r'\s*\(\s*[^,()]+,\s*(\w+)')
+# An uncore store: (register symbol, stored value).
+STORE_ARGS_RE = re.compile(
+    r'\bintel_uncore_write(?:_fw)?\s*\(\s*[^,()]+,\s*(\w+)\s*,'
+    r'\s*([^,()]+?)\s*\)')
+# A wait for (register & mask) == 0: (register symbol, mask).
+WAIT_CLEARED_RE = re.compile(
+    r'\b_*intel_wait_for_register(?:_fw)?\s*\(\s*[^,()]+,\s*(\w+)\s*,'
+    r'\s*([^,()]+?)\s*,\s*0\s*,')
 MASKED_IDIOM_RE = re.compile(
     r'\b_MASKED_BIT_ENABLE\s*\(|\b_MASKED_BIT_DISABLE\s*\(|\b_?_MASKED_FIELD\s*\('
     r'|0xffff\s*<<\s*16')
@@ -348,7 +365,8 @@ def check_row(tree, row, fail):
         elif row.kind == DOORBELL and 'ctrl_reg' not in k and not named:
             fail('kind', row.name, '%s is neither the ctrl_reg store nor a '
                  'store naming %s' % (row.kcite, row.name))
-        elif row.kind == WRITE_1_TO_CLEAR and (masked or not named):
+        elif (row.kind in (WRITE_1_TO_CLEAR, SELF_CLEARING)
+              and (masked or not named)):
             fail('kind', row.name, '%s is not an unmasked store naming %s'
                  % (row.kcite, row.name))
         named_store = NAMED_STORE_RE.search(k)
@@ -356,9 +374,6 @@ def check_row(tree, row, fail):
                 r'\b' + re.escape(row.name) + r'\b', k):
             fail('kind', row.name, 'the %s at %s does not name %s'
                  % (named_store.group(1), row.kcite, row.name))
-    if row.kind == SELF_CLEARING:
-        fail('kind', row.name, 'SELF_CLEARING: no vendored line shows any '
-             'register in this set clears itself; the header has no such rows')
 
     allowed = PAIRS.get(row.kind)
     if allowed is not None and row.verify not in allowed:
@@ -389,6 +404,14 @@ def check_row(tree, row, fail):
             elif row.kind in (WRITE_ONLY, DOORBELL):
                 # Outside the execlist the effect shows in another register.
                 ok = any(r != row.name for r in read)
+        elif row.verify == POLL_CLEARED:
+            # The wait must poll exactly the bits a store to this register
+            # set, until they read back 0.
+            stores = (texts.get('kcite') or '') + '\n' + v
+            stored = set(s.group(2) for s in STORE_ARGS_RE.finditer(stores)
+                         if s.group(1) == row.name)
+            ok = any(w.group(1) == row.name and w.group(2) in stored
+                     for w in WAIT_CLEARED_RE.finditer(v))
         elif row.verify == ACK_REGISTER:
             m = ACK_DEFINE_RE.search(v)
             expected = row.name.replace('FORCEWAKE_', 'FORCEWAKE_ACK_', 1)
@@ -616,13 +639,13 @@ class IntelGtRegSemanticsGate(unittest.TestCase):
         """The real header against the real vendored tree."""
         failures, rows = audit(ROOT)
         self.assertEqual(failures, [])
-        self.assertEqual(rows, 19)
+        self.assertEqual(rows, 21)
 
     def test_untouched_copy_passes(self):
         """The baseline every control below is planted into."""
         failures, rows = audit(self.root)
         self.assertEqual(failures, [])
-        self.assertEqual(rows, 19)
+        self.assertEqual(rows, 21)
 
     def test_wrong_offset_fails_define(self):
         self.plant_row('RING_HWS_PGA', 0x80, offset='0x84')
@@ -665,7 +688,7 @@ class IntelGtRegSemanticsGate(unittest.TestCase):
         self.write(self.hdr, self.original[:m.start()]
                    + self.original[m.end() + tail.end():])
         failures, rows = audit(self.root)
-        self.assertEqual(rows, 18)
+        self.assertEqual(rows, 20)
         self.assertEqual({s for _, s, _ in failures},
                          {'table', 'RING_EXECLIST_SQ_CONTENTS'}, failures)
         self.assertEqual({p for p, _, _ in failures}, {'table', 'queue'})

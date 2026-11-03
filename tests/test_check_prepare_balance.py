@@ -766,6 +766,180 @@ void FakeDriver::teardown(FakeRuntimeState *state)
         self.assertRejected("no release of state->dma appears after")
 
 
+class TheFlagDeclaredInTheSource(TreeBuilder):
+    """A field flag whose struct is private to the .cpp that holds the pair.
+
+    IntelGtScanout.cpp keeps IntelGtScanoutRuntimeState -- and with it
+    ``bool prepared;`` -- inside the one translation unit that allocates it.
+    Before t-be6841 the checker looked for the member only in
+    ``phase0-kext/*.hpp`` and failed 1 of 149 checks on a clean HEAD. So the
+    unmutated fixture going green IS the mutation for that checker fix: take
+    the .cpp scan out and every row of
+    ``test_a_struct_private_to_the_source_is_accepted`` reports
+    "`bool prepared;` is not declared" again.
+
+    The other half is what keeps the fix from being a grep for the word: the
+    same line counts only at struct/class scope in THIS file. A local in a
+    function body, a local under a signature that starts with ``struct``, a
+    file-scope global and a struct in some other translation unit are each
+    refused by their own control below.
+    """
+
+    HPP = """\
+struct FakeScanState;
+
+class FakeDriver : public IOService
+{
+    FakeScanState *fScan;
+};
+"""
+
+    #
+    # The real file's shape: the brace on the struct line.
+    #
+    STRUCT = """\
+struct FakeScanState {
+    IOBufferMemoryDescriptor *buf;
+    bool prepared;
+};
+"""
+
+    STAGE = """\
+bool FakeDriver::stage(void)
+{
+    FakeScanState *state = (FakeScanState *)IOMalloc(sizeof(*state));
+    if (!state) {
+        return false;
+    }
+    bzero(state, sizeof(*state));
+    fScan = state;
+
+    state->buf = makeBuffer();
+    if (!state->buf) {
+        teardown(state);
+        return false;
+    }
+
+    if (state->buf->prepare(kIODirectionInOut) != kIOReturnSuccess) {
+        teardown(state);
+        return false;
+    }
+
+    state->prepared = true;
+
+    return true;
+}
+"""
+
+    TEARDOWN = """\
+void FakeDriver::teardown(FakeScanState *state)
+{
+    if (state->prepared) {
+        state->prepared = false;
+        state->buf->complete(kIODirectionInOut);
+    }
+    OSSafeReleaseNULL(state->buf);
+    IOFree(state, sizeof(*state));
+}
+"""
+
+    DECL = "    bool prepared;\n"
+    NEEDLE = "`bool prepared;` is not declared in any of"
+
+    def source(self, struct=None, stage=None):
+        return ((self.STRUCT if struct is None else struct) + "\n"
+                + (self.STAGE if stage is None else stage) + "\n"
+                + self.TEARDOWN)
+
+    def without_member(self):
+        struct = self.STRUCT.replace(self.DECL, "")
+        self.assertNotEqual(struct, self.STRUCT, "the mutation did not apply")
+        return struct
+
+    def test_a_struct_private_to_the_source_is_accepted(self):
+        """Every aggregate head the scope test claims to recognise.
+
+        Asserted first, for the same reason as the other pair fixtures: the
+        refusals below mean nothing unless this exact tree is otherwise clean.
+        """
+        rows = (
+            ("brace on the struct line, as IntelGtScanout.cpp has it",
+             self.STRUCT),
+            ("Allman struct",
+             "struct FakeScanState\n"
+             "{\n"
+             "    IOBufferMemoryDescriptor *buf;\n"
+             "    bool prepared;\n"
+             "};\n"),
+            ("typedef struct",
+             "typedef struct FakeScanState {\n"
+             "    IOBufferMemoryDescriptor *buf;\n"
+             "    bool prepared;\n"
+             "} FakeScanState;\n"),
+            ("class with an access label",
+             "class FakeScanState {\n"
+             "public:\n"
+             "    IOBufferMemoryDescriptor *buf;\n"
+             "    bool prepared;\n"
+             "};\n"),
+        )
+        for what, struct in rows:
+            with self.subTest(struct=what):
+                self.assertIn(self.DECL, struct, "the row lost its member")
+                self.write(cpp=self.source(struct=struct), hpp=self.HPP)
+                self.assertAccepted()
+
+    def test_a_local_in_the_acquiring_function_is_caught(self):
+        """The case the check exists for. A local is gone before the
+        teardown runs; the innermost ``{`` around it is the function's, so
+        the struct/class scope test must not accept it."""
+        stage = self.STAGE.replace(
+            "bool FakeDriver::stage(void)\n{\n",
+            "bool FakeDriver::stage(void)\n{\n" + self.DECL)
+        self.assertNotEqual(stage, self.STAGE, "the mutation did not apply")
+        self.write(cpp=self.source(struct=self.without_member(), stage=stage),
+                   hpp=self.HPP)
+        out = self.assertRejected(self.NEEDLE)
+        self.assertIn("nor at struct/class scope in", out,
+                      "the failure does not say the .cpp was searched too:\n%s"
+                      % out)
+        self.assertIn("FakeDriver.cpp", out,
+                      "the failure does not name the source it searched:\n%s"
+                      % out)
+
+    def test_a_local_under_a_struct_returning_signature_is_caught(self):
+        """The separating input for the scope test. This signature starts
+        with ``struct`` like an aggregate head, and its ``{`` sits alone on
+        the next line like the Allman row above. Only the parentheses tell a
+        function from a struct body, which is why the head pattern refuses
+        ``(``."""
+        helper = ("struct FakeScanState *FakeDriver::current(void)\n"
+                  "{\n"
+                  + self.DECL +
+                  "    return fScan;\n"
+                  "}\n")
+        self.write(cpp=self.source(struct=self.without_member()) + "\n" + helper,
+                   hpp=self.HPP)
+        self.assertRejected(self.NEEDLE)
+
+    def test_a_file_scope_flag_is_caught(self):
+        """Not a local, but not a member either: one ``bool`` shared by every
+        instance, so one instance's teardown reads another's prepare(). No
+        ``{`` encloses it, so there is no struct/class scope to accept."""
+        self.write(cpp="bool prepared;\n\n"
+                   + self.source(struct=self.without_member()),
+                   hpp=self.HPP)
+        self.assertRejected(self.NEEDLE)
+
+    def test_a_struct_in_another_source_is_caught(self):
+        """The scan is per translation unit. A struct with the right member in
+        some other .cpp is not visible here, so it cannot be the struct this
+        file's ``state`` points at."""
+        self.write(cpp=self.source(struct=self.without_member()), hpp=self.HPP)
+        self._text("FakeOther.cpp", self.STRUCT)
+        self.assertRejected(self.NEEDLE)
+
+
 class PairsAreDistinguished(TreeBuilder):
     """``prepare`` must not match ``prepareForDMA``.
 

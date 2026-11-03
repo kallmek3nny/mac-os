@@ -27,15 +27,21 @@
 //  reference/i915/intel_gt_regs.h, reference/i915/intel_engine_regs.h,
 //  reference/i915/intel_lrc_reg.h, reference/i915/i915_reg_defs.h,
 //  reference/i915/i915_reg.h, reference/i915/intel_uncore.c,
-//  reference/i915/intel_engine_cs.c, reference/i915/intel_ggtt.c and
-//  reference/i915/intel_execlists_submission.c. Row citations are
-//  "file:line" or "file:first-last", relative to that directory.
+//  reference/i915/intel_engine_cs.c, reference/i915/intel_ggtt.c,
+//  reference/i915/intel_execlists_submission.c, reference/i915/i915_irq.c,
+//  reference/i915/intel_gt_irq.c and reference/i915/intel_reset.c. Row
+//  citations are "file:line" or "file:first-last", relative to that
+//  directory.
 //
-//  SELF-CLEARING HAS NO ROWS, deliberately
-//  ---------------------------------------
+//  SELF-CLEARING: ONE ROW, GEN6_GDRST
+//  ----------------------------------
 //  The kind exists because a bit that clears itself makes READBACK_EQUAL
-//  refuse a correct write. No vendored line establishes that any register
-//  in this set self-clears. EL_CTRL_LOAD in particular is written
+//  refuse a correct write. One vendored sequence establishes it:
+//  gen6_hw_domain_reset() stores the domain mask into GEN6_GDRST
+//  (intel_reset.c:299) and then waits for those bits of the same register
+//  to read 0 (intel_reset.c:302-305). That row, and only that row, is
+//  SELF_CLEARING + POLL_CLEARED. No other register in this set is shown
+//  to self-clear. EL_CTRL_LOAD in particular is written
 //  (intel_execlists_submission.c:941) and no vendored line reads it back,
 //  so whether it clears is UNKNOWN here; DOORBELL + INDIRECT_ONLY is the
 //  classification that does not depend on the answer.
@@ -75,7 +81,7 @@
 #define IG_GTRS_KIND_MASKED                   2u  // upper 16 bits enable lower 16
 #define IG_GTRS_KIND_WRITE_ONLY               3u  // staged; never read upstream
 #define IG_GTRS_KIND_DOORBELL                 4u  // the store is the trigger
-#define IG_GTRS_KIND_SELF_CLEARING            5u  // no rows; see top comment
+#define IG_GTRS_KIND_SELF_CLEARING            5u  // hardware clears the store
 #define IG_GTRS_KIND_WRITE_1_TO_CLEAR         6u  // a stored 1 acks a status bit
 #define IG_GTRS_KIND_LIMIT                    7u
 
@@ -93,14 +99,19 @@
 //                  hardware may set the acked bit again at any time
 //                  (i915_irq.c:548-550), so neither "reads back as written"
 //                  nor "reads back as 0" is evidence.
+//  POLL_CLEARED    SELF_CLEARING only: poll the SAME location until every
+//                  bit the store set reads 0 (intel_reset.c:302-305). A
+//                  readback equal to the write means the request is still
+//                  in flight, not that it failed or that it landed.
 #define IG_GTRS_VERIFY_INVALID                0u
 #define IG_GTRS_VERIFY_READBACK_EQUAL         1u
 #define IG_GTRS_VERIFY_MASKED_FIELD           2u
 #define IG_GTRS_VERIFY_ACK_REGISTER           3u
 #define IG_GTRS_VERIFY_INDIRECT_ONLY          4u
-#define IG_GTRS_VERIFY_LIMIT                  5u
+#define IG_GTRS_VERIFY_POLL_CLEARED           5u
+#define IG_GTRS_VERIFY_LIMIT                  6u
 
-#define IG_GTRS_ROW_COUNT                     19u
+#define IG_GTRS_ROW_COUNT                     21u
 
 struct IGGtRegSemantics {
     const char *i915Name;    // vendored symbol named at defineCite
@@ -263,6 +274,40 @@ static inline const IGGtRegSemantics *igGtRegSemanticsRow(IGU32 index)
           IG_GTRS_KIND_WRITE_1_TO_CLEAR, IG_GTRS_VERIFY_INDIRECT_ONLY, 0x0u,
           0x0u, "intel_gt_regs.h:1562", "intel_gt_irq.c:166",
           "intel_gt_irq.c:157", "" },
+        // Reset (INTEL-RESET, t-2f4e93): BCS0 hang recovery. Nothing writes
+        // these rows yet.
+        //
+        // Ready-for-reset handshake, BCS0-relative.
+        // gen8_engine_reset_prepare() reads RING_RESET_CTL into reg
+        // (intel_reset.c:566, :573), stores
+        // _MASKED_BIT_ENABLE(RESET_CTL_REQUEST_RESET) (:585, :592) and waits
+        // up to 700 us for the hardware to set READY_TO_RESET (:586-587,
+        // :593-594); gen8_engine_reset_cancel() drops the request with
+        // _MASKED_BIT_DISABLE (:606-608). As for RING_MI_MODE, the field
+        // written is the masked request and the hardware-owned bit is the
+        // handshake waited on, so READY_TO_RESET is never compared.
+        // CAT_ERROR (bit 2, intel_engine_regs.h:104) is hardware-set too
+        // (:574-583) and lies outside every field the bring-up writes; the
+        // bring-up does not take the CAT_ERROR bypass.
+        { "RING_RESET_CTL", IG_GTRS_BASE_ENGINE, 0xD0u, 32u,
+          IG_GTRS_KIND_MASKED, IG_GTRS_VERIFY_MASKED_FIELD, 0x2u, 0x0u,
+          "intel_engine_regs.h:103", "intel_reset.c:592",
+          "i915_reg_defs.h:194", "intel_engine_regs.h:105" },
+        // Domain reset, absolute. gen6_hw_domain_reset() stores the domain
+        // mask (intel_reset.c:299) and waits up to 2 ms for every requested
+        // bit to read 0 (:302-305): the store starts the reset and the
+        // hardware clears it, so a readback equal to the write means
+        // "still resetting". GDRST is outside the GT power well, so neither
+        // the store nor the poll takes forcewake (:294-296). Below
+        // IP_VER(12, 70), Tiger Lake included, the store and poll run twice
+        // (:291, :298-306), then everything settles for 50 us (:316). The
+        // bring-up stores GEN11_GRDOM_BLT only (intel_gt_regs.h:698), the
+        // BCS0 reset domain (intel_engine_cs.c:403), and never
+        // GEN11_GRDOM_FULL (intel_gt_regs.h:670).
+        { "GEN6_GDRST", IG_GTRS_BASE_ABSOLUTE, 0x941Cu, 32u,
+          IG_GTRS_KIND_SELF_CLEARING, IG_GTRS_VERIFY_POLL_CLEARED, 0x0u,
+          0x0u, "intel_gt_regs.h:661", "intel_reset.c:299",
+          "intel_reset.c:302-305", "" },
     };
 
     if (index >= IG_GTRS_ROW_COUNT)

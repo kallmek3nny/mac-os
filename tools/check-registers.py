@@ -3317,6 +3317,262 @@ def intel_gt_exec_checks(rep):
             rep.passed(label, "line matches")
 
 
+def intel_gt_csb_checks(rep):
+    """
+    IntelGtCsb.hpp against intel_execlists_submission.c, intel_lrc_reg.h and
+    intel_engine_regs.h (vendored Linux v6.12), added for INTEL-CSB-ERRATA
+    (t-13433d). Every _I915_ CSB constant is derived here from the vendored
+    text, never from the kext header this gate is supposed to challenge.
+    FAIL, never skip, on a missing file, and FAIL on any _I915_ constant in
+    the header that this function does not derive.
+    """
+    def _read(p):
+        return p.read_text(encoding="utf-8", errors="replace") if p.is_file() else None
+    hdr_p = ROOT / "phase0-kext" / "IntelGtCsb.hpp"
+    hdr = _read(hdr_p)
+    exl = _read(I915 / "intel_execlists_submission.c")
+    lrr = _read(I915 / "intel_lrc_reg.h")
+    eng = _read(I915 / "intel_engine_regs.h")
+    for text, name in ((hdr, hdr_p.name), (exl, "intel_execlists_submission.c"),
+                       (lrr, "intel_lrc_reg.h"), (eng, "intel_engine_regs.h")):
+        if text is None:
+            rep.failed("csb", f"{name} not found -- these checks measured "
+                              f"NOTHING, which is not the same as passing")
+            return
+
+    def hdr_val(name):
+        m = re.search(r"#define\s+%s\s+(0x[0-9A-Fa-f]+|\d+)u(?:ll)?\b" % name, hdr)
+        return int(m.group(1), 0) if m else None
+
+    def num(pattern, text):
+        m = re.search(pattern, text or "")
+        return int(m.group(1), 0) if m else None
+
+    def body(sig, text):
+        # From the signature to the first closing brace in column 0.
+        m = re.search(sig, text, re.M)
+        if not m:
+            return None
+        e = re.search(r"\r?\n\}\r?\n", text[m.end():])
+        return text[m.start():m.end() + e.end()] if e else None
+
+    covered = set()
+
+    def check(label, got, want):
+        if got is None or want is None or got != want:
+            rep.failed(label, f"kext {got if got is None else hex(got)}, "
+                              f"upstream {want if want is None else hex(want)}")
+        else:
+            rep.passed(label, hex(got))
+
+    def kcheck(kext, up, want):
+        covered.add(kext)
+        check(f"{kext} vs {up}", hdr_val(kext), want)
+
+    def present(label, ok, detail):
+        if ok:
+            rep.passed(label, detail)
+        else:
+            rep.failed(label, f"not found upstream: {detail}")
+
+    wa = body(r"^wa_csb_read\(const\s+struct\s+intel_engine_cs", exl)
+    rd = body(r"(?<![\w])csb_read\(const\s+struct\s+intel_engine_cs", exl)
+    g12 = body(r"^static\s+bool\s+gen12_csb_parse\(const\s+u64\s+csb\)", exl)
+    for fbody, fname in ((wa, "wa_csb_read()"), (rd, "csb_read()"),
+                         (g12, "gen12_csb_parse()")):
+        if fbody is None:
+            rep.failed("csb functions", f"{fname} not found in "
+                                        f"intel_execlists_submission.c")
+
+    # 1. Ring geometry and the two MMIO banks (intel_lrc_reg.h,
+    #    intel_engine_regs.h), and the bank split as wa_csb_read() spells it.
+    entries = num(r"#define\s+GEN11_CSB_ENTRIES\s+(\d+)\b", lrr)
+    kcheck("IG_GTCSB_ENTRIES_I915_12", "GEN11_CSB_ENTRIES", entries)
+    kcheck("IG_GTCSB_PTR_MASK_I915_0xF", "GEN11_CSB_PTR_MASK",
+           num(r"#define\s+GEN11_CSB_PTR_MASK\s+(0x[0-9A-Fa-f]+|\d+)\b", lrr))
+    kcheck("IG_GTCSB_READ_PTR_SHIFT_I915_8", "GEN11_CSB_READ_PTR_MASK",
+           num(r"#define\s+GEN11_CSB_READ_PTR_MASK\s+\(\s*GEN11_CSB_PTR_MASK\s*<<\s*(\d+)\s*\)", lrr))
+    bank0 = num(r"#define\s+GEN8_EXECLISTS_STATUS_BUF\s+(0x[0-9A-Fa-f]+)\b", lrr)
+    kcheck("IG_GTCSB_STATUS0_OFFSET_I915_0x370", "GEN8_EXECLISTS_STATUS_BUF", bank0)
+    kcheck("IG_GTCSB_STATUS6_OFFSET_I915_0x3C0", "GEN11_EXECLISTS_STATUS_BUF2",
+           num(r"#define\s+GEN11_EXECLISTS_STATUS_BUF2\s+(0x[0-9A-Fa-f]+)\b", lrr))
+    status_ptr = num(r"#define\s+RING_CONTEXT_STATUS_PTR\(base\)\s+_MMIO\(\(base\)\s*\+\s*(0x[0-9A-Fa-f]+)\)", eng)
+    kcheck("IG_GTCSB_CONTEXT_STATUS_PTR_I915_0x3A0", "RING_CONTEXT_STATUS_PTR", status_ptr)
+
+    split = num(r"if\s*\(\s*idx\s*>=\s*(\d+)\s*\)", wa)
+    kcheck("IG_GTCSB_SPLIT_ENTRY_I915_6", "wa_csb_read() idx >= N", split)
+    m = re.search(r"sizeof\(\s*u(\d+)\s*\)\s*\*\s*idx", wa or "")
+    entry_bytes = int(m.group(1)) // 8 if m else None
+    kcheck("IG_GTCSB_ENTRY_BYTES_I915_8", "wa_csb_read() sizeof(u64) * idx", entry_bytes)
+    check("wa_csb_read() split vs GEN8_CSB_ENTRIES", split,
+          num(r"#define\s+GEN8_CSB_ENTRIES\s+(\d+)\b", lrr))
+    present("wa_csb_read() bank selection",
+            bool(wa) and split is not None
+            and re.search(r"status\s*=\s*GEN8_EXECLISTS_STATUS_BUF\s*;", wa) is not None
+            and re.search(r"status\s*=\s*GEN11_EXECLISTS_STATUS_BUF2\s*;", wa) is not None
+            and re.search(r"idx\s*-=\s*%d\s*;" % split, wa) is not None,
+            "BUF for idx < split, BUF2 at idx - split")
+    check("bank 0 end (BUF + split * entry) vs RING_CONTEXT_STATUS_PTR",
+          (bank0 + split * entry_bytes)
+          if None not in (bank0, split, entry_bytes) else None, status_ptr)
+    check("GEN11_CSB_ENTRIES vs 2 x wa_csb_read() split", entries,
+          2 * split if split is not None else None)
+
+    # 2. Entry decode (intel_execlists_submission.c:154-159 and the Gen12
+    #    format comment above __gen12_csb_parse()).
+    kcheck("IG_GTCSB_NEW_QUEUE_BIT_I915_0x1", "GEN12_CTX_STATUS_SWITCHED_TO_NEW_QUEUE",
+           num(r"#define\s+GEN12_CTX_STATUS_SWITCHED_TO_NEW_QUEUE\s+\(\s*(0x[0-9A-Fa-f]+|\d+)\s*\)", exl))
+    kcheck("IG_GTCSB_SWITCH_DETAIL_MASK_I915_0xF", "GEN12_CTX_SWITCH_DETAIL",
+           num(r"#define\s+GEN12_CTX_SWITCH_DETAIL\(csb_dw\)\s+\(\(csb_dw\)\s*&\s*(0x[0-9A-Fa-f]+|\d+)\)", exl))
+    m = re.search(r"#define\s+GEN12_CSB_SW_CTX_ID_MASK\s+GENMASK\((\d+),\s*(\d+)\)", exl)
+    kcheck("IG_GTCSB_CTX_ID_SHIFT_I915_15", "GEN12_CSB_SW_CTX_ID_MASK low bit",
+           int(m.group(2)) if m else None)
+    kcheck("IG_GTCSB_CTX_ID_MASK_I915_0x7FF", "GEN12_CSB_SW_CTX_ID_MASK width",
+           ((1 << (int(m.group(1)) - int(m.group(2)) + 1)) - 1) if m else None)
+    idle = num(r"#define\s+GEN12_IDLE_CTX_ID\s+(0x[0-9A-Fa-f]+|\d+)\b", exl)
+    kcheck("IG_GTCSB_IDLE_CTX_ID_I915_0x7FF", "GEN12_IDLE_CTX_ID", idle)
+    present("GEN12_CSB_CTX_VALID",
+            re.search(r"#define\s+GEN12_CSB_CTX_VALID\(csb_dw\)\s*\\\s*\(\s*FIELD_GET\(\s*"
+                      r"GEN12_CSB_SW_CTX_ID_MASK\s*,\s*csb_dw\s*\)\s*!=\s*GEN12_IDLE_CTX_ID\s*\)",
+                      exl) is not None,
+            "FIELD_GET(GEN12_CSB_SW_CTX_ID_MASK, dw) != GEN12_IDLE_CTX_ID")
+    kcheck("IG_GTCSB_SWITCH_DETAIL_COMPLETE_I915_0", "Gen12 CSB format: ctx complete",
+           num(r"\*\s*-\s*(\d+)\s*:\s*ctx complete", exl))
+    kcheck("IG_GTCSB_SWITCH_DETAIL_PREEMPTED_I915_5", "Gen12 CSB format: context preempted",
+           num(r"\*\s*-\s*(\d+)\s*:\s*context preempted", exl))
+    present("gen12_csb_parse() dword layout",
+            bool(g12)
+            and re.search(r"GEN12_CSB_CTX_VALID\(\s*lower_32_bits\(csb\)\s*\)\s*,"
+                          r"\s*/\*\s*cxt to\s*\*/", g12) is not None
+            and re.search(r"GEN12_CSB_CTX_VALID\(\s*upper_32_bits\(csb\)\s*\)\s*,"
+                          r"\s*/\*\s*cxt away\s*\*/", g12) is not None
+            and re.search(r"lower_32_bits\(csb\)\s*&\s*GEN12_CTX_STATUS_SWITCHED_TO_NEW_QUEUE", g12) is not None
+            and re.search(r"GEN12_CTX_SWITCH_DETAIL\(\s*upper_32_bits\(csb\)\s*\)", g12) is not None,
+            "to/new-queue in the lower dword, away/detail in the upper dword")
+
+    # 3. The all-ones stale-entry protocol (tgl:HSDES#22011248461 and
+    #    tgl,dg1:HSDES#22011327657) that the bounded retry mirrors.
+    present("csb_read() stale sentinel",
+            bool(rd) and re.search(r"entry\s*==\s*-1\s*\)", rd) is not None
+            and re.search(r"(?<![\w])wa_csb_read\(engine,\s*csb\)", rd) is not None,
+            "entry == -1 falls back to wa_csb_read()")
+    present("csb_read() consume",
+            bool(rd) and re.search(r"WRITE_ONCE\(\s*\*csb\s*,\s*-1\s*\)", rd) is not None,
+            "WRITE_ONCE(*csb, -1) after every read")
+    wait_us = num(r"wait_for_atomic_us\(\s*\(\s*entry\s*=\s*READ_ONCE\(\*csb\)\s*\)\s*!=\s*-1\s*,\s*(\d+)\s*\)", wa)
+    present("wa_csb_read() bounded wait", wait_us is not None,
+            f"{wait_us} us for != -1, then the MMIO copy"
+            if wait_us is not None else "wait_for_atomic_us(... != -1, N)")
+
+    # 4. Kext policy, derived from the upstream values above where possible.
+    pol = hdr_val("IG_GTCSB_EXPECTED_ID_MAX_POLICY_0x7FE")
+    check("IG_GTCSB_EXPECTED_ID_MAX_POLICY_0x7FE vs GEN12_IDLE_CTX_ID - 1", pol,
+          idle - 1 if idle is not None else None)
+    lim = hdr_val("IG_GTCSB_STALE_RETRY_LIMIT_POLICY_10")
+    if lim is None or lim < 1:
+        rep.failed("IG_GTCSB_STALE_RETRY_LIMIT_POLICY_10",
+                   f"retry limit {lim} -- the stale-entry retry must be bounded and >= 1")
+    else:
+        rep.passed("IG_GTCSB_STALE_RETRY_LIMIT_POLICY_10", f"bounded at {lim}")
+
+    # 5. Line and erratum citations in the header's // comments (t-cdfdb7).
+    #    Every "file:N" or "file:N-M" citation, and the bare ":N" shorthand
+    #    that reuses the file last cited in the same comment block, must land
+    #    on vendored lines that contain the upstream symbol the comment names
+    #    just before it: the last "name()" or UPPER_CASE symbol, IG_ names
+    #    excluded. A range that starts on a function's definition line must
+    #    end on that function's closing brace, so a body is never half cited.
+    #    Every HSDES tag must appear verbatim, platform list included, in the
+    #    vendored text. A cited file this gate does not read FAILS, never
+    #    skips, and so does a header with no citation or no tag at all.
+    cit_text = {"intel_execlists_submission.c": exl, "intel_lrc_reg.h": lrr,
+                "intel_engine_regs.h": eng}
+    cit_lines = {f: t.splitlines() for f, t in cit_text.items()}
+    cit_blocks = []     # [comment text, [(offset, header line)]] per // block
+    cit_prev = None
+    for hno, hline in enumerate(hdr.splitlines(), 1):
+        cut = hline.find("//")
+        if cut < 0:
+            cit_prev = None
+            continue
+        own = not hline[:cut].strip()
+        if not (own and cit_prev == hno - 1 and cit_blocks):
+            cit_blocks.append(["", []])
+        blk = cit_blocks[-1]
+        blk[1].append((len(blk[0]), hno))
+        blk[0] += hline[cut + 2:] + " "
+        cit_prev = hno if own else None
+
+    cit_re = re.compile(r"(?:(?<![\w.-])(?P<file>[A-Za-z_][\w-]*\.[ch])|(?<![\w.]))"
+                        r":(?P<a>\d+)(?:-(?P<b>\d+))?(?!\d)")
+    cit_sym = re.compile(r"(?<![\w])(?:(?P<fn>[A-Za-z_]\w*)\(\)"
+                         r"|(?P<id>[A-Z][A-Z0-9]*_[A-Z0-9_]*[A-Z0-9])(?!\w))")
+    cit_seen = 0
+    for ctext, coffs in cit_blocks:
+        last_file = None
+        for cm in cit_re.finditer(ctext):
+            cit_seen += 1
+            hno = [n for off, n in coffs if off <= cm.start()][-1]
+            if cm.group("file"):
+                last_file = cm.group("file")
+            fname = last_file
+            a = int(cm.group("a"))
+            b = int(cm.group("b")) if cm.group("b") else a
+            label = (f"IntelGtCsb.hpp:{hno} cites {fname or '?'}:{a}"
+                     + (f"-{b}" if b != a else ""))
+            syms = [s for s in cit_sym.finditer(ctext, 0, cm.start())
+                    if not (s.group("fn") or s.group("id")).startswith("IG_")]
+            lines = cit_lines.get(fname)
+            if fname is None:
+                rep.failed(label, "bare :N with no file cited before it in this comment")
+                continue
+            if lines is None:
+                rep.failed(label, f"{fname} is not a vendored file this gate reads")
+                continue
+            if not syms:
+                rep.failed(label, "no upstream name() or SYMBOL precedes the citation")
+                continue
+            if not 1 <= a <= b <= len(lines):
+                rep.failed(label, f"outside {fname} ({len(lines)} lines)")
+                continue
+            is_fn = syms[-1].group("fn") is not None
+            sym = syms[-1].group("fn") if is_fn else syms[-1].group("id")
+            label += f" {sym}()" if is_fn else f" {sym}"
+            pat = re.compile(r"(?<![\w])" + re.escape(sym)
+                             + (r"\s*\(" if is_fn else r"(?!\w)"))
+            if not any(pat.search(ln) for ln in lines[a - 1:b]):
+                rep.failed(label, "symbol not on the cited line(s)")
+                continue
+            first = lines[a - 1]
+            if (is_fn and b != a and first[:1].strip() and not first.startswith("#")
+                    and pat.search(first) and not first.rstrip().endswith(";")):
+                close = next((i + 1 for i in range(a, len(lines))
+                              if lines[i].rstrip() == "}"), None)
+                if close != b:
+                    rep.failed(label, f"body defined at {a} closes at {close}, not {b}")
+                else:
+                    rep.passed(label, f"whole body {a}-{b}")
+                continue
+            rep.passed(label, "symbol on the cited line(s)")
+    if not cit_seen:
+        rep.failed("csb citations", "no file:line citation in IntelGtCsb.hpp comments "
+                                    "-- these checks measured NOTHING")
+
+    cit_tag = re.compile(r"(?<![\w,])[a-z][a-z0-9]*(?:,[a-z][a-z0-9]*)*:HSDES#\d+(?!\d)")
+    tags = sorted({t.group(0) for ctext, _ in cit_blocks for t in cit_tag.finditer(ctext)})
+    for tag in tags:
+        hit = [f for f, t in cit_text.items()
+               if re.search(r"(?<![\w,])" + re.escape(tag) + r"(?!\d)", t)]
+        present(f"HSDES tag {tag}", bool(hit), ", ".join(hit) if hit else tag)
+    if not tags:
+        rep.failed("csb HSDES tags", "no HSDES tag in IntelGtCsb.hpp comments "
+                                     "-- these checks measured NOTHING")
+
+    # 6. No _I915_ constant escapes this gate.
+    for name in sorted(set(re.findall(r"#define\s+(IG_GTCSB_\w*_I915_\w*)\b", hdr)) - covered):
+        rep.failed(f"{name}", "_I915_ CSB constant not derived by intel_gt_csb_checks()")
+
+
 def intel_gt_citation_checks(rep, gt_cmd, gt_probe, gt_ctx,
                              engine_text, lrc_text, cmds_text):
     """
@@ -4001,6 +4257,7 @@ def main():
                              engine_text, lrc_text, cmds_text)
     intel_gt_forcewake_checks(rep)
     intel_gt_exec_checks(rep)
+    intel_gt_csb_checks(rep)
 
     intel_verdict_set_checks(rep, intel, "IG_MODE_", 7, "igModeConsistent()")
     intel_verdict_set_checks(rep, intel, "IG_LINK_", 4, "igTransconfDdiLinked()")

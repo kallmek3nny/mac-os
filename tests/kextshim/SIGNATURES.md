@@ -74,11 +74,40 @@ reference table is how the next reader learns to skim it.
 | `getName` | `virtual const char* () const` | same | MATCHES |
 | `setProperty` | many overloads | four of them | NARROWER |
 | `getDeviceMemoryWithIndex` | `virtual IODeviceMemory* (unsigned int)` | same | MATCHES |
+| `terminate` | `virtual bool (IOOptionBits = 0)` | same | MATCHES |
+| `waitForMatchingService` | `static OSPtr<IOService> (OSDictionary*, uint64_t = UINT64_MAX)` | `static IOService* (OSDictionary*, UInt64 = ~(UInt64)0)` | MATCHES |
+| `serviceMatching` | `static OSPtr<OSDictionary> (const char*, OSDictionary* = NULL)` | `static OSDictionary* (const char*, OSDictionary* = nullptr)` | MATCHES |
+| `serviceMatching` other overloads | also `OSString*` and two `OSSharedPtr<OSDictionary>` forms | the `const char*` form only | NARROWER |
+| `getProvider` | `virtual IOService* () const` | same | MATCHES |
+| `waitForService`, `kIOService*` option enum | declared | not declared | NARROWER |
 
 The five driver virtuals are the ones that matter most, and they are already
 load-bearing: `APPLE_KEXT_OVERRIDE` expands to `override` in this shim, so any
 drift in the kext's own declarations is a compile error rather than a method
 IOKit silently never calls. `NVNEG_BAD_OVERRIDE` pins that.
+
+The `terminate`, `waitForMatchingService`, `serviceMatching` and `getProvider`
+rows (added for t-54e66a) come from `step7-results/apple-headers/IOKit/IOService.h`,
+a local copy of Apple's header, not a transcription from memory. MATCHES on the
+two `OSPtr` rows assumes `OSPtr<T>` is `T*` for a kext built without smart
+pointers. That is the same unverified `OSPtr.h` assumption the shim already
+makes for `IORegistryEntry.h` `iterateOver` and `IOMapper.h`
+`copyMapperForDevice`. `uint64_t` is spelled `UInt64` (same width) and
+`UINT64_MAX` is spelled `~(UInt64)0` (same value) because the shim has no
+`<stdint.h>`. Ownership: `waitForMatchingService` returns a RETAINED reference,
+`serviceMatching` returns a dictionary the caller owns, and `getProvider`
+returns a BORROWED reference.
+
+### `IOKit/IOUserClient.h`
+
+Source: xnu `iokit/IOKit/IOUserClient.h`, apple-oss-distributions `main`,
+fetched for t-54e66a.
+
+| Symbol | Real signature | Shim | Verdict |
+|---|---|---|---|
+| `kIOClientPrivilegeAdministrator` | `#define kIOClientPrivilegeAdministrator "root"` (file scope, include guard only) | same | MATCHES |
+| `clientHasPrivilege` | `static IOReturn (void* securityToken, const char* privilegeName)` (public, no annotations) | same | MATCHES |
+| other privilege keys / authorization | also `kIOClientPrivilegeLocalUser`, `kIOClientPrivilegeForeground`, `clientHasAuthorization`, `copyClientEntitlement` | not declared | NARROWER |
 
 ### `IOKit/pci/IOPCIDevice.h`
 
@@ -155,6 +184,18 @@ or `OSSynchronizeIO` diagnostics in `IntelSinkCandidateService.cpp`,
 `NVGspWprMetaStageService.cpp` (line 270). The errors still left in those
 translation units are memory-descriptor members (t-4bfda4) and IOService members
 (t-54e66a).
+
+Removed 2026-11-03: `OSObject::getMetaClassName()`. The shim declared it, but Apple declares no such member, so a call to it would compile here and fail against the real SDK. That made the shim LOOSER than Apple's header, which is the kind of gap this audit exists to catch. It was not a live defect, because no file in the tree calls it, so removing it changes no caller.
+
+| Symbol | Real signature | Shim | Verdict |
+|---|---|---|---|
+| `OSObject::getMetaClassName()` | not declared by Apple | removed | LOOSER, fixed |
+| `getMetaClass()` | `step7-results/apple-headers/libkern/c++/OSMetaClass.h`, line 660 | not declared | NARROWER |
+| `OSMetaClass::getClassName()` | same header, line 1670 | not declared | NARROWER |
+
+Apple's way to get a class name is `getMetaClass()` followed by `OSMetaClass::getClassName()`. Neither one is declared here yet. They will be added when a `phase0-kext` source needs them, so until then a new caller fails loudly instead of compiling against a guessed signature.
+
+Verification: the kext syntax gate passed after the `OSObject.h` edit (exit 0, `ALL SYNTAX GATES PASSED`).
 
 ## The one live defect this audit found
 

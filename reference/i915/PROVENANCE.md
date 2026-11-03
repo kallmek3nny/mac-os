@@ -36,6 +36,7 @@ upstream path below.
 | `display/intel_backlight.c` | `drivers/gpu/drm/i915/display/intel_backlight.c` | 58,561 |
 | `soc/intel_pch.h` | `drivers/gpu/drm/i915/soc/intel_pch.h` | 3,636 |
 | `soc/intel_pch.c` | `drivers/gpu/drm/i915/soc/intel_pch.c` | 9,614 |
+| `intel_reset.c` | `drivers/gpu/drm/i915/gt/intel_reset.c` | 45,338 |
 
 ## The three `gt/` headers, vendored 2026-08-26, and what they retire
 

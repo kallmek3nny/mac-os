@@ -653,6 +653,37 @@ static inline bool nvRiscvIsHalted(NVU32 riscvCpuctl)
             & NV_PRISCV_RISCV_CPUCTL_HALTED_MASK) != 0;
 }
 
+//
+// GSP RISC-V-started gate (t-84985c), mirroring kernel_gsp_tu102.c:592-601:
+//
+//   if (kflcnIsRiscvActive_HAL(...) || _kgspIsProcessorSuspended(...))
+//       -> "GSP ucode loaded and RISCV started."
+//   else
+//       -> "Failed to boot GSP.", return NV_ERR_NOT_READY
+//
+// _kgspIsProcessorSuspended (kernel_gsp_tu102.c:330-349) reads the GSP
+// falcon MAILBOX0 and tests INTERRUPT_PROCESSOR_SUSPENDED_VALUE (0x80000000;
+// LIBOS2 calls it LIBOS_INTERRUPT_PROCESSOR_SUSPENDED, LIBOS3 renamed it with
+// the same value and usage). The active half is nvRiscvIsActive() above,
+// over RISCV_CPUCTL.ACTIVE_STAT.
+//
+// Pure: callers pass register values they already read (RISCV_CPUCTL as
+// NV3050Probe publishes it, MAILBOX0 from NV_PGSP_FALCON_MAILBOX0). No MMIO.
+// A false result is the NV_ERR_NOT_READY case: callers must not proceed to
+// the wait-for-GSP-fw-RM-ready step.
+//
+#define NV_GSP_INTERRUPT_PROCESSOR_SUSPENDED_VALUE 0x80000000u
+
+static inline bool nvGspProcessorSuspended(NVU32 mailbox0)
+{
+    return (mailbox0 & NV_GSP_INTERRUPT_PROCESSOR_SUSPENDED_VALUE) != 0;
+}
+
+static inline bool nvGspRiscvStarted(NVU32 riscvCpuctl, NVU32 mailbox0)
+{
+    return nvRiscvIsActive(riscvCpuctl) || nvGspProcessorSuspended(mailbox0);
+}
+
 static inline bool nvBcrValid(NVU32 bcrCtrl)
 {
     return ((bcrCtrl >> NV_PRISCV_RISCV_BCR_CTRL_VALID_SHIFT)
@@ -782,6 +813,57 @@ static inline const char *nvWpr2VerdictName(NVU32 verdict)
     case NVWPR2_UNREADABLE: return "unreadable";
     default:                return "unrecognised WPR2 verdict";
     }
+}
+
+//
+// NV-GSP-WPR2-GATE. _kgspBootGspRm() in kernel_gsp.c, lines 4805-4811:
+//
+//     if (kgspIsWpr2Up_HAL(pGpu, pKernelGsp) &&
+//         (!pGpu->getProperty(pGpu, PDB_PROP_GPU_PREINITIALIZED_WPR_REGION)))
+//         return NV_ERR_INVALID_STATE;
+//
+// GSP boot proceeds when WPR2 is down, or when it is up AND the platform says
+// something before RM raised it on purpose. This is that test as a pure
+// predicate over a verdict, so the probe's go/no-go and Phase 4 bringup can
+// share one tested definition instead of each spelling verdict == DOWN.
+//
+// Open RM has two outcomes because its register read cannot be refused. This
+// driver has three, and UNREADABLE refuses REGARDLESS of the property:
+// PDB_PROP_GPU_PREINITIALIZED_WPR_REGION excuses a WPR2 that was MEASURED to
+// be up. It says nothing about a read that never decoded, and letting it
+// excuse one would send a precondition nobody measured through as satisfied --
+// the direction the probe's ready term already refuses.
+//
+// A verdict outside the family also refuses. The default arm here can only
+// lose a boot, never grant one, so a family that grows fails closed; the
+// exhaustive loops in tests/test_falcon.cpp bound on NVWPR2_VERDICT_LIMIT so
+// the growth is still seen.
+//
+// preinitializedWprRegion is a caller input, not a register: this driver has
+// no PDB and nothing here reads one. A caller with no such platform passes
+// false, and the gate is then exactly verdict == NVWPR2_DOWN.
+//
+static inline bool nvWpr2GateAllowsBoot(NVU32 wpr2Verdict,
+                                        bool  preinitializedWprRegion)
+{
+    switch (wpr2Verdict) {
+    case NVWPR2_DOWN: return true;
+    case NVWPR2_UP:   return preinitializedWprRegion;
+    default:          return false;  /* UNREADABLE, or not a WPR2 verdict */
+    }
+}
+
+//
+// The same gate from the two raw ADDR_LO / ADDR_HI words as regRead32()
+// returned them. It goes through nvWpr2Verdict(), so an all-ones half is
+// UNREADABLE -- and therefore refused -- rather than decoded as down or up.
+//
+static inline bool nvWpr2BootAllowed(NVU32 wpr2AddrLo,
+                                     NVU32 wpr2AddrHi,
+                                     bool  preinitializedWprRegion)
+{
+    return nvWpr2GateAllowsBoot(nvWpr2Verdict(wpr2AddrLo, wpr2AddrHi),
+                                preinitializedWprRegion);
 }
 
 static inline bool nvGspEngineInReset(NVU32 engineReg)

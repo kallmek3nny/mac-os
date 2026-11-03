@@ -146,6 +146,13 @@ DOCS = (
     # its own accept set, and DEVICE-IDS.md is NVIDIA-only -- so the Intel
     # personality needed a DOCUMENT to derive from.
     "INTEL-DEVICE-IDS.md",
+    # Added 2026-11-03 under t-4eb433, and the gate is what noticed: both docs
+    # reddened test_docs_covers_every_root_md, which named them. They were
+    # written by cards that are now done -- 3050-gsp-boot-gap.md by t-b71778
+    # (NV-GSP-GAP) and OPERATOR-ACTION-3050-kextload.md by t-90b950
+    # (NV-KEXTLOAD-RUNBOOK) -- so the red had no active owner to go back to.
+    "3050-gsp-boot-gap.md",
+    "OPERATOR-ACTION-3050-kextload.md",
 )
 
 # Directories that hold no path these docs can legitimately name by basename,
@@ -305,6 +312,37 @@ OUT_OF_TREE = {
     ("OPERATOR-ACTION-guest-creds.md", r"VPN\Storage\GlobalSettings.json"):
         "the ProtonVPN configuration above, named with its enclosing host "
         "directories",
+
+    # --- the two 3050 docs gated on 2026-11-03 (t-4eb433) -------------------
+    #
+    # Both docs were written by cards that are now done -- t-90b950 wrote the
+    # runbook and t-b71778 the gap table -- so these reds had no active owner.
+    # Each token names a file on the operator's Mac or in an upstream project,
+    # not a stale path in this checkout. The runbook writes its three captures
+    # as ~/nv3050-*.txt; PATH_RE has no `~` in its character class, so the
+    # token it extracts starts at the slash, and that is the key used here.
+    ("OPERATOR-ACTION-3050-kextload.md", "/nv3050-ioreg.txt"):
+        "NV* ioreg capture the runbook writes into the operator's home "
+        "directory on the Mac with the card (OPERATOR-ACTION-3050-kextload.md"
+        ":132); a file this repo asks for, not one it contains",
+    ("OPERATOR-ACTION-3050-kextload.md", "/nv3050-ioreg-full.txt"):
+        "full ioreg -l capture written next to the one above "
+        "(OPERATOR-ACTION-3050-kextload.md:133); operator output, same as "
+        "SETUP.md's lspci-3050.txt",
+    ("OPERATOR-ACTION-3050-kextload.md", "/nv3050-log.txt"):
+        "filtered log show --last boot capture written next to the two above "
+        "(OPERATOR-ACTION-3050-kextload.md:134); operator output",
+    ("OPERATOR-ACTION-3050-kextload.md", "config.plist"):
+        "OpenCore's config.plist on the operator machine's EFI partition, "
+        "named at OPERATOR-ACTION-3050-kextload.md:85 because it can rewrite "
+        "csr-active-config and boot-args on every boot; boot-loader state, "
+        "not repo state",
+    ("3050-gsp-boot-gap.md", "extract-firmware-nouveau.py"):
+        "NVIDIA open-gpu-kernel-modules upstream script, cited at "
+        "3050-gsp-boot-gap.md:50 as the model for the booter() container "
+        "parse. The local copy is reference/open-gpu-kernel-modules/nouveau/"
+        "extract-firmware-nouveau.py, and SKIP_DIRS keeps reference/ out of "
+        "the index, so the bare basename cannot resolve here by design",
 }
 
 # (doc, dir token) -> why the directory must NOT exist.
@@ -469,6 +507,21 @@ FLOORS = {
     # this doc -- a two-path doc cannot carry a floor that is both a floor
     # and not a count.
     "OPERATOR-ACTION-guest-key.md": (1, 0, 1),
+    # Measured 2026-11-03 (t-4eb433) by running the extractors over both docs
+    # as found on disk: 3050-gsp-boot-gap.md 36/4/0 and
+    # OPERATOR-ACTION-3050-kextload.md 26/1/8. Controls in the same
+    # invocation: HARDWARE.md 6/2/7, OPERATOR-ACTION-guest-key.md 2/0/2 and
+    # DEVICE-IDS.md 1/3/2, all three at their recorded values, so the
+    # extractors are intact and these numbers describe the docs.
+    #
+    # Floors sit roughly a quarter under measured, like the large docs above.
+    # Two columns need saying out loud. The gap doc's fence floor is 0
+    # because the doc has no fenced block -- it is a table, not a runbook --
+    # so that column guards nothing and does not pretend to. The runbook's
+    # dir floor is 1 against a measurement of 1 for the reason recorded at
+    # INTEL-DEVICE-IDS.md: one under 1 is zero, and a zero floor cannot fail.
+    "3050-gsp-boot-gap.md":             (27, 3, 0),
+    "OPERATOR-ACTION-3050-kextload.md": (20, 1, 6),
 }
 
 

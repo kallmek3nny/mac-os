@@ -107,6 +107,28 @@ ALLOWED = {
         "is excluded by .gitignore line 2 and tracked by nothing, so a clean "
         "checkout has no file to resolve to. Vendoring it would be the gate "
         "driving the code.",
+    # The four below are Apple's IOGraphics sources, cited by
+    # IntelFbPresentProbe.cpp for what IOFramebuffer and IODisplay do with the
+    # answers that class gives. They live in apple-oss-distributions/IOGraphics,
+    # not in this tree, and the resolver finds no copy of them here.
+    "IOGraphicsFamily/IOFramebuffer.cpp":
+        "upstream apple-oss-distributions/IOGraphics source, cited at "
+        "IntelFbPresentProbe.cpp:124 for the VENDOR_BUG report on a "
+        "zero-length or short aperture range. Vendoring it to satisfy this "
+        "gate would be the gate driving the code.",
+    "IOFramebuffer.cpp":
+        "the same upstream file named without its IOGraphicsFamily/ directory, "
+        "cited throughout IntelFbPresentProbe.cpp for the online, CheckEnable "
+        "and detailed-timing reads that class answers. Vendoring it would be "
+        "the gate driving the code.",
+    "IONDRVSupport/IONDRVFramebuffer.cpp":
+        "upstream apple-oss-distributions/IOGraphics source, cited at "
+        "IntelFbPresentProbe.cpp:126 as the model of a framebuffer answering "
+        "getApertureRange. Vendoring it would be the gate driving the code.",
+    "IODisplay.cpp":
+        "upstream apple-oss-distributions/IOGraphics source, cited at "
+        "IntelFbPresentProbe.cpp:939 for asking HLDDCSense with a NULL value. "
+        "Vendoring it would be the gate driving the code.",
 }
 
 # Measured 2026-08-16: 14 sources, 41 distinct tokens. Floors, not equalities --

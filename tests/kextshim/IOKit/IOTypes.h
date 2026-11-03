@@ -70,6 +70,18 @@ typedef unsigned long long vm_size_t;
 // mach header on macOS, not IOTypes.h: FLATTER.
 typedef unsigned long long vm_offset_t;
 
+// Added for t-0b7117. IntelSinkCandidateService.cpp:454 reads its backing's
+// physical address with getPhysicalSegment(0, &segmentBytes,
+// kIOMemoryMapperNone), whose LP64 return type in
+// step7-results/apple-headers/IOKit/IOMemoryDescriptor.h:330 is addr64_t.
+// Same situation as vm_offset_t above: Apple's headers only USE the type --
+// IOMemoryDescriptor.h:263/330/334/996/1016 and nowhere else under
+// step7-results/apple-headers -- and the mach header that defines it is not
+// carried, so no Apple typedef is quoted. It is 64 bits wide, which is all a
+// physical-address return needs. Like the rest of this block it comes from a
+// mach header on macOS, not IOTypes.h: FLATTER.
+typedef unsigned long long addr64_t;
+
 typedef unsigned int IODirection;
 
 //

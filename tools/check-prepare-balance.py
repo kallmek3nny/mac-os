@@ -527,21 +527,56 @@ class Checker(object):
                       flag_idx + 1, release))
 
         #
-        # 2. Declared as a bool member in a header. A local would reset to
+        # 2. Declared as a bool member, not a local. A local would reset to
         #    garbage on the next call and never survive to the teardown.
         #
         #    A field flag (``state->dmaBound``) is declared in the struct
-        #    that holds it, so the field name is what a header shows.
+        #    that holds it, so the field name is what a declaration shows.
+        #
+        #    That struct need not live in a header (t-be6841).
+        #    IntelGtScanout.cpp keeps IntelGtScanoutRuntimeState, and with it
+        #    ``bool prepared;``, private to the one translation unit that
+        #    allocates it -- the right place for it, and the reason this check
+        #    failed on a clean HEAD. So the .cpp holding the pair is scanned
+        #    too, but ONLY at struct/class scope: the innermost ``{`` around
+        #    the declaration has to open a ``struct``/``class`` body. The same
+        #    line inside a function body IS the local this check exists to
+        #    reject, and accepting it anywhere in the .cpp would reduce the
+        #    check to a grep for the word.
         #
         member = flag.split("->")[-1]
         declared = any(BOOL_DECL_RE.match(line)
                        and BOOL_DECL_RE.match(line).group(1) == member
                        for line in strip_comments(header_text).split("\n"))
+        if not declared:
+            aggregate_head = re.compile(
+                r"^\s*(?:typedef\s+)?(?:struct|class)\b[^;()=]*\{\s*$")
+            for j, line in enumerate(lines):
+                decl = BOOL_DECL_RE.match(line)
+                if not decl or decl.group(1) != member or not openers[j]:
+                    continue
+                head = openers[j][-1]
+                text = lines[head]
+                if text.strip() == "{":
+                    #
+                    # Allman style: the struct/class line is the last
+                    # non-blank line above the lone brace.
+                    #
+                    probe = head - 1
+                    while probe >= 0 and not lines[probe].strip():
+                        probe -= 1
+                    if probe >= 0:
+                        text = lines[probe] + " " + text
+                if aggregate_head.match(text):
+                    declared = True
+                    break
         self.check(declared,
-                   "`bool %s;` is not declared in any of %s. A flag that is not "
-                   "a member cannot survive from the function that acquires to "
-                   "the teardown that reads it."
-                   % (member, ", ".join(os.path.basename(h) for h in headers)))
+                   "`bool %s;` is not declared in any of %s, nor at "
+                   "struct/class scope in %s. A flag that is not a member "
+                   "cannot survive from the function that acquires to the "
+                   "teardown that reads it."
+                   % (member, ", ".join(os.path.basename(h) for h in headers),
+                      rel))
 
         #
         # 3. Initialised false in init(). free() can run on an instance whose

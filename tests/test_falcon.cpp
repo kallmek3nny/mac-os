@@ -303,6 +303,60 @@ static void testRiscv(void)
     checkBool("trapped: halted too", nvRiscvIsHalted(trapped), true);
 }
 
+//
+// t-84985c: GSP RISC-V-started gate, mirroring kernel_gsp_tu102.c:592-601.
+// Started = RISCV_CPUCTL.ACTIVE_STAT || (MAILBOX0 & 0x80000000). Anything
+// else is the NV_ERR_NOT_READY ("Failed to boot GSP.") case. Pure register
+// values only; no MMIO.
+//
+// The gate deliberately ignores HALTED: NVIDIA's check only asks whether the
+// core started, so active+halted (trapped) still passes here. Trap detection
+// is a later verdict, not this gate.
+//
+static void testGspRiscvStarted(void)
+{
+    section("GSP RISC-V started gate (tu102.c:592-601)");
+
+    checkU32("PROCESSOR_SUSPENDED value",
+             NV_GSP_INTERRUPT_PROCESSOR_SUSPENDED_VALUE, 0x80000000u);
+
+    struct GspStartCase {
+        const char *name;
+        NVU32 cpuctl;
+        NVU32 mailbox0;
+        bool suspended;
+        bool started;
+    };
+
+    const NVU32 kActive = 1u << 7;
+    const NVU32 kHalted = 1u << 4;
+    const NVU32 kSuspended = 0x80000000u;
+
+    const GspStartCase cases[] = {
+        { "cold: inactive, mailbox 0",         0u,                0u,          false, false },
+        { "running: active, mailbox 0",        kActive,           0u,          false, true  },
+        { "suspended: inactive, bit 31",       0u,                kSuspended,  true,  true  },
+        { "active and suspended",              kActive,           kSuspended,  true,  true  },
+        { "halted only, not active",           kHalted,           0u,          false, false },
+        { "trapped: active and halted",        kActive | kHalted, 0u,          false, true  },
+        { "mailbox bits 30:0 only",            0u,                0x7FFFFFFFu, false, false },
+        { "mailbox all ones",                  0u,                0xFFFFFFFFu, true,  true  },
+        { "every CPUCTL bit but ACTIVE_STAT",  ~kActive,          0u,          false, false },
+        { "halted, suspended",                 kHalted,           kSuspended,  true,  true  },
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        const GspStartCase &c = cases[i];
+        char label[160];
+
+        std::snprintf(label, sizeof(label), "%s: suspended", c.name);
+        checkBool(label, nvGspProcessorSuspended(c.mailbox0), c.suspended);
+
+        std::snprintf(label, sizeof(label), "%s: started", c.name);
+        checkBool(label, nvGspRiscvStarted(c.cpuctl, c.mailbox0), c.started);
+    }
+}
+
 static void testBcr(void)
 {
     section("BCR -- which core actually starts");
@@ -1100,6 +1154,94 @@ static void testEngineReset(void)
     checkBool("both", nvRiscvHasError(0xDEADu, 0xBEEFu), true);
 }
 
+//
+// NV-GSP-WPR2-GATE: the open-RM boot gate in _kgspBootGspRm() (kernel_gsp.c,
+// lines 4805-4811) as nvWpr2GateAllowsBoot() / nvWpr2BootAllowed().
+//
+// Each row is a raw (ADDR_LO, ADDR_HI) pair as regRead32() would hand it over,
+// plus PDB_PROP_GPU_PREINITIALIZED_WPR_REGION, so one pass drives the verdict
+// join AND the gate. A gate tested only on verdicts it was handed would not
+// notice a raw all-ones half decoding as down.
+//
+// The rows that separate this gate from open RM's two-outcome version are the
+// all-ones ones WITH the property set: open RM has no unreadable read, so a
+// port that checked only "up and not preinitialized" would boot through every
+// one of them.
+//
+struct Wpr2GateRow {
+    const char *name;
+    NVU32       addrLo;
+    NVU32       addrHi;
+    bool        preinitialized;
+    NVU32       verdict;
+    bool        allowed;
+};
+
+static void testWpr2Gate(void)
+{
+    static const Wpr2GateRow rows[] = {
+        // name                                        ADDR_LO      ADDR_HI      preinit verdict            boots
+        { "down",                                      0x00000000u, 0x00000000u, false,  NVWPR2_DOWN,       true  },
+        { "down, preinit set",                         0x00000000u, 0x00000000u, true,   NVWPR2_DOWN,       true  },
+        { "down, ADDR_HI low nibble set",              0x00000000u, 0x0000000Fu, false,  NVWPR2_DOWN,       true  },
+        { "up",                                        0x00001000u, 0x00000010u, false,  NVWPR2_UP,         false },
+        { "up, preinit set",                           0x00001000u, 0x00000010u, true,   NVWPR2_UP,         true  },
+        { "up at 0xFFFFFFFE, one below refusal",       0x00000000u, 0xFFFFFFFEu, false,  NVWPR2_UP,         false },
+        { "ADDR_HI all-ones",                          0x00000000u, 0xFFFFFFFFu, false,  NVWPR2_UNREADABLE, false },
+        { "ADDR_HI all-ones, preinit set",             0x00000000u, 0xFFFFFFFFu, true,   NVWPR2_UNREADABLE, false },
+        { "ADDR_LO all-ones",                          0xFFFFFFFFu, 0x00000000u, false,  NVWPR2_UNREADABLE, false },
+        { "ADDR_LO all-ones, preinit set",             0xFFFFFFFFu, 0x00000000u, true,   NVWPR2_UNREADABLE, false },
+        { "ADDR_LO all-ones, ADDR_HI up, preinit set", 0xFFFFFFFFu, 0x00000010u, true,   NVWPR2_UNREADABLE, false },
+        { "both all-ones, preinit set",                0xFFFFFFFFu, 0xFFFFFFFFu, true,   NVWPR2_UNREADABLE, false },
+    };
+    const unsigned rowCount = (unsigned)(sizeof(rows) / sizeof(rows[0]));
+    char label[128];
+
+    for (unsigned i = 0; i < rowCount; ++i) {
+        const Wpr2GateRow &r = rows[i];
+        NVU32 verdict = nvWpr2Verdict(r.addrLo, r.addrHi);
+
+        std::snprintf(label, sizeof(label), "gate row '%s': verdict", r.name);
+        checkU32(label, verdict, r.verdict);
+
+        std::snprintf(label, sizeof(label), "gate row '%s': from verdict", r.name);
+        checkBool(label, nvWpr2GateAllowsBoot(verdict, r.preinitialized), r.allowed);
+
+        std::snprintf(label, sizeof(label), "gate row '%s': from raw words", r.name);
+        checkBool(label, nvWpr2BootAllowed(r.addrLo, r.addrHi, r.preinitialized),
+                  r.allowed);
+    }
+
+    //
+    // Without the property the gate is EXACTLY the probe's wpr2Down
+    // (verdict == NVWPR2_DOWN), over every verdict in the family. Bounded on
+    // NVWPR2_VERDICT_LIMIT so a verdict added later is swept in.
+    //
+    for (NVU32 v = 0; v < NVWPR2_VERDICT_LIMIT; ++v) {
+        std::snprintf(label, sizeof(label),
+                      "no preinit: gate boots only when down (%s)",
+                      nvWpr2VerdictName(v));
+        checkBool(label, nvWpr2GateAllowsBoot(v, false), v == NVWPR2_DOWN);
+    }
+
+    //
+    // The property can only ADD a boot, and only for UP. In particular it
+    // must not excuse UNREADABLE.
+    //
+    for (NVU32 v = 0; v < NVWPR2_VERDICT_LIMIT; ++v) {
+        std::snprintf(label, sizeof(label),
+                      "preinit: gate boots only when down or up (%s)",
+                      nvWpr2VerdictName(v));
+        checkBool(label, nvWpr2GateAllowsBoot(v, true),
+                  v == NVWPR2_DOWN || v == NVWPR2_UP);
+    }
+
+    checkBool("verdict outside the family refuses",
+              nvWpr2GateAllowsBoot(NVWPR2_VERDICT_LIMIT, false), false);
+    checkBool("verdict outside the family refuses even with preinit",
+              nvWpr2GateAllowsBoot(NVWPR2_VERDICT_LIMIT, true), false);
+}
+
 int main(void)
 {
     std::printf("NVFalcon.hpp host tests (Phase 4 register layer)\n");
@@ -1111,8 +1253,10 @@ int main(void)
     testCpuctl();
     testDma();
     testRiscv();
+    testGspRiscvStarted();
     testBcr();
     testWpr2();
+    testWpr2Gate();
     testWpr2Verdict();
     testRiscvErrorVerdict();
     testEngineReset();

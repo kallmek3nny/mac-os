@@ -920,14 +920,26 @@ bool NV3050Probe::inspectGspEngine(void)
     // genuinely up, which is the safe direction: a precondition this driver
     // could not measure must not read as satisfied.
     //
+    // The WPR2 term is also routed through nvWpr2GateAllowsBoot(), the
+    // NV-GSP-WPR2-GATE predicate for kernel_gsp.c:4805-4811 that
+    // tests/test_falcon.cpp drives table-first. This driver has no PDB, so
+    // PDB_PROP_GPU_PREINITIALIZED_WPR_REGION is passed as false, and the gate
+    // is then exactly wpr2Down -- testWpr2Gate() sweeps that equivalence over
+    // every verdict below NVWPR2_VERDICT_LIMIT. The two are ANDed rather than
+    // one replacing the other, so a regression in either spelling can only
+    // lose a boot, never grant one.
+    //
     // The error term is an EQUALITY against NVRISCV_ERR_NONE, never a
     // disjunction over the three fault arms: that form is FALSE for UNREADABLE
     // and would send a precondition nobody measured through as satisfied.
     //
+    bool wpr2GateOpen = nvWpr2GateAllowsBoot(wpr2Verdict, false);
+
     bool ready = riscvCapable
               && !inReset
               && (errVerdict == NVRISCV_ERR_NONE)
-              && wpr2Down;
+              && wpr2Down
+              && wpr2GateOpen;
 
     if (ready) {
         NVLOG("GSP: engine is in a bootable state. Phase 4 is viable on this "
@@ -1598,6 +1610,24 @@ void NV3050Probe::publishGspBootResult(const NVGspBoot *machine)
         setProperty("NVGspBootFaultingOffset",
                     (UInt64)machine->faultingOffset, 32);
 
+    //
+    // GSP RISC-V-started gate (t-84985c), evaluated on the RISCV_CPUCTL word
+    // published above (t-4f5027). nvGspRiscvStarted() mirrors
+    // kernel_gsp_tu102.c:592-601: ACTIVE_STAT || (MAILBOX0 & 0x80000000).
+    //
+    // This machine reads RISCV_CPUCTL but never MAILBOX0, so the gate is fed
+    // a zero MAILBOX0. Zero can only make the OR false, never true: a true
+    // result is measured, a false one is NOT. Publishing false as "not
+    // started" would be the fabricated NV_ERR_NOT_READY the guards above
+    // exist to prevent, so it is published as unknown instead. Nothing is
+    // published when RISCV_CPUCTL itself was not read. Pure decode; no MMIO.
+    //
+    if (nvGspBootWasRead(machine, NVGSP_READ_RISCV_CPUCTL))
+        setProperty("NVGspBootRiscvStarted",
+                    nvGspRiscvStarted(machine->riscvCpuctl, 0u)
+                        ? "started (RISCV_CPUCTL.ACTIVE_STAT)"
+                        : "unknown (inactive, MAILBOX0 not read)");
+
     setProperty("NVGspWritesAllowed", fAllowGspWrites);
 
     setProperty("NVPhase", fAllowGspWrites
@@ -1729,6 +1759,94 @@ bool NV3050Probe::loadGspFirmware(const unsigned char *blob, UInt32 blobLen,
     // initialised here whatever `planned` says.
     //
     publishGspStageVerdict(planned, &plan);
+
+    //
+    // FALCON_OS staging value (t-d86792, gap row 14), published on BOTH arms
+    // for the same reason as the stage verdict above: the key's absence must
+    // mean an older kext, never "staged" or "refused".
+    //
+    // nvRiscvFalconOsValue() reads RM_RISCV_UCODE_DESC.appVersion from the
+    // same bytes nvGspStagePlan() just judged, gated on the same full verdict
+    // (NVRiscvUcode.hpp). It runs only when the plan says that verdict was
+    // computed -- a blob the plan never examined has no desc this file can
+    // vouch for. NVGspStage.hpp promises ONE ucode answer, so the helper's
+    // verdict is cross-checked against plan.ucode; if they ever disagree the
+    // value is withheld rather than published under either.
+    //
+    // `falconOs` is printed only on NV_RISCV_UCODE_OK, the one path where the
+    // helper's contract says it wrote it. Value and verdict travel together
+    // in one string, the NVGspBootRiscvStarted pattern (t-4f5027).
+    //
+    // Pure decode of the blob: no FALCON_OS write, no MMIO.
+    //
+    if (!plan.ucodeEvaluated) {
+        setProperty("NVGspStageFalconOs", "not evaluated");
+    } else {
+        char                falconOsDesc[128];
+        NVU32               falconOs = 0;
+        NVRiscvUcodeVerdict fv =
+            nvRiscvFalconOsValue(blob, (NVU32)blobLen, &falconOs);
+
+        //
+        // Composed by hand rather than with snprintf, the igComposeKey() rule
+        // (IntelDisplayNames.hpp): IOKit/IOLib.h does not declare snprintf,
+        // and a truncating formatter would publish a plausible partial string.
+        // Every part is a fixed literal, a verdict name or the 10-character
+        // hex below. If they ever overflow the buffer it is emptied, never
+        // truncated, and a NULL part empties it too.
+        //
+        char        falconOsHex[11];
+        const char *parts[5];
+        NVU32       nParts = 0;
+
+        if (fv != plan.ucode) {
+            parts[nParts++] = "withheld (helper ";
+            parts[nParts++] = nvRiscvUcodeVerdictName(fv);
+            parts[nParts++] = ", stage plan ";
+            parts[nParts++] = nvRiscvUcodeVerdictName(plan.ucode);
+            parts[nParts++] = ")";
+        } else if (fv == NV_RISCV_UCODE_OK) {
+            static const char hexDigits[] = "0123456789abcdef";
+
+            falconOsHex[0] = '0';
+            falconOsHex[1] = 'x';
+            for (NVU32 d = 0; d < 8u; d++)
+                falconOsHex[2u + d] =
+                    hexDigits[(falconOs >> (28u - 4u * d)) & 0xFu];
+            falconOsHex[10] = '\0';
+
+            parts[nParts++] = falconOsHex;
+            parts[nParts++] = " (";
+            parts[nParts++] = nvRiscvUcodeVerdictName(fv);
+            parts[nParts++] = ")";
+        } else {
+            parts[nParts++] = "not staged (";
+            parts[nParts++] = nvRiscvUcodeVerdictName(fv);
+            parts[nParts++] = ")";
+        }
+
+        NVU32 used = 0;
+        bool  fits = true;
+
+        for (NVU32 p = 0; p < nParts && fits; p++) {
+            const char *s = parts[p];
+
+            if (s == 0) {
+                fits = false;
+                break;
+            }
+            for (NVU32 i = 0; s[i] != '\0'; i++) {
+                // used + 1u: the NUL has to fit as well.
+                if (used + 1u >= (NVU32)sizeof(falconOsDesc)) {
+                    fits = false;
+                    break;
+                }
+                falconOsDesc[used++] = s[i];
+            }
+        }
+        falconOsDesc[fits ? used : 0] = '\0';
+        setProperty("NVGspStageFalconOs", falconOsDesc);
+    }
 
     if (planned != NVGSP_STAGE_OK) {
         NVLOG("GSP firmware: refusing %u-byte blob -- %s (ucode: %s)",

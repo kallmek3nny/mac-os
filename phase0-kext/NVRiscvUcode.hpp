@@ -495,4 +495,58 @@ static inline bool nvRiscvUcodeIsWellFormed(const unsigned char *buf, NVU32 len)
     return nvRiscvUcodeVerdict(buf, len) == NV_RISCV_UCODE_OK;
 }
 
+//
+// ===========================================================================
+// appVersion -> NV_PFALCON_FALCON_OS (t-e01492, NV-GSP-FALCON-OS)
+// ===========================================================================
+//
+// nouveau's r535 GSP bring-up reads RM_RISCV_UCODE_DESC.appVersion out of the
+// BOOTLOADER blob (r535_gsp_rm_boot_ctor: gsp->boot.app_version =
+// desc->appVersion) and, after booter_load has run, writes it to the GSP
+// falcon at engine-relative 0x080 -- NV_PFALCON_FALCON_OS, NVFalcon.hpp.
+//
+// This function STAGES that value. It does not write it: nothing in this file
+// touches hardware, and the register offset stays in NVFalcon.hpp rather than
+// being spelled a second time here -- this header includes nothing beyond
+// NVDecode.hpp, and a second 0x080 is a second place for a drift to hide.
+//
+// WHY GATED ON THE FULL VERDICT, NOT ON nvRiscvDescHasField()
+//
+// appVersion is field 7 (+0x1C), so a presence check alone passes on nearly
+// anything with a container header -- including both booters, whose 864-byte
+// nvfw_hs_header_v2 occupies the same slot and so has a word at +0x1C. That
+// word is one of the HS header's own fields, not an app version. A wrong value
+// in FALCON_OS faults nothing at write time, so this is the DESC_VERSION
+// equality in nvRiscvUcodeVerdict() applied once more: a value flows onward
+// only from a blob whose type was established.
+//
+// Contract:
+//   - returns nvRiscvUcodeVerdict(buf, len), unchanged;
+//   - writes *outFalconOs ONLY on NV_RISCV_UCODE_OK, so a caller that ignores
+//     the verdict is left holding what it pre-initialised, never a guess;
+//   - outFalconOs may be null for a verdict-only query.
+//
+static inline NVRiscvUcodeVerdict nvRiscvFalconOsValue(const unsigned char *buf,
+                                                       NVU32 len,
+                                                       NVU32 *outFalconOs)
+{
+    NVRiscvUcodeVerdict v = nvRiscvUcodeVerdict(buf, len);
+    if (v != NV_RISCV_UCODE_OK) {
+        return v;
+    }
+
+    //
+    // The fallback is unreachable -- OK implies at least
+    // NV_RISCV_DESC_FIELDS_THROUGH_SIGNED_AS_CODE fields and appVersion is
+    // field 7 -- but the read still goes through the presence-checked
+    // accessor so that no read in this file bypasses the guard.
+    //
+    NVU32 appVersion = nvRiscvDescField(buf, NV_RISCV_DESC_APP_VERSION, 0);
+
+    if (outFalconOs) {
+        *outFalconOs = appVersion;
+    }
+    return NV_RISCV_UCODE_OK;
+}
+
 #endif /* NVRiscvUcode_hpp */

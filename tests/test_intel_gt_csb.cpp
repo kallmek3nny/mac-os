@@ -171,6 +171,192 @@ static void testVerdictFamily(void)
     }
 }
 
+struct CsbReadRow {
+    const char *label;
+    IGU32 lower;
+    IGU32 upper;
+    IGU32 lowerAgain;
+    IGU32 upperAgain;
+    IGU32 retriesIn;
+    IGU32 wantAction;
+    IGU32 wantRetriesOut;
+};
+
+static void testStaleReadTable(void)
+{
+    std::printf("\n6. stale and torn reads retry a bounded number of times\n");
+    const IGU32 expected = 42u;
+    const IGU32 ones = 0xFFFFFFFFu;
+    const IGU32 limit = IG_GTCSB_STALE_RETRY_LIMIT_POLICY_10;
+    const IGU32 idle = idWord(0x7FFu);
+    const IGU32 away = idWord(expected);
+    const CsbReadRow rows[] = {
+        {"valid completion consumed",     idle, away, idle, away, 0u,
+         IG_GTCSB_READ_CONSUME, 0u},
+        {"valid entry resets retries",    idle, away, idle, away, limit,
+         IG_GTCSB_READ_CONSUME, 0u},
+        {"valid switch-to consumed",      away, idle, away, idle, 0u,
+         IG_GTCSB_READ_CONSUME, 0u},
+        {"idle-ctx pair consumed",        idle, idle, idle, idle, 3u,
+         IG_GTCSB_READ_CONSUME, 0u},
+        {"all-ones pair retried",         ones, ones, ones, ones, 0u,
+         IG_GTCSB_READ_RETRY, 1u},
+        {"all-ones low retried",          ones, away, ones, away, 0u,
+         IG_GTCSB_READ_RETRY, 1u},
+        {"all-ones high retried",         idle, ones, idle, ones, 0u,
+         IG_GTCSB_READ_RETRY, 1u},
+        {"all-ones last retry allowed",   ones, ones, ones, ones, limit - 1u,
+         IG_GTCSB_READ_RETRY, limit},
+        {"all-ones at limit faults",      ones, ones, ones, ones, limit,
+         IG_GTCSB_READ_FAULT_STALE, limit},
+        {"torn low retried",              idle, away, idle | 1u, away, 0u,
+         IG_GTCSB_READ_RETRY, 1u},
+        {"torn high retried",             idle, away, idle, away | 5u, 0u,
+         IG_GTCSB_READ_RETRY, 1u},
+        {"all-ones re-read is torn",      idle, away, ones, ones, 0u,
+         IG_GTCSB_READ_RETRY, 1u},
+        {"torn at limit faults",          idle, away, idle, away | 5u, limit,
+         IG_GTCSB_READ_FAULT_STALE, limit},
+        {"corrupt counter faults",        ones, ones, ones, ones, ones,
+         IG_GTCSB_READ_FAULT_STALE, ones},
+    };
+    char label[160];
+    for (unsigned i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i) {
+        const CsbReadRow &r = rows[i];
+        IGU32 retries = r.retriesIn;
+        const IGU32 action = igGtCsbEntryReadAction(r.lower, r.upper,
+                                                    r.lowerAgain, r.upperAgain,
+                                                    &retries);
+        std::snprintf(label, sizeof(label), "%s: action", r.label);
+        checkU32(label, action, r.wantAction);
+        std::snprintf(label, sizeof(label), "%s: retries", r.label);
+        checkU32(label, retries, r.wantRetriesOut);
+    }
+    checkU32("null retry counter faults",
+             igGtCsbEntryReadAction(idle, away, idle, away, 0),
+             IG_GTCSB_READ_FAULT_NULL_COUNTER);
+    check("stale predicate: valid pair is stable",
+          !igGtCsbEntryStale(idle, away, idle, away));
+    check("stale predicate: all-ones pair is stale",
+          igGtCsbEntryStale(ones, ones, ones, ones));
+}
+
+struct CsbEntryRow {
+    const char *label;
+    IGU32 lower;
+    IGU32 upper;
+    IGU32 wantVerdict;
+    bool wantRetires;
+};
+
+static void testEntryClassTable(void)
+{
+    std::printf("\n7. valid, idle-ctx and all-ones entries end to end\n");
+    const IGU32 expected = 42u;
+    const IGU32 ones = 0xFFFFFFFFu;
+    const IGU32 idle = idWord(0x7FFu);
+    const IGU32 mine = idWord(expected);
+    const CsbEntryRow rows[] = {
+        {"valid completion",           idle,      mine,      IG_GTCSB_PARSE_OK, true},
+        {"valid switch-to",            mine,      idle,      IG_GTCSB_PARSE_OK, false},
+        {"valid lite-restore",         mine | 1u, mine,      IG_GTCSB_PARSE_OK, false},
+        {"idle-ctx both halves",       idle,      idle,      IG_GTCSB_PARSE_OK, false},
+        {"idle-ctx new queue",         idle | 1u, idle,      IG_GTCSB_PARSE_OK, false},
+        {"idle-ctx preempted",         idle,      idle | 5u, IG_GTCSB_PARSE_OK, false},
+        {"all-ones not yet written",   ones,      ones,      IG_GTCSB_PARSE_UNAVAILABLE, false},
+        {"all-ones low only",          ones,      mine,      IG_GTCSB_PARSE_UNAVAILABLE, false},
+        {"all-ones high only",         idle,      ones,      IG_GTCSB_PARSE_UNAVAILABLE, false},
+    };
+    char label[160];
+    for (unsigned i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i) {
+        const CsbEntryRow &r = rows[i];
+        IGU32 retries = 0u;
+        const IGU32 action = igGtCsbEntryReadAction(r.lower, r.upper,
+                                                    r.lower, r.upper, &retries);
+        const bool stable = r.lower != ones && r.upper != ones;
+        std::snprintf(label, sizeof(label), "%s: read action", r.label);
+        checkU32(label, action,
+                 stable ? IG_GTCSB_READ_CONSUME : IG_GTCSB_READ_RETRY);
+
+        IGGtCsbEvent event = {0u, 0u, 0u, false};
+        const IGU32 verdict = igGtCsbParseTgl(r.lower, r.upper, expected, &event);
+        std::snprintf(label, sizeof(label), "%s: verdict", r.label);
+        checkU32(label, verdict, r.wantVerdict);
+        const bool retires = igGtCsbParseSucceeded(verdict) &&
+                             igGtCsbEventRetiresContext(event, expected);
+        std::snprintf(label, sizeof(label), "%s: retirement", r.label);
+        check(label, retires == r.wantRetires);
+    }
+    // Why all-ones must be refused before decode: its id field reads as idle.
+    checkU32("all-ones low decodes as the idle id",
+             igGtCsbContextId(ones), IG_GTCSB_IDLE_CTX_ID_I915_0x7FF);
+}
+
+struct CsbSequenceRow {
+    const char *label;
+    IGU32 staleReads;   // stale reads before the entry lands; all-ones = never
+    IGU32 wantAction;
+    IGU32 wantCalls;
+};
+
+static void testStaleSequencesTerminate(void)
+{
+    std::printf("\n8. a stale slot lands late or faults, never spins\n");
+    const IGU32 expected = 42u;
+    const IGU32 ones = 0xFFFFFFFFu;
+    const IGU32 limit = IG_GTCSB_STALE_RETRY_LIMIT_POLICY_10;
+    const IGU32 idle = idWord(0x7FFu);
+    const IGU32 mine = idWord(expected);
+    const CsbSequenceRow rows[] = {
+        {"lands immediately",               0u,         IG_GTCSB_READ_CONSUME,     1u},
+        {"lands after 3 stale reads",       3u,         IG_GTCSB_READ_CONSUME,     4u},
+        {"lands on the last allowed retry", limit,      IG_GTCSB_READ_CONSUME,     limit + 1u},
+        {"lands one read too late",         limit + 1u, IG_GTCSB_READ_FAULT_STALE, limit + 1u},
+        {"never lands",                     ones,       IG_GTCSB_READ_FAULT_STALE, limit + 1u},
+    };
+    char label[160];
+    for (unsigned i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i) {
+        const CsbSequenceRow &r = rows[i];
+        IGU32 retries = 0u;
+        IGU32 action = IG_GTCSB_READ_NOT_ATTEMPTED;
+        IGU32 calls = 0u;
+        IGU32 lower = ones, upper = ones;
+        // Harness bound far above the policy limit: a regression that retried
+        // forever fails here instead of hanging the host test.
+        while (calls < 1000u) {
+            const bool landed = calls >= r.staleReads;
+            lower = landed ? idle : ones;
+            upper = landed ? mine : ones;
+            action = igGtCsbEntryReadAction(lower, upper, lower, upper, &retries);
+            ++calls;
+            if (action != IG_GTCSB_READ_RETRY) break;
+        }
+        std::snprintf(label, sizeof(label), "%s: final action", r.label);
+        checkU32(label, action, r.wantAction);
+        std::snprintf(label, sizeof(label), "%s: read count", r.label);
+        checkU32(label, calls, r.wantCalls);
+        if (action == IG_GTCSB_READ_CONSUME) {
+            IGGtCsbEvent event = {0u, 0u, 0u, false};
+            const IGU32 verdict = igGtCsbParseTgl(lower, upper, expected, &event);
+            std::snprintf(label, sizeof(label), "%s: landed entry retires", r.label);
+            check(label, igGtCsbParseSucceeded(verdict) &&
+                         igGtCsbEventRetiresContext(event, expected));
+        }
+    }
+}
+
+static void testReadActionFamily(void)
+{
+    std::printf("\n9. read action family\n");
+    for (IGU32 a = 0u; a < IG_GTCSB_READ_LIMIT; ++a) {
+        check("every in-range read action has a name",
+              std::strcmp(igGtCsbReadActionName(a), "unknown CSB read action") != 0);
+    }
+    check("out-of-range read action is unknown",
+          std::strcmp(igGtCsbReadActionName(IG_GTCSB_READ_LIMIT),
+                      "unknown CSB read action") == 0);
+}
+
 int main(void)
 {
     std::printf("IntelGtCsb.hpp -- Tiger Lake CSB decode/retirement\n");
@@ -179,6 +365,10 @@ int main(void)
     testCompletionAndNonCompletion();
     testRefusalsAtomic();
     testVerdictFamily();
+    testStaleReadTable();
+    testEntryClassTable();
+    testStaleSequencesTerminate();
+    testReadActionFamily();
     std::printf("\n%d checks, %d failures\n", gChecks, gFailures);
     return gFailures ? 1 : 0;
 }

@@ -94,6 +94,10 @@ REM declarations available. Quoted siblings are still inside phase0-kext, so -I
 REM phase0-kext parses it standalone and check-header-coverage.py -- which derives
 REM the exemption from the presence of an ANGLE-BRACKET include -- expects it HERE
 REM rather than exempted.
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelPanel.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL IntelPanel.hpp) else (echo   ok   IntelPanel.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelTiming.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL IntelTiming.hpp) else (echo   ok   IntelTiming.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelDisplayNames.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelDisplayNames.hpp) else (echo   ok   IntelDisplayNames.hpp)
 REM IntelFbPresent.hpp is the THIRD header in this family with #includes, and it
@@ -244,6 +248,15 @@ REM is what reads that, and check-registers.py re-derives its constants and its
 REM 43-row range table from reference/i915/.
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtForcewake.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtForcewake.hpp) else (echo   ok   IntelGtForcewake.hpp)
+REM IntelGtTeardown.hpp (t-5110bd) is the RELEASE decision layer: whether an owned
+REM engine may be released, which steps run in which order, and quarantine
+REM otherwise. It is dependency-free, so -I phase0-kext parses it standalone and
+REM check-header-coverage.py expects it HERE rather than exempted. A clean parse
+REM does NOT establish the precheck and idle ordering, the may-release grid, sleep
+REM refusal, or fail-closed quarantine. tests/test_intel_gt_teardown.cpp is what
+REM reads those, and it is the ONLY thing that does.
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtTeardown.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtTeardown.hpp) else (echo   ok   IntelGtTeardown.hpp)
 REM IntelDisplayTransactionLifetime.hpp carries ONE quoted sibling,
 REM IntelPlaneRetirementEvidence.hpp, which in turn quotes IntelPlaneTransitionPlan.hpp,
 REM so -I phase0-kext parses it standalone and check-header-coverage.py, which derives
@@ -274,6 +287,10 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtDispatch.hpp) else (echo   ok
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtLrc.hpp) else (echo   ok   IntelGtLrc.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtPpgtt.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtPpgtt.hpp) else (echo   ok   IntelGtPpgtt.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtRenderContext.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtRenderContext.hpp) else (echo   ok   IntelGtRenderContext.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtWaBb.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtWaBb.hpp) else (echo   ok   IntelGtWaBb.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtScanoutMap.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtScanoutMap.hpp) else (echo   ok   IntelGtScanoutMap.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtSurface.hpp
@@ -322,6 +339,18 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL NVAmpereFence.hpp) else (echo   ok  
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVAmpereRmPlan.hpp) else (echo   ok   NVAmpereRmPlan.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVAmpereSubmit.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVAmpereSubmit.hpp) else (echo   ok   NVAmpereSubmit.hpp)
+REM NVIDIA pushbuffer family (1), dependency-free, added under t-877382.
+REM NVPushbuffer.hpp is dependency-free, so -I phase0-kext parses it standalone
+REM and check-header-coverage.py expects it HERE rather than exempted. What a
+REM clean parse does NOT establish is any encoded bit: the GPFIFO entry fields,
+REM the opcode, count, subchannel and method-address fields of each Volta+
+REM method-header form (increasing, non-increasing, increment-once, immediate),
+REM or the copy-engine LAUNCH_DMA packing for a linear copy and a fill. A flipped
+REM opcode, an overflowed count or a wrong subchannel compiles identically.
+REM tests/test_nv_pushbuffer.cpp (t-22f56f) is what reads those, checked against
+REM the vendored NVIDIA class headers, and it is the ONLY thing that does.
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVPushbuffer.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVPushbuffer.hpp) else (echo   ok   NVPushbuffer.hpp)
 REM NVIDIA GA107 PCI identity family (1), dependency-free, added under t-1b120d.
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107PciIdentity.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107PciIdentity.hpp) else (echo   ok   NVGa107PciIdentity.hpp)
@@ -344,11 +373,16 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspBooterRunPlan.hpp) else (echo  
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspBooterSuccessRetirementPlan.hpp) else (echo   ok   NVGspBooterSuccessRetirementPlan.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspBooterTransactionLifetime.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspBooterTransactionLifetime.hpp) else (echo   ok   NVGspBooterTransactionLifetime.hpp)
+REM NVGspBootWriteList.hpp, dependency-free (t-e7ecfd, gap doc rows 10-11).
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspBootWriteList.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspBootWriteList.hpp) else (echo   ok   NVGspBootWriteList.hpp)
 REM NVIDIA GSP family (26), dependency-free, added under t-1b120d.
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspCachedArgs.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspCachedArgs.hpp) else (echo   ok   NVGspCachedArgs.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspFwContainer.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspFwContainer.hpp) else (echo   ok   NVGspFwContainer.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspFwsecVbios.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspFwsecVbios.hpp) else (echo   ok   NVGspFwsecVbios.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspLibosInit.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspLibosInit.hpp) else (echo   ok   NVGspLibosInit.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspQueueDma.hpp
@@ -381,6 +415,8 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspRpcReceiveTracker.hpp) else (ec
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspRpcResponse.hpp) else (echo   ok   NVGspRpcResponse.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspRpcTransaction.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspRpcTransaction.hpp) else (echo   ok   NVGspRpcTransaction.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspStatusQueueInit.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspStatusQueueInit.hpp) else (echo   ok   NVGspStatusQueueInit.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspWprBootDma.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspWprBootDma.hpp) else (echo   ok   NVGspWprBootDma.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspWprBootUcode.hpp
@@ -450,6 +486,45 @@ REM the ring offsets name real registers on Gen12, or that anything was submitte
 REM -- nothing is, and there is no write path in the file to be wrong about.
 "!CLANG!" %FLAGS% phase0-kext/IntelGtProbe.cpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtProbe.cpp) else (echo   ok   IntelGtProbe.cpp)
+REM The twelve shells below close GATE GREEN 9. Thirteen phase0-kext headers
+REM were parsed by no step of this gate: section 1 does not parse them on their
+REM own and no .cpp in this section included them, so check-header-coverage.py
+REM reported each one as unparsed. Each line names a translation unit that
+REM includes its header directly, one includer per header:
+REM   IntelGtBlitUserClient.cpp  reaches IntelGtBlitUserClient.hpp and IntelGtBringup.hpp
+REM   IntelGtBringupSurface.cpp  reaches IntelGtSurfaceRuntime.hpp
+REM   every other line           reaches the header of the same name
+REM IntelGtBringup.cpp is gated directly as of t-73abd7: no peer holds its lock
+REM and it parses with 0 errors against the current shim. IntelGtBlitUserClient.cpp
+REM also reaches its header, so that header now has two includers here.
+REM A clean parse says these shells compile against the shim. It does not say
+REM that any of them attach, map memory, or touch hardware correctly.
+"!CLANG!" %FLAGS% phase0-kext/IntelGtBlitUserClient.cpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtBlitUserClient.cpp) else (echo   ok   IntelGtBlitUserClient.cpp)
+"!CLANG!" %FLAGS% phase0-kext/IntelGtBringup.cpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtBringup.cpp) else (echo   ok   IntelGtBringup.cpp)
+"!CLANG!" %FLAGS% phase0-kext/IntelGtBringupSurface.cpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtBringupSurface.cpp) else (echo   ok   IntelGtBringupSurface.cpp)
+"!CLANG!" %FLAGS% phase0-kext/IntelGtSurfaceStageService.cpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtSurfaceStageService.cpp) else (echo   ok   IntelGtSurfaceStageService.cpp)
+"!CLANG!" %FLAGS% phase0-kext/IntelSinkCandidateService.cpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL IntelSinkCandidateService.cpp) else (echo   ok   IntelSinkCandidateService.cpp)
+"!CLANG!" %FLAGS% phase0-kext/NVGspBootArgsRehearsalService.cpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspBootArgsRehearsalService.cpp) else (echo   ok   NVGspBootArgsRehearsalService.cpp)
+"!CLANG!" %FLAGS% phase0-kext/NVGspQueueBackingService.cpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspQueueBackingService.cpp) else (echo   ok   NVGspQueueBackingService.cpp)
+"!CLANG!" %FLAGS% phase0-kext/NVGspQueueObserver.cpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspQueueObserver.cpp) else (echo   ok   NVGspQueueObserver.cpp)
+"!CLANG!" %FLAGS% phase0-kext/NVGspRmImageStageService.cpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspRmImageStageService.cpp) else (echo   ok   NVGspRmImageStageService.cpp)
+"!CLANG!" %FLAGS% phase0-kext/NVGspWprBootUcodeStageService.cpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspWprBootUcodeStageService.cpp) else (echo   ok   NVGspWprBootUcodeStageService.cpp)
+"!CLANG!" %FLAGS% phase0-kext/NVGspWprFactsObserver.cpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspWprFactsObserver.cpp) else (echo   ok   NVGspWprFactsObserver.cpp)
+"!CLANG!" %FLAGS% phase0-kext/NVGspWprMetaStageService.cpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspWprMetaStageService.cpp) else (echo   ok   NVGspWprMetaStageService.cpp)
+"!CLANG!" %FLAGS% phase0-kext/NVPeerMapperProbe.cpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVPeerMapperProbe.cpp) else (echo   ok   NVPeerMapperProbe.cpp)
 echo.
 
 echo === 4. gate-invoked tools have tests ===

@@ -1,0 +1,246 @@
+{
+  "root": "D:\\nerd shit\\other projects\\mac os\\reference\\apple-kexts",
+  "pattern": "MTL|Metal|GLDriver|Compiler",
+  "nm": "C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Tools/Llvm/x64/bin/llvm-nm.exe",
+  "nm_version": "LLVM version 19.1.5",
+  "bundle_dirs_scanned": 10,
+  "bundle_dirs_by_suffix": {
+    ".kext": 6,
+    ".bundle": 4
+  },
+  "info_plists_scanned": 9,
+  "matching_bundles": [
+    {
+      "path": "macos-15.7.9-24G830-system/Macintosh HD/System/Library/Extensions/AppleIntelICLGraphicsGLDriver.bundle",
+      "name": "AppleIntelICLGraphicsGLDriver.bundle",
+      "info_plist": "Contents/Info.plist",
+      "CFBundleIdentifier": "com.apple.driver.AppleIntelICLGraphicsGLDriver",
+      "CFBundleExecutable": "AppleIntelICLGraphicsGLDriver",
+      "CFBundleName": "Intel g10 OpenGL Driver",
+      "CFBundlePackageType": "BNDL",
+      "CFBundleShortVersionString": "23.7.4",
+      "CFBundleVersion": "23.0.7",
+      "IOKitPersonalities": [],
+      "contents_entries": [
+        "Info.plist",
+        "MacOS",
+        "PkgInfo",
+        "_CodeSignature",
+        "version.plist"
+      ],
+      "executable": null,
+      "executable_status": "ABSENT on disk",
+      "macos_dir_entries": [
+        "libigdmd.dylib"
+      ],
+      "macos_images": [
+        {
+          "path": "Contents/MacOS/libigdmd.dylib",
+          "size": 3278272,
+          "sha256": "67a86425a7e0832d8fb952075be312b907647a2d0dc6f13e798b82e9993a2a8d",
+          "macho": {
+            "container": "thin",
+            "slices": [
+              {
+                "arch": "x86_64",
+                "filetype": "MH_DYLIB",
+                "size": 3278272
+              }
+            ]
+          },
+          "symbols": {
+            "x86_64": {
+              "exported": 1084,
+              "imported": 0,
+              "exported_objc_classes": 0
+            }
+          },
+          "objc_classes_arch": "x86_64",
+          "objc_classes": [],
+          "objc_classes_truncated": false
+        }
+      ]
+    },
+    {
+      "path": "macos-15.7.9-24G830-system/Macintosh HD/System/Library/Extensions/AppleIntelICLGraphicsMTLDriver.bundle",
+      "name": "AppleIntelICLGraphicsMTLDriver.bundle",
+      "info_plist": "Contents/Info.plist",
+      "CFBundleIdentifier": "com.apple.driver.AppleIntelICLGraphicsMTLDriver",
+      "CFBundleExecutable": "AppleIntelICLGraphicsMTLDriver",
+      "CFBundleName": "Intel g9 Metal Driver",
+      "CFBundlePackageType": "BNDL",
+      "CFBundleShortVersionString": "23.7.4",
+      "CFBundleVersion": "23.0.7",
+      "IOKitPersonalities": [],
+      "contents_entries": [
+        "Info.plist",
+        "MacOS",
+        "PkgInfo",
+        "Resources",
+        "_CodeSignature",
+        "version.plist"
+      ],
+      "executable": null,
+      "executable_status": "ABSENT on disk",
+      "macos_dir_entries": [
+        "libigdmd.dylib"
+      ],
+      "macos_images": [
+        {
+          "path": "Contents/MacOS/libigdmd.dylib",
+          "size": 3278272,
+          "sha256": "984e2a118761f206c3a8135b74064428bdf4e90cd6f857feb05056ff759632fa",
+          "macho": {
+            "container": "thin",
+            "slices": [
+              {
+                "arch": "x86_64",
+                "filetype": "MH_DYLIB",
+                "size": 3278272
+              }
+            ]
+          },
+          "symbols": {
+            "x86_64": {
+              "exported": 1084,
+              "imported": 0,
+              "exported_objc_classes": 0
+            }
+          },
+          "objc_classes_arch": "x86_64",
+          "objc_classes": [],
+          "objc_classes_truncated": false
+        }
+      ]
+    },
+    {
+      "path": "macos-15.7.9-24G830-system/Macintosh HD/System/Library/Extensions/AppleIntelKBLGraphicsGLDriver.bundle",
+      "name": "AppleIntelKBLGraphicsGLDriver.bundle",
+      "info_plist": "Contents/Info.plist",
+      "CFBundleIdentifier": "com.apple.driver.AppleIntelKBLGraphicsGLDriver",
+      "CFBundleExecutable": "AppleIntelKBLGraphicsGLDriver",
+      "CFBundleName": "Intel g95 OpenGL Driver",
+      "CFBundlePackageType": "BNDL",
+      "CFBundleShortVersionString": "23.7.4",
+      "CFBundleVersion": "23.0.7",
+      "IOKitPersonalities": [],
+      "contents_entries": [
+        "Info.plist",
+        "MacOS",
+        "PkgInfo",
+        "_CodeSignature",
+        "version.plist"
+      ],
+      "executable": null,
+      "executable_status": "ABSENT on disk",
+      "macos_dir_entries": [
+        "libigdmd.dylib"
+      ],
+      "macos_images": [
+        {
+          "path": "Contents/MacOS/libigdmd.dylib",
+          "size": 3278272,
+          "sha256": "1bf741b008841f0f388eb9b309ee64c644b3d5f097db5163af4e035db7855bb5",
+          "macho": {
+            "container": "thin",
+            "slices": [
+              {
+                "arch": "x86_64",
+                "filetype": "MH_DYLIB",
+                "size": 3278272
+              }
+            ]
+          },
+          "symbols": {
+            "x86_64": {
+              "exported": 1084,
+              "imported": 0,
+              "exported_objc_classes": 0
+            }
+          },
+          "objc_classes_arch": "x86_64",
+          "objc_classes": [],
+          "objc_classes_truncated": false
+        }
+      ]
+    },
+    {
+      "path": "macos-15.7.9-24G830-system/Macintosh HD/System/Library/Extensions/AppleIntelKBLGraphicsMTLDriver.bundle",
+      "name": "AppleIntelKBLGraphicsMTLDriver.bundle",
+      "info_plist": "Contents/Info.plist",
+      "CFBundleIdentifier": "com.apple.driver.AppleIntelKBLGraphicsMTLDriver",
+      "CFBundleExecutable": "AppleIntelKBLGraphicsMTLDriver",
+      "CFBundleName": "Intel g95 Metal Driver",
+      "CFBundlePackageType": "BNDL",
+      "CFBundleShortVersionString": "23.7.4",
+      "CFBundleVersion": "23.0.7",
+      "IOKitPersonalities": [],
+      "contents_entries": [
+        "Info.plist",
+        "MacOS",
+        "PkgInfo",
+        "Resources",
+        "_CodeSignature",
+        "version.plist"
+      ],
+      "executable": null,
+      "executable_status": "ABSENT on disk",
+      "macos_dir_entries": [
+        "libigdmd.dylib"
+      ],
+      "macos_images": [
+        {
+          "path": "Contents/MacOS/libigdmd.dylib",
+          "size": 3278272,
+          "sha256": "32edfdfa017f831beadd7a02d06648e0936fe7c92def70c584911897c846ba09",
+          "macho": {
+            "container": "thin",
+            "slices": [
+              {
+                "arch": "x86_64",
+                "filetype": "MH_DYLIB",
+                "size": 3278272
+              }
+            ]
+          },
+          "symbols": {
+            "x86_64": {
+              "exported": 1084,
+              "imported": 0,
+              "exported_objc_classes": 0
+            }
+          },
+          "objc_classes_arch": "x86_64",
+          "objc_classes": [],
+          "objc_classes_truncated": false
+        }
+      ]
+    }
+  ],
+  "personality_references": [
+    {
+      "plist": "macos-15.7.9-24G830-system/Macintosh HD/System/Library/Extensions/AppleIntelICLGraphics.kext/Contents/Info.plist",
+      "personality": "Gen7",
+      "key": "Development/MetalCoalesce",
+      "value": 1
+    },
+    {
+      "plist": "macos-15.7.9-24G830-system/Macintosh HD/System/Library/Extensions/AppleIntelICLGraphics.kext/Contents/Info.plist",
+      "personality": "Gen7",
+      "key": "GPURawCounterBundleName",
+      "value": "AppleIntelICLGraphicsMTLDriver"
+    },
+    {
+      "plist": "macos-15.7.9-24G830-system/Macintosh HD/System/Library/Extensions/AppleIntelICLGraphics.kext/Contents/Info.plist",
+      "personality": "Gen7",
+      "key": "IOGLBundleName",
+      "value": "AppleIntelICLGraphicsGLDriver"
+    },
+    {
+      "plist": "macos-15.7.9-24G830-system/Macintosh HD/System/Library/Extensions/AppleIntelICLGraphics.kext/Contents/Info.plist",
+      "personality": "Gen7",
+      "key": "MetalPluginName",
+      "value": "AppleIntelICLGraphicsMTLDriver"
+    }
+  ]
+}

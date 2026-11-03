@@ -117,6 +117,31 @@ struct IOExternalMethodDispatch {
     UInt32                 checkStructureOutputSize;
 };
 
+//
+// Added for t-54e66a. Transcribed from xnu iokit/IOKit/IOUserClient.h
+// (apple-oss-distributions, main), where these sit at file scope inside only
+// the include guard:
+//
+//     // keys for clientHasPrivilege
+//     #define kIOClientPrivilegeAdministrator "root"
+//
+// and, under public: in class IOUserClient, with no annotations and no
+// conditional besides the include guard:
+//
+//     static IOReturn clientHasPrivilege( void * securityToken,
+//         const char * privilegeName );
+//
+// IntelGtBlitUserClient::initWithTask() passes its task_t as securityToken
+// and compares the result with kIOReturnSuccess. task_t converts to void *
+// implicitly only because it is a pointer type, as it is for a kext
+// (struct task *).
+//
+// NARROWER: kIOClientPrivilegeLocalUser ("local"), kIOClientPrivilegeForeground
+// ("foreground"), clientHasAuthorization() and copyClientEntitlement() are not
+// declared. phase0-kext uses only the key and the call below.
+//
+#define kIOClientPrivilegeAdministrator "root"
+
 class IOUserClient : public IOService {
 public:
     // Apple: "Currently ignores the all args, just passes up to IOService::init()"
@@ -132,6 +157,9 @@ public:
     externalMethod(UInt32 selector, IOExternalMethodArguments *arguments,
                    IOExternalMethodDispatch *dispatch = nullptr,
                    OSObject *target = nullptr, void *reference = nullptr);
+
+    static IOReturn clientHasPrivilege(void *securityToken,
+                                       const char *privilegeName);
 };
 
 #endif // NVSHIM_IOKIT_IOUSERCLIENT_H

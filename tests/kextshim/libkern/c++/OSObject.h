@@ -26,7 +26,12 @@ public:
     virtual void release() const {}
     virtual bool init() { return true; }
     virtual void free() {}
-    virtual const char *getMetaClassName() const { return "OSObject"; }
+    // getMetaClassName() removed: Apple declares no such member, and no file
+    // in the tree calls it. Apple's class-name path, in
+    // step7-results/apple-headers/libkern/c++/OSMetaClass.h, is
+    // getMetaClass() (line 660) followed by OSMetaClass::getClassName()
+    // (line 1670). NARROWER: neither is declared here until a phase0-kext
+    // source needs them.
 
     // Added for t-fccff1. IntelGtBringup.cpp, IntelGtSurfaceStageService.cpp
     // and IntelSinkCandidateService.cpp ask a registry entry whether it is an

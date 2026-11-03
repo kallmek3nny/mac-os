@@ -1,0 +1,524 @@
+{
+  "tool": "tools/dylib_exports.py",
+  "keywords": [
+    "MTL",
+    "IOAccel",
+    "GLD",
+    "IGAccel"
+  ],
+  "ignore_case": true,
+  "baseline": 1,
+  "entries": [
+    {
+      "index": 1,
+      "label": "#1 AppleIntelICLGraphicsGLDriver",
+      "path": "reference/apple-kexts/macos-15.7.9-24G830-system/Macintosh HD/System/Library/Extensions/AppleIntelICLGraphicsGLDriver.bundle\\Contents\\MacOS\\libigdmd.dylib",
+      "size": 3278272,
+      "sha256": "67a86425a7e0832d8fb952075be312b907647a2d0dc6f13e798b82e9993a2a8d",
+      "slice": null,
+      "arch": "x86_64",
+      "filetype": "dylib",
+      "install_name": "/AppleInternal/Library/BuildRoots/4~CUjAugCoMxlteqifNnwFNZ37_m3n6HJ9rV3sds0/Library/Caches/com.apple.xbs/Binaries/GPUDriversIntel/install/TempContent/Root/System/Library/Extensions/AppleIntelICLGraphicsGLDriver.bundle/Contents/MacOS/libigdmd.dylib",
+      "current_version": "861.36.4",
+      "compat_version": "861.36.4",
+      "uuid": "7790B627-A08D-3ABD-83D2-4540B67D3D01",
+      "dylibs": [
+        {
+          "name": "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+          "kind": "load",
+          "current_version": "3603.1.255"
+        },
+        {
+          "name": "/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL",
+          "kind": "load",
+          "current_version": "1.0.0"
+        },
+        {
+          "name": "/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
+          "kind": "load",
+          "current_version": "368.53.0"
+        },
+        {
+          "name": "/System/Library/PrivateFrameworks/IOAccelerator.framework/Versions/A/IOAccelerator",
+          "kind": "load",
+          "current_version": "1.0.0"
+        },
+        {
+          "name": "/usr/lib/libobjc.A.dylib",
+          "kind": "load",
+          "current_version": "228.0.0"
+        },
+        {
+          "name": "/usr/lib/libc++.1.dylib",
+          "kind": "load",
+          "current_version": "1900.181.0"
+        },
+        {
+          "name": "/usr/lib/libSystem.B.dylib",
+          "kind": "load",
+          "current_version": "1351.0.0"
+        },
+        {
+          "name": "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+          "kind": "load",
+          "current_version": "3603.1.255"
+        }
+      ],
+      "export_count": 1084,
+      "export_sources": [
+        "dyld_info"
+      ],
+      "export_kinds": {
+        "regular": 1084
+      },
+      "import_count": 149,
+      "import_sources": {
+        "symtab": 149,
+        "bind": 55,
+        "lazy_bind": 94
+      },
+      "imports_by_library": {
+        "/usr/lib/libc++.1.dylib": 76,
+        "/usr/lib/libSystem.B.dylib": 57,
+        "/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL": 7,
+        "/usr/lib/libobjc.A.dylib": 6,
+        "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation": 2,
+        "/System/Library/Frameworks/Metal.framework/Versions/A/Metal": 1
+      },
+      "weak_bind_count": 59,
+      "warnings": [],
+      "keyword_hits": {
+        "MTL": {
+          "export_count": 7,
+          "import_count": 1,
+          "exports": [
+            "__ZN24MetricsDiscoveryInternal14CheckMTLDeviceEPv",
+            "__ZN24MetricsDiscoveryInternal16ReleaseMTLDeviceEPv",
+            "__ZN24MetricsDiscoveryInternal20GetRetainedMTLDeviceEPPc",
+            "__ZN24MetricsDiscoveryInternal22ReleaseMTLCommandQueueEPv",
+            "__ZN24MetricsDiscoveryInternal26GetRetainedMTLCommandQueueEPv",
+            "__ZN24MetricsDiscoveryInternal31GetMTLDeviceFromMTLCommandQueueEPv",
+            "__ZN24MetricsDiscoveryInternal38GetMTLCommandQueueFromMTLCommandBufferEPv"
+          ],
+          "imports": [
+            "_MTLCopyAllDevices"
+          ]
+        },
+        "IOAccel": {
+          "export_count": 0,
+          "import_count": 0,
+          "exports": [],
+          "imports": []
+        },
+        "GLD": {
+          "export_count": 1,
+          "import_count": 2,
+          "exports": [
+            "_glDeletePerfQueryINTEL"
+          ],
+          "imports": [
+            "_CGLDestroyContext",
+            "_CGLDestroyPixelFormat"
+          ]
+        },
+        "IGAccel": {
+          "export_count": 0,
+          "import_count": 0,
+          "exports": [],
+          "imports": []
+        }
+      },
+      "diff_vs_baseline": null
+    },
+    {
+      "index": 2,
+      "label": "#2 AppleIntelICLGraphicsMTLDriver",
+      "path": "reference/apple-kexts/macos-15.7.9-24G830-system/Macintosh HD/System/Library/Extensions/AppleIntelICLGraphicsMTLDriver.bundle\\Contents\\MacOS\\libigdmd.dylib",
+      "size": 3278272,
+      "sha256": "984e2a118761f206c3a8135b74064428bdf4e90cd6f857feb05056ff759632fa",
+      "slice": null,
+      "arch": "x86_64",
+      "filetype": "dylib",
+      "install_name": "/System/Library/Extensions/AppleIntelICLGraphicsMTLDriver.bundle/Contents/MacOS/libigdmd.dylib",
+      "current_version": "861.36.4",
+      "compat_version": "861.36.4",
+      "uuid": "7790B627-A08D-3ABD-83D2-4540B67D3D01",
+      "dylibs": [
+        {
+          "name": "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+          "kind": "load",
+          "current_version": "3603.1.255"
+        },
+        {
+          "name": "/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL",
+          "kind": "load",
+          "current_version": "1.0.0"
+        },
+        {
+          "name": "/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
+          "kind": "load",
+          "current_version": "368.53.0"
+        },
+        {
+          "name": "/System/Library/PrivateFrameworks/IOAccelerator.framework/Versions/A/IOAccelerator",
+          "kind": "load",
+          "current_version": "1.0.0"
+        },
+        {
+          "name": "/usr/lib/libobjc.A.dylib",
+          "kind": "load",
+          "current_version": "228.0.0"
+        },
+        {
+          "name": "/usr/lib/libc++.1.dylib",
+          "kind": "load",
+          "current_version": "1900.181.0"
+        },
+        {
+          "name": "/usr/lib/libSystem.B.dylib",
+          "kind": "load",
+          "current_version": "1351.0.0"
+        },
+        {
+          "name": "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+          "kind": "load",
+          "current_version": "3603.1.255"
+        }
+      ],
+      "export_count": 1084,
+      "export_sources": [
+        "dyld_info"
+      ],
+      "export_kinds": {
+        "regular": 1084
+      },
+      "import_count": 149,
+      "import_sources": {
+        "symtab": 149,
+        "bind": 55,
+        "lazy_bind": 94
+      },
+      "imports_by_library": {
+        "/usr/lib/libc++.1.dylib": 76,
+        "/usr/lib/libSystem.B.dylib": 57,
+        "/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL": 7,
+        "/usr/lib/libobjc.A.dylib": 6,
+        "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation": 2,
+        "/System/Library/Frameworks/Metal.framework/Versions/A/Metal": 1
+      },
+      "weak_bind_count": 59,
+      "warnings": [],
+      "keyword_hits": {
+        "MTL": {
+          "export_count": 7,
+          "import_count": 1,
+          "exports": [
+            "__ZN24MetricsDiscoveryInternal14CheckMTLDeviceEPv",
+            "__ZN24MetricsDiscoveryInternal16ReleaseMTLDeviceEPv",
+            "__ZN24MetricsDiscoveryInternal20GetRetainedMTLDeviceEPPc",
+            "__ZN24MetricsDiscoveryInternal22ReleaseMTLCommandQueueEPv",
+            "__ZN24MetricsDiscoveryInternal26GetRetainedMTLCommandQueueEPv",
+            "__ZN24MetricsDiscoveryInternal31GetMTLDeviceFromMTLCommandQueueEPv",
+            "__ZN24MetricsDiscoveryInternal38GetMTLCommandQueueFromMTLCommandBufferEPv"
+          ],
+          "imports": [
+            "_MTLCopyAllDevices"
+          ]
+        },
+        "IOAccel": {
+          "export_count": 0,
+          "import_count": 0,
+          "exports": [],
+          "imports": []
+        },
+        "GLD": {
+          "export_count": 1,
+          "import_count": 2,
+          "exports": [
+            "_glDeletePerfQueryINTEL"
+          ],
+          "imports": [
+            "_CGLDestroyContext",
+            "_CGLDestroyPixelFormat"
+          ]
+        },
+        "IGAccel": {
+          "export_count": 0,
+          "import_count": 0,
+          "exports": [],
+          "imports": []
+        }
+      },
+      "diff_vs_baseline": {
+        "baseline": 1,
+        "identical_file": false,
+        "exports_added": [],
+        "exports_removed": [],
+        "imports_added": [],
+        "imports_removed": [],
+        "dylibs_added": [],
+        "dylibs_removed": []
+      }
+    },
+    {
+      "index": 3,
+      "label": "#3 AppleIntelKBLGraphicsGLDriver",
+      "path": "reference/apple-kexts/macos-15.7.9-24G830-system/Macintosh HD/System/Library/Extensions/AppleIntelKBLGraphicsGLDriver.bundle\\Contents\\MacOS\\libigdmd.dylib",
+      "size": 3278272,
+      "sha256": "1bf741b008841f0f388eb9b309ee64c644b3d5f097db5163af4e035db7855bb5",
+      "slice": null,
+      "arch": "x86_64",
+      "filetype": "dylib",
+      "install_name": "/AppleInternal/Library/BuildRoots/4~CUjAugCoMxlteqifNnwFNZ37_m3n6HJ9rV3sds0/Library/Caches/com.apple.xbs/Binaries/GPUDriversIntel/install/TempContent/Root/System/Library/Extensions/AppleIntelKBLGraphicsGLDriver.bundle/Contents/MacOS/libigdmd.dylib",
+      "current_version": "861.36.4",
+      "compat_version": "861.36.4",
+      "uuid": "7790B627-A08D-3ABD-83D2-4540B67D3D01",
+      "dylibs": [
+        {
+          "name": "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+          "kind": "load",
+          "current_version": "3603.1.255"
+        },
+        {
+          "name": "/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL",
+          "kind": "load",
+          "current_version": "1.0.0"
+        },
+        {
+          "name": "/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
+          "kind": "load",
+          "current_version": "368.53.0"
+        },
+        {
+          "name": "/System/Library/PrivateFrameworks/IOAccelerator.framework/Versions/A/IOAccelerator",
+          "kind": "load",
+          "current_version": "1.0.0"
+        },
+        {
+          "name": "/usr/lib/libobjc.A.dylib",
+          "kind": "load",
+          "current_version": "228.0.0"
+        },
+        {
+          "name": "/usr/lib/libc++.1.dylib",
+          "kind": "load",
+          "current_version": "1900.181.0"
+        },
+        {
+          "name": "/usr/lib/libSystem.B.dylib",
+          "kind": "load",
+          "current_version": "1351.0.0"
+        },
+        {
+          "name": "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+          "kind": "load",
+          "current_version": "3603.1.255"
+        }
+      ],
+      "export_count": 1084,
+      "export_sources": [
+        "dyld_info"
+      ],
+      "export_kinds": {
+        "regular": 1084
+      },
+      "import_count": 149,
+      "import_sources": {
+        "symtab": 149,
+        "bind": 55,
+        "lazy_bind": 94
+      },
+      "imports_by_library": {
+        "/usr/lib/libc++.1.dylib": 76,
+        "/usr/lib/libSystem.B.dylib": 57,
+        "/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL": 7,
+        "/usr/lib/libobjc.A.dylib": 6,
+        "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation": 2,
+        "/System/Library/Frameworks/Metal.framework/Versions/A/Metal": 1
+      },
+      "weak_bind_count": 59,
+      "warnings": [],
+      "keyword_hits": {
+        "MTL": {
+          "export_count": 7,
+          "import_count": 1,
+          "exports": [
+            "__ZN24MetricsDiscoveryInternal14CheckMTLDeviceEPv",
+            "__ZN24MetricsDiscoveryInternal16ReleaseMTLDeviceEPv",
+            "__ZN24MetricsDiscoveryInternal20GetRetainedMTLDeviceEPPc",
+            "__ZN24MetricsDiscoveryInternal22ReleaseMTLCommandQueueEPv",
+            "__ZN24MetricsDiscoveryInternal26GetRetainedMTLCommandQueueEPv",
+            "__ZN24MetricsDiscoveryInternal31GetMTLDeviceFromMTLCommandQueueEPv",
+            "__ZN24MetricsDiscoveryInternal38GetMTLCommandQueueFromMTLCommandBufferEPv"
+          ],
+          "imports": [
+            "_MTLCopyAllDevices"
+          ]
+        },
+        "IOAccel": {
+          "export_count": 0,
+          "import_count": 0,
+          "exports": [],
+          "imports": []
+        },
+        "GLD": {
+          "export_count": 1,
+          "import_count": 2,
+          "exports": [
+            "_glDeletePerfQueryINTEL"
+          ],
+          "imports": [
+            "_CGLDestroyContext",
+            "_CGLDestroyPixelFormat"
+          ]
+        },
+        "IGAccel": {
+          "export_count": 0,
+          "import_count": 0,
+          "exports": [],
+          "imports": []
+        }
+      },
+      "diff_vs_baseline": {
+        "baseline": 1,
+        "identical_file": false,
+        "exports_added": [],
+        "exports_removed": [],
+        "imports_added": [],
+        "imports_removed": [],
+        "dylibs_added": [],
+        "dylibs_removed": []
+      }
+    },
+    {
+      "index": 4,
+      "label": "#4 AppleIntelKBLGraphicsMTLDriver",
+      "path": "reference/apple-kexts/macos-15.7.9-24G830-system/Macintosh HD/System/Library/Extensions/AppleIntelKBLGraphicsMTLDriver.bundle\\Contents\\MacOS\\libigdmd.dylib",
+      "size": 3278272,
+      "sha256": "32edfdfa017f831beadd7a02d06648e0936fe7c92def70c584911897c846ba09",
+      "slice": null,
+      "arch": "x86_64",
+      "filetype": "dylib",
+      "install_name": "/System/Library/Extensions/AppleIntelKBLGraphicsMTLDriver.bundle/Contents/MacOS/libigdmd.dylib",
+      "current_version": "861.36.4",
+      "compat_version": "861.36.4",
+      "uuid": "7790B627-A08D-3ABD-83D2-4540B67D3D01",
+      "dylibs": [
+        {
+          "name": "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+          "kind": "load",
+          "current_version": "3603.1.255"
+        },
+        {
+          "name": "/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL",
+          "kind": "load",
+          "current_version": "1.0.0"
+        },
+        {
+          "name": "/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
+          "kind": "load",
+          "current_version": "368.53.0"
+        },
+        {
+          "name": "/System/Library/PrivateFrameworks/IOAccelerator.framework/Versions/A/IOAccelerator",
+          "kind": "load",
+          "current_version": "1.0.0"
+        },
+        {
+          "name": "/usr/lib/libobjc.A.dylib",
+          "kind": "load",
+          "current_version": "228.0.0"
+        },
+        {
+          "name": "/usr/lib/libc++.1.dylib",
+          "kind": "load",
+          "current_version": "1900.181.0"
+        },
+        {
+          "name": "/usr/lib/libSystem.B.dylib",
+          "kind": "load",
+          "current_version": "1351.0.0"
+        },
+        {
+          "name": "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+          "kind": "load",
+          "current_version": "3603.1.255"
+        }
+      ],
+      "export_count": 1084,
+      "export_sources": [
+        "dyld_info"
+      ],
+      "export_kinds": {
+        "regular": 1084
+      },
+      "import_count": 149,
+      "import_sources": {
+        "symtab": 149,
+        "bind": 55,
+        "lazy_bind": 94
+      },
+      "imports_by_library": {
+        "/usr/lib/libc++.1.dylib": 76,
+        "/usr/lib/libSystem.B.dylib": 57,
+        "/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL": 7,
+        "/usr/lib/libobjc.A.dylib": 6,
+        "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation": 2,
+        "/System/Library/Frameworks/Metal.framework/Versions/A/Metal": 1
+      },
+      "weak_bind_count": 59,
+      "warnings": [],
+      "keyword_hits": {
+        "MTL": {
+          "export_count": 7,
+          "import_count": 1,
+          "exports": [
+            "__ZN24MetricsDiscoveryInternal14CheckMTLDeviceEPv",
+            "__ZN24MetricsDiscoveryInternal16ReleaseMTLDeviceEPv",
+            "__ZN24MetricsDiscoveryInternal20GetRetainedMTLDeviceEPPc",
+            "__ZN24MetricsDiscoveryInternal22ReleaseMTLCommandQueueEPv",
+            "__ZN24MetricsDiscoveryInternal26GetRetainedMTLCommandQueueEPv",
+            "__ZN24MetricsDiscoveryInternal31GetMTLDeviceFromMTLCommandQueueEPv",
+            "__ZN24MetricsDiscoveryInternal38GetMTLCommandQueueFromMTLCommandBufferEPv"
+          ],
+          "imports": [
+            "_MTLCopyAllDevices"
+          ]
+        },
+        "IOAccel": {
+          "export_count": 0,
+          "import_count": 0,
+          "exports": [],
+          "imports": []
+        },
+        "GLD": {
+          "export_count": 1,
+          "import_count": 2,
+          "exports": [
+            "_glDeletePerfQueryINTEL"
+          ],
+          "imports": [
+            "_CGLDestroyContext",
+            "_CGLDestroyPixelFormat"
+          ]
+        },
+        "IGAccel": {
+          "export_count": 0,
+          "import_count": 0,
+          "exports": [],
+          "imports": []
+        }
+      },
+      "diff_vs_baseline": {
+        "baseline": 1,
+        "identical_file": false,
+        "exports_added": [],
+        "exports_removed": [],
+        "imports_added": [],
+        "imports_removed": [],
+        "dylibs_added": [],
+        "dylibs_removed": []
+      }
+    }
+  ]
+}

@@ -8,12 +8,12 @@ Target: 8086:9a68. The original probes remain read-only. IntelGtBringup is a sep
 - Owned DMA allocation with IODMACommand mapped-address checks; private four-level PPGTT; uncached CPU view; GGTT residency only in absent entries.
 - Gen12 XCS register-state stream, privileged 64-bit context descriptor, BCS0 ELSQ submission and GPU-written flushing fence.
 - A serialized, reusable `copySurface32` kernel API. Batches are not rewritten until the previous GPU fence and expected Gen12 context-switch-away-to-idle CSB event both arrive. Timeout disables the queue and preserves DMA ownership.
-- Bounds-checked command encoder in IntelGtBlitter.cpp. It accepts no userspace commands or physical addresses.
+- Bounds-checked, header-only command encoder in IntelGtBlitter.hpp. It accepts no userspace commands or physical addresses.
 - Administrator-only IntelGtBlitUserClient, pointer-free fixed-size surface ABI in IntelGtBlitABI.h, and an iggt-blit macOS client. The v1 user interface is deliberately limited to 1024 bytes per surface. Kernel staging supports up to 4096 bytes. Neither path offers a CPU fallback.
 
 ## Build status
 
-IntelGtBlitter.cpp was cross-compiled with Clang for x86_64-apple-darwin24 using -mkernel -fapple-kext, producing a Mach-O x86-64 object at artifacts/gt-build/IntelGtBlitter.o. This compiles the production command encoder, not a test replacement.
+The command encoder, then in IntelGtBlitter.cpp (now header-only IntelGtBlitter.hpp), was cross-compiled with Clang for x86_64-apple-darwin24 using -mkernel -fapple-kext, producing a Mach-O x86-64 object at artifacts/gt-build/IntelGtBlitter.o. This compiles the production command encoder, not a test replacement.
 
 The entire kext and userspace client have NOT been compiled against the Apple SDK. Windows has no xcrun/Kernel.framework. The macOS VMware guest was started. SSH initially timed out and VMware Tools lost its heartbeat; the latest attempt reached SSH but was rejected with Permission denied (publickey,password,keyboard-interactive). The previous guest SSH private key is not present in the current host SSH directory, and no guest credentials are configured in the MCP process. A whole-backend host compilation attempt stopped at the missing pexpert/pexpert.h header. No host shim or Mach-O encoder object substitutes for an Apple-SDK kext build. No test suites were run, no kext was loaded, and no GPU execution was attempted.
 
@@ -28,7 +28,7 @@ The existing boot images contain older sources and have not been rebuilt for thi
 
 ## Experimental hardware enablement
 
-Only after a successful native build and installation: iggt-bringup=1 acquires/releases forcewake; =2 prepares/restores memory; =3 submits the initial owned-surface GPU copy and enables the runtime interface only if it completes and retires. Without the argument, start declines before PCI open/MMIO mapping/writes.
+Only after a successful native build and installation does the `iggt-bringup` boot argument select a stage, 1 to 5 (stage table below). Without it, or with any other value, start() declines before PCI open, MMIO mapping or any hardware write (IntelGtBringup.cpp:819-821).
 
 Example userspace operation after the hardware backend is ready:
 
@@ -38,11 +38,21 @@ sudo ./build/iggt-blit input.bgra output.bgra 16 16 64
 
 That requires a 1024-byte BGRA input. Output is written only after the GPU operation succeeds. It is an application-accessible blit operation, not IOAccelerator or Metal support.
 
-DMA, forcewake and the service remain retained after first submission until reboot. A complete reset/teardown and power-management implementation is absent. Do not sleep/wake or unload after submission. Stage 3 is experimental and may hang the GPU. Use a recoverable development installation and remove the boot argument on the next boot if it fails. No global GPU/display reset is attempted.
+Release, sleep and unload after submission. The first BCS0 submission sets the quarantine flag and takes a self-retain on the service (IntelGtBringup.cpp:627-628). The flag does not stop the runtime interface (IntelGtBringup.cpp:684), but while it is set cleanup() releases nothing (IntelGtBringup.cpp:758). Only stop() and a power-down through setPowerState(0) try to release, each through releaseOwnedEngine() after latching the queue off (IntelGtBringup.cpp:1020-1022, :1042-1044). There are two release cases: nothing was submitted, or the last submission retired with no hang and no uncertain PPGTT restore and BCS0 is then proven idle, with STOP_RING read back set, MODE_IDLE set and RING_HEAD equal to RING_TAIL (IntelGtTeardown.hpp:49-65, :132-147, :220-225; IntelGtBringup.cpp:914-948). The release walks cleanup() in the IntelGtTeardown.hpp:261-286 order and re-quarantines at any PPGTT restore it cannot prove (IntelGtBringup.cpp:962-971). Every other verdict, including a failed doorbell store or a fence or CSB timeout (IntelGtBringup.cpp:632, :643-647), keeps BCS0, DMA and forcewake until reboot and leaves STOP_RING requested (IntelGtBringup.cpp:953-960). stop() drops the self-retain only when the sleep verdict finds nothing held, so a quarantined service outlives stop() (IntelGtBringup.cpp:1047-1050, :1059). After a submission the service holds a root-domain assertion against idle sleep and joins power management (IntelGtBringup.cpp:981-1004). Demand sleep, restart and shutdown are not refused: they reach setPowerState(0) (IntelGtBringup.cpp:978-980). Wake re-acquires nothing, so after a power-down the queue stays off for the life of the service, whether it released or stayed quarantined (IntelGtBringup.cpp:1017-1021). The idle-sleep assertion is dropped only when nothing is submitted, claimed or held (IntelGtTeardown.hpp:322-330; IntelGtBringup.cpp:1029-1031, :1054-1056). No engine, global GPU or display reset is attempted. None of this has been built against the Apple SDK or run on hardware. Stages 3-5 are experimental and may hang the GPU. Use a recoverable development installation and remove the boot argument on the next boot if a stage fails.
+
+### Stages
+
+| `iggt-bringup` | start() at this stage | Runtime interface |
+| --- | --- | --- |
+| 1 | Opens the 8086:9a68 provider only if no accelerator is attached, maps BAR0 and acquires GT and render forcewake (IntelGtBringup.cpp:827-849), then releases forcewake and registers (IntelGtBringup.cpp:854). The PCI open and BAR map are kept until stop(). | None. |
+| 2 | Stage 1 with forcewake kept, then claims BCS0, allocates the owned DMA pool, stages the persistent surface, installs the GGTT entries and builds the context (IntelGtBringup.cpp:855-858). cleanup() then restores all of it, or quarantines at a PPGTT restore it cannot prove (IntelGtBringup.cpp:775-788), and the service registers with `GTMemorySetupCompleted` (IntelGtBringup.cpp:859). Nothing is submitted. | None. |
+| 3 | Stage 2 without the cleanup, then one 32x32 self-test copy that must fence, retire through the CSB and match (IntelGtBringup.cpp:507-532, :873). A failure before the first submission cleans up and declines (IntelGtBringup.cpp:874). After a submission the service stays registered, even on failure (IntelGtBringup.cpp:883-886). | Stage 3 only, after the self-test completed: the user client (IntelGtBringup.cpp:656), copySurface32 (IntelGtBringup.cpp:684), the IntelGtFill.cpp entry point (:38) and the persistent-surface calls (IntelGtPersistentSurfaces.cpp:83, :127, :164, :201). |
+| 4 | Stage 3 with mapScanout() before the first submit. A refusal submits nothing, cleans up and stays registered (IntelGtBringup.cpp:869-872). After the self-test retires, one 128x128 white fill goes into the inherited scanout (IntelGtBringup.cpp:877-879). See Stage 4 below. | Kernel-only fillScanoutRect32 (IntelGtScanout.cpp:335). No user client (IntelGtBringup.cpp:656). |
+| 5 | Stage 3 plus the BCS0 interrupt (GT-2, t-b13634). armInterrupt() runs after buildContext() and before the first submit (IntelGtBringup.cpp:199-262, :864). It unmasks only the BCS0 user and context-switch bits (IntelGtBringup.cpp:56-58, :225-243) and sets the GT master enable only if it was off (IntelGtBringup.cpp:250-256). The self-test batch adds MI_USER_INTERRUPT after the fence store (IntelGtBringup.cpp:499-501). The fence and CSB waits sleep until the interrupt or 1 ms and keep their 1000-step bounds (IntelGtBringup.cpp:306-317, :539-579, :635-642). If arming fails, `GTIrqArmed` is false and the waits are the stage 3 IOSleep(1) polls (IntelGtBringup.cpp:307, :864). While quarantined the interrupt stays armed: restoreInterruptMasks() is release step 0 and runs only after cleanup()'s quarantine check (IntelGtBringup.cpp:758-763). | None. Every runtime entry point requires stage 3 or 4. |
 
 ## Stage 4: borrowed inherited scanout (t-d0bcef)
 
-Goal: the first BCS0-drawn pixels on the real panel. Before this change the private PPGTT mapped only the 32-page pool and the persistent arena, so no blit could reach the surface IntelFbPresentProbe presents. `iggt-bringup=4` runs stage 3 unchanged and adds one rectangle fill into that surface. Stages 1-3 behave exactly as before; the boot argument now accepts 1-4.
+Goal: the first BCS0-drawn pixels on the real panel. Before this change the private PPGTT mapped only the 32-page pool and the persistent arena, so no blit could reach the surface IntelFbPresentProbe presents. `iggt-bringup=4` runs stage 3 unchanged and adds one rectangle fill into that surface. Stages 1-3 behave exactly as before. The boot argument then accepted 1-4; since stage 5 (GT-2, t-b13634) it accepts 1-5 (IntelGtBringup.cpp:821).
 
 ### Source findings
 
@@ -65,6 +75,18 @@ Linux v6.12 i915. Unvendored paths are under `drivers/gpu/drm/i915/` at tag v6.1
 ### Status
 
 The Visual Studio 2022 clang syntax probe against tests/kextshim gives these results. IntelGtScanout.cpp has 0 errors. IntelGtBringup.cpp has the same 5 errors as the pre-change baseline. IntelGtPersistentSurfaces.cpp has 0 errors. The IntelGtScanoutMap.hpp header check passes. Nothing has been built against the Apple SDK, loaded, or run on hardware. Stage 4 writes visible pixels into the live scanout. It carries the same GPU-hang risk and the same no-sleep and no-unload limits as stage 3.
+
+## Gate results
+
+Rerun on 2026-11-03 for t-043f32. This was a docs-only pass: no source edits and no payload rebuild.
+
+| Gate | Exit | Result |
+| --- | --- | --- |
+| `tools/check-prepare-balance.py` | 0 | OK: 149 checks. Every release is guarded by a flag that tracks its acquire (4 pair kinds known). |
+| `tools/check-header-coverage.py` | 1 | 2 FAIL, both outside the Intel GT work. `NVGspFwsecVbios.hpp` and `NVGspStatusQueueInit.hpp` are dependency-free, but section 1 of tests/check-kext-syntax.bat never parses them standalone. No Intel GT header is reported. |
+| `tests/check-kext-syntax.bat` | 1 | `SYNTAX GATE FAILED`. The only failing step is the section 2 call to check-header-coverage.py above. The one counted section in the log reports 16/16 passed, 0 failed. No other FAIL line appears in the log. |
+
+The syntax gate will pass once the owners of the two NVGsp headers add each one to section 1 (`"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/<header>`). This pass leaves the .bat and those headers unchanged.
 
 ## Remaining acceleration work
 

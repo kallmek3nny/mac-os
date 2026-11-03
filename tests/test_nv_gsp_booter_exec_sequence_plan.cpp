@@ -238,6 +238,110 @@ static void testVerdictsAndAtomicity(const std::vector<unsigned char> &blob)
     checkThat(sameBytes(out, before), "refusal leaves output byte-for-byte untouched");
 }
 
+static void testBootstrapWriteOrder(const std::vector<unsigned char> &blob)
+{
+    std::puts("5. gsp bootstrap order: reset into risc-v, libos mailboxes, then booter load");
+    const auto observed = observation(0u);
+    const auto image = privateImage(blob, observed);
+    const std::uint64_t wprMeta = 0x12345678abcdef01ull;
+    const std::uint64_t libosList = 0x0000000123450000ull;
+
+    NVGspBootstrapWriteOrderPlan p = {};
+    const auto verdict = nvGspPlanGa107BootstrapWriteOrder(
+        blob.data(), blob.size(), &observed,
+        image.data(), image.size(), wprMeta, libosList, &p);
+    if (verdict != NV_GSP_BOOTSTRAP_ORDER_OK)
+        std::printf("FAIL: bootstrap verdict=%s\n",
+                    nvGspBootstrapWriteOrderVerdictName(verdict));
+    checkThat(verdict == NV_GSP_BOOTSTRAP_ORDER_OK, "bootstrap order accepted");
+    checkThat(p.valid, "bootstrap order valid");
+
+    // tu102.c:559 -> :562 -> :565-572, with kflcnResetIntoRiscv_GA102's
+    // reset-then-BCR order (kernel_falcon_ga102.c:91, :93) as the first two.
+    static const NVGspBooterHsU32 kStep[NV_GSP_BOOTSTRAP_STEP_COUNT] = {
+        NV_GSP_BOOTSTRAP_STEP_GSP_ENGINE_RESET,
+        NV_GSP_BOOTSTRAP_STEP_GSP_BCR_SELECT_RISCV,
+        NV_GSP_BOOTSTRAP_STEP_GSP_LIBOS_MAILBOX0,
+        NV_GSP_BOOTSTRAP_STEP_GSP_LIBOS_MAILBOX1,
+        NV_GSP_BOOTSTRAP_STEP_SEC2_BOOTER_LOAD,
+    };
+    static const NVGspBooterHsU32 kEngine[NV_GSP_BOOTSTRAP_STEP_COUNT] = {
+        NV_GSP_BOOTSTRAP_ENGINE_GSP,
+        NV_GSP_BOOTSTRAP_ENGINE_GSP,
+        NV_GSP_BOOTSTRAP_ENGINE_GSP,
+        NV_GSP_BOOTSTRAP_ENGINE_GSP,
+        NV_GSP_BOOTSTRAP_ENGINE_SEC2,
+    };
+    checkThat(p.stepCount == NV_GSP_BOOTSTRAP_STEP_COUNT, "five ordered bootstrap steps");
+    for (NVGspBooterHsU32 i = 0u; i < NV_GSP_BOOTSTRAP_STEP_COUNT; ++i) {
+        if (p.steps[i].step != kStep[i])
+            std::printf("FAIL: step %u is %s, want %s\n", static_cast<unsigned>(i),
+                        nvGspBootstrapWriteStepName(p.steps[i].step),
+                        nvGspBootstrapWriteStepName(kStep[i]));
+        checkThat(p.steps[i].step == kStep[i], "bootstrap step order");
+        checkThat(p.steps[i].engine == kEngine[i], "bootstrap step engine");
+    }
+    checkThat(p.steps[2].value == 0x23450000u && p.steps[3].value == 0x1u,
+          "libos list address split low then high");
+    checkThat(p.steps[0].value == 0u && p.steps[1].value == 0u && p.steps[4].value == 0u,
+          "only the libos mailbox steps carry a value");
+    checkThat(p.libosListGpuAddress == libosList, "libos list address retained");
+    checkThat(p.booterLoad.mailbox0Input == 0xabcdef01u &&
+          p.booterLoad.mailbox1Input == 0x12345678u,
+          "booter load keeps the wpr metadata split for sec2");
+    checkThat(p.booterLoad.mailbox0BeforeMailbox1 && p.booterLoad.startAfterMailboxes,
+          "booter load internal order is the existing sequence plan");
+    checkThat(p.normalBootOnly && !p.fwsecFrtsPlanned,
+          "normal boot only; fwsec-frts not planned");
+    checkThat(p.engineResetBeforeBcr && p.bcrCoreSelectRiscv && p.bcrValid && p.bcrBrFetch,
+          "reset into risc-v: reset, then bcr riscv|valid|brfetch");
+    checkThat(!p.hsFalconPathWritesBcr, "hs falcon path writes no bcr");
+    checkThat(p.resetIntoRiscvBeforeLibosMailboxes && p.libosMailbox0BeforeMailbox1 &&
+          p.libosMailboxesBeforeBooterLoad,
+          "reset, libos mailboxes, booter load order flags");
+    checkThat(!p.runtimeWriteAuthorized && !p.booterLoad.runtimeWriteAuthorized,
+          "bootstrap order never authorizes runtime writes");
+
+    NVGspBootstrapWriteOrderPlan out = {};
+    std::memset(&out, 0xA5, sizeof(out));
+    const auto before = out;
+    checkThat(nvGspPlanGa107BootstrapWriteOrder(
+              blob.data(), blob.size(), &observed,
+              image.data(), image.size(), wprMeta, libosList, nullptr) ==
+          NV_GSP_BOOTSTRAP_ORDER_ERR_NULL_OUTPUT,
+          "bootstrap null output refused");
+    checkThat(nvGspPlanGa107BootstrapWriteOrder(
+              blob.data(), blob.size(), &observed,
+              image.data(), image.size(), wprMeta, 0u, &out) ==
+          NV_GSP_BOOTSTRAP_ORDER_ERR_LIBOS_MAILBOX,
+          "zero libos list address refused");
+    checkThat(nvGspPlanGa107BootstrapWriteOrder(
+              blob.data(), blob.size(), &observed,
+              image.data(), image.size(), wprMeta, libosList + 1u, &out) ==
+          NV_GSP_BOOTSTRAP_ORDER_ERR_LIBOS_MAILBOX,
+          "unaligned libos list address refused");
+    checkThat(nvGspPlanGa107BootstrapWriteOrder(
+              blob.data(), blob.size(), &observed,
+              image.data(), image.size(), 0u, libosList, &out) ==
+          NV_GSP_BOOTSTRAP_ORDER_ERR_BOOTER_PLAN,
+          "zero wpr metadata refused through the booter planner");
+    checkThat(std::memcmp(&out, &before, sizeof(out)) == 0,
+          "bootstrap refusals leave output byte-for-byte untouched");
+
+    for (NVGspBooterHsU32 v = 0u; v <= NV_GSP_BOOTSTRAP_ORDER_VERDICT_LIMIT; ++v)
+        checkThat(std::strcmp(nvGspBootstrapWriteOrderVerdictName(v), "unknown") != 0,
+              "in-range bootstrap verdict named");
+    checkThat(std::strcmp(nvGspBootstrapWriteOrderVerdictName(
+                          NV_GSP_BOOTSTRAP_ORDER_VERDICT_LIMIT + 1u), "unknown") == 0,
+          "out-of-range bootstrap verdict unknown");
+    for (NVGspBooterHsU32 s = 0u; s <= NV_GSP_BOOTSTRAP_STEP_LIMIT; ++s)
+        checkThat(std::strcmp(nvGspBootstrapWriteStepName(s), "unknown") != 0,
+              "in-range bootstrap step named");
+    checkThat(std::strcmp(nvGspBootstrapWriteStepName(
+                          NV_GSP_BOOTSTRAP_STEP_LIMIT + 1u), "unknown") == 0,
+          "out-of-range bootstrap step unknown");
+}
+
 int main()
 {
     const auto loadBlob = load(NV_FIRMWARE_DIR "/booter_load-570.144.bin");
@@ -249,6 +353,7 @@ int main()
     testUnloadGolden(unloadBlob);
     testRunPlanFailuresAreClosed(loadBlob);
     testVerdictsAndAtomicity(loadBlob);
+    testBootstrapWriteOrder(loadBlob);
 
     std::printf("\n%d checks, %d failures\n", static_cast<int>(gChecks), static_cast<int>(gFailures));
     return gFailures == 0 ? 0 : 1;

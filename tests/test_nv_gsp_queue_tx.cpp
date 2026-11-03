@@ -15,9 +15,11 @@ static void testHeaderGolden(void) {
     std::printf("\n1. exact MSGQ v2 TX header for silicon command queue\n");
     NVGspMsgqTxHeaderPlan h={};
     checkU32("header verdict",nvGspBuildMsgqTxHeader(0x40000u,&h),NV_GSP_QUEUE_TX_OK);
+    // msgq_priv.h msgqTxHeader order, as r535_gsp_shared_init() writes it:
+    //   version, size, msgSize, msgCount, writePtr, flags, rxHdrOff, entryOff
     const NVGspTxU32 expected[8]={
-        0x00000002u, 0x00040000u, 0x00001000u, 0x0000003fu,
-        0x00001000u, 0u, 0u, 0u
+        0x00000000u, 0x00040000u, 0x00001000u, 0x0000003fu,
+        0x00000000u, 0x00000001u, 0x00000020u, 0x00001000u
     };
     for (NVGspTxU32 i=0;i<8u;++i) {
         char label[40]; std::snprintf(label,sizeof(label),"header[%u]",i);

@@ -178,8 +178,42 @@ static int runSurfaceCopy(char **argv) {
     std::puts("persistent surface GPU copy fenced and retired");
     return 0;
 }
+// Pixel coordinate or extent: decimal, may be zero, must fit 32 bits. The tool
+// only parses; the kernel bound-checks the rectangle against the sampled plane
+// (IntelGtScanoutRect.hpp) and refuses, never clips.
+static bool pixelNumber(const char *s, unsigned int &out) {
+    char *end=nullptr; errno=0;
+    if (!*s || *s=='-') return false;
+    unsigned long value=strtoul(s,&end,10);
+    if (errno || *end || value>0xfffffffful) return false;
+    out=(unsigned int)value; return true;
+}
+static int runScanoutFill(char **argv) {
+    IgGtScanoutFill32Request request={}; IgGtScanoutFill32Response response={};
+    if (!pixelNumber(argv[2],request.x) || !pixelNumber(argv[3],request.y) ||
+        !pixelNumber(argv[4],request.width) || !pixelNumber(argv[5],request.height) ||
+        !request.width || !request.height || !colorNumber(argv[6],request.color)) return 2;
+    io_connect_t connection=openBackend();
+    if (!connection) return 1;
+    size_t size=sizeof(response);
+    kern_return_t kr=IOConnectCallStructMethod(
+        connection,IGGT_SCANOUT_FILL32_SELECTOR,&request,sizeof(request),&response,&size);
+    IOServiceClose(connection);
+    if (kr!=KERN_SUCCESS || size!=sizeof(response) || response.completed!=1u) {
+        if (kr==kIOReturnNotReady)
+            std::fprintf(stderr,"scanout fill refused: needs iggt-bringup>=4 and an IG_PRESENT_OK sample\n");
+        else if (kr==kIOReturnBadArgument)
+            std::fprintf(stderr,"scanout fill refused: rectangle not inside the sampled plane, or bad argument\n");
+        std::fprintf(stderr,"scanout fill failed: 0x%x\n",kr);
+        return 1;
+    }
+    std::printf("GPU scanout fill %ux%u at (%u,%u) with 0x%08x completed\n",
+                request.width,request.height,request.x,request.y,request.color);
+    return 0;
+}
 int main(int argc, char **argv) {
     if (argc==7 && std::strcmp(argv[1],"--fill")==0) return runFill(argv);
+    if (argc==7 && std::strcmp(argv[1],"--scanout-fill")==0) return runScanoutFill(argv);
     if (argc==5 && std::strcmp(argv[1],"--surface-alloc")==0) return runSurfaceAlloc(argv);
     if (argc==3 && std::strcmp(argv[1],"--surface-free")==0) return runSurfaceFree(argv);
     if (argc==4 && std::strcmp(argv[1],"--surface-fill")==0) return runSurfaceFill(argv);
@@ -193,8 +227,11 @@ int main(int argc, char **argv) {
         "  iggt-blit --surface-fill handle color\n"
         "  iggt-blit --surface-copy source_handle destination_handle\n"
         "  iggt-blit --surface-free handle\n"
+        "  iggt-blit --scanout-fill x y width height color\n"
         "color/handles accept decimal or 0x-prefixed values. Staging surface max: %u bytes.\n"
         "Persistent handles expose no GPU/IOVA address; free them when finished.\n"
+        "--scanout-fill needs iggt-bringup>=4 and an IG_PRESENT_OK scanout sample; a rectangle\n"
+        "outside the sampled plane is refused, never clipped.\n"
         "Requires administrator, iggt-bringup=3 and persistent surfaces additionally require iggt-surface-install=1. No CPU fallback.\n",
         (unsigned)IGGT_COPY32_MAX_BYTES);
     return 2;

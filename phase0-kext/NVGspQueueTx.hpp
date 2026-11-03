@@ -8,9 +8,16 @@
 using NVGspTxU32 = unsigned int;
 using NVGspTxU64 = unsigned long long;
 
-// NVIDIA open RM msgq_priv.h / msgq.c.
-#define NV_GSP_MSGQ_VERSION_MAJOR                 2u
-#define NV_GSP_MSGQ_VERSION_MINOR                 0u
+// NVIDIA open RM msgq_priv.h / msgq.c. msgqTxHeader is eight NvU32 fields:
+//   [0] version  [1] size   [2] msgSize   [3] msgCount
+//   [4] writePtr [5] flags  [6] rxHdrOff  [7] entryOff
+// and is followed in the same backing store by msgqRxHeader (one NvU32
+// readPtr). GSP queues use MSGQ_VERSION 0 and MSGQ_FLAGS_SWAP_RX, matching
+// nouveau's r535_gsp_shared_init().
+#define NV_GSP_MSGQ_VERSION                       0u
+#define NV_GSP_MSGQ_FLAGS_SWAP_RX                 1u
+#define NV_GSP_MSGQ_RX_HEADER_BYTES               4u
+#define NV_GSP_MSGQ_RX_HEADER_OFFSET              NV_GSP_MSGQ_TX_HEADER_BYTES
 #define NV_GSP_MSGQ_TX_HEADER_BYTES               32u
 #define NV_GSP_MSGQ_TX_HEADER_DWORDS              8u
 #define NV_GSP_MSGQ_ENTRY_BYTES                   NV_GSP_QUEUE_ELEMENT_MIN_BYTES
@@ -84,7 +91,8 @@ static inline NVGspTxU32 nvGspBuildMsgqTxHeader(NVGspTxU32 queueBytes,
         return NV_GSP_QUEUE_TX_BAD_GEOMETRY;
 
     const NVGspTxU64 entryOff64 = nvGspQueueTxAlignUp(
-        NV_GSP_MSGQ_TX_HEADER_BYTES, NV_GSP_MSGQ_ENTRY_ALIGN_BYTES);
+        NV_GSP_MSGQ_RX_HEADER_OFFSET + NV_GSP_MSGQ_RX_HEADER_BYTES,
+        NV_GSP_MSGQ_ENTRY_ALIGN_BYTES);
     if (!entryOff64 || entryOff64 > 0xffffffffull)
         return NV_GSP_QUEUE_TX_BAD_GEOMETRY;
     const NVGspTxU32 entryOff = (NVGspTxU32)entryOff64;
@@ -95,15 +103,15 @@ static inline NVGspTxU32 nvGspBuildMsgqTxHeader(NVGspTxU32 queueBytes,
     if (!msgCount) return NV_GSP_QUEUE_TX_BAD_GEOMETRY;
 
     NVGspMsgqTxHeaderPlan staged = {};
-    // NvU16 major then NvU16 minor in the first little-endian dword.
-    staged.dwords[0] = (NV_GSP_MSGQ_VERSION_MINOR << 16) | NV_GSP_MSGQ_VERSION_MAJOR;
+    // Field order is msgq_priv.h's msgqTxHeader; see the layout note above.
+    staged.dwords[0] = NV_GSP_MSGQ_VERSION;
     staged.dwords[1] = queueBytes;
     staged.dwords[2] = NV_GSP_MSGQ_ENTRY_BYTES;
     staged.dwords[3] = msgCount;
-    staged.dwords[4] = entryOff;
-    staged.dwords[5] = 0u;
-    staged.dwords[6] = 0u;
-    staged.dwords[7] = 0u;
+    staged.dwords[4] = 0u;                           // writePtr
+    staged.dwords[5] = NV_GSP_MSGQ_FLAGS_SWAP_RX;    // flags
+    staged.dwords[6] = NV_GSP_MSGQ_RX_HEADER_OFFSET; // rxHdrOff
+    staged.dwords[7] = entryOff;
     staged.entryOffset = entryOff;
     staged.messageSize = NV_GSP_MSGQ_ENTRY_BYTES;
     staged.messageCount = msgCount;

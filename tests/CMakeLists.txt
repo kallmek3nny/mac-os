@@ -543,6 +543,19 @@ add_kext_test(test_intel_gt_reset test_intel_gt_reset.cpp)
 # a dead BAR as an awake well.
 add_kext_test(test_intel_gt_forcewake test_intel_gt_forcewake.cpp)
 
+# Tiger Lake RCS0 logical-ring-context register state
+# (phase0-kext/IntelGtRenderContext.hpp, t-786ff7, intel-handoff45 Still open 1).
+# Pins the composed gen12_rcs_offsets list against a second bare-literal
+# transcription of reference/i915/intel_lrc.c:453-547, the cited init values,
+# refusal atomicity, and negative controls for the suite's own walkers. Not
+# wired to any submission path; no MMIO.
+add_kext_test(test_intel_gt_render_context test_intel_gt_render_context.cpp)
+
+# test_intel_gt_teardown drives IntelGtTeardown.hpp (t-5110bd), the dependency-free
+# decision layer for releasing an owned engine: precheck and idle ordering, the
+# may-release grid, step lists, sleep refusal, and fail-closed quarantine.
+add_kext_test(test_intel_gt_teardown test_intel_gt_teardown.cpp)
+
 # Registered 2026-11-01. These 35 suites were committed under tests/ with no
 # registration here, so ctest never built or ran them. Each was first compiled
 # standalone with g++ 16.1.0 -std=c++17 -Wall -Wextra -Wpedantic (zero
@@ -569,6 +582,7 @@ add_kext_test(test_intel_sink_peer test_intel_sink_peer.cpp)
 # NVIDIA GA107 channel, copy, fence and submit rehearsals.
 add_kext_test(test_nv_ampere_channel test_nv_ampere_channel.cpp)
 add_kext_test(test_nv_ampere_copy test_nv_ampere_copy.cpp)
+add_kext_test(test_nv_pushbuffer test_nv_pushbuffer.cpp)
 add_kext_test(test_nv_ampere_fence test_nv_ampere_fence.cpp)
 add_kext_test(test_nv_ampere_rm_plan test_nv_ampere_rm_plan.cpp)
 add_kext_test(test_nv_ampere_submit test_nv_ampere_submit.cpp)
@@ -592,6 +606,7 @@ add_kext_test(test_nv_gsp_rm_image test_nv_gsp_rm_image.cpp)
 add_kext_test(test_nv_gsp_rpc_frame test_nv_gsp_rpc_frame.cpp)
 add_kext_test(test_nv_gsp_rpc_response test_nv_gsp_rpc_response.cpp)
 add_kext_test(test_nv_gsp_rpc_transaction test_nv_gsp_rpc_transaction.cpp)
+add_kext_test(test_nv_gsp_status_queue_init test_nv_gsp_status_queue_init.cpp)
 add_kext_test(test_nv_gsp_wpr_boot_ucode test_nv_gsp_wpr_boot_ucode.cpp)
 add_kext_test(test_nv_gsp_wpr_ga107 test_nv_gsp_wpr_ga107.cpp)
 add_kext_test(test_nv_gsp_wpr_image test_nv_gsp_wpr_image.cpp)
@@ -675,13 +690,13 @@ add_kext_test(test_nv_intel_shared_surface_handoff test_nv_intel_shared_surface_
 # calls, and main() prints the exact '\n%d checks, %d failures\n' line and
 # returns failures ? 1 : 0 (test_intel_sink_ggtt_txn also renames its fails
 # counter to failures and spreads main() over several lines).
-# test_intel_gt_fill exercises the production gtEncodeFill32 encoder, which is
-# defined in phase0-kext/IntelGtBlitter.cpp, so that source is linked in with
-# target_sources. add_kext_test takes one source, and test_cmake_registration
-# reads only that two-argument form. First g++ readings (-Wall -Wextra
-# -Wpedantic), zero warnings, exit 0: 34, 14 and 32 checks, 0 failures.
+# test_intel_gt_fill exercises the production gtEncodeFill32 encoder. Since
+# t-01a7b0 that encoder is an inline definition in phase0-kext/IntelGtBlitter.hpp,
+# so no second source is linked in. add_kext_test takes one source, and
+# test_cmake_registration reads only that two-argument form. First g++
+# readings (-Wall -Wextra -Wpedantic), zero warnings, exit 0: 34, 14 and 32
+# checks, 0 failures.
 add_kext_test(test_intel_gt_fill test_intel_gt_fill.cpp)
-target_sources(test_intel_gt_fill PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../phase0-kext/IntelGtBlitter.cpp)
 add_kext_test(test_intel_gt_surface_handle_abi test_intel_gt_surface_handle_abi.cpp)
 add_kext_test(test_intel_sink_ggtt_txn test_intel_sink_ggtt_txn.cpp)
 
@@ -707,3 +722,33 @@ add_kext_test(test_nv_gsp_booter_patch test_nv_gsp_booter_patch.cpp)
 add_kext_test(test_nv_gsp_booter_run_plan test_nv_gsp_booter_run_plan.cpp)
 add_kext_test(test_nv_intel_shared_surface_handoff_provenance_teardown_success test_nv_intel_shared_surface_handoff_provenance_teardown_success.cpp)
 add_kext_test(test_nv_intel_shared_surface_handoff_teardown_failure test_nv_intel_shared_surface_handoff_teardown_failure.cpp)
+
+# Registered on 2026-11-03: test_intel_gt_wa_bb, the first host suite for
+# phase0-kext/IntelGtWaBb.hpp (card t-7fb825, Option B). It pins every
+# emitted dword and context-image slot value to a literal worked out from
+# the vendored Linux v6.12 i915 lines. The helpers it exercises are inline
+# definitions in that header, so no second source is linked in, and it uses
+# the two-argument add_kext_test form that test_cmake_registration reads.
+# First g++ 16.1.0 reading (-Wall -Wextra -Wpedantic -Werror), zero
+# warnings, exit 0: 308 checks, 0 failures.
+add_kext_test(test_intel_gt_wa_bb test_intel_gt_wa_bb.cpp)
+
+# Registered on 2026-11-03: test_nv_gsp_fwsec_vbios, the host suite for
+# phase0-kext/NVGspFwsecVbios.hpp (card t-7c8233, NV-GSP-FWSEC-PARSE). It
+# uses the two-argument add_kext_test form that test_cmake_registration
+# reads, and add_kext_test passes it NV_FIRMWARE_DIR, since ctest runs it
+# from tests/build.
+add_kext_test(test_nv_gsp_fwsec_vbios test_nv_gsp_fwsec_vbios.cpp)
+
+# Registered on 2026-11-03: test_nv_gsp_boot_write_list, the host suite for
+# phase0-kext/NVGspBootWriteList.hpp (card t-e7ecfd). It pins the GSP-side
+# steps of nvGspPlanGa107BootstrapWriteOrder (engine reset, BCR_CTRL,
+# MAILBOX0, MAILBOX1) as ordered offset/value pairs checked against the
+# vendored GA102 headers, with one golden write list per LIBOS list address
+# and negative controls for order, aperture, offset, value and policy. It
+# builds from its own .cpp alone and uses the two-argument add_kext_test
+# form that test_cmake_registration reads. Measured standalone g++ reading
+# (-std=c++17 -Wall -Wextra -Wpedantic -Werror), zero warnings, exit 0,
+# rebuilt from the repo root on both the working-tree and staged copies:
+# 244 checks, 0 failures. An earlier 348 figure here did not reproduce.
+add_kext_test(test_nv_gsp_boot_write_list test_nv_gsp_boot_write_list.cpp)

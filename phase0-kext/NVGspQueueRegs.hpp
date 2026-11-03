@@ -8,9 +8,14 @@
 using NVGspRegU32 = unsigned int;
 
 // NVIDIA open RM sources:
-//   published/turing/tu102/dev_gsp.h
-//   kern_gpu_tu102.c::gpuGetGspMsgQueueRegisters_TU102()
-// GA10x, including GA107, dispatches this GSP queue-register HAL to TU102.
+//   published/ampere/ga102/dev_gsp.h, published/turing/tu102/dev_gsp.h:
+//     NV_PGSP_QUEUE_HEAD(i) = 0x110c00 + i*8, NV_PGSP_QUEUE_HEAD__SIZE_1 = 8
+//   kernel_gsp_tu102.c::kgspSetCmdQueueHead_TU102() writes NV_PGSP_QUEUE_HEAD(i)
+// GA10x, including GA107, dispatches kgspSetCmdQueueHead to the TU102 HAL.
+// The TU10x/GA10x published headers do not define QUEUE_TAIL or MSGQ_HEAD/TAIL.
+// QUEUE_TAIL = 0x110c04 + i*8 matches published/blackwell/gb20b/dev_gsp.h only;
+// the MSGQ_HEAD/MSGQ_TAIL offsets below have no open-RM GA10x header source and
+// must be treated as unverified until confirmed against hardware or RM code.
 #define NV_GSP_QUEUE_REGISTER_COUNT               8u
 #define NV_GSP_RM_QUEUE_INDEX                     0u
 #define NV_GSP_QUEUE_REGISTER_STRIDE              0x00000008u

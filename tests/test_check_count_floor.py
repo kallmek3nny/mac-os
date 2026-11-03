@@ -1389,6 +1389,22 @@ MEASURED = {
     # pairwise-distinct verdict-name walks and the per-domain accessor walk; a
     # drop of ~30 is a deleted loop bound.
     "test_intel_gt_forcewake": 188,
+    # Measured 2026-11-03 by running tests/build/test_intel_gt_render_context.exe,
+    # first reading of a new suite:
+    #   test_intel_gt_render_context 155 checks, 0 failures
+    "test_intel_gt_render_context": 155,
+    # Measured 2026-11-03 by running tests/build/test_intel_gt_teardown.exe, the
+    # FIRST target ever to compile phase0-kext/IntelGtTeardown.hpp (t-5110bd):
+    #   test_intel_gt_teardown 2351 checks, 0 failures
+    # Re-measured 2026-11-03 after IG_GTTD_STEP_RESTORE_IRQ_MASKS became release
+    # index 0 (kReleaseOrder and both step-range checks in
+    # tests/test_intel_gt_teardown.cpp updated to match):
+    #   test_intel_gt_teardown 2370 checks, 0 failures
+    # A +19 movement from 2351, following that release-order change.
+    # g++ -std=c++17 -Wall -Wextra -Wpedantic build, zero warnings,
+    # exited 0. NOT yet an MSVC reading; tests\build-msvc.bat turns it into the
+    # gate's own number. Eleven groups, testNegativeControls among them.
+    "test_intel_gt_teardown": 2370,
     "test_intel_gt_batch": 289,
     "test_intel_gt_blt": 213,
     "test_intel_gt_image": 111,
@@ -1396,9 +1412,28 @@ MEASURED = {
     "test_intel_gt_exec": 123,
     "test_intel_gt_cmd": 120,
     "test_intel_fb_present": 140,
+    # Measured 2026-11-03 by running tests/build/test_intel_gt_wa_bb.exe after the
+    # workaround batch-buffer suite (t-7fb825) was registered in
+    # tests/CMakeLists.txt and the UNKNOWN list in
+    # phase0-kext/IntelGtRenderContext.hpp stopped naming the workaround slots:
+    #   test_intel_gt_wa_bb 308 checks, 0 failures
+    # Exit code 0. This is a fresh reading of a new suite, not an arithmetic
+    # edit of an earlier count.
+    "test_intel_gt_wa_bb": 308,
     "test_decode": 186,
-    "test_falcon": 239,
-    "test_riscv_ucode": 214,
+    # Re-measured 2026-11-03 by running tests/build/test_falcon.exe after the
+    # NV-GSP-RISCV-STARTED predicate (t-84985c) and its table-driven host test
+    # were added to phase0-kext/NVFalcon.hpp and tests/test_falcon.cpp:
+    #   test_falcon 304/304 passed, 0 failed
+    # Exit code 0. This is a fresh reading, not an arithmetic edit of the 239
+    # recorded above.
+    "test_falcon": 304,
+    # Re-measured 2026-11-03 by running tests/build-msvc.bat (ctest: 102/102
+    # passed) and then tests/build/test_riscv_ucode.exe directly:
+    #   test_riscv_ucode 250 checks, 0 failures
+    # Exit code 0. This is a fresh reading, not an arithmetic edit of the 214
+    # previously recorded here.
+    "test_riscv_ucode": 250,
     "test_gsp_boot": 368,
     "test_gsp_stage": 181,
     "test_intel_display": 480,
@@ -1429,7 +1464,7 @@ MEASURED = {
     # no binary for any of them when this was written, so tests\build-msvc.bat is
     # what turns them into the gate's own numbers.
     #   test_intel_gt_copy_plan 75 checks, 0 failures
-    #   test_intel_gt_csb 71 checks, 0 failures
+    #   test_intel_gt_csb 149 checks, 0 failures
     #   test_intel_gt_dispatch 30 checks, 0 failures
     #   test_intel_gt_lrc 74 checks, 0 failures
     #   test_intel_gt_ppgtt 82 checks, 0 failures
@@ -1457,14 +1492,14 @@ MEASURED = {
     #   test_nv_gsp_radix3 84 checks, 0 failures
     #   test_nv_gsp_rm_image 45 checks, 0 failures
     #   test_nv_gsp_rpc_frame 59 checks, 0 failures
-    #   test_nv_gsp_rpc_response 108 checks, 0 failures
+    #   test_nv_gsp_rpc_response 544 checks, 0 failures
     #   test_nv_gsp_rpc_transaction 73 checks, 0 failures
     #   test_nv_gsp_wpr_boot_ucode 41 checks, 0 failures
     #   test_nv_gsp_wpr_ga107 61 checks, 0 failures
     #   test_nv_gsp_wpr_image 97 checks, 0 failures
     #   test_nv_gsp_wpr_meta 78 checks, 0 failures
     "test_intel_gt_copy_plan": 75,
-    "test_intel_gt_csb": 71,
+    "test_intel_gt_csb": 149,
     "test_intel_gt_dispatch": 30,
     "test_intel_gt_lrc": 74,
     "test_intel_gt_ppgtt": 82,
@@ -1492,7 +1527,7 @@ MEASURED = {
     "test_nv_gsp_radix3": 84,
     "test_nv_gsp_rm_image": 45,
     "test_nv_gsp_rpc_frame": 59,
-    "test_nv_gsp_rpc_response": 108,
+    "test_nv_gsp_rpc_response": 544,
     "test_nv_gsp_rpc_transaction": 73,
     "test_nv_gsp_wpr_boot_ucode": 41,
     "test_nv_gsp_wpr_ga107": 61,
@@ -1568,13 +1603,13 @@ MEASURED = {
     #   test_intel_plane_program_plan 127 checks, 0 failures
     #   test_intel_plane_retirement_evidence 116 checks, 0 failures
     #   test_intel_plane_transition_plan 77 checks, 0 failures
-    #   test_nv_gsp_booter_exec_sequence_plan 67 checks, 0 failures
+    #   test_nv_gsp_booter_exec_sequence_plan 110 checks, 0 failures
     #   test_nv_gsp_booter_recovery_plan 141 checks, 0 failures
     "test_intel_display_transaction_lifetime": 119,
     "test_intel_plane_program_plan": 127,
     "test_intel_plane_retirement_evidence": 116,
     "test_intel_plane_transition_plan": 77,
-    "test_nv_gsp_booter_exec_sequence_plan": 67,
+    "test_nv_gsp_booter_exec_sequence_plan": 110,
     "test_nv_gsp_booter_recovery_plan": 141,
     # Measured 2026-11-01, after the six above: first readings of the GSP
     # booter transaction-lifetime and transaction recovery-contract suites and
@@ -1601,7 +1636,7 @@ MEASURED = {
     # '%d failure(s)' line and a 'tests passed' puts with no check counter.
     # Each check helper now counts its calls, and main() prints the exact
     # "\n%d checks, %d failures\n" line with a failures ? 1 : 0 tail.
-    # test_intel_gt_fill links phase0-kext/IntelGtBlitter.cpp for
+    # test_intel_gt_fill linked phase0-kext/IntelGtBlitter.cpp (now .hpp) for
     # gtEncodeFill32. g++ -Wall -Wextra -Wpedantic build, zero warnings, each
     # exited 0. NOT yet MSVC readings; tests\build-msvc.bat turns them into
     # the gate's own numbers. SourcesStillCallChecks counts fewer than 20
@@ -1651,6 +1686,32 @@ MEASURED = {
     "test_nv_gsp_booter_run_plan": 95,
     "test_nv_intel_shared_surface_handoff_provenance_teardown_success": 40,
     "test_nv_intel_shared_surface_handoff_teardown_failure": 29,
+    # Measured 2026-11-03: first reading of the NVIDIA pushbuffer suite
+    # (t-877382), registered with its final printf already in the exact
+    # "\n%d checks, %d failures\n" format on int counters and a
+    # 'gFailures?1:0' tail. g++ 16.1.0 (MinGW-W64 ucrt) with -std=c++17 -Wall
+    # -Wextra -Werror, zero warnings, exited 0. NOT yet an MSVC reading;
+    # tests\build-msvc.bat turns it into the gate's own number.
+    #   test_nv_pushbuffer 817 checks, 0 failures
+    "test_nv_pushbuffer": 817,
+    # Measured 2026-11-03: first reading of the GSP status-queue init suite
+    # (t-911d38), a pure GspStatusQueueInit counterpart host-tested against
+    # the existing NVGspQueue{Plan,Memory,Init} layout. Host build reading;
+    # NOT yet an MSVC reading. tests\build-msvc.bat turns it into the gate's
+    # own number.
+    #   test_nv_gsp_status_queue_init 130 checks
+    "test_nv_gsp_status_queue_init": 130,
+    # Measured 2026-11-03 (t-e7ecfd): first reading of the GSP boot
+    # write-list suite, a pure plan that turns the GSP-side steps of
+    # nvGspPlanGa107BootstrapWriteOrder into ordered register offset/value
+    # pairs. g++ -std=c++17 -Wall -Wextra -Wpedantic build, exit 0. Re-run
+    # after the fixture-missing guard was added to the suite: still 244.
+    # A second "test_nv_gsp_boot_write_list" key of 348 used to follow this
+    # entry. The rebuilt suite did not reproduce it, and because the later key
+    # wins, it silently overrode this one, so it was removed. NOT yet an MSVC
+    # reading; tests\build-msvc.bat turns it into the gate's own number.
+    #   test_nv_gsp_boot_write_list 244 checks, 0 failures
+    "test_nv_gsp_boot_write_list": 244,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

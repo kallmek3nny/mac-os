@@ -217,6 +217,142 @@ static void testNullsAndVerdicts(void) {
         check("verdict named",std::strcmp(nvGspRpcResponseVerdictName(x),"unknown")!=0);
 }
 
+// GSP_INIT_DONE is GSP-originated: identity is the function alone, the
+// observed sequence is recorded but never judged, and rpc_result is then
+// judged like a matched reply.
+static void testInitDoneRecognizer(void) {
+    std::printf("\n8. GSP_INIT_DONE (0x1001) is recognized by function alone\n");
+    checkU32("init-done event id",NV_GSP_MSG_EVENT_GSP_INIT_DONE,0x1001u);
+
+    const NVGspRespU32 sequences[]={0u,1u,0x5a5au,0xffffffffu};
+    for (NVGspRespU32 seq : sequences) {
+        NVGspRpcFramePlan f=frame(NV_GSP_MSG_EVENT_GSP_INIT_DONE,seq);
+        f.prefix[10]=0u;
+        f.prefix[11]=0x13572468u;
+        NVGspRpcResponsePlan r={};
+        checkU32("init done succeeds for any sequence",
+                 nvGspRecognizeInitDoneNoCc(f.prefix,f.queueMessageBytes,&r),
+                 NV_GSP_RPC_RESPONSE_MATCHED_SUCCESS);
+        check("init done structural",r.structurallyValid);
+        check("init done matched",r.matchesExpected);
+        check("init done succeeded",r.rpcSucceeded);
+        check("init done not async",!r.asyncEvent);
+        checkU32("init done function",r.function,NV_GSP_MSG_EVENT_GSP_INIT_DONE);
+        checkU32("observed sequence recorded",r.sequence,seq);
+        checkU32("init done result",r.rpcResult,0u);
+        checkU32("init done private result preserved",r.rpcResultPrivate,0x13572468u);
+    }
+
+    // Reference: kgspWaitForRmInitDone_IMPL (kernel_gsp.c:6264) resets the
+    // thread-state timeout, polls rpcRecvPoll() for
+    // NV_VGPU_MSG_EVENT_GSP_INIT_DONE, then returns the record's nonzero
+    // rpc_result as the init failure (gspRmInitialized stays false and
+    // init_done_v.bIsD3Hot is never read). Every row is a record the
+    // recognizer must not accept as a completed INIT_DONE, and no row's
+    // verdict may depend on the observed sequence.
+    static const NVGspRespU32 kFrameBytes=0xffffffffu; // use the frame's size
+    struct InitDoneReject {
+        const char *label;
+        NVGspRespU32 function;
+        NVGspRespU32 rpcResult;
+        void (*mutate)(NVGspRpcFramePlan &);
+        NVGspRespU32 recordBytes;
+        NVGspRespU32 want;
+    };
+    const InitDoneReject rejects[]={
+        // A different message is traffic to drain, never INIT_DONE.
+        {"cpu function 0x0001",0x0001u,0u,nullptr,kFrameBytes,
+         NV_GSP_RPC_RESPONSE_ASYNC_EVENT},
+        {"event base 0x1000",0x1000u,0u,nullptr,kFrameBytes,
+         NV_GSP_RPC_RESPONSE_ASYNC_EVENT},
+        {"run cpu sequencer 0x1002",0x1002u,0u,nullptr,kFrameBytes,
+         NV_GSP_RPC_RESPONSE_ASYNC_EVENT},
+        {"unknown function 0x4444",0x4444u,0u,nullptr,kFrameBytes,
+         NV_GSP_RPC_RESPONSE_ASYNC_EVENT},
+        // INIT_DONE carrying a failure: kernel RM fails init with this status.
+        {"init status 0x1",NV_GSP_MSG_EVENT_GSP_INIT_DONE,0x1u,nullptr,kFrameBytes,
+         NV_GSP_RPC_RESPONSE_MATCHED_ERROR},
+        {"init status 0x40",NV_GSP_MSG_EVENT_GSP_INIT_DONE,0x40u,nullptr,kFrameBytes,
+         NV_GSP_RPC_RESPONSE_MATCHED_ERROR},
+        // INIT_DONE whose result is still pending has not completed.
+        {"pending init done",NV_GSP_MSG_EVENT_GSP_INIT_DONE,NV_GSP_RPC_RESULT_PENDING,
+         nullptr,kFrameBytes,NV_GSP_RPC_RESPONSE_RESULT_PENDING},
+        // Structurally broken INIT_DONE records.
+        {"init done bad magic",NV_GSP_MSG_EVENT_GSP_INIT_DONE,0u,
+         [](NVGspRpcFramePlan &m){m.prefix[0]^=1u;},kFrameBytes,
+         NV_GSP_RPC_RESPONSE_BAD_MCTP},
+        {"init done bad nvdm",NV_GSP_MSG_EVENT_GSP_INIT_DONE,0u,
+         [](NVGspRpcFramePlan &m){m.prefix[3]^=1u;},kFrameBytes,
+         NV_GSP_RPC_RESPONSE_BAD_NVDM},
+        {"init done bad length",NV_GSP_MSG_EVENT_GSP_INIT_DONE,0u,
+         [](NVGspRpcFramePlan &m){m.prefix[4]++;},kFrameBytes,
+         NV_GSP_RPC_RESPONSE_BAD_LENGTH},
+        {"init done bad version",NV_GSP_MSG_EVENT_GSP_INIT_DONE,0u,
+         [](NVGspRpcFramePlan &m){m.prefix[6]^=0x01000000u;},kFrameBytes,
+         NV_GSP_RPC_RESPONSE_BAD_VERSION},
+        {"init done bad signature",NV_GSP_MSG_EVENT_GSP_INIT_DONE,0u,
+         [](NVGspRpcFramePlan &m){m.prefix[7]^=1u;},kFrameBytes,
+         NV_GSP_RPC_RESPONSE_BAD_SIGNATURE},
+        {"init done one byte short of its header",NV_GSP_MSG_EVENT_GSP_INIT_DONE,0u,
+         nullptr,NV_GSP_RPC_PREFIX_BYTES-1u,NV_GSP_RPC_RESPONSE_TOO_SHORT},
+        {"init done one dword short of its header",NV_GSP_MSG_EVENT_GSP_INIT_DONE,0u,
+         nullptr,NV_GSP_RPC_PREFIX_BYTES-4u,NV_GSP_RPC_RESPONSE_TOO_SHORT},
+        {"init done oversize record",NV_GSP_MSG_EVENT_GSP_INIT_DONE,0u,
+         nullptr,NV_GSP_QUEUE_ELEMENT_MAX_BYTES+1u,NV_GSP_RPC_RESPONSE_BAD_RECORD_SIZE},
+        // Structure is judged before identity: a broken record is never
+        // drained as async traffic (header: ASYNC_EVENT is structurally valid).
+        {"other function short record",0x1002u,0u,
+         nullptr,NV_GSP_RPC_PREFIX_BYTES-1u,NV_GSP_RPC_RESPONSE_TOO_SHORT},
+        {"other function bad signature",0x1002u,0u,
+         [](NVGspRpcFramePlan &m){m.prefix[7]^=1u;},kFrameBytes,
+         NV_GSP_RPC_RESPONSE_BAD_SIGNATURE},
+    };
+    for (const InitDoneReject &c : rejects) {
+        const bool writesOut=c.want==NV_GSP_RPC_RESPONSE_ASYNC_EVENT ||
+                             c.want==NV_GSP_RPC_RESPONSE_MATCHED_ERROR;
+        for (NVGspRespU32 seq : sequences) {
+            NVGspRpcFramePlan msg=frame(c.function,seq);
+            msg.prefix[10]=c.rpcResult;
+            if (c.mutate) c.mutate(msg);
+            const NVGspRespU32 bytes=
+                c.recordBytes==kFrameBytes?msg.queueMessageBytes:c.recordBytes;
+            NVGspRpcResponsePlan r={};
+            if (!writesOut) std::memset(&r,0xa5,sizeof(r));
+            const NVGspRpcResponsePlan before=r;
+            const NVGspRespU32 got=nvGspRecognizeInitDoneNoCc(msg.prefix,bytes,&r);
+            checkU32(c.label,got,c.want);
+            check("rejected record is never init success",!nvGspRpcResponseSucceeded(got));
+            if (c.want==NV_GSP_RPC_RESPONSE_ASYNC_EVENT) {
+                check("other structural",r.structurallyValid);
+                check("other async",r.asyncEvent);
+                check("other not matched",!r.matchesExpected);
+                check("other not success",!r.rpcSucceeded);
+                checkU32("other function recorded",r.function,c.function);
+                checkU32("other sequence recorded",r.sequence,seq);
+            } else if (c.want==NV_GSP_RPC_RESPONSE_MATCHED_ERROR) {
+                check("init error structural",r.structurallyValid);
+                check("init error matched",r.matchesExpected);
+                check("init error not succeeded",!r.rpcSucceeded);
+                check("init error not async",!r.asyncEvent);
+                checkU32("init status preserved",r.rpcResult,c.rpcResult);
+                checkU32("init error sequence recorded",r.sequence,seq);
+            } else {
+                check("init-done refusal atomic",std::memcmp(&r,&before,sizeof(r))==0);
+            }
+        }
+    }
+
+    NVGspRpcFramePlan base=frame(NV_GSP_MSG_EVENT_GSP_INIT_DONE,9u);
+    base.prefix[10]=0u;
+
+    NVGspRpcResponsePlan n={};
+    checkU32("init done null prefix",nvGspRecognizeInitDoneNoCc(nullptr,56u,&n),
+             NV_GSP_RPC_RESPONSE_NULL_INPUT);
+    checkU32("init done null output",
+             nvGspRecognizeInitDoneNoCc(base.prefix,base.queueMessageBytes,nullptr),
+             NV_GSP_RPC_RESPONSE_NULL_OUTPUT);
+}
+
 int main(void) {
     std::printf("NVGspRpcResponse.hpp -- GSP-RM response semantics\n");
     testMatchedSuccess();
@@ -226,6 +362,7 @@ int main(void) {
     testTransactionValidation();
     testPendingAndTransportRefusals();
     testNullsAndVerdicts();
+    testInitDoneRecognizer();
     std::printf("\n%d checks, %d failures\n",gChecks,gFailures);
     return gFailures?1:0;
 }
