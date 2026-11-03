@@ -145,12 +145,15 @@ for c in /sys/class/drm/card*-*; do
     echo "    enabled   $(cat $c/enabled 2>/dev/null)"
     echo "    dpms      $(cat $c/dpms 2>/dev/null)"
     echo "    modes     [$(cat $c/modes 2>/dev/null | tr '\n' ' ')]"
-    if [ -s "$c/edid" ]; then
-        cp "$c/edid" "$EDIDDIR/$(basename $c).edid" 2>/dev/null
-        echo "    edid      $(stat -c %s $c/edid 2>/dev/null) bytes -> saved"
+    # sysfs declares the connector edid bin_attribute with .size = 0 (drm_sysfs.c),
+    # so [ -s ] and stat always report 0 bytes; count the bytes by reading instead.
+    edid_n=$(cat "$c/edid" 2>/dev/null | wc -c) || edid_n=0
+    if [ "${edid_n:-0}" -gt 0 ]; then
+        cat "$c/edid" > "$EDIDDIR/$(basename "$c").edid" 2>/dev/null || true
+        echo "    edid      $edid_n bytes (counted by read; sysfs size is 0) -> saved"
         od -A x -t x1 "$c/edid" 2>/dev/null | head -8 | sed 's/^/      /'
     else
-        echo "    edid      absent or empty"
+        echo "    edid      absent or empty (0 bytes read)"
     fi
 done
 echo
