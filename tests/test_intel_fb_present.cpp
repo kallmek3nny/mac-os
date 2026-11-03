@@ -330,6 +330,29 @@ static void testAcceptPath(void)
              igFbInheritable(OBSERVED_CTL, GOOD_STRIDE, GOOD_SIZE), 2u);
 
     //
+    //  The Y-tiled-only word 0x82001000 (FB-5b, t-47502d). igFbInheritable()
+    //  refuses the observed word above for compression and never reads tiling,
+    //  so that case cannot show tiling alone is refused. This word is the linear
+    //  fixture plus bit 12 only: bit 15 is clear, igFbInheritable() passes it,
+    //  and igPresentLinearLayout() is the only check that refuses it. GOOD_CTL
+    //  was this word until f74e18f, so before FB-5 a Y-tiled plane passed the
+    //  whole suite.
+    //
+    checkU32("the Y-tiled-only word is the linear fixture plus Y tiling",
+             0x82001000u, GOOD_CTL | 0x00001000u);
+    checkU32("the Y-tiled-only word has Y tiling",
+             igFbTiling(0x82001000u), IG_FB_TILING_Y);
+    checkU32("igFbInheritable passes the Y-tiled-only word (bit 15 clear)",
+             igFbInheritable(0x82001000u, GOOD_STRIDE, GOOD_SIZE), 0u);
+    checkU32("the linear fixture passes igPresentLinearLayout",
+             (unsigned)igPresentLinearLayout(GOOD_CTL), 1u);
+    checkU32("igPresentLinearLayout refuses the Y-tiled-only word",
+             (unsigned)igPresentLinearLayout(0x82001000u), 0u);
+    checkU32("the Y-tiled-only word is refused as NOT_INHERITABLE",
+             igPresentVerdict(0x82001000u, GOOD_STRIDE, GOOD_SIZE, GOOD_SURF,
+                              GOOD_APERTURE), 2u);
+
+    //
     //  The stride arithmetic, checked rather than asserted in a comment. 64 * 128
     //  = 8192, and the first draft's comment said 16 * 512 = 8192 while the unit
     //  is 128, so that field value was 2048 bytes -- short of a 1280 * 4 row, and
