@@ -1,0 +1,3 @@
+Intel GT stage 3: INCOMPLETE
+driver-published boot-stage evidence
+INCOMPLETE: 8086:9a68 provider count (observed 0; expected 1)

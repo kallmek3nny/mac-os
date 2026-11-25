@@ -49,29 +49,23 @@
 //  STRICTER THAN i915, deliberately
 //  --------------------------------
 //  - i915 accepts a STOP_RING timeout with HEAD == TAIL (:1681-1688) because
-//    its caller goes on to reset the engine. The bring-up attempts no reset
-//    (INTEL-GT-BRINGUP.md:41), so release needs BOTH MODE_IDLE and an empty
-//    ring, as in :1852-1860, and a timed-out wait is a quarantine.
+//    its caller goes on to reset the engine. Release here needs BOTH MODE_IDLE
+//    and an empty ring, as in :1852-1860, even following a proven BCS0 reset.
+//    A timed-out wait is a quarantine.
 //  - The STOP_RING bit must read back set. RING_MI_MODE is a MASKED /
 //    MASKED_FIELD row of IntelGtRegSemantics.hpp, so bit 8 is the legitimate
 //    proof the request landed; MODE_IDLE is that row's hwOwnedMask and is
 //    judged on its own.
 //  - An all-ones read (device gone, BAR not decoding) would pass both bit
 //    tests, so any all-ones sample is refused first.
-//  - Software must agree: the last submission retired through the CSB and no
-//    hang was observed. A hang is never released: only a reset could prove the
-//    engine stopped walking memory.
+//  - Software must agree: either the last submission retired through the CSB
+//    without a hang, or IntelGtReset.hpp proved reset and queue quiescence.
+//    The second case aborts the job; it does not claim a CSB retirement.
 //  - A failed idle verdict leaves STOP_RING requested. That bit halts the CS
 //    (:1636-1638); clearing it would let a non-idle engine continue.
 //
-//  NOT PORTED, deliberately
-//  ------------------------
-//  - Wa_22011802037 (RING_MODE_GEN7 GEN12_GFX_PREFETCH_DISABLE,
-//    intel_engine_regs.h:192, :199) precedes a reset (:1636-1642) and its
-//    applicability test is not vendored. No RING_MODE_GEN7 write is added.
-//  - The pending MI_FORCE_WAKE wait, intel_engine_wait_for_pending_mi_fw()
-//    (intel_engine_cs.c:1762; BCS0 polls MSG_IDLE_BCS, intel_gt_regs.h:890,
-//    per :1701-1709), is not modelled.
+//  Reset-only prefetch disable and pending MI_FORCE_WAKE handling live in
+//  IntelGtReset.hpp. This release path still independently proves idle.
 //
 //  REGISTER WRITES
 //  ---------------
@@ -116,6 +110,8 @@ struct IGGtTeardownState {
     bool restoreUncertain;  // a scanout or surface PPGTT restore already failed
     bool forcewakeHeld;     // fRenderWake || fGTWake
     bool dmaHeld;           // fPool or fDMA still held
+    bool resetQuiesced;     // both BCS0 reset acks, queue reset and idle verified;
+                            // permits teardown, never reports job completion
 };
 
 // Pre-check verdicts. Zero remains the caller's uninitialised sentinel.
@@ -136,11 +132,15 @@ static inline IGU32 igGtTeardownPrecheck(const IGGtTeardownState *s)
     if (!s->submitted) {
         // Nothing ran, so a pending, unretired or hung submission is a
         // contradiction, not a state to release from.
-        if (s->submissionPending || !s->retired || s->hangObserved)
+        if (s->submissionPending || !s->retired || s->hangObserved || s->resetQuiesced)
             return IG_GTTD_PRE_QUARANTINE_INCONSISTENT;
         return IG_GTTD_PRE_RELEASE_UNSUBMITTED;
     }
     if (!s->engineClaimed) return IG_GTTD_PRE_QUARANTINE_INCONSISTENT;
+    if (s->resetQuiesced) {
+        if (s->submissionPending) return IG_GTTD_PRE_QUARANTINE_INCONSISTENT;
+        return IG_GTTD_PRE_STOP_AND_SAMPLE;
+    }
     if (s->hangObserved) return IG_GTTD_PRE_QUARANTINE_HANG;
     if (s->submissionPending || !s->retired) return IG_GTTD_PRE_QUARANTINE_PENDING;
     return IG_GTTD_PRE_STOP_AND_SAMPLE;
@@ -322,7 +322,8 @@ static inline const char *igGtTeardownStepName(IGU32 step)
 static inline IGU32 igGtTeardownSleepVerdict(const IGGtTeardownState *s)
 {
     if (!s) return IG_GTTD_SLEEP_REFUSE_NULL;
-    if (s->restoreUncertain || s->hangObserved) return IG_GTTD_SLEEP_REFUSE_QUARANTINED;
+    if (s->restoreUncertain || s->hangObserved || s->resetQuiesced)
+        return IG_GTTD_SLEEP_REFUSE_QUARANTINED;
     if (s->submitted || s->submissionPending || !s->retired) return IG_GTTD_SLEEP_REFUSE_SUBMITTED;
     if (s->engineClaimed) return IG_GTTD_SLEEP_REFUSE_ENGINE_OWNED;
     if (s->forcewakeHeld || s->dmaHeld) return IG_GTTD_SLEEP_REFUSE_RESOURCES;

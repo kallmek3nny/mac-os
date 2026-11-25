@@ -20,9 +20,20 @@ Source paths on the laptop: `/lib/firmware/nvidia/ga107/gsp/*.zst`
 (decompressed with `zstd -d`). The 570.144 revision was chosen over the
 535.113.01 sibling because it is the newer of the two shipped for this die.
 
-Also present on the laptop but **not** copied: `/lib/firmware/nvidia/595.84/gsp_ga10x.bin`
-at 72,865,776 bytes — the full GSP firmware image. Too large to carry here and
-not needed until Phase 4 actually reaches the RM-image stage.
+The laptop also held `/lib/firmware/nvidia/595.84/gsp_ga10x.bin` at 72,865,776
+bytes. On 2026-11-15 the same release's full image was recovered from NVIDIA's
+official package into `F:\nv3050-build-vm\firmware-reference\595.84`, outside
+the repository. Its embedded version and size match the earlier record, and
+the production RM-image planner accepts it. Provenance and release-coherence
+limits are recorded in `reference/recon-reports/gsp-rm-59584-reference.md`.
+
+A release-matched **610.57.04** set is now available externally as well, matching
+the vendored OpenRM source. Its production bootloader and both Booters were
+extracted from exact-tag-verified generated inputs using NVIDIA's official
+extractor; all three are byte-identical to the original fixtures here. The new
+RM image passes exact-release and staging checks. See
+`reference/recon-reports/gsp-61057-reference-set.md` for hashes and remaining
+hardware/FWSEC requirements.
 
 ## Verification
 

@@ -149,31 +149,69 @@ static void heapClamp(void)
 static void heapMinimumBoundary(void)
 {
     const NVGspWprU64 fb=0x0000000100000000ull;
-
-    NVGspGa107HeapPlan poison;
-    std::memset(&poison,0x3C,sizeof(poison));
-    NVGspGa107HeapPlan before=poison;
-
-    // pre-WPR is fixed at 2 MiB. A 166 MiB post-WPR span leaves exactly
-    // 88 MiB inside the 256 MiB pre-scrubbed window. Open RM requires
-    // minGspFwHeapSizeMB < maxGspFwHeapSizeMB, so equality is invalid.
-    checkU32("88 MiB scrubbed max is refused",
-             nvGspGa107PlanFwHeap(fb,
-                                  fb-166ull*NV_GSP_GA107_MIB_BYTES,
-                                  &poison),
-             NV_GSP_GA107_WPR_POLICY_UNDERFLOW);
-    checkSame("88 MiB refusal atomic",&poison,&before,sizeof(poison));
-
+    // kernel_gsp.c:6466-6470 applies the minimum BEFORE the scrubbed maximum.
+    // With 2 MiB before the heap these posterior spans leave 89, 88, 87 and
+    // 1 MiB respectively. The registry-override assertion is irrelevant.
+    const struct { NVGspWprU64 post; NVGspWprU64 heap; } cases[]={
+        {0x0a500000ull,0x05900000ull},
+        {0x0a600000ull,0x05800000ull},
+        {0x0a700000ull,0x05700000ull},
+        {0x0fd00000ull,0x00100000ull},
+    };
+    for (const auto &c:cases) {
+        NVGspGa107HeapPlan p={};
+        checkU32("default heap accepts scrubbed maximum",
+                 nvGspGa107PlanFwHeap(fb,fb-c.post,&p),
+                 NV_GSP_GA107_WPR_POLICY_OK);
+        checkU64("default formula still 127 MiB",p.formulaBytes,0x07f00000ull);
+        checkU64("scrubbed maximum",p.maxPrescrubbedHeapBytes,c.heap);
+        checkU64("scrubbed maximum wins over minimum",p.heapBytes,c.heap);
+    }
     NVGspGa107HeapPlan p={};
-    checkU32("89 MiB scrubbed max is accepted",
-             nvGspGa107PlanFwHeap(fb,
-                                  fb-165ull*NV_GSP_GA107_MIB_BYTES,
-                                  &p),
+    checkU32("large synthetic FB default calculation",
+             nvGspGa107PlanFwHeap(0x20000000000ull,0x20000000000ull-0x00200000ull,&p),
              NV_GSP_GA107_WPR_POLICY_OK);
-    checkU64("89 MiB scrubbed max",p.maxPrescrubbedHeapBytes,
-             89ull*NV_GSP_GA107_MIB_BYTES);
-    checkU64("89 MiB final heap",p.heapBytes,
-             89ull*NV_GSP_GA107_MIB_BYTES);
+    checkU64("default formula is not capped at override maximum",p.formulaBytes,0x13e00000ull);
+    checkU64("large FB still respects scrubbed maximum",p.heapBytes,0x0fc00000ull);
+}
+
+static void completeReservationBound(void)
+{
+    NVGspGa107WprInput in=normalInput();
+    in.radix3ElfSize=0x09600000ull; // 150 MiB forces the heap-budget clamp
+    NVGspGa107WprPlan p={};
+    checkU32("exact 256 MiB complete reservation accepted",
+             nvGspPlanGa107ColdBootWpr(&in,&p),NV_GSP_GA107_WPR_POLICY_OK);
+    checkU64("exact reservation start",p.layout.gspFwRsvdStart,0xf0000000ull);
+    checkU64("exact reservation extent",in.fbSize-p.layout.gspFwRsvdStart,0x10000000ull);
+
+    // Keep the image placement fixed while varying the usable FB fraction.
+    // Rounding the posterior span leaves the heap budget unchanged, but the
+    // actual reservation exceeds the scrubbed window by this fraction.
+    const NVGspWprU64 fractions[]={1ull,0x10000ull,0xd0000ull};
+    for (NVGspWprU64 fraction:fractions) {
+        in.fbSize=0x100000000ull+fraction;
+        NVGspGa107WprPlan poison;
+        std::memset(&poison,0x3c,sizeof(poison));
+        const NVGspGa107WprPlan before=poison;
+        checkU32("unaligned reservation needs unavailable scrubber",
+                 nvGspPlanGa107ColdBootWpr(&in,&poison),
+                 NV_GSP_GA107_WPR_POLICY_REQUIRES_SCRUBBER);
+        checkSame("scrubber refusal atomic",&poison,&before,sizeof(poison));
+    }
+    in.fbSize=0x1000e0000ull;
+    checkU32("posterior rounding can fit unaligned FB",
+             nvGspPlanGa107ColdBootWpr(&in,&p),NV_GSP_GA107_WPR_POLICY_OK);
+    checkU64("rounded posterior reduces full reservation",in.fbSize-p.layout.gspFwRsvdStart,
+             0x0ffe0000ull);
+    in=normalInput(); in.fbSize+=1ull;
+    checkU32("unaligned FB with unclamped heap is valid",
+             nvGspPlanGa107ColdBootWpr(&in,&p),NV_GSP_GA107_WPR_POLICY_OK);
+    checkBool("unclamped heap fits complete window",
+              in.fbSize-p.layout.gspFwRsvdStart<=0x10000000ull,true);
+    checkBool("scrubber refusal has a diagnostic name",
+              std::strcmp(nvGspGa107WprPolicyVerdictName(
+                  NV_GSP_GA107_WPR_POLICY_REQUIRES_SCRUBBER),"requires-scrubber")==0,true);
 }
 
 static void refusalsAreAtomic(void)
@@ -216,6 +254,10 @@ static void refusalsAreAtomic(void)
                                   &heapPoison),
              NV_GSP_GA107_WPR_POLICY_UNDERFLOW);
     checkSame("heap exhaustion atomic",&heapPoison,&heapBefore,sizeof(heapPoison));
+    checkU32("zero whole MiB heap budget refused",
+             nvGspGa107PlanFwHeap(0x100000000ull,0xf0200000ull,&heapPoison),
+             NV_GSP_GA107_WPR_POLICY_UNDERFLOW);
+    checkSame("empty heap refusal atomic",&heapPoison,&heapBefore,sizeof(heapPoison));
 
     checkU32("null policy input",
              nvGspPlanGa107ColdBootWpr(nullptr,&poison),
@@ -233,6 +275,7 @@ int main(void)
     mmuLockWins();
     heapClamp();
     heapMinimumBoundary();
+    completeReservationBound();
     refusalsAreAtomic();
 
     std::printf("\n%d checks, %d failures\n",gChecks,gFailures);

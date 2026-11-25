@@ -259,4 +259,170 @@ static inline IGU32 igGtCsbEntryReadAction(IGU32 lower,
     return IG_GTCSB_READ_RETRY;
 }
 
+// The existing bring-up wait used 1000 outer polls. A frozen tail in a
+// 12-entry ring names at most 11 unconsumed entries, so the total-entry cap
+// below is derived from that same maximum work, not a new hardware limit.
+// Keeping an explicit local counter also bounds the inner drain independently
+// of callback-provided data. A retirement on the final allowed entry wins.
+#define IG_GTCSB_WAIT_POLLS_POLICY_1000          1000u
+#define IG_GTCSB_WAIT_ENTRY_LIMIT_POLICY        \
+    (IG_GTCSB_WAIT_POLLS_POLICY_1000 * (IG_GTCSB_ENTRIES_I915_12 - 1u))
+
+#define IG_GTCSB_WAIT_NOT_ATTEMPTED              0u
+#define IG_GTCSB_WAIT_RETIRED                    1u
+#define IG_GTCSB_WAIT_BAD_IO                     2u
+#define IG_GTCSB_WAIT_BAD_CONTEXT                3u
+#define IG_GTCSB_WAIT_BAD_HEAD                   4u
+#define IG_GTCSB_WAIT_POINTER_UNAVAILABLE        5u
+#define IG_GTCSB_WAIT_BAD_TAIL                   6u
+#define IG_GTCSB_WAIT_STALE                      7u
+#define IG_GTCSB_WAIT_PARSE_FAILED               8u
+#define IG_GTCSB_WAIT_ACK_FAILED                 9u
+#define IG_GTCSB_WAIT_ENTRY_LIMIT                10u
+#define IG_GTCSB_WAIT_TIMEOUT                    11u
+#define IG_GTCSB_WAIT_LIMIT                      12u
+
+struct IGGtCsbWaitIo {
+    void *context;
+    // Ordered MMIO reads: the Linux pointer-before-entry ordering uses rmb()
+    // (intel_execlists_submission.c:1875). Bringup's read32 supplies a barrier.
+    IGU32 (*read32)(void *, IGU32);
+    bool (*ack)(void *, IGU32, IGU32);
+    void (*sleep)(void *);
+};
+
+struct IGGtCsbWaitResult {
+    IGU32 verdict;
+    IGU32 head;             // last ACCEPTED ACK, not the candidate slot
+    IGU32 consumed;         // entries whose ACK was accepted
+    IGU32 polls;
+    IGU32 pointerWord;
+    IGU32 slot;             // candidate, or ENTRIES if none was read
+    IGU32 lower;
+    IGU32 upper;
+    IGU32 lowerAgain;
+    IGU32 upperAgain;
+    IGU32 readAction;
+    IGU32 staleRetries;
+    IGU32 parseVerdict;
+    IGU32 ackWord;
+    bool ackAttempted;      // for the latest candidate only
+    bool ackAccepted;
+    bool retired;
+};
+
+static inline bool igGtCsbWaitSucceeded(IGU32 verdict)
+{
+    return verdict == IG_GTCSB_WAIT_RETIRED;
+}
+
+static inline const char *igGtCsbWaitVerdictName(IGU32 verdict)
+{
+    switch (verdict) {
+    case IG_GTCSB_WAIT_NOT_ATTEMPTED:       return "not attempted";
+    case IG_GTCSB_WAIT_RETIRED:             return "acknowledged context retirement";
+    case IG_GTCSB_WAIT_BAD_IO:              return "invalid CSB callbacks or output";
+    case IG_GTCSB_WAIT_BAD_CONTEXT:         return "invalid expected context id";
+    case IG_GTCSB_WAIT_BAD_HEAD:            return "invalid CSB head";
+    case IG_GTCSB_WAIT_POINTER_UNAVAILABLE: return "CSB pointer unavailable";
+    case IG_GTCSB_WAIT_BAD_TAIL:            return "invalid CSB write pointer";
+    case IG_GTCSB_WAIT_STALE:               return "CSB stale retry limit reached";
+    case IG_GTCSB_WAIT_PARSE_FAILED:        return "CSB event refused";
+    case IG_GTCSB_WAIT_ACK_FAILED:          return "CSB acknowledgement not accepted";
+    case IG_GTCSB_WAIT_ENTRY_LIMIT:         return "CSB consumed-entry limit reached";
+    case IG_GTCSB_WAIT_TIMEOUT:             return "CSB retirement poll limit reached";
+    default:                               return "unknown CSB wait verdict";
+    }
+}
+
+// BCS0's synchronous wait, with one frozen tail per outer poll and natural
+// modulo wrap as in process_csb() (intel_execlists_submission.c:1817-2047).
+// Read four entry dwords exactly once in low/high/low/high order, then use the
+// existing read-action helper and sole TGL parser. Stale entries yield to the
+// caller's sleepForInterrupt step without ACK or head movement.
+//
+// Committing only after an accepted ACK is this driver's ownership policy.
+// A failed ACK may have issued a store, but proves neither consumption nor
+// retirement. The caller retains fault/reset ownership on every failure.
+// Local head/counters, rather than callback-visible diagnostics, drive bounds.
+static inline IGU32 igGtCsbWaitBcs0(const IGGtCsbWaitIo *io,
+                                    IGU32 expectedContextId, IGU32 initialHead,
+                                    IGGtCsbWaitResult *out)
+{
+    if (!out) return IG_GTCSB_WAIT_BAD_IO;
+    *out = IGGtCsbWaitResult{};
+    out->head = initialHead;
+    out->slot = IG_GTCSB_ENTRIES_I915_12;
+    if (!io || !io->context || !io->read32 || !io->ack || !io->sleep)
+        return out->verdict = IG_GTCSB_WAIT_BAD_IO;
+    if (!igGtCsbExpectedContextIdOk(expectedContextId))
+        return out->verdict = IG_GTCSB_WAIT_BAD_CONTEXT;
+    if (initialHead >= IG_GTCSB_ENTRIES_I915_12)
+        return out->verdict = IG_GTCSB_WAIT_BAD_HEAD;
+
+    const IGGtCsbWaitIo ops = *io;
+    const IGU32 base = IG_GT_BLT_RING_BASE_I915_0x22000;
+    const IGU32 pointerOffset = base + IG_GTCSB_CONTEXT_STATUS_PTR_I915_0x3A0;
+    IGU32 head = initialHead, consumed = 0u, staleRetries = 0u;
+    for (IGU32 poll = 0u; poll < IG_GTCSB_WAIT_POLLS_POLICY_1000; ++poll) {
+        out->polls = poll + 1u;
+        const IGU32 pointer = ops.read32(ops.context, pointerOffset);
+        out->pointerWord = pointer;
+        if (pointer == 0xFFFFFFFFu)
+            return out->verdict = IG_GTCSB_WAIT_POINTER_UNAVAILABLE;
+        if (!igGtCsbWritePointerOk(pointer))
+            return out->verdict = IG_GTCSB_WAIT_BAD_TAIL;
+        const IGU32 tail = igGtCsbWritePointer(pointer);
+        while (head != tail) {
+            const IGU32 slot = igGtCsbNextSlot(head);
+            const IGU32 relative = igGtCsbSlotOffset(slot);
+            if (slot >= IG_GTCSB_ENTRIES_I915_12 || relative == 0xFFFFFFFFu)
+                return out->verdict = IG_GTCSB_WAIT_BAD_HEAD;
+            out->slot = slot;
+            out->parseVerdict = IG_GTCSB_PARSE_NOT_ATTEMPTED;
+            out->ackWord = 0u;
+            out->ackAttempted = out->ackAccepted = false;
+            const IGU32 offset = base + relative;
+            const IGU32 lower = ops.read32(ops.context, offset);
+            const IGU32 upper = ops.read32(ops.context, offset + 4u);
+            const IGU32 lowerAgain = ops.read32(ops.context, offset);
+            const IGU32 upperAgain = ops.read32(ops.context, offset + 4u);
+            out->lower = lower; out->upper = upper;
+            out->lowerAgain = lowerAgain; out->upperAgain = upperAgain;
+            out->readAction = igGtCsbEntryReadAction(lower, upper, lowerAgain,
+                                                     upperAgain, &staleRetries);
+            out->staleRetries = staleRetries;
+            if (out->readAction == IG_GTCSB_READ_RETRY) break;
+            if (out->readAction != IG_GTCSB_READ_CONSUME)
+                return out->verdict = IG_GTCSB_WAIT_STALE;
+
+            IGGtCsbEvent event = {};
+            out->parseVerdict = igGtCsbParseTgl(lower, upper, expectedContextId, &event);
+            if (!igGtCsbParseSucceeded(out->parseVerdict))
+                return out->verdict = IG_GTCSB_WAIT_PARSE_FAILED;
+            const IGU32 ackWord = igGtCsbReadPointerAckWord(slot);
+            if (!ackWord) return out->verdict = IG_GTCSB_WAIT_BAD_HEAD;
+            out->ackWord = ackWord;
+            out->ackAttempted = true;
+            const bool accepted = ops.ack(ops.context, pointerOffset, ackWord);
+            out->ackAccepted = accepted;
+            if (!accepted) return out->verdict = IG_GTCSB_WAIT_ACK_FAILED;
+
+            // This is the only head/retirement commit point.
+            head = slot;
+            ++consumed;
+            out->head = head;
+            out->consumed = consumed;
+            if (igGtCsbEventRetiresContext(event, expectedContextId)) {
+                out->retired = true;
+                return out->verdict = IG_GTCSB_WAIT_RETIRED;
+            }
+            if (consumed >= IG_GTCSB_WAIT_ENTRY_LIMIT_POLICY)
+                return out->verdict = IG_GTCSB_WAIT_ENTRY_LIMIT;
+        }
+        ops.sleep(ops.context);
+    }
+    return out->verdict = IG_GTCSB_WAIT_TIMEOUT;
+}
+
 #endif // IntelGtCsb_hpp

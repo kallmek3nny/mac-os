@@ -1,8 +1,9 @@
 # `reference/i915/` — where these headers came from
 
-Vendored 2026-08-15 from `torvalds/linux`, tag **v6.12**, unmodified. Fetched
-over HTTPS from `raw.githubusercontent.com`; each file is byte-identical to the
-upstream path below.
+Vendored from `torvalds/linux`, tag **v6.12**, unmodified. The initial set was
+fetched 2026-08-15 over HTTPS from `raw.githubusercontent.com`; later additions
+and their fetch URLs are recorded below. Each file is byte-identical to its
+upstream path (subject to the checkout line-ending caveat below).
 
 | File | Upstream path in v6.12 | Bytes |
 |---|---|---|
@@ -37,6 +38,18 @@ upstream path below.
 | `soc/intel_pch.h` | `drivers/gpu/drm/i915/soc/intel_pch.h` | 3,636 |
 | `soc/intel_pch.c` | `drivers/gpu/drm/i915/soc/intel_pch.c` | 9,614 |
 | `intel_reset.c` | `drivers/gpu/drm/i915/gt/intel_reset.c` | 45,338 |
+| `gen8_engine_cs.c` | `drivers/gpu/drm/i915/gt/gen8_engine_cs.c` | 22,851 |
+| `intel_engine.h` | `drivers/gpu/drm/i915/gt/intel_engine.h` | 11,985 |
+| `intel_gt.h` | `drivers/gpu/drm/i915/gt/intel_gt.h` | 7,277 |
+| `intel_gt.c` | `drivers/gpu/drm/i915/gt/intel_gt.c` | 26,844 |
+| `i915_drv.h` | `drivers/gpu/drm/i915/i915_drv.h` | 24,898 |
+| `i915_pci.c` | `drivers/gpu/drm/i915/i915_pci.c` | 26,765 |
+| `intel_workarounds.c` | `drivers/gpu/drm/i915/gt/intel_workarounds.c` | 91,984 |
+| `intel_mocs.c` | `drivers/gpu/drm/i915/gt/intel_mocs.c` | 19,666 |
+| `intel_engine_types.h` | `drivers/gpu/drm/i915/gt/intel_engine_types.h` | 18,501 |
+| `intel_sseu.c` | `drivers/gpu/drm/i915/gt/intel_sseu.c` | 24,672 |
+| `intel_sseu.h` | `drivers/gpu/drm/i915/gt/intel_sseu.h` | 5,198 |
+| `intel_gt_mcr.c` | `drivers/gpu/drm/i915/gt/intel_gt_mcr.c` | 27,647 |
 
 ## The three `gt/` headers, vendored 2026-08-26, and what they retire
 
@@ -278,3 +291,118 @@ either alone.
 
 Upstream moves. Anything derived from these files should name the file and the
 symbol, so a later re-vendor can be diffed rather than re-read.
+
+## Six BCS0 workaround sources, vendored 2026-11-15
+
+Fetched from the `torvalds/linux` mirror on `kernel.googlesource.com`, exact
+tag **v6.12**, as Gitiles `format=TEXT` (base64 decoded without modifying the
+file bytes). These close the COPY-engine prerequisites in
+`phase0-kext/IntelGtWaBb.hpp`. SHA-256 of the LF bytes, checked again after
+placing the files in this directory:
+
+| File and exact fetch URL | SHA-256 |
+|---|---|
+| [`gen8_engine_cs.c`](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/refs/tags/v6.12/drivers/gpu/drm/i915/gt/gen8_engine_cs.c?format=TEXT) | `46eeb6b226aef7effbaf59d4f12dcd14333f04450cf68930b58a17407128e58e` |
+| [`intel_engine.h`](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/refs/tags/v6.12/drivers/gpu/drm/i915/gt/intel_engine.h?format=TEXT) | `e696e0cd9096dcc11efb29d5322577bd52a21f915b24fdcc0ccb1d4444633c0b` |
+| [`intel_gt.h`](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/refs/tags/v6.12/drivers/gpu/drm/i915/gt/intel_gt.h?format=TEXT) | `74be24390462209952217f05d61be0793a2b2d6aad1d4867a84ee40711c3c855` |
+| [`intel_gt.c`](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/refs/tags/v6.12/drivers/gpu/drm/i915/gt/intel_gt.c?format=TEXT) | `09b7190f132f926c1fe96401c48aca5a1787e59ecc0ed06a6c516b9ce7e40fb1` |
+| [`i915_drv.h`](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/refs/tags/v6.12/drivers/gpu/drm/i915/i915_drv.h?format=TEXT) | `3165a36c8cb692ff56169018937cd4c22ea5a4bc031a01c5b0436da6ae69e4b1` |
+| [`i915_pci.c`](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/refs/tags/v6.12/drivers/gpu/drm/i915/i915_pci.c?format=TEXT) | `8bff11b525eda4fb122de182346b30c28942bc454e562d653d6792da4b9de0ad` |
+
+The important findings are class-specific:
+
+- **COPY needs AUX invalidation on TGL.** `gen8_engine_cs.c:173-174` selects
+  `GEN12_BCS0_AUX_INV`, and `:188-205` skips only for an invalid register or
+  flat CCS. `i915_drv.h:733` reads `has_flat_ccs`; TGL's initializer and its
+  feature chain (`i915_pci.c:642-647`, `GEN12_FEATURES` through `G75_FEATURES`)
+  leave that field zero. The eight dwords at `gen8_engine_cs.c:207-218` use
+  absolute GT register `0x4248` (`intel_gt_regs.h:341`), not an engine-relative
+  register. TGL has only the primary GT (`i915_pci.c:642-647`;
+  `intel_gt.c:904-932`), with no extra/media GT GSI displacement.
+- **COPY context size is two pages, including HWSP**, from the already-vendored
+  `intel_engine_cs.c:50,269-271,335-339`. `intel_lrc.c:1076-1084` appends two
+  pages after that image (and an optional Linux debug redzone, which this
+  driver does not allocate). Thus INDIRECT_CTX is page **2**, PER_CTX_BB page
+  **3**. `intel_lrc.c:998-1007,1443-1480,1556-1567` establishes the CPU/GGTT
+  placement, padding, slot installation, and XCS emitter selection.
+- **The batch is 22 dwords, padded to 32**: timestamp (10), restore-scratch
+  (4), AUX invalidation (8). `intel_engine.h:33-34` establishes the 64-byte
+  cacheline, so slot `0x15` carries the indirect-page GGTT address OR **2**.
+  Slot `0x13` carries the following page OR **5**, and slot `0x17` is **0x340**
+  (`intel_lrc.c:788-815`; `intel_lrc_reg.h:51`).
+- **No fastcolor batch on TGL.** `intel_gt.h:93-95` calls
+  `intel_gt_needs_wa_16018031267()`, whose range is IP 12.55..12.71
+  (`intel_gt.c:1027-1031`). TGL is 12.0 (`i915_pci.c:44-46,634-647`), so
+  PER_CTX_BB contains only `MI_BATCH_BUFFER_END` (`intel_lrc.c:1454-1455`).
+
+These are source findings, not hardware evidence. The generic RCS and other
+XCS rehearsal helpers still omit their AUX sequences; only the BCS0 context
+writer is integrated. Licence notices in all six files are left intact.
+
+## BCS0 cache-default sources, vendored 2026-11-15
+
+The parent supplied unmodified Linux **v6.12** copies of
+[`intel_workarounds.c`](https://raw.githubusercontent.com/torvalds/linux/v6.12/drivers/gpu/drm/i915/gt/intel_workarounds.c)
+and [`intel_mocs.c`](https://raw.githubusercontent.com/torvalds/linux/v6.12/drivers/gpu/drm/i915/gt/intel_mocs.c).
+Their SHA-256 values were verified before use:
+
+- `intel_workarounds.c`: `e2737b65e822b96593b0470e210da7543a77092da7580702c1a8d85ede19cb35`
+- `intel_mocs.c`: `3acdcf03928a6f765e34d66f1f7cf74b496f19baf7bbff4261131c87239ed7c2`
+
+[`intel_engine_types.h`](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/refs/tags/v6.12/drivers/gpu/drm/i915/gt/intel_engine_types.h?format=TEXT)
+was fetched from the same-tag Gitiles mirror, base64 decoded without changing
+the bytes. SHA-256: `a276ec98e9d0532030c0adc43a6697c169fea27926148ac533bd2de1529c2940`.
+It establishes that `EMIT_BARRIER` includes both flush and invalidate
+(`intel_engine_types.h:529-531`). Hashes describe LF source bytes.
+
+`intel_workarounds.c:861-877,905-914` applies BLIT_CCTL to Gen12 COPY contexts;
+`:2164-2197,2875` applies RING_CMD_CCTL defaults. TGL's UC index is **3**
+(`intel_mocs.c:480-485`), whose control is **5** and L3 control **0x10**
+(`:32-33,50,64,70,76,170-172,275`). The global register is `0x400c` and the L3
+entry is the high half of `0xb024` (`intel_gt_regs.h:298,959`;
+`intel_mocs.c:601-626`). These inherited tables are read and validated, not
+initialized by this driver.
+
+The context path uses an ordinary LRI and preserves unrelated register bits
+(`intel_workarounds.c:991-1009`), bracketed by engine barriers (`:972,1026`).
+The BCS0 prefix follows the TGL barrier body in `gen8_engine_cs.c:362-414`,
+reusing the existing AUX invalidation emitter, and adds the leading MI_NOOP
+required by `intel_gpu_commands.h:149-151`. It does not assume FORCE_POSTED is
+a replacement for either barrier. All of this is source evidence, not a
+hardware measurement or a claim of complete GT initialization.
+
+## Tiger Lake MCR topology sources, vendored 2026-11-15
+
+Fetched unmodified from the `torvalds/linux` Gitiles mirror at exact tag
+**v6.12**, base64 decoded without altering source bytes. SHA-256 (LF bytes):
+
+| File and exact fetch URL | SHA-256 |
+|---|---|
+| [`intel_sseu.c`](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/refs/tags/v6.12/drivers/gpu/drm/i915/gt/intel_sseu.c?format=TEXT) | `28c8568f29d91bd49523bfea09832e6059c7d22cc4ce065d8590b524c35c1b33` |
+| [`intel_sseu.h`](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/refs/tags/v6.12/drivers/gpu/drm/i915/gt/intel_sseu.h?format=TEXT) | `0986f94c4b3cce30e07887aa8f274d224487cfd30102faf811d0e15a76d43246` |
+| [`intel_gt_mcr.c`](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/refs/tags/v6.12/drivers/gpu/drm/i915/gt/intel_gt_mcr.c?format=TEXT) | `c93a34853b25a28f1e8177c9ec6f8223d40c203da76b08b7c35eb82b0daf86e8` |
+
+`gen12_sseu_info_init()` (`intel_sseu.c:251-290`) establishes TGL's one slice
+and six DSS. Slice enable is `0x9138 & 0xff`; geometry DSS enable at `0x913c`
+is active-high. `gen11_compute_sseu_info()` (`:150-165`) limits that bitmap to
+six bits, independently of EU availability. `intel_sseu_get_hsw_subslices()`
+(`:38-45`) returns that same slice-zero bitmap; `intel_sseu.h:59-75` describes
+its storage. TGL does not use the newer Xe_HP geometry/compute bitmap union.
+
+For graphics IP 12.0, `intel_gt_mcr.c:163-170` derives the L3 steering bitmap
+as `~GEN10_MIRROR_FUSE3 & GEN10_L3BANK_MASK`, four bits without pair expansion.
+The later-platform active-high MEML3 and two-banks-per-bit branches do not
+describe Tiger Lake. Register offsets/masks are in `intel_gt_regs.h:577-625`.
+
+`intel_workarounds.c:1270-1298,1477` chooses slice zero and the **lowest enabled
+DSS**, because minconfig forcewake may leave higher enabled instances powered
+down. Only if that selected instance overlaps the L3 mask is separate L3BANK
+steering unnecessary. A different higher overlapping DSS must not replace the
+minconfig choice. Otherwise `intel_gt_mcr.c:600-603` selects the lowest enabled
+L3 bank for that class's accesses (`:50-53` lists its register range).
+
+The default selector plan is a whole-register RMW using only bits 30:27 and
+26:24 (`intel_gt_regs.h:72,79-82`; `intel_workarounds.c:1237-1247`). Bit 31 and
+bits 23:0 are preserved. Planning proves neither live power state nor exclusive
+MCR ownership. The helper refuses inconsistent/empty topology rather than
+following Linux's warnings into an unusable first-set-bit selection.

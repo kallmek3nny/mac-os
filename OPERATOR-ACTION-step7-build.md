@@ -1,5 +1,34 @@
 # OPERATOR ACTION — one power cycle attempts STEP 7
 
+## Current result — 2026-11-15 restored VM
+
+The current kext and `iggt-blit` compile and link with Apple clang 17 on macOS
+15.7.9 (24G830). `kextlibs` against the exact-build KDK reports no unresolved
+symbols, exit 0. The build now canonicalizes its Info.plist to avoid CRLF
+rejection by IOCFUnserialize. See `intel-handoff60.md` for the current results.
+
+Latest passing workflow, including scoped Intel surface sessions and NVIDIA
+completion-runner code generation:
+`step7-results/native-build-scoped-tail-20261115T232050Z.log`.
+Further evidence: `step7-results/native-packaging-build-20261115.log`,
+`step7-results/native-kextlibs-kdk-24G830-20261115.log`, and
+`step7-results/native-manifest-20261115T232051Z.json` (163 source-file hashes
+verified against the guest). The retrieved bundle and client are in
+`artifacts/gt-build/native-20261115T232051Z.tar.gz`.
+
+Current payload fingerprints (earlier fingerprints below are superseded):
+
+| File | Bytes | MD5 |
+|---|---:|---|
+| `kext-src.tar` | 2549760 | `f7de9028f06f8b597382b1397b218ac4` |
+| `step7-payload.iso` | 2627584 | `75187a0b549c1d48ca9ccb06ac009757` |
+
+The rebuilt VM is `F:\nv3050-build-vm\macos-build.vmx`. Key-based SSH uses
+`C:\Users\Kentl\.ssh\macos-gt-build`, localhost port 2222, user `kenny`.
+Hardware execution is still unverified.
+
+---
+
 **Filed 2026-08-13.** This is the second operator card. The other one
 (`OPERATOR-ACTION-guest-creds.md`) asks for the account password and unblocks
 every `vmrun` guest operation. **This card does not need the password.** It
@@ -202,7 +231,119 @@ offer is exactly one: the source compiles, or here is the error.
 > edited -- so the fix belonged in the generator, not in the prose or the
 > assertion.
 >
-> Current image, measured 2026-10-12 after the SIXTIETH rebuild: md5
+> Current combined image, measured 2026-11-15 after Intel image upload:
+> `build-payload/step7-payload.iso`, **2566144 bytes**,
+> md5 `6240be71ef6d089c2faaa45814405ca3`, SHA-256
+> `de8b67dcef136fba54ec4229a32be4611295802a0f75a35914bc547e91dbada1`.
+> Tar: **2488320 bytes**, md5 `ab4120926acbf0dc987eba300722db90`, SHA-256
+> `dfee2011da889439057bd7e6b2555d8d4bfe69c2cdeb37dd4bfa70dc8315dc2c`.
+> All **160** shipped files match the checkout; native kext/client builds and
+> exact-build KDK symbol resolution passed.
+>
+> Previous image, superseded, measured after topology observation and
+> boot-prefix coordination: `build-payload/step7-payload.iso`, **2545664 bytes**,
+> md5 `7008523c0563d475c18049f4d49c26f4`, SHA-256
+> `8c3afe67cca95bcc78b648093e8b21c0228b8e59e38ced9a7645b6ede8879276`.
+> Tar: **2467840 bytes**, md5 `ccacafacef1bb763d45da9ee742be541`, SHA-256
+> `4d990f5076720814b9b5cc69bcc7fcdd8b38ea0e35977a56550f24968c3f25ad`.
+> All **158** shipped files match the checkout; native kext/client builds and
+> exact-build KDK symbol resolution passed.
+>
+> Previous image, superseded, measured 2026-11-15 after TGL topology planning:
+> `build-payload/step7-payload.iso`, **2494464 bytes**,
+> md5 `af4fc12dd021827208721ee1d8ef4618`, SHA-256
+> `ad0f51fc15264a9fa3b319fb71d42f90bce3b5730b19ec5adb3f02c552dd9b57`.
+> Tar: **2416640 bytes**, md5 `56fcbbf29e7eeef1f01eaec3ee576a93`, SHA-256
+> `338ae9344819c8046473d6adfbac23820a2245b95ed84950e6f2bdd0d839c84d`.
+> All **156** shipped files match the checkout; native kext/client builds and
+> exact-build KDK symbol resolution passed.
+>
+> Previous image, superseded, measured 2026-11-15 after firmware metadata checks:
+> `build-payload/step7-payload.iso`, **2484224 bytes**,
+> md5 `0600d19c5b700da0a319b926b48d2dbd`, SHA-256
+> `04a1201f7067442afa26ca4993b6e4ba36b9dd67fdc3c5e79b1cd442f0855cf2`.
+> Tar: **2406400 bytes**, md5 `70af1a406c67f09656c5b396ad12a6ea`, SHA-256
+> `75cce3d0bd09edbd75de39b2586d8c9c3010935f1b8310d04a61696c8a53a28c`.
+> All **155** shipped files match the checkout and this payload passed native
+> kext/client builds and exact-build KDK symbol resolution.
+>
+> Previous image, superseded, measured 2026-11-15 after BCS0 cache defaults and the
+> FWSEC callback runner: `build-payload/step7-payload.iso`, **2473984 bytes**,
+> md5 `ce230c9ad9666c4b17815d10a08f3ee6`, SHA-256
+> `50b16ebb61e097eec561b4ac1141524282d6bb8c8f1cb7206966be975e9ad0a5`.
+> Tar: **2396160 bytes**, md5 `2f9bcd38a4de527bf713182a6e5197c9`, SHA-256
+> `b275f681588363ba9e0b82e8229b6a59072eacf8043e0211054ab46645ce2000`.
+> All **155** shipped files match the checkout. This checkpoint was uploaded
+> and passed native kext/client builds and the exact-build KDK symbol check.
+>
+> Previous image, superseded, measured 2026-11-15 after CSB retirement, IRQ evidence
+> and FWSEC-FRTS execution planning: `build-payload/step7-payload.iso`,
+> **2422784 bytes**, md5 `428837d64e98ebdaa2594dc2e94f2a64`, SHA-256
+> `c07f66d3f9f730aa29057c1e15b00ce0064096e7067eb73800db93c0e6cf9091`.
+> Tar: **2344960 bytes**, md5 `e036de75c18a9c84b8a4d3b61cf3751d`, SHA-256
+> `9b0f8e483c98f02299a52a62f9c44b5b5df1afe4454661ae0d5d32dbc3c2ccd7`.
+> All **152** shipped files match the checkout. This payload was uploaded over
+> SSH and passed the combined native build and KDK symbol check.
+>
+> Previous image, superseded, measured 2026-11-15 after the native packaging fix:
+> `build-payload/step7-payload.iso`, **2381824 bytes**,
+> md5 `c0521cccf24b1d90d147ad946a57ac99`, SHA-256
+> `147512fa2220ffb6ef17477b6bffd2255a92e7311787af7e88a70d69678b620e`.
+> Tar: **2304000 bytes**, md5 `619899ad66367d6e20f089a7325bf64e`, SHA-256
+> `3efb2d3b783b001184bc7be7ef037171e5ce35d0032bfe600672c5c2bdbe91f6`.
+> All **151** shipped files match the checkout. The VM uses its separate,
+> earlier frozen ISO; subsequent builds can receive this payload over SSH.
+>
+> Previous image, superseded, measured 2026-11-15 after register-aware Intel writes
+> and the SEC2 runner: `build-payload/step7-payload.iso`, **2381824 bytes**,
+> md5 `a745cd5bcd5ab6350648a397e381f670`, SHA-256
+> `bee45d3379e1872c4064153904ee852bf548947977b37a630d64acf7d0989daa`.
+> Tar: **2304000 bytes**, md5 `79660e6282716ad5443ea6006141bb7e`, SHA-256
+> `3fdf1acab83e54ff3a1690745c8a39d89ec98c90549ad08ed76eb7c8c301736d`.
+> All **151** shipped files match the checkout. A byte-identical frozen ISO
+> copy is prepared for the restored VM under `F:\nv3050-build-vm`.
+>
+> Previous image, superseded, measured 2026-11-15 after SEC2 sequencing and Intel
+> descriptor transport: `build-payload/step7-payload.iso`, **2340864 bytes**,
+> md5 `9edc3754a0d381158033e68e26f99f76`, SHA-256
+> `6de0c28eef880fbf5bf1faa778da850770afd7dbabe8d4ee384f689c14fc9261`.
+> Tar: **2263040 bytes**, md5 `36c685d5f61e4986c7faf2eb8df79158`, SHA-256
+> `8741cb7af8119c93789c07f399fe885a57802ae38b0cc30cc979ce1c5e7607e2`.
+> All **150** shipped files match the checkout. The guest script remains
+> 12677 bytes. No VM process was running. Native build is blocked by the
+> missing registered VMware directory; see `intel-handoff48.md`.
+>
+> Previous image, superseded, measured 2026-11-15 after Intel workaround and
+> stage-4 scanout-client integration: `build-payload/step7-payload.iso`,
+> **2299904 bytes**, md5 `46a686cbc5d12d92e65dbe9ab99adc1c`, SHA-256
+> `df23306567c87a74c030193a92732b4fe02dd6284963be45b2be3756902f069d`.
+> Tar: **2222080 bytes**, md5 `75e4ce5b6a82bacc464ed753beb26b68`, SHA-256
+> `adf6ff4bd42e4ba2f2e25c80b83b36bde97de9481a56dd5a7fd20a022c45046b`.
+> All **149** shipped files match the checkout. The guest script is unchanged
+> at 12677 bytes. No VMware or QEMU VM process was running during replacement.
+>
+> Previous image, superseded, measured 2026-11-15 after FWSEC-FRTS and MAILBOX0 integration:
+> `build-payload/step7-payload.iso`, **2289664 bytes**, md5
+> `608f086040a9cc016d323ee52fe6cf4c`, SHA-256
+> `aa4bebcb2626d29154ca1942fbabc6df5f2f63670b653cb7ad510892c6fad21f`.
+> The tar is **2211840 bytes**, md5 `0f8562e0bd5ea29c54cca72a22508de3`, SHA-256
+> `1b5aa7221b5f0ae3045e2a24fa09a32bcfd2efb9a6085bd69ae63a6360a32429`.
+> All **149** shipped files matched the checkout byte-for-byte. The script
+> remains 12677 bytes. No VMware or QEMU VM process was running at replacement.
+>
+> Previous image, superseded, measured 2026-11-15: `build-payload/step7-payload.iso`,
+> **2269184 bytes**, md5 `43f499897f694a60778ba3564cb0df73`, SHA-256
+> `620353a4e20544d621bbe00ad30e164c8278eedb8fa3cc0acd4acce30e372883`.
+> It carries `kext-src.tar` (**2191360 bytes**), md5
+> `8322c5def03d48e961dabf44d01ed2e8`, SHA-256
+> `1a9a1c7114d54a5d2ab701726c6557be8cd91f664372989c693638981f8ba08d`,
+> and the **12677-byte** guest script. The builder verified all **148** source
+> files byte-for-byte, with no extras or host build directory. No VMware or QEMU
+> VM process was running when the image was replaced. This packages the current
+> accumulated backend, including BCS0 recovery and GA107 WPR-bound fixes.
+> Native build remains pending: guest SSH timed out during banner exchange.
+>
+> Previous image, superseded, measured 2026-10-12 after the SIXTIETH rebuild: md5
 > `56da2252b3a2de80322eb764dcad4cd3`, 927744 bytes, carrying `kext-src.tar`
 > (849920 bytes, md5 `f1a0f15cf0106f5875fe97a3fddf639b`) and
 > `guest-build-kext.sh` (**12677** bytes, md5

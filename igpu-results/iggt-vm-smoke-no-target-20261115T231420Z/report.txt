@@ -1,0 +1,8 @@
+Intel GT known-answer run: INCOMPLETE
+known-answer client plus driver-published evidence from one boot
+INCOMPLETE: before-stage evidence
+PASS: boot identity available
+PASS: native client available
+INCOMPLETE: service identity available
+INCOMPLETE: known-answer run skipped
+This result does not establish displayed pixels, desktop acceleration or Metal.

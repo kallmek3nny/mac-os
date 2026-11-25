@@ -17,27 +17,7 @@
 #include <IOKit/IOTypes.h>
 #include <IOKit/IOMemoryDescriptor.h>
 
-//
-// Apple spells these in <IOKit/IOMemoryDescriptor.h> via mach headers. The
-// values are irrelevant to a syntax parse; what matters is that the driver
-// passes kIODirectionOut where Apple expects a direction and not, say, a
-// map option.
-//
-#define kIODirectionNone  0x0
-#define kIODirectionIn    0x1
-#define kIODirectionOut   0x2
-#define kIODirectionOutIn 0x3
-//
-// kIODirectionInOut added for t-4bfda4. Transcribed from
-// step7-results/apple-headers/IOKit/IOMemoryDescriptor.h:
-//
-//     kIODirectionInOut = kIODirectionIn  | kIODirectionOut,
-//
-// NARROWER: the prepare()/complete()-only flags that follow it in Apple's
-// enum (kIODirectionPrepareToPhys32 and the rest) are not declared.
-// phase0-kext passes none of them.
-//
-#define kIODirectionInOut 0x3
+// Direction constants are supplied by the IOMemoryDescriptor base header.
 
 #define kIOMemoryPhysicallyContiguous 0x00000010
 

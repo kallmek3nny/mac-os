@@ -15,7 +15,8 @@
 #define NV_GSP_GA107_WPR_POLICY_UNDERFLOW           7u
 #define NV_GSP_GA107_WPR_POLICY_OVERFLOW            8u
 #define NV_GSP_GA107_WPR_POLICY_BAD_LAYOUT           9u
-#define NV_GSP_GA107_WPR_POLICY_LIMIT               10u
+#define NV_GSP_GA107_WPR_POLICY_REQUIRES_SCRUBBER    10u
+#define NV_GSP_GA107_WPR_POLICY_LIMIT               11u
 
 // Source-backed GA107 / TU102-through-Ada bare-metal policy.
 //
@@ -26,7 +27,7 @@
 //   architecture base 8 MiB
 //   96 KiB per rounded-up GiB of usable FB, aligned to 1 MiB
 //   48 KiB * 2048 client-allocation reserve = 96 MiB
-//   bare-metal min/max 88/280 MiB
+//   bare-metal minimum 88 MiB; 280 MiB maximum is for registry overrides only
 // generated HAL: GA107 pre-scrubbed top-of-FB window is 256 MiB.
 // kernel_gsp_tu102.c: first normal cold boot has zero WPR end margin unless an
 // explicit registry override asks for APPLY_ALWAYS. This helper models the
@@ -95,6 +96,7 @@ static inline const char *nvGspGa107WprPolicyVerdictName(NVGspWprU32 verdict)
         case NV_GSP_GA107_WPR_POLICY_UNDERFLOW:          return "underflow";
         case NV_GSP_GA107_WPR_POLICY_OVERFLOW:           return "overflow";
         case NV_GSP_GA107_WPR_POLICY_BAD_LAYOUT:         return "bad-layout";
+        case NV_GSP_GA107_WPR_POLICY_REQUIRES_SCRUBBER:  return "requires-scrubber";
         default:                                         return "unknown";
     }
 }
@@ -146,8 +148,9 @@ static inline NVGspWprU32 nvGspGa107PlanFwHeap(NVGspWprU64 fbSize,
     staged.formulaBytes = fixed + perGb;
     if (staged.formulaBytes < NV_GSP_GA107_FW_HEAP_MIN_BYTES)
         staged.formulaBytes = NV_GSP_GA107_FW_HEAP_MIN_BYTES;
-    if (staged.formulaBytes > NV_GSP_GA107_FW_HEAP_MAX_BYTES)
-        staged.formulaBytes = NV_GSP_GA107_FW_HEAP_MAX_BYTES;
+    // kernel_gsp.c:6457-6470 floors the computed heap, then clamps only to the
+    // pre-scrubbed maximum. The 280 MiB ceiling and min < max assertion belong
+    // to the separate registry-override branch (:6520-6526), not this path.
 
     staged.preWprBytes = NV_GSP_GA107_WPR_META_ALIGNED_BYTES +
                          NV_GSP_GA107_NON_WPR_HEAP_BYTES;
@@ -162,12 +165,13 @@ static inline NVGspWprU32 nvGspGa107PlanFwHeap(NVGspWprU64 fbSize,
 
     staged.maxPrescrubbedHeapBytes =
         NV_GSP_GA107_PRESCRUBBED_TOP_FB_BYTES - staged.preWprBytes - staged.postWprBytes;
-    // Open RM floors the maximum to whole MiB before clamping the heap. Its
-    // heap override path then asserts minGspFwHeapSizeMB < maxGspFwHeapSizeMB,
-    // so an 88 MiB maximum is already invalid rather than a legal 88 MiB heap.
+    // kernel_gsp.c:6514-6515 floors the maximum to whole MiB. The default
+    // calculation (:6466-6470, :6549) accepts a maximum at or below 88 MiB;
+    // the scrubbed bound wins over the formula's minimum. An empty heap cannot
+    // form a usable layout (NVGspWprMeta.hpp), so refuse that case here.
     staged.maxPrescrubbedHeapBytes =
         (staged.maxPrescrubbedHeapBytes / NV_GSP_GA107_MIB_BYTES) * NV_GSP_GA107_MIB_BYTES;
-    if (staged.maxPrescrubbedHeapBytes <= NV_GSP_GA107_FW_HEAP_MIN_BYTES)
+    if (!staged.maxPrescrubbedHeapBytes)
         return NV_GSP_GA107_WPR_POLICY_UNDERFLOW;
 
     staged.heapBytes = staged.formulaBytes;
@@ -244,6 +248,16 @@ static inline NVGspWprU32 nvGspPlanGa107ColdBootWpr(const NVGspGa107WprInput *in
         staged.layout.frtsOffset != frtsOffset ||
         staged.layout.bootBinOffset != bootBinOffset)
         return NV_GSP_GA107_WPR_POLICY_BAD_LAYOUT;
+
+    // Match the final check in kernel_gsp.c:4446-4457, after placement and
+    // alignment. A rounded heap budget alone is insufficient: when fbSize is
+    // not MiB-aligned, aligning the heap start down can extend the complete
+    // reservation beyond GA107's 256 MiB pre-scrubbed window. GA107 has no
+    // scrubber image, so this layout cannot be booted. Keep *out untouched.
+    if (staged.layout.gspFwRsvdStart > in->fbSize ||
+        in->fbSize - staged.layout.gspFwRsvdStart >
+            NV_GSP_GA107_PRESCRUBBED_TOP_FB_BYTES)
+        return NV_GSP_GA107_WPR_POLICY_REQUIRES_SCRUBBER;
 
     *out = staged;
     return NV_GSP_GA107_WPR_POLICY_OK;

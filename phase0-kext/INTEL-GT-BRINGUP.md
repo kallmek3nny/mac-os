@@ -6,27 +6,33 @@ Target: 8086:9a68. The original probes remain read-only. IntelGtBringup is a sep
 
 - GT/render forcewake, exclusive provider ownership, cold-BCS0 checks and refusal to take over an existing accelerator.
 - Owned DMA allocation with IODMACommand mapped-address checks; private four-level PPGTT; uncached CPU view; GGTT residency only in absent entries.
-- Gen12 XCS register-state stream, privileged 64-bit context descriptor, BCS0 ELSQ submission and GPU-written flushing fence.
-- A serialized, reusable `copySurface32` kernel API. Batches are not rewritten until the previous GPU fence and expected Gen12 context-switch-away-to-idle CSB event both arrive. Timeout disables the queue and preserves DMA ownership.
+- Gen12 XCS register-state stream, owned BCS0 workaround pages (including AUX invalidation), privileged 64-bit context descriptor, BCS0 ELSQ submission and GPU-written flushing fence.
+- A serialized, reusable `copySurface32` kernel API. Batches are not rewritten until the previous GPU fence and expected Gen12 context-switch-away-to-idle CSB event both arrive. Timeout disables the queue and attempts bounded BCS0-only recovery; DMA ownership is retained until a separately verified teardown.
+- The host-executable CSB waiter commits its head only after an accepted acknowledgement, with 1000 polls, 10 stale retries per slot and an explicit 11000-entry cap. The IOKit adapter publishes `GTBringupCsbWait*` and `GTBringupCsbAck*` evidence.
 - Bounds-checked, header-only command encoder in IntelGtBlitter.hpp. It accepts no userspace commands or physical addresses.
-- Administrator-only IntelGtBlitUserClient, pointer-free fixed-size surface ABI in IntelGtBlitABI.h, and an iggt-blit macOS client. The v1 user interface is deliberately limited to 1024 bytes per surface. Kernel staging supports up to 4096 bytes. Neither path offers a CPU fallback.
+- Administrator-only IntelGtBlitUserClient, pointer-free fixed-size surface ABI in IntelGtBlitABI.h, and an iggt-blit macOS client. The current copy/fill ABI advertises a 64 KiB limit; kernel staging uses 4 KiB chunks. Neither path offers a CPU fallback.
+- Stage-4 BGRA8 image upload through selector 7, using BCS0 to copy bounded row bands into the inherited linear BGRX8888 scanout. Live plane, original GGTT pages and private mappings are checked around submissions.
 
 ## Build status
 
 The command encoder, then in IntelGtBlitter.cpp (now header-only IntelGtBlitter.hpp), was cross-compiled with Clang for x86_64-apple-darwin24 using -mkernel -fapple-kext, producing a Mach-O x86-64 object at artifacts/gt-build/IntelGtBlitter.o. This compiles the production command encoder, not a test replacement.
 
-The entire kext and userspace client have NOT been compiled against the Apple SDK. Windows has no xcrun/Kernel.framework. The macOS VMware guest was started. SSH initially timed out and VMware Tools lost its heartbeat; the latest attempt reached SSH but was rejected with Permission denied (publickey,password,keyboard-interactive). The previous guest SSH private key is not present in the current host SSH directory, and no guest credentials are configured in the MCP process. A whole-backend host compilation attempt stopped at the missing pexpert/pexpert.h header. No host shim or Mach-O encoder object substitutes for an Apple-SDK kext build. No test suites were run, no kext was loaded, and no GPU execution was attempted.
+On 2026-11-15 the recreated VMware guest built and linked the CSB/firmware-plan checkpoint and userspace client with Apple clang 17 on macOS 15.7.9 (24G830). `kextlibs` against the matching 24G830 KDK reported no unresolved symbols. The client passed usage and missing-backend checks. The Windows host suites and Clang shim additionally cover the production pure helpers and source syntax. Hardware execution remains unverified. The last fully validated checkpoint is recorded in `intel-handoff54.md`; image-upload development and its pending native validation are in `intel-handoff55.md` at the repository root.
 
-Once the macOS build guest is accessible, copy the current phase0-kext sources to a writable directory there. The iggt-blit client is a host tool, so its source is `tools/iggt-blit.cpp`, outside the kext directory; `make gt-blit-tool` reads it from a `tools/` directory beside `phase0-kext/`, so copy that file into a sibling `tools/` directory as well. Then run, inside the copied `phase0-kext/`:
+For another native build, copy the current phase0-kext sources to a writable directory in the build guest. The iggt-blit client is a host tool, so its source is `tools/iggt-blit.cpp`, outside the kext directory; `make gt-blit-tool` reads it from a `tools/` directory beside `phase0-kext/`, so copy that file into a sibling `tools/` directory as well. If using the payload helper, copy the client source after that helper recreates its work directory. Then run, inside the copied `phase0-kext/`:
 
 ```sh
 make
 make gt-blit-tool
 ```
 
-The existing boot images contain older sources and have not been rebuilt for this change.
+Current source-payload fingerprints are recorded in the repository-root `OPERATOR-ACTION-step7-build.md`. The Makefile serializes the built Info.plist as canonical XML because IOCFUnserialize rejects CRLF even when plutil's syntax check succeeds. Symbol checks need the matching KDK's Extensions repository; the installed OS omits separate library executables.
 
 ## Experimental hardware enablement
+
+Startup now records two complete read-only MCR topology snapshots after BAR/forcewake validation, before stage 1 releases wake. `GTBringupMcr*` properties report raw readings, per-read validity, stable topology and the proposed selector. The existing range table establishes GT forcewake for the fuses and always-on access for the selector. `GTBringupMcrSteeringApplied` remains false; no MCR selector write is performed.
+
+The repository-root `OPERATOR-ACTION-intel-gt-stages.md` gives the per-stage evidence and rollback. `tools/iggt-capture.py` captures the exact target provider, running boot arguments and driver logs, reporting PASS, FAIL or INCOMPLETE without submitting work. At stage 5, `GTIrqCount` and cumulative `GTIrqObservedBits` record delivered BCS0 interrupts; `GTIrqLatchedOff` distinguishes fallback. Arming alone does not prove delivery. Publication runs in thread/work-loop context, outside the primary interrupt filter.
 
 Only after a successful native build and installation does the `iggt-bringup` boot argument select a stage, 1 to 5 (stage table below). Without it, or with any other value, start() declines before PCI open, MMIO mapping or any hardware write (IntelGtBringup.cpp:819-821).
 
@@ -38,7 +44,44 @@ sudo ./build/iggt-blit input.bgra output.bgra 16 16 64
 
 That requires a 1024-byte BGRA input. Output is written only after the GPU operation succeeds. It is an application-accessible blit operation, not IOAccelerator or Metal support.
 
-Release, sleep and unload after submission. The first BCS0 submission sets the quarantine flag and takes a self-retain on the service (IntelGtBringup.cpp:627-628). The flag does not stop the runtime interface (IntelGtBringup.cpp:684), but while it is set cleanup() releases nothing (IntelGtBringup.cpp:758). Only stop() and a power-down through setPowerState(0) try to release, each through releaseOwnedEngine() after latching the queue off (IntelGtBringup.cpp:1020-1022, :1042-1044). There are two release cases: nothing was submitted, or the last submission retired with no hang and no uncertain PPGTT restore and BCS0 is then proven idle, with STOP_RING read back set, MODE_IDLE set and RING_HEAD equal to RING_TAIL (IntelGtTeardown.hpp:49-65, :132-147, :220-225; IntelGtBringup.cpp:914-948). The release walks cleanup() in the IntelGtTeardown.hpp:261-286 order and re-quarantines at any PPGTT restore it cannot prove (IntelGtBringup.cpp:962-971). Every other verdict, including a failed doorbell store or a fence or CSB timeout (IntelGtBringup.cpp:632, :643-647), keeps BCS0, DMA and forcewake until reboot and leaves STOP_RING requested (IntelGtBringup.cpp:953-960). stop() drops the self-retain only when the sleep verdict finds nothing held, so a quarantined service outlives stop() (IntelGtBringup.cpp:1047-1050, :1059). After a submission the service holds a root-domain assertion against idle sleep and joins power management (IntelGtBringup.cpp:981-1004). Demand sleep, restart and shutdown are not refused: they reach setPowerState(0) (IntelGtBringup.cpp:978-980). Wake re-acquires nothing, so after a power-down the queue stays off for the life of the service, whether it released or stayed quarantined (IntelGtBringup.cpp:1017-1021). The idle-sleep assertion is dropped only when nothing is submitted, claimed or held (IntelGtTeardown.hpp:322-330; IntelGtBringup.cpp:1029-1031, :1054-1056). No engine, global GPU or display reset is attempted. None of this has been built against the Apple SDK or run on hardware. Stages 3-5 are experimental and may hang the GPU. Use a recoverable development installation and remove the boot argument on the next boot if a stage fails.
+### User-client buffer transport
+
+The fixed COPY and FILL response structures exceed Apple's 4096-byte inline IPC limit. The user client now supports their descriptor-backed transport, validates exact ABI lengths before allocating, prepares input/output descriptors in their respective directions, and uses owned CPU staging around the existing dispatcher. Descriptors borrowed from XNU are completed, not released. Short transfers and preparation/completion failures return errors; descriptor output is copied back only after successful dispatch. See `reference/apple-iokit-transport/PROVENANCE.md` for the pinned Apple source contract.
+
+Release, sleep and unload after submission (updated 2026-11-15). `submitBatch()` takes a self-retain and retains all DMA ownership. `stop()` and `setPowerState(0)` disable new work, then call `releaseOwnedEngine()`. `IntelGtTeardown.hpp` permits release after an ordinary CSB retirement or a proven BCS0 reset, followed in either case by a fresh STOP_RING/MODE_IDLE/empty-ring check. Uncertain engine-register, GGTT or private-page-table restoration re-quarantines the remaining backing. The self-retain is dropped only after everything is released. The idle-sleep assertion remains held while resources are owned; demand sleep reaches the power-down path. Wake never re-enables the queue.
+
+### BCS0 hang recovery
+
+The ordinary `write32()` path now consults `IntelGtRegSemantics.hpp`: only exact classified 32-bit locations may be written. Plain/masked software fields receive meaningful readback checks; doorbells, write-only/W1C registers and ACK/self-clearing paths report issuance, leaving completion to their existing waits. `GTBringupWrite*` diagnostics distinguish those outcomes. The primary-interrupt writer remains separate.
+
+`IntelGtReset.hpp::igGtrRecoverBcs0()` is used by `IntelGtBringup::recoverOwnedEngine()` after a failed doorbell, fence wait or CSB retirement. It requires exclusive engine ownership and disabled submission. The host suite executes this same callback-based sequence:
+
+1. Assert STOP_RING and the Tiger Lake prefetch-disable workaround; verify idle.
+2. Decode pending MI_FORCE_WAKE domains from both halves of MSG_IDLE_BCS and await their power-domain acknowledgements.
+3. Request READY_TO_RESET with a 700 us polling budget. A timeout or CAT_ERROR refuses the reset.
+4. Write only GEN11_GRDOM_BLT to GDRST twice, waiting up to 2000 us for each acknowledgement, then settle for 50 us. A pending foreign reset is refused.
+5. Cancel the reset request, reassert STOP_RING/prefetch-disable, discard the private ring commands, reset its saved head/tail and clear the private HWS/fence. Rebind HWS and seed both CSB pointers to slot 11 twice.
+6. Verify the stopped hardware ring is empty. Only then publish `GTResetQuiesced = true`.
+
+`GTResetVerdictName`, `GTResetPhase`, `GTResetRegister`, `GTResetRegisterValue`, `GTResetDomainPasses`, `GTResetPendingFwMask`, `GTResetRequestCancelled` and `GTResetQueueReinitialized` report the outcome. `GTQueueFaulted` stays true. The failed operation returns an error even after a successful reset; it is never replayed or reported as CSB-retired. Backing is released only by the teardown path above. A failed reset leaves the backing quarantined. Global-GPU and display resets are never requested.
+
+Source: Linux v6.12 `intel_engine_cs.c` stop/MI-forcewake sequence, `intel_reset.c` Gen8 preparation and Gen6 domain reset, and `intel_execlists_submission.c` CSB/HWS setup, all under `reference/i915/`. Exact citations are beside the constants and executor in `IntelGtReset.hpp`.
+
+### BCS0 cache defaults
+
+`IntelGtMocs.hpp` validates two stable samples of inherited UC entry 3: global MOCS at 0x400c must be 5, and the upper 16-bit L3 lane at 0xb024 must be 0x10. Stage 2 captures these values and the cold engine defaults without changing cache registers. Stages 3–5 apply masked CMD_CCTL value 0x3fff0306 through the register-semantics writer. The inherited global tables are rechecked before every dispatch.
+
+The owned ring receives a BLIT_CCTL LRI prefix preserving unrelated bits from the cold sample. Both source-required BCS0 barriers surround the ordinary LRI; each includes the existing AUX invalidation sequence. Prefix plus private-PPGTT BB_START totals 36 dwords / 144 bytes and uses the existing bounded ring writer for wrap and capacity checks. This does not modify global MOCS/L3 tables.
+
+Cache-register ownership is recorded before a store, with a service self-retain. Even a failure before the first submission must prove the engine stopped and empty before restoring attempted defaults. IRQ restoration comes first, then BLIT_CCTL/CMD_CCTL, then the existing resource teardown. A mismatch, including loss of sampled reserved CMD bits after reset, keeps ownership quarantined. `GTBringupMocs*` properties expose capture, programming, dispatch, prefix and restoration outcomes. The initialization audit is in `INTEL-GT-WORKAROUNDS.md`.
+
+### BCS0 context workaround pages
+
+`buildContext()` now calls the bounded `igGtWaBbWriteBcs0Context()` helper after composing the LRC and private PPGTT root blocks. Linux's COPY context occupies two pages including HWSP; the indirect and per-context workaround pages follow at indices 2 and 3. Both must fit the context reservation and the already-installed GGTT prefix before their pointers are exposed.
+
+The TGL BCS0 indirect batch contains timestamp restore, scratch restore and the required eight-dword AUX-invalidation sequence: 22 dwords padded to 32. For context GGTT base `B`, slot `0x13` is `(B + 0x3000) | 5`, slot `0x15` is `(B + 0x2000) | 2`, and slot `0x17` is `0x340`. `GTBringupWaBbVerdictName`, `GTBringupWaBbPage`, `GTBringupWaBbMappedPages`, `GTBringupWaBbIndirectWords`, `GTBringupWaBbPerCtx`, `GTBringupWaBbIndirectCtx` and `GTBringupWaBbOffset` report the composition.
+
+The source basis is recorded in `reference/i915/PROVENANCE.md`; the RCS and other-XCS raw emitters remain partial rehearsals. Only the source-backed BCS0 wrapper is wired into this backend.
 
 ### Stages
 
@@ -47,7 +90,7 @@ Release, sleep and unload after submission. The first BCS0 submission sets the q
 | 1 | Opens the 8086:9a68 provider only if no accelerator is attached, maps BAR0 and acquires GT and render forcewake (IntelGtBringup.cpp:827-849), then releases forcewake and registers (IntelGtBringup.cpp:854). The PCI open and BAR map are kept until stop(). | None. |
 | 2 | Stage 1 with forcewake kept, then claims BCS0, allocates the owned DMA pool, stages the persistent surface, installs the GGTT entries and builds the context (IntelGtBringup.cpp:855-858). cleanup() then restores all of it, or quarantines at a PPGTT restore it cannot prove (IntelGtBringup.cpp:775-788), and the service registers with `GTMemorySetupCompleted` (IntelGtBringup.cpp:859). Nothing is submitted. | None. |
 | 3 | Stage 2 without the cleanup, then one 32x32 self-test copy that must fence, retire through the CSB and match (IntelGtBringup.cpp:507-532, :873). A failure before the first submission cleans up and declines (IntelGtBringup.cpp:874). After a submission the service stays registered, even on failure (IntelGtBringup.cpp:883-886). | Stage 3 only, after the self-test completed: the user client (IntelGtBringup.cpp:656), copySurface32 (IntelGtBringup.cpp:684), the IntelGtFill.cpp entry point (:38) and the persistent-surface calls (IntelGtPersistentSurfaces.cpp:83, :127, :164, :201). |
-| 4 | Stage 3 with mapScanout() before the first submit. A refusal submits nothing, cleans up and stays registered (IntelGtBringup.cpp:869-872). After the self-test retires, one 128x128 white fill goes into the inherited scanout (IntelGtBringup.cpp:877-879). See Stage 4 below. | Kernel-only fillScanoutRect32 (IntelGtScanout.cpp:335). No user client (IntelGtBringup.cpp:656). |
+| 4 | Stage 3 with mapScanout() before the first submit. A refusal submits nothing, cleans up and stays registered. After the self-test retires, one 128x128 white fill goes into the inherited scanout. See Stage 4 below. | Administrator-only user client: selector 6 fills a rectangle; selector 7 uploads BGRA8 pixels to a compatible scanout. Offscreen copy/persistent-surface operations retain their stage-3 gates. |
 | 5 | Stage 3 plus the BCS0 interrupt (GT-2, t-b13634). armInterrupt() runs after buildContext() and before the first submit (IntelGtBringup.cpp:199-262, :864). It unmasks only the BCS0 user and context-switch bits (IntelGtBringup.cpp:56-58, :225-243) and sets the GT master enable only if it was off (IntelGtBringup.cpp:250-256). The self-test batch adds MI_USER_INTERRUPT after the fence store (IntelGtBringup.cpp:499-501). The fence and CSB waits sleep until the interrupt or 1 ms and keep their 1000-step bounds (IntelGtBringup.cpp:306-317, :539-579, :635-642). If arming fails, `GTIrqArmed` is false and the waits are the stage 3 IOSleep(1) polls (IntelGtBringup.cpp:307, :864). While quarantined the interrupt stays armed: restoreInterruptMasks() is release step 0 and runs only after cleanup()'s quarantine check (IntelGtBringup.cpp:758-763). | None. Every runtime entry point requires stage 3 or 4. |
 
 ## Stage 4: borrowed inherited scanout (t-d0bcef)
@@ -66,15 +109,55 @@ Linux v6.12 i915. Unvendored paths are under `drivers/gpu/drm/i915/` at tag v6.1
 
 - IntelGtScanoutMap.hpp is the dependency-free arithmetic: no IOKit types, no MMIO. It is registered in tests/check-kext-syntax.bat. `igGtScanoutPlanMap` turns PLANE_SURF and the extent into a GGTT index run. That run must fit inside `fGGTTEntries` and must not overlap the pool run installGGTT() reserved. `igGtScanoutGgttPage` decodes one read-back PTE and refuses entries that are not present, are LM, or name address 0. `igGtScanoutBuildLeaves` and `igGtScanoutBuildPdEntries` produce the private entries. `igGtScanoutFillRect32` turns a pixel rectangle into a `gtEncodeFill32` destination. It refuses any rectangle that is not wholly inside the visible plane rather than clipping it. The window starts at GPU 0x200000 (pd[1..32]) and holds up to 16384 pages (64 MiB, enough for 3840x2400x4). pd[0] holds the pool, guard and persistent arena and never shares a table with a borrowed page.
 - IntelGtScanout.cpp holds the IntelGtBringup members.
-  - `mapScanout()` runs at stage 4 only, after the engine claim, PAT discovery, PPGTT allocation and installGGTT(), and before the first submit, so no context has walked pd[1..] yet. It samples pipe A plane 1 once (reads of PLANE_CTL, STRIDE, SIZE and SURF only). It refuses unless `igPresentVerdict()` is `IG_PRESENT_OK`, which also refuses tiled and compressed planes (IntelFbPresent.hpp:172-175). It checks pixel size and fill geometry before allocating anything and requires the pd[1..] slots to be zero. Then it allocates contiguous leaf tables (uncached CPU view, bound through IODMACommand, 46-bit), reads the GGTT PTEs, builds the leaves and installs the PD entries with read-back. Each verdict and state is published as a `GTScanout*` property.
-  - `fillScanoutRect32(x, y, w, h, color)` runs under `fQueueLock`. It requires stage 4, a completed and retired self-test, no fault, and an installed mapping. It encodes with `gtEncodeFill32` and submits through `submitBatch()`, the same fence and CSB-retirement wait that fillPersistentSurface32() uses. Callers name pixels, never GPU addresses. It is not exposed through the user client.
+  - `mapScanout()` runs at stage 4 only, after the engine claim, PAT discovery, PPGTT allocation and installGGTT(), and before the first submit, so no context has walked pd[1..] yet. It takes two complete pipe A plane 1 samples: CTL, STRIDE, SIZE, SURF, OFFSET, SURFLIVE and POS. They must match, the source offset must be zero, and the programmed surface must be live and unencrypted. `igPresentVerdict()` must also accept the layout, excluding tiled, compressed and rotated planes. It checks pixel size and fill geometry before allocating anything and requires pd[1..] to be zero. It then allocates contiguous leaf tables (uncached CPU view, bound through IODMACommand, 46-bit), retains the original GGTT PTEs, builds private leaves and installs PD entries with read-back. The original mapping is revalidated before reporting success.
+  - `fillScanoutRect32(x, y, w, h, color)` runs under `fQueueLock`. It requires stage 4, a completed and retired self-test, no fault, and an installed mapping. It encodes with `gtEncodeFill32` and submits through `submitBatch()`, the same fence and CSB-retirement wait that fillPersistentSurface32() uses. Callers name pixels, never GPU addresses. The administrator-only user client exposes it through selector 6; `iggt-blit --scanout-fill x y width height color` uses that selector.
 - start(). At stage 4 `mapScanout()` runs before `submitCopy()`. If it refuses, nothing is submitted: the driver cleans up like stage 2 and stays registered so `GTScanoutState` can be read. After the self-test copy retires, `drawScanoutProbe()` fills 128x128 at (32,32) with 0xFFFFFFFF and publishes `GTScanoutFillCompleted`. 0xFFFFFFFF is white in both XRGB8888 and XRGB2101010, so the result does not depend on the open PLANE_CTL format decode (t-a7929c).
 - cleanup(). `releaseScanout()` runs first, before releasePersistentSurface() and before the PPGTT pages are released. It clears pd[1..] with read-back and frees only the driver-owned tables, never the scanout pages. If a clear cannot be proven, the tables are kept, the driver quarantines (`GTScanoutQuarantined`, `GTBringupScanoutQuarantined`) and DMA is retained.
 - Unchanged: there are no display register writes and no GGTT PTE writes (the GGTT is only read), and the IntelGtProbe.cpp write bans are untouched.
 
+### Image upload and current-mapping checks
+
+`IntelGtScanoutUpload.hpp` is the host-executable upload coordinator used by
+`copyScanoutRect32()`. It accepts at most 64 KiB, 1024x1024 input dimensions and
+a pitch up to 4096 bytes in multiples of four. The input format is BGRA8 without alpha blending;
+the target must be linear BGRX8888. Source and display pitches are independent.
+Each row band is staged only into the existing owned source page, encoded with
+`gtEncodeCopy32()`, then submitted through `submitBatch()`. The next band cannot
+reuse its scratch or command storage until the previous fence and CSB retirement.
+
+The administrator-only selector 7 uses a 65564-byte descriptor-backed request
+and an 8-byte response. No user-provided GPU address or batch is accepted.
+`GTScanoutCopyVerdict`, `GTScanoutCopyRows`, `GTScanoutCopyBands`,
+`GTScanoutCopyBytes`, `GTScanoutCopyIOReturn` and `GTScanoutCopyCompleted` record
+progress; only full successful completion publishes Completed=true.
+
+`validateScanoutMapping()` compares fresh plane observations with the original
+snapshot and checks the retained GGTT entries, private leaves and PD entries.
+It runs before every upload band, after the last band, and around existing fills.
+A detected change latches the mapping unusable. `GTScanoutLiveVerdictName`,
+`GTScanoutLiveChecks` and `GTScanoutMappingCurrent` expose the result.
+Matching samples establish observed stability, not a lock on an external display
+owner. Uploads are not atomic flips: a later failure can leave earlier bands
+visible, and concurrent framebuffer writers can overwrite pixels.
+
+### Native GPU known-answer client
+
+At stage 3, `sudo ./build/iggt-blit --self-test` performs 48 COPY/FILL calls on
+one connection. It verifies every returned pixel, row gap and unused response
+byte against changing known-answer patterns. Cases include padded strides,
+multiple scratch bands, maximum 64 KiB surfaces and a 4096-byte pitch. The
+number of submissions exceeds one full command-ring wrap. Transport failure,
+short/oversized replies, stale data and incorrect padding all fail the run.
+Host fake-transport tests check this client but do not execute the GPU.
+
+At stage 4, `sudo ./build/iggt-blit --scanout-demo 32 32` uploads a fixed 128x128
+color checker. `--scanout-copy image.bgra x y width height pitch` uploads a file
+through the same selector. Both validate the completed response and connection
+close; record the actual panel result separately from the command's return code.
+
 ### Status
 
-The Visual Studio 2022 clang syntax probe against tests/kextshim gives these results. IntelGtScanout.cpp has 0 errors. IntelGtBringup.cpp has the same 5 errors as the pre-change baseline. IntelGtPersistentSurfaces.cpp has 0 errors. The IntelGtScanoutMap.hpp header check passes. Nothing has been built against the Apple SDK, loaded, or run on hardware. Stage 4 writes visible pixels into the live scanout. It carries the same GPU-hang risk and the same no-sleep and no-unload limits as stage 3.
+The host Clang shim parses IntelGtScanout.cpp, IntelGtBringup.cpp and IntelGtPersistentSurfaces.cpp successfully, and their native Apple-SDK compilation/link passed on 2026-11-15. Hardware validation remains open. Stage 4 targets the inherited visible scanout; the recovery and teardown rules above apply to it as well as to stages 3 and 5.
 
 ## Gate results
 
@@ -90,7 +173,7 @@ The syntax gate will pass once the owners of the two NVGsp headers add each one 
 
 ## Remaining acceleration work
 
-Native SDK compile/link fixes; real Tiger Lake execution; relevant context/engine workarounds and CSB errata validation; proper retirement/reset/power management; scalable GPU-resident surface allocation; native macOS acceleration interfaces and userspace driver/compiler support. Staged small blits are not a performance claim and do not accelerate WindowServer, Metal or OpenGL.
+Real Tiger Lake execution; relevant context/engine workarounds and CSB errata validation; proper retirement/reset/power management; scalable GPU-resident surface allocation; native macOS acceleration interfaces and userspace driver/compiler support. Staged small blits are not a performance claim and do not accelerate WindowServer, Metal or OpenGL.
 
 ## Source basis
 

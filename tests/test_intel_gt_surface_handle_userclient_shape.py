@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 from pathlib import Path
+import re
+import unittest
+
+from test_intel_gt_reg_semantics import strip_comments
 
 ROOT = Path(__file__).resolve().parents[1]
 ABI = (ROOT / "phase0-kext" / "IntelGtBlitABI.h").read_text()
@@ -23,13 +27,37 @@ for token in [
 ]:
     assert token in ABI, f"missing persistent ABI token: {token}"
 
-persistent_abi = ABI[ABI.index("struct IgGtSurfaceAlloc32Request") :]
-for forbidden in [
+FORBIDDEN_FIELDS = [
     "gpuAddress", "gpuVa", "iova", "dmaAddress", "cpuAddress", "pointer",
     "command", "batch", "pte", "firstArenaPage", "pageCount",
-]:
-    assert forbidden.lower() not in persistent_abi.lower(), \
-        f"persistent ABI leaked address/command detail: {forbidden}"
+]
+PERSISTENT_STRUCTS = {
+    "IgGtSurfaceAlloc32Request", "IgGtSurfaceAlloc32Response",
+    "IgGtSurfaceFreeRequest", "IgGtSurfaceFreeResponse",
+    "IgGtSurfaceFill32Request", "IgGtSurfaceFill32Response",
+    "IgGtSurfaceCopy32Request", "IgGtSurfaceCopy32Response",
+}
+
+
+def persistent_abi_failures(source):
+    # Scope to actual persistent structures. The old tail substring scan also
+    # scanned comments and later selectors, and even matched 'pte' in 'accepted'.
+    code = strip_comments(source, keep_strings=False)
+    structures = dict(re.findall(r'\bstruct\s+(IgGtSurface\w+)\s*\{([^{}]*)\}\s*;', code))
+    failures = []
+    if set(structures) != PERSISTENT_STRUCTS:
+        failures.append("persistent structure roster changed")
+    for name, fields in structures.items():
+        identifiers = {token.lower() for token in re.findall(r'\b[A-Za-z_]\w*\b', fields)}
+        for forbidden in FORBIDDEN_FIELDS:
+            if forbidden.lower() in identifiers:
+                failures.append(f"{name}: forbidden field {forbidden}")
+        if "*" in fields or "&" in fields:
+            failures.append(f"{name}: pointer/reference member")
+    return failures
+
+
+assert not persistent_abi_failures(ABI), persistent_abi_failures(ABI)
 
 # Every selector has exact fixed structure sizes and goes only through the
 # existing IntelGtBringup owner. No scalar or descriptor ABI is introduced.
@@ -102,3 +130,30 @@ assert "IntelGtPersistentSurfaces.cpp" in MAKEFILE
 assert "IntelGtBringupSurface.cpp" in MAKEFILE
 
 print("intel persistent surface handle userclient safety shape: ok")
+
+
+class PersistentAbiBoundaryTests(unittest.TestCase):
+    def test_comments_and_unrelated_structures_cannot_create_a_field(self):
+        extra = "\n// pte pointer command accepted\nstruct OtherRequest { unsigned int pte; };\n"
+        self.assertEqual(persistent_abi_failures(ABI + extra), [])
+
+    def test_each_forbidden_member_is_detected(self):
+        for field in FORBIDDEN_FIELDS:
+            with self.subTest(field=field):
+                changed = ABI.replace("struct IgGtSurfaceFreeRequest {",
+                                      "struct IgGtSurfaceFreeRequest { unsigned long long " + field + ";")
+                self.assertTrue(any("forbidden field " + field in failure
+                                    for failure in persistent_abi_failures(changed)))
+
+    def test_innocently_named_pointer_is_detected(self):
+        changed = ABI.replace("struct IgGtSurfaceFreeRequest {",
+                              "struct IgGtSurfaceFreeRequest { unsigned int *resource;")
+        self.assertIn("IgGtSurfaceFreeRequest: pointer/reference member", persistent_abi_failures(changed))
+
+    def test_missing_or_unparseable_structure_is_detected(self):
+        changed = ABI.replace("struct IgGtSurfaceFreeRequest {", "struct OtherFreeRequest {")
+        self.assertIn("persistent structure roster changed", persistent_abi_failures(changed))
+
+
+if __name__ == "__main__":
+    unittest.main()

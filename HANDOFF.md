@@ -152,7 +152,7 @@ RISC-V capable, not in engine reset, no latched fault, WPR2 down.
 | `collapse-sequence.py` | Folds a parser listing's consecutive same-register runs into `xN` lines. Without it the 206,293-line PGSP listing is unreadable: ~99% is the DMA loop and the queue poll, both single conceptual steps |
 | `dma-summary.py` | Reconstructs the falcon DMA transfers from the raw trace: how many bytes went into IMEM vs DMEM, from what physical base, in how many segments. Also detects **lost records** — see the capture-quality note below |
 | `vm-screenshot.py` | Windows only. Captures the VMware guest window via `PrintWindow(PW_RENDERFULLCONTENT)`, so occlusion cannot substitute the host desktop for the guest. `--expect` OCRs a phrase into an exit code |
-| `vm-type.py` | Windows only. The **write** half of the guest console: synthesises scancode keystrokes and clicks into the VMware window. Needed because the guest has no VMware Tools, no SSH, no VNC — `vmrun runProgramInGuest` is unavailable |
+| `vm-type.py` | Windows only. The **write** half of the guest console: synthesises scancode keystrokes and clicks into the VMware window. Needed because the guest has no VMware Tools and no VNC, so `vmrun runProgramInGuest` is unavailable. It also had no SSH until 2026-08-14; key-based SSH from the host now works (`OPERATOR-ACTION-guest-key.md`), and `vm-type.py` is the fallback when that channel is down |
 | `_input-block-probe.py` | Decides from **positive evidence** whether host input injection is usable right now. Prefixed `_` because it is a diagnostic, not part of the pipeline |
 
 **Reading `vm-type.py`'s output correctly is not optional — see §5c.** It reports
@@ -227,6 +227,11 @@ The macOS guest reached a desktop with **no channel in**:
 | SSH (22) | closed | no shell |
 | VNC (5900) / AFP (548) | closed | no remote framebuffer, no file share |
 | ping / host ARP | **replying** | the guest *is* alive — this is not a hung-VM problem |
+
+This table shows the state before 2026-08-14. SSH is no longer closed. The
+guest's sshd is reachable from the host at `127.0.0.1:2222`
+(`OPERATOR-ACTION-vmnat-forward.md`) and accepts the host's key without a
+password (`OPERATOR-ACTION-guest-key.md`).
 
 `vm-screenshot.py` can *read* the screen. `vm-type.py` is the write half, and it
 drives the VMware window with Win32 `SendInput` because VMware's guest view

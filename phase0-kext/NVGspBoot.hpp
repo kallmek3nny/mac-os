@@ -304,6 +304,64 @@ struct NVGspBootIo {
     bool allowWrites;
 };
 
+// Callback-runner timing plumbing shared by SEC2 Booter and GSP FWSEC. The
+// clock is observed, not inferred from a completed delay callback. These are
+// host policy bounds, not register values or NVIDIA timeout constants.
+typedef bool (*NVGspRunNowUsFn)(void *ctx, unsigned long long *out);
+typedef void (*NVGspRunDelayUsFn)(void *ctx, NVU32 requestedUs);
+
+struct NVGspRunTiming {
+    NVGspRunNowUsFn nowUs;
+    NVGspRunDelayUsFn delayUs;
+    void *ctx;
+};
+
+#define NV_GSP_RUN_MAX_WAIT_ITERATIONS 1000000u
+#define NV_GSP_RUN_MAX_STEPS           1000000u
+
+struct NVGspRunBudget {
+    NVU32 pollIntervalUs;
+    NVU32 maxWaitIterations;
+    NVU32 maxStepCount;
+};
+
+// Shared admission rule so a coordinator can preflight a child without running
+// it. Also bounds the worst-case requested-delay counter without multiplying
+// three potentially large operands together.
+static inline bool nvGspRunBudgetValid(const NVGspRunBudget &budget,
+                                      NVU32 stepCount, NVU32 maxWaitUs)
+{
+    if (!stepCount || !budget.pollIntervalUs || budget.pollIntervalUs > maxWaitUs ||
+        !budget.maxWaitIterations || budget.maxWaitIterations > NV_GSP_RUN_MAX_WAIT_ITERATIONS ||
+        budget.maxStepCount < stepCount || budget.maxStepCount > NV_GSP_RUN_MAX_STEPS) return false;
+    const unsigned long long work = (unsigned long long)stepCount * budget.maxWaitIterations;
+    return budget.pollIntervalUs <= ~0ull / work;
+}
+
+struct NVGspRunClockState {
+    bool sampled;
+    unsigned long long previous;
+};
+
+enum NVGspRunClockStatus {
+    NV_GSP_RUN_CLOCK_OK, NV_GSP_RUN_CLOCK_UNAVAILABLE, NV_GSP_RUN_CLOCK_BACKWARDS
+};
+
+// A refused sample never advances the monotonic reference. `sample` still
+// carries the raw callback result for diagnostics, even on a backwards clock.
+static inline NVGspRunClockStatus nvGspRunSampleTime(const NVGspRunTiming &timing,
+    NVGspRunClockState &clock, unsigned long long *sample)
+{
+    if (!sample) return NV_GSP_RUN_CLOCK_UNAVAILABLE;
+    *sample = 0;
+    if (!timing.nowUs || !timing.nowUs(timing.ctx, sample))
+        return NV_GSP_RUN_CLOCK_UNAVAILABLE;
+    if (clock.sampled && *sample < clock.previous) return NV_GSP_RUN_CLOCK_BACKWARDS;
+    clock.sampled = true;
+    clock.previous = *sample;
+    return NV_GSP_RUN_CLOCK_OK;
+}
+
 struct NVGspBootParams {
     NVU32 paraAddr0;
     NVU32 engIdMask;
@@ -336,11 +394,11 @@ struct NVGspBootParams {
 // Which diagnostic words this run actually READ.
 // ===========================================================================
 //
-// NVGspBoot zero-initialises cpuctl, hwcfg2, riscvCpuctl, privErrStat and
-// hubErrStat, and each one is assigned ONLY inside the state that reads it. A
+// NVGspBoot zero-initialises cpuctl, hwcfg2, riscvCpuctl, privErrStat,
+// hubErrStat and mailbox0; each is assigned ONLY inside the state that reads it. A
 // machine that stops at PROBE -- core not halted, say -- never reaches
-// ACTIVE_WAIT and never calls nvGspBootCheckRiscvErrors(), so three of those
-// five words are still the initialiser's zero when the run ends.
+// ACTIVE_WAIT and never calls nvGspBootCheckRiscvErrors(), so four of those
+// six words are still the initialiser's zero when the run ends.
 //
 // A consumer cannot tell that from a register that genuinely read zero. That
 // is handoff18 section 1d's class exactly: a published literal is
@@ -349,7 +407,7 @@ struct NVGspBootParams {
 // ever reached for them. The machine therefore records WHICH words it read,
 // and a consumer is expected to ask before believing one.
 //
-// A bitmask rather than five bools because the words are published as a GROUP
+// A bitmask rather than separate bools because the words are published as a GROUP
 // and because one word tells an operator the shape of the run at a glance.
 // The bits are an enum rather than #defines on purpose: tools/check-registers.py
 // parses #defines out of this header and checks them against NVIDIA's, and
@@ -360,7 +418,8 @@ enum NVGspBootReadBit {
     NVGSP_READ_HWCFG2        = 0x02,
     NVGSP_READ_RISCV_CPUCTL  = 0x04,
     NVGSP_READ_PRIV_ERR_STAT = 0x08,
-    NVGSP_READ_HUB_ERR_STAT  = 0x10
+    NVGSP_READ_HUB_ERR_STAT  = 0x10,
+    NVGSP_READ_MAILBOX0      = 0x20
 };
 
 struct NVGspBoot {
@@ -388,6 +447,7 @@ struct NVGspBoot {
     NVU32 riscvCpuctl;
     NVU32 privErrStat;
     NVU32 hubErrStat;
+    NVU32 mailbox0; // GSP Falcon mailbox, not the adjacent RISC-V aperture
 
     //
     // The DECODE of the pair above, as an NVRISCV_ERR_* verdict.
@@ -423,6 +483,47 @@ struct NVGspBoot {
 static inline bool nvGspBootWasRead(const NVGspBoot *m, NVU32 bit)
 {
     return (m != 0) && ((m->readMask & bit) != 0);
+}
+
+// kernel_gsp_tu102.c:330-349,592-601 accepts ACTIVE_STAT or the GSP Falcon
+// MAILBOX0 processor-suspended bit as evidence that RISC-V started. Neither
+// half alone proves it did NOT start. All-ones is an unavailable register,
+// not evidence for either bit. A positive readable half is sufficient for OR.
+enum NVGspStartupVerdict {
+    NVGSP_STARTUP_NOT_EVALUATED = 0,
+    NVGSP_STARTUP_ACTIVE,
+    NVGSP_STARTUP_SUSPENDED,
+    NVGSP_STARTUP_INACTIVE,
+    NVGSP_STARTUP_INCOMPLETE,
+    NVGSP_STARTUP_UNREADABLE,
+    NVGSP_STARTUP_LIMIT
+};
+
+static inline NVGspStartupVerdict nvGspBootStartupVerdict(const NVGspBoot *m)
+{
+    const bool cpuRead = nvGspBootWasRead(m, NVGSP_READ_RISCV_CPUCTL);
+    const bool mailboxRead = nvGspBootWasRead(m, NVGSP_READ_MAILBOX0);
+    if (!cpuRead && !mailboxRead) return NVGSP_STARTUP_NOT_EVALUATED;
+    const bool cpuOk = cpuRead && m->riscvCpuctl != 0xFFFFFFFFu;
+    const bool mailboxOk = mailboxRead && m->mailbox0 != 0xFFFFFFFFu;
+    if (cpuOk && nvRiscvIsActive(m->riscvCpuctl)) return NVGSP_STARTUP_ACTIVE;
+    if (mailboxOk && nvGspProcessorSuspended(m->mailbox0)) return NVGSP_STARTUP_SUSPENDED;
+    if (cpuOk && mailboxOk) return NVGSP_STARTUP_INACTIVE;
+    if ((cpuRead && !cpuOk) || (mailboxRead && !mailboxOk)) return NVGSP_STARTUP_UNREADABLE;
+    return NVGSP_STARTUP_INCOMPLETE;
+}
+
+static inline const char *nvGspBootStartupVerdictName(NVGspStartupVerdict verdict)
+{
+    switch (verdict) {
+    case NVGSP_STARTUP_NOT_EVALUATED: return "not evaluated";
+    case NVGSP_STARTUP_ACTIVE: return "started (RISCV_CPUCTL.ACTIVE_STAT)";
+    case NVGSP_STARTUP_SUSPENDED: return "started (MAILBOX0 processor suspended)";
+    case NVGSP_STARTUP_INACTIVE: return "not started (inactive and not suspended)";
+    case NVGSP_STARTUP_INCOMPLETE: return "unknown (incomplete startup sample)";
+    case NVGSP_STARTUP_UNREADABLE: return "unknown (startup register unreadable)";
+    default: return "unknown";
+    }
 }
 
 //
@@ -620,6 +721,7 @@ static inline void nvGspBootInit(NVGspBoot *m,
     m->riscvCpuctl      = 0;
     m->privErrStat      = 0;
     m->hubErrStat       = 0;
+    m->mailbox0         = 0;
     //
     // NVRISCV_ERR_NONE is also the HEALTHY verdict, which is why this field is
     // guarded by nvGspBootErrVerdictKnown() rather than read bare. Initialising
@@ -961,7 +1063,16 @@ static inline bool nvGspBootStep(NVGspBoot *m)
         }
         m->readMask |= NVGSP_READ_RISCV_CPUCTL;
 
-        if (nvRiscvIsActive(m->riscvCpuctl)) {
+        // Capture the other half of the reference startup test. A suspended
+        // processor has started, but it is not ACTIVE: preserve that distinction
+        // in diagnostics while this state machine still waits for execution.
+        if (!nvGspBootRead(m, nvGspFalconReg(NV_PFALCON_FALCON_MAILBOX0),
+                           &m->mailbox0)) {
+            return false;
+        }
+        m->readMask |= NVGSP_READ_MAILBOX0;
+
+        if (nvGspBootStartupVerdict(m) == NVGSP_STARTUP_ACTIVE) {
             nvGspBootStop(m, NVGSP_RESULT_RUNNING);
             return false;
         }

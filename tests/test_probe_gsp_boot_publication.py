@@ -98,6 +98,7 @@ TRIPLES = (
     ("NVGSP_READ_RISCV_CPUCTL", "riscvCpuctl", "NVGspBootRiscvCpuctl"),
     ("NVGSP_READ_PRIV_ERR_STAT", "privErrStat", "NVGspBootPrivErrStat"),
     ("NVGSP_READ_HUB_ERR_STAT", "hubErrStat", "NVGspBootHubErrStat"),
+    ("NVGSP_READ_MAILBOX0", "mailbox0", "NVGspBootMailbox0"),
 )
 
 # if (nvGspBootWasRead(<obj>, <BIT>))
@@ -499,7 +500,7 @@ class GspBootPublicationTests(unittest.TestCase):
         self.assertIsNotNone(
             body, "publishGspBootResult() not found -- the anchor moved")
 
-    def test_the_header_declares_five_read_bits(self):
+    def test_the_header_declares_all_published_read_bits(self):
         declared = header_read_bits(self.hpp)
         self.assertEqual(
             declared, set(bit for bit, _, _ in TRIPLES),
@@ -692,9 +693,9 @@ class GspBootPublicationTests(unittest.TestCase):
         # The tripwire: a sixth bit lands in the header and nothing publishes it.
         broken_hpp = mutate(
             self.hpp,
-            "    NVGSP_READ_HUB_ERR_STAT  = 0x10\n",
-            "    NVGSP_READ_HUB_ERR_STAT  = 0x10,\n"
-            "    NVGSP_READ_INVENTED      = 0x20\n")
+            "    NVGSP_READ_MAILBOX0      = 0x20\n",
+            "    NVGSP_READ_MAILBOX0      = 0x20,\n"
+            "    NVGSP_READ_INVENTED      = 0x40\n")
         failures = audit(self.cpp, broken_hpp)
         self.assertTrue(
             any("NVGSP_READ_INVENTED is declared" in f for f in failures),

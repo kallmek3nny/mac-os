@@ -285,14 +285,28 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtCsb.hpp) else (echo   ok   In
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtDispatch.hpp) else (echo   ok   IntelGtDispatch.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtLrc.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtLrc.hpp) else (echo   ok   IntelGtLrc.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtMocs.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtMocs.hpp) else (echo   ok   IntelGtMocs.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtMcr.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtMcr.hpp) else (echo   ok   IntelGtMcr.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtMcrObserve.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtMcrObserve.hpp) else (echo   ok   IntelGtMcrObserve.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtPpgtt.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtPpgtt.hpp) else (echo   ok   IntelGtPpgtt.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtRenderContext.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtRenderContext.hpp) else (echo   ok   IntelGtRenderContext.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtWaBb.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtWaBb.hpp) else (echo   ok   IntelGtWaBb.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtBlitTransport.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtBlitTransport.hpp) else (echo   ok   IntelGtBlitTransport.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtClientSurfaces.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtClientSurfaces.hpp) else (echo   ok   IntelGtClientSurfaces.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtScanoutMap.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtScanoutMap.hpp) else (echo   ok   IntelGtScanoutMap.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtScanoutLive.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtScanoutLive.hpp) else (echo   ok   IntelGtScanoutLive.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtScanoutUpload.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtScanoutUpload.hpp) else (echo   ok   IntelGtScanoutUpload.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtSurface.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtSurface.hpp) else (echo   ok   IntelGtSurface.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtSurfaceHandles.hpp
@@ -357,6 +371,8 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107PciIdentity.hpp) else (echo  
 REM NVIDIA GSP booter family (9), dependency-free, added under t-1b120d.
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspBooterExecSequencePlan.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspBooterExecSequencePlan.hpp) else (echo   ok   NVGspBooterExecSequencePlan.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspBooterSec2Runner.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspBooterSec2Runner.hpp) else (echo   ok   NVGspBooterSec2Runner.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspBooterFuse.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspBooterFuse.hpp) else (echo   ok   NVGspBooterFuse.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspBooterFusePatchPolicy.hpp
@@ -376,6 +392,10 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspBooterTransactionLifetime.hpp) 
 REM NVGspBootWriteList.hpp, dependency-free (t-e7ecfd, gap doc rows 10-11).
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspBootWriteList.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspBootWriteList.hpp) else (echo   ok   NVGspBootWriteList.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspBootPrefixRunner.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspBootPrefixRunner.hpp) else (echo   ok   NVGspBootPrefixRunner.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspBootCompletionRunner.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspBootCompletionRunner.hpp) else (echo   ok   NVGspBootCompletionRunner.hpp)
 REM NVIDIA GSP family (26), dependency-free, added under t-1b120d.
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspCachedArgs.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspCachedArgs.hpp) else (echo   ok   NVGspCachedArgs.hpp)
@@ -383,6 +403,12 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspCachedArgs.hpp) else (echo   ok
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspFwContainer.hpp) else (echo   ok   NVGspFwContainer.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspFwsecVbios.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspFwsecVbios.hpp) else (echo   ok   NVGspFwsecVbios.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspFwsecFrts.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspFwsecFrts.hpp) else (echo   ok   NVGspFwsecFrts.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspFwsecFrtsExec.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspFwsecFrtsExec.hpp) else (echo   ok   NVGspFwsecFrtsExec.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspFwsecFrtsRunner.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspFwsecFrtsRunner.hpp) else (echo   ok   NVGspFwsecFrtsRunner.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspLibosInit.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspLibosInit.hpp) else (echo   ok   NVGspLibosInit.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspQueueDma.hpp
@@ -415,6 +441,9 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspRpcReceiveTracker.hpp) else (ec
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspRpcResponse.hpp) else (echo   ok   NVGspRpcResponse.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspRpcTransaction.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspRpcTransaction.hpp) else (echo   ok   NVGspRpcTransaction.hpp)
+REM NVGspInitRpcPlan.hpp, dependency-free (t-ee79e7, NV-GSP-INIT-RPCS-GAP, gap row 13).
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspInitRpcPlan.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspInitRpcPlan.hpp) else (echo   ok   NVGspInitRpcPlan.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspStatusQueueInit.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspStatusQueueInit.hpp) else (echo   ok   NVGspStatusQueueInit.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspWprBootDma.hpp

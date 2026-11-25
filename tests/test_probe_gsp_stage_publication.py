@@ -551,7 +551,11 @@ class GspStagePublicationTests(unittest.TestCase):
         """
         broken = mutate(
             self.cpp,
-            "    publishGspStageVerdict(planned, &plan);\n\n"
+            "    publishGspStageVerdict(planned, &plan);\n",
+            "",
+        )
+        broken = mutate(
+            broken,
             "    if (planned != NVGSP_STAGE_OK) {\n",
             "    if (planned != NVGSP_STAGE_OK) {\n"
             "        publishGspStageVerdict(planned, &plan);\n",
@@ -564,9 +568,8 @@ class GspStagePublicationTests(unittest.TestCase):
     def test_publishing_after_the_refusal_returns_is_caught(self):
         broken = mutate(
             self.cpp,
-            "    publishGspStageVerdict(planned, &plan);\n\n"
-            "    if (planned != NVGSP_STAGE_OK) {\n",
-            "    if (planned != NVGSP_STAGE_OK) {\n",
+            "    publishGspStageVerdict(planned, &plan);\n",
+            "",
         )
         broken = mutate(
             broken,

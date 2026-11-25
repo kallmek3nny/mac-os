@@ -264,6 +264,82 @@ class TheTwoOppositeErrors(TreeBuilder):
         self.assertRejected("does not appear between")
 
 
+class CallLocalDescriptorLifetime(TreeBuilder):
+    GOOD = """
+IOReturn FakeDriver::externalMethod(IOExternalMethodArguments *args)
+{
+    IOMemoryDescriptor *inputDescriptor = args->structureInputDescriptor;
+    IOMemoryDescriptor *outputDescriptor = args->structureOutputDescriptor;
+    bool inputPrepared = false;
+    bool outputPrepared = false;
+    do {
+        if (inputDescriptor->prepare(kIODirectionOut) != kIOReturnSuccess) {
+            break;
+        }
+        inputPrepared = true;
+        if (outputDescriptor->prepare(kIODirectionIn) != kIOReturnSuccess) {
+            break;
+        }
+        outputPrepared = true;
+        transfer();
+    } while (false);
+    if (outputPrepared) {
+        outputPrepared = false;
+        outputDescriptor->complete(kIODirectionIn);
+    }
+    if (inputPrepared) {
+        inputPrepared = false;
+        inputDescriptor->complete(kIODirectionOut);
+    }
+    return kIOReturnSuccess;
+}
+"""
+
+    def test_borrowed_descriptors_balance_with_independent_local_flags(self):
+        self.write(cpp=self.GOOD)
+        self.assertAccepted()
+
+    def test_local_flag_must_start_false(self):
+        self.write(cpp=self.GOOD.replace("bool inputPrepared = false;", "bool inputPrepared = true;"))
+        self.assertRejected("function-local `inputPrepared` initialized false")
+
+    def test_uninitialized_local_flag_is_rejected(self):
+        self.write(cpp=self.GOOD.replace("bool inputPrepared = false;", "bool inputPrepared;"))
+        self.assertRejected("function-local `inputPrepared` initialized false")
+
+    def test_early_return_after_prepare_is_rejected(self):
+        self.write(cpp=self.GOOD.replace("        transfer();", "        return kIOReturnSuccess;"))
+        self.assertRejected("can exit before complete()")
+
+    def test_break_before_recording_prepare_is_rejected(self):
+        self.write(cpp=self.GOOD.replace("        inputPrepared = true;",
+                                         "        break;\n        inputPrepared = true;"))
+        self.assertRejected("can exit before recording its prepare()")
+
+    def test_driver_must_not_release_xnu_borrowed_descriptor(self):
+        self.write(cpp=self.GOOD.replace("    return kIOReturnSuccess;",
+                                         "    inputDescriptor->release();\n    return kIOReturnSuccess;"))
+        self.assertRejected("belongs to XNU and must not be released")
+
+    def test_borrowed_release_cannot_move_to_another_function(self):
+        block = """    if (inputPrepared) {
+        inputPrepared = false;
+        inputDescriptor->complete(kIODirectionOut);
+    }
+"""
+        self.assertEqual(self.GOOD.count(block), 1)
+        self.write(cpp=self.GOOD.replace(block, "") + "\nvoid FakeDriver::teardown()\n{\n" + block + "}\n")
+        self.assertRejected("must be completed in the same function")
+
+    def test_other_local_pointers_do_not_gain_the_borrowed_exception(self):
+        self.write(cpp=self.GOOD.replace("args->structureInputDescriptor", "allocateBuffer()"))
+        self.assertRejected("is not declared in any of")
+
+    def test_wrong_local_release_guard_is_rejected(self):
+        self.write(cpp=self.GOOD.replace("if (inputPrepared)", "if (outputPrepared)"))
+        self.assertRejected("is not inside an `if (inputPrepared)`")
+
+
 class FlagLifetime(TreeBuilder):
     def test_a_flag_that_is_never_initialised_in_init_is_caught(self):
         """free() can run on an instance whose start() never staged anything."""

@@ -1,0 +1,2 @@
+Timestamp                       (process)[PID]    
+2026-11-15 15:14:21.114285-0800  localhost log[7283]: [com.apple.log:] log run noninteractively, parent: 7277 (Python), args: '/usr/bin/log' 'show' '--last' '10m' '--style' 'syslog' '--predicate' 'eventMessage CONTAINS "IntelGtBringup:" OR eventMessage CONTAINS "IntelGtScanout:"'

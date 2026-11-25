@@ -1,0 +1,5 @@
+clang++ -arch x86_64 -std=c++17 -Wall -Wextra -Werror -Wpedantic -fsyntax-only -x c++ -mkernel -fapple-kext -fno-rtti -fno-exceptions -fno-builtin -nostdinc -nostdinc++ -I /Users/kenny/nv3050-native-20261115T191806Z/phase0-kext -
+#include "IntelGtMcr.hpp"
+#include "NVGspFwContainer.hpp"
+
+NATIVE_HEADER_EXIT=0

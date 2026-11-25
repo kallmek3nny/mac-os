@@ -72,7 +72,7 @@ assert claim < allocate < stage < ggtt
 
 cleanup = BRINGUP.index('void IntelGtBringup::cleanup')
 restore_surface = BRINGUP.index('releasePersistentSurface()', cleanup)
-restore_ggtt = BRINGUP.index('restoreGGTT();', restore_surface)
+restore_ggtt = BRINGUP.index('if (!restoreGGTT())', restore_surface)
 clear_pool_dma = BRINGUP.index('fDMA->clearMemoryDescriptor()', restore_ggtt)
 assert cleanup < restore_surface < restore_ggtt < clear_pool_dma
 

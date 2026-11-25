@@ -1,0 +1,9 @@
+For all architectures:
+
+    com.apple.iokit.IOGraphicsFamily = 599.0
+    com.apple.iokit.IOPCIFamily = 2.9
+    com.apple.kpi.iokit = 24.6
+    com.apple.kpi.libkern = 24.6
+    com.apple.kpi.mach = 24.6
+
+KEXTLIBS_EXIT=0

@@ -5,12 +5,16 @@
 #include "IntelGtBringup.hpp"
 #include "IntelGtBlitter.hpp"
 #include "IntelGtLrc.hpp"
+#include "IntelGtWaBb.hpp"
+#include "IntelGtRegSemantics.hpp"
 #include "IntelGtDispatch.hpp"
 #include "IntelGtCsb.hpp"
+#include "IntelGtMcrObserve.hpp"
 #include "IntelGtCopyPlan.hpp"
 #include "IntelGtBlitABI.h"
 #include "IntelGtBlitUserClient.hpp"
 #include "IntelGtTeardown.hpp"
+#include "IntelGtReset.hpp"
 #include <pexpert/pexpert.h>
 #include <mach/task.h>
 #include <libkern/libkern.h>
@@ -81,6 +85,7 @@ bool IntelGtBringup::init(OSDictionary *dict) {
     bzero(fSavedPtes,sizeof(fSavedPtes));
     fGGTTBase=0; fGGTTEntries=0; fStage=0; fTrace=0; fPteCount=0;
     fOldRingMode=0; fOldMiMode=0; fOldHws=0; fPatIndex=0; fOldPCICommand=0;
+    fMocs={};
     fOpened=false;
     fPrepared=false;
     fDMABound=false;
@@ -89,12 +94,13 @@ bool IntelGtBringup::init(OSDictionary *dict) {
     fSubmissionPending=false; fCompleted=false; fQuarantined=false;
     fSubmitted=false; fSubmitRetained=false; fHangObserved=false;
     fRestoreUncertain=false; fPMJoined=false; fIdleSleepAssertion=0;
+    fResetAttempted=false; fResetQuiesced=false;
     fOldCsbPointer=0; fCsbHead=IG_GTCSB_ENTRIES_I915_12-1u;
     fContextId=0; fSequence=Cookie; fRingTail=0;
     fRetired=true; fFaulted=false;
     // GT-2 (t-b13634): nothing is allocated or armed until stage 5 asks.
     fIrqLock=nullptr; fIrqLoop=nullptr; fIrqSource=nullptr;
-    fIrqIir=0; fIrqCount=0; fOldRingImr=0;
+    fIrqIir=0; fIrqObserved=0; fIrqCount=0; fOldRingImr=0;
     fIrqMasksSaved=false; fIrqMasterSet=false; fIrqArmed=false;
     fQueueLock=IOLockAlloc();
     return fQueueLock!=nullptr;
@@ -165,6 +171,9 @@ bool IntelGtBringup::irqFilter(OSObject *owner, IOFilterInterruptEventSource *so
         }
     }
     if (served) {
+        // Keep cumulative delivery evidence separate from the pending bits
+        // consumed by sleepForInterrupt(). Publication stays out of the filter.
+        __atomic_fetch_or(&me->fIrqObserved,served,__ATOMIC_SEQ_CST);
         __atomic_fetch_or(&me->fIrqIir,served,__ATOMIC_SEQ_CST);
         __atomic_fetch_add(&me->fIrqCount,1,__ATOMIC_SEQ_CST);
     }
@@ -191,6 +200,17 @@ void IntelGtBringup::irqAction(OSObject *owner, IOInterruptEventSource *source, 
     IOLockLock(me->fIrqLock);
     IOLockWakeup(me->fIrqLock,const_cast<UInt32 *>(&me->fIrqIir),false);
     IOLockUnlock(me->fIrqLock);
+    me->publishIrqEvidence();
+}
+
+// Thread/work-loop context only. Arming does not establish interrupt delivery.
+void IntelGtBringup::publishIrqEvidence() {
+    if (fStage!=5) return;
+    setProperty("GTIrqArmed",fIrqArmed);
+    setProperty("GTIrqCount",(UInt32)__atomic_load_n(&fIrqCount,__ATOMIC_SEQ_CST),32);
+    setProperty("GTIrqObservedBits",__atomic_load_n(&fIrqObserved,__ATOMIC_SEQ_CST),32);
+    setProperty("GTIrqLatchedOff",
+                (__atomic_load_n(&fIrqIir,__ATOMIC_SEQ_CST)&IrqLatchedOff)!=0);
 }
 
 // start() calls this at stage 5 only, after buildContext() and before the
@@ -241,7 +261,7 @@ bool IntelGtBringup::armInterrupt() {
     irqWrite32(RenderCopyIntrEnable,IrqBcs0);
     GTLOG("%u W32 %08x <- %08x (write-only)",++fTrace,BcsRsvdIntrMask,~(IrqBcs0<<16));
     irqWrite32(BcsRsvdIntrMask,~(IrqBcs0<<16));
-    fIrqIir=0; fIrqCount=0;
+    fIrqIir=0; fIrqObserved=0; fIrqCount=0;
     // Armed before enable(), so the first filter call already sees it.
     fIrqArmed=true;
     fIrqSource->enable();
@@ -295,6 +315,7 @@ void IntelGtBringup::restoreInterruptMasks() {
         OSSafeReleaseNULL(fIrqSource);
     }
     OSSafeReleaseNULL(fIrqLoop);
+    publishIrqEvidence();
     fIrqIir=0;
 }
 
@@ -325,11 +346,29 @@ UInt32 IntelGtBringup::read32(UInt32 o) {
 }
 bool IntelGtBringup::write32(UInt32 o, UInt32 v) {
     if (!fStage || !fOpened || !fMMIO || (o & 3) || (UInt64)o+4 > fBarBytes) return false;
-    GTLOG("%u W32 %08x <- %08x", ++fTrace, o, v);
-    *reinterpret_cast<volatile UInt32 *>(fMMIO+o) = v;
-    barrier();
-    // Masked/self-clearing registers need semantic checks by their caller.
-    return read32(o) != 0xffffffff;
+    const IGGtRegWriteIo io={this,
+        [](void *context,IGU32 offset,IGU32 value)->bool {
+            IntelGtBringup *me=static_cast<IntelGtBringup *>(context);
+            GTLOG("%u W32 %08x <- %08x",++me->fTrace,offset,value);
+            *reinterpret_cast<volatile UInt32 *>(me->fMMIO+offset)=value;
+            barrier();
+            return true;
+        },
+        [](void *context,IGU32 offset)->IGU32 {
+            return static_cast<IntelGtBringup *>(context)->read32(offset);
+        }};
+    IGGtRegWriteResult result={};
+    const UInt32 verdict=igGtRegWrite32(&io,fBarBytes,o,v,&result);
+    setProperty("GTBringupWriteOffset",o,32);
+    setProperty("GTBringupWriteVerdict",verdict,32);
+    setProperty("GTBringupWriteVerdictName",igGtRegWriteVerdictName(verdict));
+    setProperty("GTBringupWriteAttempted",result.storeAttempted);
+    setProperty("GTBringupWriteIssued",result.issued);
+    setProperty("GTBringupWriteReadAttempted",result.readAttempted);
+    setProperty("GTBringupWriteCompareMask",result.compareMask,32);
+    setProperty("GTBringupWriteReadback",result.readback,32);
+    // Forcewake ACK, reset READY/GDRST and CSB waits remain with their owners.
+    return igGtRegWriteAccepted(verdict);
 }
 bool IntelGtBringup::wait32(UInt32 o, UInt32 mask, UInt32 wanted, UInt32 polls) {
     for (UInt32 i=0; i<polls; ++i) {
@@ -340,6 +379,20 @@ bool IntelGtBringup::wait32(UInt32 o, UInt32 mask, UInt32 wanted, UInt32 polls) 
     }
     return false;
 }
+IGGtMocsIo IntelGtBringup::mocsIo() {
+    return {this,
+        [](void *context,IGU32 offset)->IGU32 {
+            return static_cast<IntelGtBringup *>(context)->read32(offset);
+        },
+        [](void *context,IGU32 offset,IGU32 value)->bool {
+            IntelGtBringup *me=static_cast<IntelGtBringup *>(context);
+            // The helper records its restore obligation before this callback.
+            // Keep that obligation alive even if the first store/readback fails.
+            if (!me->fSubmitRetained) { me->fSubmitRetained=true; me->retain(); }
+            return me->write32(offset,value);
+        }};
+}
+
 bool IntelGtBringup::acquireWake(UInt32 req, UInt32 ack, bool &held) {
     // Never reset somebody else's forcewake references.
     if (!wait32(ack,1,0,50)) return false;
@@ -353,6 +406,54 @@ void IntelGtBringup::releaseWake() {
 void IntelGtBringup::fail(const char *why) {
     GTLOG("STOP: %s",why);
     setProperty("GTBringupError",why);
+}
+
+// Diagnostic only. Called once after successful startup BAR/wake validation;
+// the verdict is published, never used to authorize steering or other writes.
+void IntelGtBringup::observeMcr(UInt32 vendorId, UInt32 deviceId) {
+    const IGGtMcrObservePrerequisites prerequisites={vendorId,deviceId,
+        fStage!=0,fOpened && fPCI,fMMIO && fBarMap,fBarBytes,fGTWake,fRenderWake};
+    const IGGtMcrObserveIo io={this,
+        [](void *context,IGU32 offset,IGU32 *value)->bool {
+            *value=static_cast<IntelGtBringup *>(context)->read32(offset);
+            return *value!=0xffffffffu;
+        }};
+    IGGtMcrObservation result={};
+    const UInt32 verdict=igGtMcrObserveTgl(&io,&prerequisites,&result);
+    setProperty("GTBringupMcrObserveVerdict",verdict,32);
+    setProperty("GTBringupMcrObserveVerdictName",igGtMcrObserveVerdictName(verdict));
+    setProperty("GTBringupMcrVendorId",result.vendorId,32);
+    setProperty("GTBringupMcrDeviceId",result.deviceId,32);
+    setProperty("GTBringupMcrReadCount",result.readCount,32);
+    setProperty("GTBringupMcrReadableMask",result.readableMask,32);
+    setProperty("GTBringupMcrRequiresGt",result.requiresGt);
+    setProperty("GTBringupMcrRequiresRender",result.requiresRender);
+    setProperty("GTBringupMcrGtHeldAtObservation",fGTWake);
+    setProperty("GTBringupMcrRenderHeldAtObservation",fRenderWake);
+    setProperty("GTBringupMcrSliceEnable0",result.reads[0][IG_GTMCO_SLICE].value,32);
+    setProperty("GTBringupMcrDssEnable0",result.reads[0][IG_GTMCO_DSS].value,32);
+    setProperty("GTBringupMcrL3Fuse0",result.reads[0][IG_GTMCO_L3].value,32);
+    setProperty("GTBringupMcrSelector0",result.reads[0][IG_GTMCO_SELECTOR].value,32);
+    setProperty("GTBringupMcrSliceEnable1",result.reads[1][IG_GTMCO_SLICE].value,32);
+    setProperty("GTBringupMcrDssEnable1",result.reads[1][IG_GTMCO_DSS].value,32);
+    setProperty("GTBringupMcrL3Fuse1",result.reads[1][IG_GTMCO_L3].value,32);
+    setProperty("GTBringupMcrSelector1",result.reads[1][IG_GTMCO_SELECTOR].value,32);
+    setProperty("GTBringupMcrSamplesStable",result.samplesStable);
+    setProperty("GTBringupMcrDecodeVerdict",result.decodeVerdict,32);
+    setProperty("GTBringupMcrDecodeVerdictName",igGtMcrVerdictName(result.decodeVerdict));
+    setProperty("GTBringupMcrPlanVerdict",result.planVerdict,32);
+    setProperty("GTBringupMcrPlanVerdictName",igGtMcrVerdictName(result.planVerdict));
+    setProperty("GTBringupMcrDecodeValid",result.decodeValid);
+    setProperty("GTBringupMcrPlanValid",result.planValid);
+    setProperty("GTBringupMcrDssMask",result.decodeValid?result.topology.dssMask:0u,32);
+    setProperty("GTBringupMcrL3BankMask",result.decodeValid?result.topology.l3BankMask:0u,32);
+    setProperty("GTBringupMcrLowestDss",result.decodeValid?result.topology.defaultSubslice:IG_GT_BASE_INVALID,32);
+    setProperty("GTBringupMcrLowestL3Bank",result.decodeValid?result.topology.lowestL3Bank:IG_GT_BASE_INVALID,32);
+    setProperty("GTBringupMcrSeparateL3",result.decodeValid?(UInt32)result.topology.l3BankSteeringRequired:IG_GT_BASE_INVALID,32);
+    setProperty("GTBringupMcrOldSelector",result.planValid?result.plan.expectedOldValue:IG_GT_BASE_INVALID,32);
+    setProperty("GTBringupMcrPlannedSelector",result.planValid?result.plan.writeValue:IG_GT_BASE_INVALID,32);
+    setProperty("GTBringupMcrSelectorMask",result.planValid?result.plan.clearMask:0u,32);
+    setProperty("GTBringupMcrSteeringApplied",false);
 }
 
 bool IntelGtBringup::claimEngine() {
@@ -372,7 +473,19 @@ bool IntelGtBringup::claimEngine() {
     // which may also be used by display. Gen12 PAT memory type is bits 1:0.
     for (UInt32 i=0; i<8; ++i) {
         UInt32 pat=read32(0x4800+4*i);
-        if (pat!=0xffffffff && (pat & 3)==0) { fPatIndex=i; return true; }
+        if (pat!=0xffffffff && (pat & 3)==0) {
+            fPatIndex=i;
+            const IGGtMocsIo io=mocsIo();
+            const UInt32 verdict=igGtMocsPrepare(&io,fOpened && fGTWake && fRenderWake,&fMocs);
+            setProperty("GTBringupMocsCaptureVerdict",verdict,32);
+            setProperty("GTBringupMocsCaptureVerdictName",igGtMocsVerdictName(verdict));
+            setProperty("GTBringupMocsSnapshotValid",fMocs.valid);
+            if (igGtMocsSucceeded(verdict)) {
+                setProperty("GTBringupMocsOldCmdCctl",fMocs.saved.command,32);
+                setProperty("GTBringupMocsOldBlitCctl",fMocs.saved.blit,32);
+            }
+            return igGtMocsSucceeded(verdict);
+        }
     }
     fail("no existing uncached PAT entry");
     return false;
@@ -488,6 +601,28 @@ bool IntelGtBringup::buildContext() {
     if (!igGtPpgttRootSucceeded(rootVerdict)) return false;
 
     r[IG_GTPG_LRC_REQUIRED_DWORDS_I915_0x34]=igGtLrcCloseWord();
+
+    // Linux's COPY context is two pages INCLUDING HWSP, then two WA pages
+    // (intel_engine_cs.c:50,269-271,335-339; intel_lrc.c:1076-1084).
+    // The CPU bound stops at Ring, the first non-context pool region;
+    // installGGTT() has already mapped the contiguous prefix fPteCount names.
+    static_assert((IG_GTWA_BCS0_CONTEXT_PAGES_I915_2+IG_GTWA_PAGE_COUNT_I915_2)*
+                  IG_GTWA_PAGE_BYTES_I915_0x1000<=Ring,"BCS0 WA pages overlap ring");
+    IGGtWaBbSlots waSlots={};
+    UInt32 waWords=0;
+    const UInt32 waVerdict=igGtWaBbWriteBcs0Context(
+        reinterpret_cast<UInt32 *>(fCPU),Ring/sizeof(UInt32),fGGTTBase,
+        fPteCount,&waSlots,&waWords);
+    setProperty("GTBringupWaBbVerdict",waVerdict,32);
+    setProperty("GTBringupWaBbVerdictName",igGtWaBbVerdictName(waVerdict));
+    setProperty("GTBringupWaBbPage",IG_GTWA_BCS0_CONTEXT_PAGES_I915_2,32);
+    setProperty("GTBringupWaBbMappedPages",fPteCount,32);
+    setProperty("GTBringupWaBbIndirectWords",waWords,32);
+    setProperty("GTBringupWaBbPerCtx",waSlots.perCtxValue,32);
+    setProperty("GTBringupWaBbIndirectCtx",waSlots.indirectCtxValue,32);
+    setProperty("GTBringupWaBbOffset",waSlots.indirectCtxOffsetValue,32);
+    if (!igGtWaBbSucceeded(waVerdict)) return false;
+
     // The copy surface is 32 x 32 x 4 bytes, linear, entirely in owned pages.
     UInt32 *src=reinterpret_cast<UInt32 *>(fCPU+Source);
     for (UInt32 i=0; i<1024; ++i) src[i]=0xff000000u|((i*0x10203u)&0xffffffu);
@@ -513,6 +648,13 @@ bool IntelGtBringup::submitCopy() {
     GTLOG("PCI COMMAND %04x -> %04x",fOldPCICommand,command);
     if ((command & 6)!=6) return false;
     fEngineChanged=true;
+    const IGGtMocsIo cacheIo=mocsIo();
+    const UInt32 cacheVerdict=igGtMocsApplyCommand(&cacheIo,
+        fOpened && fGTWake && fRenderWake,&fMocs);
+    setProperty("GTBringupMocsApplyVerdict",cacheVerdict,32);
+    setProperty("GTBringupMocsApplyVerdictName",igGtMocsVerdictName(cacheVerdict));
+    setProperty("GTBringupMocsCommandAttempted",fMocs.commandAttempted);
+    if (!igGtMocsSucceeded(cacheVerdict)) return false;
     // Cold BCS0 only: initialise CSB pointers exactly as Linux
     // reset_csb_pointers() does for the 12-entry Gen11+ buffer.
     if (!write32(BCS+0x80,fGGTTBase) || read32(BCS+0x80)!=fGGTTBase ||
@@ -533,83 +675,68 @@ bool IntelGtBringup::submitCopy() {
 }
 
 bool IntelGtBringup::waitForRetirement() {
-    // A fence proves the batch reached its breadcrumb. It does NOT prove that
-    // hardware has saved and released the logical context. Consume stable TGL
-    // CSB entries until the tested parser sees our context switch away to idle.
-    // staleRetries counts consecutive unstable reads of the slot after fCsbHead;
-    // igGtCsbEntryReadAction() resets it on consume and faults at the limit.
-    UInt32 staleRetries=0;
-    for (UInt32 poll=0; poll<1000; ++poll) {
-        UInt32 pointer=read32(BCS+IG_GTCSB_CONTEXT_STATUS_PTR_I915_0x3A0);
-        if (pointer==0xffffffff || !igGtCsbWritePointerOk(pointer)) return false;
-        UInt32 tail=igGtCsbWritePointer(pointer);
-        while (fCsbHead!=tail) {
-            UInt32 slot=igGtCsbNextSlot(fCsbHead);
-            UInt32 relative=igGtCsbSlotOffset(slot);
-            if (slot>=IG_GTCSB_ENTRIES_I915_12 || relative==0xffffffff) return false;
-            UInt32 offset=BCS+relative;
-
-            // TGL has CSB ordering errata (vendored i915 v6.12
-            // intel_execlists_submission.c:1752 wa_csb_read). Never advance
-            // past an unavailable (all-ones) or unstable entry, and never
-            // interpret a torn pair as a context transition: retry the same
-            // slot, but at most IG_GTCSB_STALE_RETRY_LIMIT_POLICY_10 times in a
-            // row, then fault instead of spinning out the poll budget.
-            UInt32 lo=read32(offset), hi=read32(offset+4);
-            UInt32 loAgain=read32(offset), hiAgain=read32(offset+4);
-            UInt32 readAction=igGtCsbEntryReadAction(lo,hi,loAgain,hiAgain,&staleRetries);
-            setProperty("GTBringupCsbReadAction",readAction,32);
-            setProperty("GTBringupCsbStaleRetries",staleRetries,32);
-            if (readAction==IG_GTCSB_READ_RETRY) break;
-            if (readAction!=IG_GTCSB_READ_CONSUME) return false;
-
-            IGGtCsbEvent event={};
-            UInt32 verdict=igGtCsbParseTgl(lo,hi,fContextId,&event);
-            setProperty("GTBringupCsbParseVerdict",verdict,32);
-            setProperty("GTBringupCsbSlot",slot,32);
-            setProperty("GTBringupCsbLower",lo,32);
-            setProperty("GTBringupCsbUpper",hi,32);
-            if (!igGtCsbParseSucceeded(verdict)) return false;
-
-            // Acknowledge only an entry that parsed as belonging to this queue.
-            // On a foreign/corrupt event we quarantine rather than consuming it.
-            UInt32 ack=igGtCsbReadPointerAckWord(slot);
-            if (!ack) return false;
-            fCsbHead=slot;
-            if (!write32(BCS+IG_GTCSB_CONTEXT_STATUS_PTR_I915_0x3A0,ack)) return false;
-            if (igGtCsbEventRetiresContext(event,fContextId)) {
-                fRetired=true; fSubmissionPending=false;
-                setProperty("GTBringupCsbRetired",true);
-                return true;
-            }
-        }
-        // GT-2 (t-b13634): armed (iggt-bringup=5 only), wake on the BCS0
-        // context-switch interrupt (CSB write) or 1 ms; unarmed it is exactly
-        // IOSleep(1). The 1000-step bound and per-step CSB re-read are unchanged.
-        sleepForInterrupt(IrqContextSwitch);
-    }
-    return false;
+    const IGGtCsbWaitIo io={this,
+        [](void *context,IGU32 offset)->IGU32 {
+            return static_cast<IntelGtBringup *>(context)->read32(offset);
+        },
+        [](void *context,IGU32 offset,IGU32 value)->bool {
+            return static_cast<IntelGtBringup *>(context)->write32(offset,value);
+        },
+        [](void *context) {
+            static_cast<IntelGtBringup *>(context)->sleepForInterrupt(IrqContextSwitch);
+        }};
+    IGGtCsbWaitResult result={};
+    const UInt32 verdict=igGtCsbWaitBcs0(&io,fContextId,fCsbHead,&result);
+    // Includes partial progress on failure, but never the failed ACK's slot.
+    fCsbHead=result.head;
+    setProperty("GTBringupCsbWaitVerdict",verdict,32);
+    setProperty("GTBringupCsbWaitVerdictName",igGtCsbWaitVerdictName(verdict));
+    setProperty("GTBringupCsbHead",result.head,32);
+    setProperty("GTBringupCsbPolls",result.polls,32);
+    setProperty("GTBringupCsbConsumed",result.consumed,32);
+    setProperty("GTBringupCsbPointer",result.pointerWord,32);
+    setProperty("GTBringupCsbReadAction",result.readAction,32);
+    setProperty("GTBringupCsbStaleRetries",result.staleRetries,32);
+    setProperty("GTBringupCsbParseVerdict",result.parseVerdict,32);
+    setProperty("GTBringupCsbSlot",result.slot,32);
+    setProperty("GTBringupCsbLower",result.lower,32);
+    setProperty("GTBringupCsbUpper",result.upper,32);
+    setProperty("GTBringupCsbAckWord",result.ackWord,32);
+    setProperty("GTBringupCsbAckAttempted",result.ackAttempted);
+    setProperty("GTBringupCsbAckAccepted",result.ackAccepted);
+    if (!igGtCsbWaitSucceeded(verdict)) return false;
+    fRetired=true; fSubmissionPending=false;
+    setProperty("GTBringupCsbRetired",true);
+    return true;
 }
 
 bool IntelGtBringup::submitBatch(UInt32 sequence) {
     if (!fRetired || fFaulted || !fCPU || !sequence) return false;
+    const IGGtMocsIo cacheIo=mocsIo();
+    const UInt32 inherited=igGtMocsValidateDispatch(&cacheIo,
+        fOpened && fEngineChanged && fGTWake && fRenderWake,&fMocs);
+    setProperty("GTBringupMocsDispatchVerdict",inherited,32);
+    if (!igGtMocsSucceeded(inherited)) return false;
     UInt32 *r=reinterpret_cast<UInt32 *>(fCPU+4096);
     UInt32 *ring=reinterpret_cast<UInt32 *>(fCPU+Ring);
 
     // Context retirement above is the ownership boundary for this synchronous
     // queue: when a new request reaches here the previous batch is consumed, so
     // the logical ring is empty at the current tail. The dependency-free writer
-    // preserves the live path's PPGTT selector (bit 8), handles wrap, emits the
-    // qword-alignment NOOP and computes the same 16-byte next-tail step.
+    // preserves the live path's PPGTT selector (bit 8), prepends the BCS0 cache
+    // context setup, and delegates capacity, wrap and alignment to the ring owner.
+    UInt32 prefixVerdict=IG_GTM_NOT_ATTEMPTED;
     UInt32 batchVerdict=IG_GTQ_BATCH_NOT_ATTEMPTED;
     UInt32 nextTail=fRingTail;
-    UInt32 ringVerdict=igGtdWritePpgttBatchStartToEmptyRing(
-        ring,4096/sizeof(UInt32),IG_GT_ENGINE_BLT,fRingTail,(UInt64)Batch,
-        &batchVerdict,&nextTail);
+    UInt32 ringVerdict=igGtdWriteBcs0MocsBatchStartToRing(
+        ring,4096/sizeof(UInt32),fRingTail,fRingTail,(UInt64)Batch,&fMocs,
+        &prefixVerdict,&batchVerdict,&nextTail);
+    setProperty("GTBringupMocsPrefixVerdict",prefixVerdict,32);
     setProperty("GTBringupBatchVerdict",batchVerdict,32);
     setProperty("GTBringupRingVerdict",ringVerdict,32);
     setProperty("GTBringupRingTailNext",nextTail,32);
-    if (!igGtqBatchSucceeded(batchVerdict) || !igGtrRingSucceeded(ringVerdict)) {
+    if (!igGtMocsSucceeded(prefixVerdict) || !igGtqBatchSucceeded(batchVerdict) ||
+        !igGtrRingSucceeded(ringVerdict)) {
         fail("BCS0 private-PPGTT ring dispatch composition refused");
         return false;
     }
@@ -634,12 +761,18 @@ bool IntelGtBringup::submitBatch(UInt32 sequence) {
     // t-5110bd: from the EL_CTRL load on the engine may walk the pool. Stay
     // quarantined until releaseOwnedEngine() proves it idle, and keep the
     // service alive meanwhile.
+    if (!igGtMocsNoteDispatch(&fMocs)) return false;
     fQuarantined=true; fSubmitted=true;
     if (!fSubmitRetained) { fSubmitRetained=true; retain(); }
     fRetired=false; fSubmissionPending=true; fRingTail=nextTail;
     setProperty("GTBringupCsbRetired",false);
     GTLOG("BCS0 submit id=%u tail=%u sequence=%08x",fContextId,fRingTail,sequence);
-    if (!write32(BCS+0x550,1)) { fFaulted=true; fHangObserved=true; return false; }
+    if (!write32(BCS+0x550,1)) {
+        fFaulted=true; fHangObserved=true;
+        recoverOwnedEngine();
+        fail("BCS0 doorbell failed; queue disabled; see GTResetVerdictName");
+        return false;
+    }
     volatile UInt32 *fence=reinterpret_cast<volatile UInt32 *>(fCPU+Fence);
     bool completed=false;
     for (UInt32 poll=0; poll<1000; ++poll) {
@@ -653,17 +786,82 @@ bool IntelGtBringup::submitBatch(UInt32 sequence) {
     if (!completed || !waitForRetirement()) {
         fFaulted=true; fHangObserved=true;
         read32(BCS+0x64); read32(BCS+0x68); read32(BCS+0xb0);
-        fail("GPU fence/retirement timeout; queue disabled and DMA retained until reboot");
+        recoverOwnedEngine();
+        fail("GPU fence/retirement failed; queue disabled; see GTResetVerdictName");
         return false;
     }
     return true;
+}
+
+// Called by the host-tested reset executor only after both reset acks, the
+// settling delay, and a fresh STOP_RING/prefetch-disable handshake. No old batch
+// is replayed and no surface or DMA allocation is freed from this callback.
+bool IntelGtBringup::reinitializeAfterReset() {
+    if (!fResetAttempted || !fFaulted || !fCPU || !fPrepared || !fDMABound) return false;
+    if (!igGtrResetBcsQueueImage(reinterpret_cast<UInt32 *>(fCPU+4096),1024,
+                                reinterpret_cast<UInt32 *>(fCPU+Ring),1024)) return false;
+    bzero(fCPU,4096); // private HWS; never the borrowed display surface
+    *reinterpret_cast<volatile UInt32 *>(fCPU+Fence)=0;
+    fRingTail=0; fContextId=0; fCsbHead=IG_GTCSB_ENTRIES_I915_12-1u;
+    barrier();
+    return true;
+}
+
+// Runtime callers hold fQueueLock; start() has not published the service yet.
+// fFaulted disables every submission entry point for the rest of this service's
+// lifetime. A second failure cannot repeatedly reset the hardware.
+bool IntelGtBringup::recoverOwnedEngine() {
+    if (fResetAttempted) return fResetQuiesced;
+    fResetAttempted=true;
+    const bool owned=fOpened && fEngineChanged && fPrepared && fDMABound &&
+        fMMIO && fCPU && fPteCount==PoolPages && fGTWake && fRenderWake && fSubmitted;
+    const bool restoreIrq=owned && fFaulted && fIrqMasksSaved;
+    if (owned && fFaulted) restoreInterruptMasks();
+
+    const IGGtBcsResetIo io={
+        this,
+        [](void *p,IGU32 reg)->IGU32 { return static_cast<IntelGtBringup *>(p)->read32(reg); },
+        [](void *p,IGU32 reg,IGU32 value)->bool {
+            return static_cast<IntelGtBringup *>(p)->write32(reg,value);
+        },
+        [](void *,IGU32 us) { if (us>=1000u) IOSleep(us/1000u); else IODelay(us); },
+        [](void *p)->bool { return static_cast<IntelGtBringup *>(p)->reinitializeAfterReset(); },
+    };
+    IGGtBcsResetResult result={};
+    const IGU32 verdict=igGtrRecoverBcs0(&io,owned,fFaulted,fGGTTBase,&result);
+    // The reset can clear RING_IMR after restoreInterruptMasks() wrote it.
+    // Keep that restore obligation for cleanup(), with the event source gone.
+    if (restoreIrq) fIrqMasksSaved=true;
+    fResetQuiesced=verdict==IG_GTR_RECOVERY_OK;
+    if (fResetQuiesced) {
+        fSubmissionPending=false;
+        fRetired=false; // aborted by reset, not retired through the CSB
+        fCompleted=false;
+    }
+    setProperty("GTResetVerdict",verdict,32);
+    setProperty("GTResetVerdictName",igGtrRecoveryVerdictName(verdict));
+    setProperty("GTResetPhase",result.phase,32);
+    setProperty("GTResetRegister",result.offset,32);
+    setProperty("GTResetRegisterValue",result.value,32);
+    setProperty("GTResetDomainPasses",result.domainPasses,32);
+    setProperty("GTResetPendingFwMask",result.pendingFwMask,32);
+    setProperty("GTResetRequestCancelled",result.requestCancelled);
+    setProperty("GTResetQueueReinitialized",result.queueReinitialized);
+    setProperty("GTResetQuiesced",fResetQuiesced);
+    setProperty("GTQueueFaulted",fFaulted);
+    GTLOG("BCS0 recovery: %s, phase=%u, passes=%u; failed job remains failed",
+          igGtrRecoveryVerdictName(verdict),result.phase,result.domainPasses);
+    return fResetQuiesced;
 }
 
 IOReturn IntelGtBringup::newUserClient(task_t task, void *securityID, UInt32 type,
                                      OSDictionary *properties, IOUserClient **handler) {
     if (!handler) return kIOReturnBadArgument;
     *handler=nullptr;
-    if (type || !fCompleted || fFaulted || fStage!=3) return kIOReturnNotReady;
+    // Stage 4 exposes the inherited-scanout selector. Its backend still checks
+    // the mapped plane and rectangle; stage 5 is the interrupt-only experiment.
+    if (!igGtClientSurfacesTypeSupported(type) || !fCompleted || fFaulted ||
+        (fStage!=3 && fStage!=4)) return kIOReturnNotReady;
     IntelGtBlitUserClient *client=new IntelGtBlitUserClient;
     if (!client) return kIOReturnNoMemory;
     if (!client->initWithTask(task,securityID,type,properties)) {
@@ -754,29 +952,52 @@ IOReturn IntelGtBringup::copySurface32(const void *source, void *destination,
     return result;
 }
 
-void IntelGtBringup::restoreGGTT() {
-    if (!fMMIO) return;
+bool IntelGtBringup::restoreGGTT() {
+    if (!fMMIO) return fPteCount==0;
     volatile UInt64 *pt=reinterpret_cast<volatile UInt64 *>(fMMIO+GttTable);
-    for (UInt32 i=0; i<fPteCount; ++i) {
+    while (fPteCount) {
+        const UInt32 i=fPteCount-1;
         pt[fGGTTBase/4096+i]=fSavedPtes[i]; barrier();
+        const UInt64 back=pt[fGGTTBase/4096+i];
         GTLOG("GGTT restore[%u]=%llx",fGGTTBase/4096+i,
-              (unsigned long long)pt[fGGTTBase/4096+i]);
+              (unsigned long long)back);
+        if (back!=fSavedPtes[i]) return false;
+        --fPteCount;
     }
-    fPteCount=0;
+    return true;
 }
 void IntelGtBringup::cleanup() {
     if (fQuarantined) return; // Never free/unmap memory hardware may reference.
+    if (igGtMocsNeedsRestore(&fMocs)) {
+        fQuarantined=true; fRestoreUncertain=true;
+        fail("cache defaults still owned; stopped-engine release required");
+        return;
+    }
     // Release index 0 (IG_GTTD_STEP_RESTORE_IRQ_MASKS): the interrupt masks
     // and event source go first, while forcewake and the BAR are still held
     // and before HWS and the CSB pointer stop naming the pool. A no-op unless
     // stage 5 armed.
     restoreInterruptMasks();
     if (fEngineChanged) {
-        write32(BCS+0x9c,0x01000000|(fOldMiMode&0x100));
-        write32(BCS+0x29c,0x00080000|(fOldRingMode&8));
-        write32(BCS+0x80,fOldHws);
-        write32(BCS+IG_GTCSB_CONTEXT_STATUS_PTR_I915_0x3A0,
-                0xffff0000|(fOldCsbPointer & 0xffff));
+        // Restore the mode and hardware pointers while STOP_RING is still
+        // asserted. A lost restore must not be followed by freeing its backing.
+        const UInt32 modeMask=8u | (fResetAttempted ? IG_GTR_PREFETCH_DISABLE_I915_BIT10 : 0u);
+        const UInt32 csb=BCS+IG_GTCSB_CONTEXT_STATUS_PTR_I915_0x3A0;
+        const UInt32 ptrMask=IG_GTCSB_PTR_MASK_I915_0xF |
+            (IG_GTCSB_PTR_MASK_I915_0xF << IG_GTCSB_READ_PTR_SHIFT_I915_8);
+        const auto restoreMasked=[this](UInt32 reg,UInt32 mask,UInt32 value,UInt32 verifyMask)->bool {
+            if (!write32(reg,(mask<<16)|(value&mask))) return false;
+            const UInt32 back=read32(reg);
+            return back!=0xffffffffu && (back&verifyMask)==(value&verifyMask);
+        };
+        if (!restoreMasked(BCS+0x29c,modeMask,fOldRingMode,modeMask) ||
+            !write32(BCS+0x80,fOldHws) || read32(BCS+0x80)!=fOldHws ||
+            !restoreMasked(csb,0xffffu,fOldCsbPointer,ptrMask) ||
+            !restoreMasked(BCS+0x9c,0x100u,fOldMiMode,0x100u)) {
+            fQuarantined=true; fRestoreUncertain=true;
+            fail("BCS0 register restoration unconfirmed; DMA retained");
+            return;
+        }
         fEngineChanged=false;
     }
     // The borrowed scanout leaf tables hang from the same private PD, so drop
@@ -796,7 +1017,11 @@ void IntelGtBringup::cleanup() {
         fail("persistent surface PPGTT restore uncertain; DMA retained");
         return;
     }
-    restoreGGTT();
+    if (!restoreGGTT()) {
+        fQuarantined=true; fRestoreUncertain=true;
+        fail("GGTT restoration unconfirmed; DMA retained");
+        return;
+    }
     // Clear each flag BEFORE its release so a re-entrant teardown is a no-op.
     // fDMABound implies fDMA and fPrepared implies fPool: each is set only
     // after its acquire succeeds in allocateMemory() and cleared here before
@@ -834,7 +1059,8 @@ bool IntelGtBringup::start(IOService *provider) {
     fPCI=OSDynamicCast(IOPCIDevice,provider);
     if (!fPCI) return false;
     fPCI->retain();
-    if (fPCI->configRead16(0)!=0x8086 || fPCI->configRead16(2)!=0x9a68) {
+    const UInt32 vendorId=fPCI->configRead16(0), deviceId=fPCI->configRead16(2);
+    if (vendorId!=0x8086 || deviceId!=0x9a68) {
         fail("not the supported 8086:9a68 Tiger Lake device"); cleanup(); return false;
     }
     IORegistryIterator *it=IORegistryIterator::iterateOver(fPCI,gIOServicePlane,kIORegistryIterateRecursively);
@@ -861,6 +1087,7 @@ bool IntelGtBringup::start(IOService *provider) {
     setProperty("GTBringupStage",fStage,32);
     setProperty("GTBlitterCopyCompleted",false);
     setProperty("MetalSupported",false);
+    observeMcr(vendorId,deviceId);
     if (fStage==1) { releaseWake(); registerService(); return true; }
     if (!claimEngine() || !allocateMemory() || !stagePersistentSurface() ||
         !installGGTT() || !buildContext()) {
@@ -881,16 +1108,24 @@ bool IntelGtBringup::start(IOService *provider) {
         cleanup(); registerService(); return true;
     }
     bool copied=submitCopy();
-    if (!copied && !fQuarantined) { cleanup(); return false; }
+    if (!copied && !fQuarantined) {
+        fFaulted=true;
+        // Even a failed pre-submit cache store needs the stopped-engine proof.
+        if (releaseOwnedEngine("initial copy setup")) {
+            if (fSubmitRetained) { fSubmitRetained=false; release(); }
+            return false;
+        }
+    }
     // Stage 4: one small rectangle, only after the self-test copy has fenced
     // and its CSB retirement was observed. Stages 1-3 never reach this.
     if (copied && fStage==4 && !drawScanoutProbe()) {
         fail("stage 4 scanout fill refused or faulted; see GTScanoutFillVerdict");
     }
-    // t-5110bd (INTEL-PM): once a submission has made BCS0 and the pool
-    // hardware-visible, hold the idle-sleep assertion and join PM so a
-    // power-down reaches setPowerState(). armSleepGuard() checks fSubmitted.
+    // Hardware-state ownership starts at cache programming or submission.
+    // Hold the idle-sleep assertion and join PM so a power-down reaches the
+    // same stopped-engine release boundary, including early cache failures.
     armSleepGuard();
+    publishIrqEvidence();
     // Keep the diagnostic service registered even after submission failure.
     // Its retained DMA cannot safely be torn down without engine retirement.
     registerService();
@@ -912,6 +1147,7 @@ void IntelGtBringup::teardownState(IGGtTeardownState *out) {
     out->restoreUncertain=fRestoreUncertain || (fQuarantined && !fSubmitted);
     out->forcewakeHeld=fRenderWake || fGTWake;
     out->dmaHeld=fPool!=nullptr || fDMA!=nullptr;
+    out->resetQuiesced=fResetQuiesced;
 }
 
 // Caller holds fQueueLock and has latched fFaulted, so no submission starts.
@@ -919,7 +1155,7 @@ void IntelGtBringup::teardownState(IGGtTeardownState *out) {
 bool IntelGtBringup::releaseOwnedEngine(const char *why) {
     IGGtTeardownState state={};
     teardownState(&state);
-    const IGU32 pre=igGtTeardownPrecheck(&state);
+    const IGU32 pre=igGtMocsReleasePrecheck(&fMocs,igGtTeardownPrecheck(&state));
     IGU32 idle=IG_GTTD_IDLE_NOT_ATTEMPTED;
     if (pre==IG_GTTD_PRE_STOP_AND_SAMPLE) {
         // __intel_engine_stop_cs() (intel_engine_cs.c:1626-1653), stricter as
@@ -969,6 +1205,20 @@ bool IntelGtBringup::releaseOwnedEngine(const char *why) {
               why,igGtTeardownPreVerdictName(pre),igGtTeardownIdleVerdictName(idle));
         return false;
     }
+    // Restore cache defaults while the existing stopped/empty proof, forcewake
+    // and BAR are held. IRQ restore remains first in the release order.
+    restoreInterruptMasks();
+    const IGGtMocsIo cacheIo=mocsIo();
+    const UInt32 cacheRestore=igGtMocsRestore(&cacheIo,
+        fOpened && fEngineChanged && fGTWake && fRenderWake,
+        idle==IG_GTTD_IDLE_PROVEN,fFaulted,&fMocs);
+    setProperty("GTBringupMocsRestoreVerdict",cacheRestore,32);
+    setProperty("GTBringupMocsRestoreVerdictName",igGtMocsVerdictName(cacheRestore));
+    if (!igGtMocsSucceeded(cacheRestore)) {
+        fQuarantined=true; fRestoreUncertain=true;
+        fail("BCS0 cache restoration unconfirmed; hardware state retained");
+        return false;
+    }
     // cleanup() walks the igGtTeardownReleaseStep() order and re-quarantines
     // at a PPGTT restore it cannot prove.
     fQuarantined=false;
@@ -979,7 +1229,8 @@ bool IntelGtBringup::releaseOwnedEngine(const char *why) {
         GTLOG("%s: release walk re-quarantined; remaining DMA retained",why);
         return false;
     }
-    fSubmitted=false; fCompleted=false;
+    fSubmitted=false; fCompleted=false; fSubmissionPending=false;
+    fRetired=true; fHangObserved=false; fResetQuiesced=false;
     setProperty("GTTeardownState","released");
     GTLOG("%s: %s; BCS0 and DMA released",why,igGtTeardownPreVerdictName(pre));
     return true;
@@ -989,12 +1240,12 @@ bool IntelGtBringup::releaseOwnedEngine(const char *why) {
 // "does not prevent demand sleep", so demand sleep, restart and shutdown are
 // met in setPowerState(0). Nothing re-acquires state after wake.
 void IntelGtBringup::armSleepGuard() {
-    if (!fSubmitted) return;
+    if (!fSubmitted && !fSubmitRetained) return;
     if (!fIdleSleepAssertion) {
         IOPMrootDomain *root=getPMRootDomain();
         if (root) fIdleSleepAssertion=root->createPMAssertion(
             kIOPMDriverAssertionPreventSystemIdleSleepBit,kIOPMDriverAssertionLevelOn,
-            this,"IntelGtBringup: BCS0 and DMA owned after submission");
+            this,"IntelGtBringup: BCS0 register or DMA state retained");
     }
     setProperty("GTTeardownIdleSleepAssertion",fIdleSleepAssertion!=0);
     IOService *provider=getProvider();
@@ -1055,7 +1306,7 @@ void IntelGtBringup::stop(IOService *provider) {
     IGGtTeardownState state={};
     teardownState(&state);
     const IGU32 sleepVerdict=igGtTeardownSleepVerdict(&state);
-    // The submission self-retain is dropped only once nothing is held.
+    // The hardware-state self-retain is dropped only once nothing is held.
     const bool dropRetain=sleepVerdict==IG_GTTD_SLEEP_ALLOW && fSubmitRetained;
     if (dropRetain) fSubmitRetained=false;
     IOLockUnlock(fQueueLock);

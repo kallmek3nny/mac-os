@@ -2,10 +2,10 @@
 // Borrowed INHERITED scanout for IntelGtBringup (t-d0bcef). iggt-bringup=4 only.
 //
 // The firmware already presents pipe A plane 1 from pages its GGTT maps. This
-// file samples that plane once, READS the GGTT PTEs covering PLANE_SURF ..
+// file samples that plane, READS the GGTT PTEs covering PLANE_SURF ..
 // PLANE_SURF + extent (it never writes a GGTT PTE), copies their page addresses
 // into fresh private-PPGTT leaf tables hung from pd[1..], and lets BCS0 fill
-// one rectangle of the presented surface with the fixed Gen12 fill encoder.
+// rectangles of the presented surface with fixed Gen12 copy/fill encoders.
 //
 // No display register is written. The leaf tables are driver-owned; the
 // scanout pages stay owned by the firmware and the display engine, so teardown
@@ -14,6 +14,8 @@
 #include "IntelGtBringup.hpp"
 #include "IntelGtBlitter.hpp"
 #include "IntelGtScanoutMap.hpp"
+#include "IntelGtScanoutLive.hpp"
+#include "IntelGtScanoutUpload.hpp"
 #include "IntelFbPresent.hpp"
 
 #include <mach/task.h>
@@ -32,8 +34,11 @@ struct IntelGtScanoutRuntimeState {
     bool dmaBound;
     bool installed;   // pd[plan.firstPdIndex ..] may name the tables at ptBus
     bool unsafe;      // a PD restore was not proven; never free the tables
-    bool presentOk;   // the one sample's igPresentVerdict() was IG_PRESENT_OK
+    bool presentOk;   // initial plane accepted; latched false if it later changes
     UInt32 width, height, strideBytes, bytesPerPixel;
+    IGGtScanoutPlaneSample plane;
+    IGGtScanU64 *ggttPtes; // immutable CPU snapshot; never exposed to the GPU
+    UInt32 liveChecks;
     IGGtScanoutPlan plan;
     IGGtScanU64 pdEntries[IG_GTSCAN_MAX_PTS_POLICY_32];
 };
@@ -46,6 +51,7 @@ constexpr UInt64 TableAddressMask = 0x00003ffffffff000ULL;
 constexpr UInt32 GgttTableOffset = 0x800000u;
 // Fixed pages of IntelGtBringup's private 32-page pool (IntelGtBringup.cpp).
 constexpr UInt32 FenceGpuAddress = 19u * PageBytes;
+constexpr UInt32 SourceGpuAddress = 17u * PageBytes;
 constexpr UInt32 PdPoolOffset = 22u * PageBytes;
 constexpr UInt32 BatchPoolOffset = 24u * PageBytes;
 // Pipe A plane 1, the group IntelFbPresentProbe samples (IG_PRESENT_PIPE/PLANE).
@@ -79,6 +85,8 @@ void releaseScanoutStorage(IntelGtScanoutRuntimeState *state)
         state->ptPool->complete(kIODirectionOutIn);
     }
     OSSafeReleaseNULL(state->ptPool);
+    if (state->ggttPtes)
+        IOFree(state->ggttPtes,(vm_size_t)state->plan.pageCount*sizeof(IGGtScanU64));
     IOFree(state,(vm_size_t)sizeof(*state));
 }
 }
@@ -87,6 +95,8 @@ bool IntelGtBringup::mapScanout(void)
 {
     setProperty("GTScanoutMapped",false);
     setProperty("GTScanoutFillCompleted",false);
+    setProperty("GTScanoutCopyCompleted",false);
+    setProperty("GTScanoutMappingCurrent",false);
 
     // start() calls this only at stage 4, after the cold-engine claim, live PAT
     // discovery, private-PPGTT allocation and installGGTT() have succeeded and
@@ -96,18 +106,29 @@ bool IntelGtBringup::mapScanout(void)
         return false;
     }
 
-    // One sample of pipe A plane 1. Reads only; no display register is written.
-    const UInt32 ctl=read32(igPlaneReg(ScanoutPipe,ScanoutPlane,IG_PLANE_CTL));
-    const UInt32 stride=read32(igPlaneReg(ScanoutPipe,ScanoutPlane,IG_PLANE_STRIDE));
-    const UInt32 size=read32(igPlaneReg(ScanoutPipe,ScanoutPlane,IG_PLANE_SIZE));
-    const UInt32 surf=read32(igPlaneReg(ScanoutPipe,ScanoutPlane,IG_PLANE_SURF));
+    // Complete matching samples, including the live surface and source offset.
+    // A programmed base alone can name a buffer that is not yet being scanned.
+    IGGtScanoutPlaneSample first={}, second={};
+    sampleScanout(&first);
+    sampleScanout(&second);
+    const UInt32 ctl=first.words[IG_GTSL_CTL], stride=first.words[IG_GTSL_STRIDE];
+    const UInt32 size=first.words[IG_GTSL_SIZE], surf=first.words[IG_GTSL_SURFACE];
     // PLANE_SURF is an offset into the graphics address space the GGTT
     // describes, so that space is the aperture the extent must fit inside.
     const UInt64 aperture=(UInt64)fGGTTEntries*PageBytes;
     const UInt32 presentVerdict=igPresentVerdict(ctl,stride,size,surf,aperture);
     setProperty("GTScanoutPresentVerdict",(UInt64)presentVerdict,32);
-    if (presentVerdict!=IG_PRESENT_OK) {
-        setProperty("GTScanoutState","present-verdict-refused");
+    const UInt32 liveVerdict=igGtScanoutPlaneVerdict(&first,&second,aperture);
+    setProperty("GTScanoutLiveVerdict",liveVerdict,32);
+    setProperty("GTScanoutLiveVerdictName",igGtScanoutLiveVerdictName(liveVerdict));
+    setProperty("GTScanoutControl",ctl,32);
+    setProperty("GTScanoutSurface",surf,32);
+    setProperty("GTScanoutLiveSurface",first.words[IG_GTSL_LIVE],32);
+    setProperty("GTScanoutSourceOffset",first.words[IG_GTSL_OFFSET],32);
+    setProperty("GTScanoutPosition",first.words[IG_GTSL_POSITION],32);
+    setProperty("GTScanoutBgra8Supported",igGtScanoutBgra8(ctl));
+    if (liveVerdict!=IG_GTSL_OK) {
+        setProperty("GTScanoutState","initial-plane-observation-refused");
         return false;
     }
 
@@ -170,6 +191,7 @@ bool IntelGtBringup::mapScanout(void)
     // Only reached past the IG_PRESENT_OK refusal above. scanoutPlaneSize32()
     // still tests it so the GT-1k selector never trusts the call order.
     state->presentOk=(presentVerdict==IG_PRESENT_OK);
+    state->plane=first;
     state->plan=plan;
     state->width=width;
     state->height=height;
@@ -236,6 +258,7 @@ bool IntelGtBringup::mapScanout(void)
         releaseScanout();
         return false;
     }
+    state->ggttPtes=ggttPtes;
     volatile UInt64 *ggtt=reinterpret_cast<volatile UInt64 *>(fMMIO+GgttTableOffset);
     for (UInt32 i=0;i<plan.pageCount;++i) ggttPtes[i]=ggtt[plan.firstGgttIndex+i];
     scanoutBarrier();
@@ -245,7 +268,6 @@ bool IntelGtBringup::mapScanout(void)
         ggttPtes,plan.pageCount,fPatIndex,
         reinterpret_cast<IGGtScanU64 *>(state->ptCPU),
         plan.ptCount*IG_GTSCAN_PT_LEAVES_GEN8_PLUS_512);
-    IOFree(ggttPtes,pteBytes);
     setProperty("GTScanoutLeafVerdict",(UInt64)leafVerdict,32);
     if (!igGtScanoutPteSucceeded(leafVerdict)) {
         setProperty("GTScanoutState","ggtt-pte-refused");
@@ -277,6 +299,11 @@ bool IntelGtBringup::mapScanout(void)
         }
     }
 
+    if (!validateScanoutMapping()) {
+        setProperty("GTScanoutState","mapping-changed-during-install");
+        releaseScanout();
+        return false;
+    }
     setProperty("GTScanoutMapped",true);
     setProperty("GTScanoutPageCount",(UInt64)plan.pageCount,32);
     setProperty("GTScanoutTableCount",(UInt64)plan.ptCount,32);
@@ -284,6 +311,52 @@ bool IntelGtBringup::mapScanout(void)
     IGSCANLOG("borrowed %u scanout page(s) through %u private table(s): %ux%u, %u bytes/row",
               plan.pageCount,plan.ptCount,width,height,strideBytes);
     return true;
+}
+
+void IntelGtBringup::sampleScanout(IGGtScanoutPlaneSample *sample)
+{
+    if (!sample) return;
+    for (UInt32 i=0; i<IG_GTSL_FIELDS; ++i)
+        sample->words[i]=read32(igPlaneReg(ScanoutPipe,ScanoutPlane,igGtScanoutPlaneField(i)));
+}
+
+// Called under fQueueLock, or during startup before the service is published.
+// Recheck the original pages as well as plane registers. A stale mapping is
+// latched unusable; none of these observations grant ownership of a new buffer.
+bool IntelGtBringup::validateScanoutMapping(void)
+{
+    IntelGtScanoutRuntimeState *state=fScanoutRuntime;
+    UInt32 verdict=IG_GTSL_BAD_STATE;
+    if (state) ++state->liveChecks;
+    if (fStage==4 && fOpened && fMMIO && fCPU && state && state->installed &&
+        state->presentOk && !state->unsafe && state->ptCPU && state->ggttPtes) {
+        IGGtScanoutPlaneSample before={}, after={};
+        sampleScanout(&before);
+        verdict=igGtScanoutPlaneVerdict(&before,&before,(UInt64)fGGTTEntries*PageBytes);
+        if (verdict==IG_GTSL_OK && !igGtScanoutPlaneEqual(before,state->plane))
+            verdict=IG_GTSL_PLANE_CHANGED;
+        const volatile UInt64 *pd=reinterpret_cast<volatile UInt64 *>(fCPU+PdPoolOffset);
+        for (UInt32 i=0; verdict==IG_GTSL_OK && i<state->plan.ptCount; ++i)
+            if (pd[state->plan.firstPdIndex+i]!=state->pdEntries[i]) verdict=IG_GTSL_TABLE_CHANGED;
+        const volatile UInt64 *ggtt=reinterpret_cast<volatile UInt64 *>(fMMIO+GgttTableOffset);
+        const volatile UInt64 *leaves=reinterpret_cast<volatile UInt64 *>(state->ptCPU);
+        for (UInt32 i=0; verdict==IG_GTSL_OK && i<state->plan.pageCount; ++i) {
+            const UInt64 pte=ggtt[state->plan.firstGgttIndex+i];
+            if (pte!=state->ggttPtes[i]) verdict=IG_GTSL_PAGES_CHANGED;
+            else if (!igGtScanoutPageMatches(pte,leaves[i],fPatIndex)) verdict=IG_GTSL_TABLE_CHANGED;
+            if (verdict!=IG_GTSL_OK) setProperty("GTScanoutChangedPage",i,32);
+        }
+        scanoutBarrier();
+        sampleScanout(&after);
+        if (verdict==IG_GTSL_OK)
+            verdict=igGtScanoutPlaneVerdict(&before,&after,(UInt64)fGGTTEntries*PageBytes);
+    }
+    if (state && verdict!=IG_GTSL_OK) state->presentOk=false;
+    setProperty("GTScanoutLiveChecks",state?state->liveChecks:0u,32);
+    setProperty("GTScanoutLiveVerdict",verdict,32);
+    setProperty("GTScanoutLiveVerdictName",igGtScanoutLiveVerdictName(verdict));
+    setProperty("GTScanoutMappingCurrent",verdict==IG_GTSL_OK);
+    return verdict==IG_GTSL_OK;
 }
 
 bool IntelGtBringup::releaseScanout(void)
@@ -315,6 +388,7 @@ bool IntelGtBringup::releaseScanout(void)
         }
         state->installed=false;
         setProperty("GTScanoutMapped",false);
+        setProperty("GTScanoutMappingCurrent",false);
     }
 
     releaseScanoutStorage(state);
@@ -333,7 +407,7 @@ IOReturn IntelGtBringup::fillScanoutRect32(UInt32 x, UInt32 y, UInt32 w, UInt32 
     IOReturn result=kIOReturnNotReady;
     IntelGtScanoutRuntimeState *state=fScanoutRuntime;
     if (fStage==4 && fCompleted && fRetired && !fFaulted && fCPU &&
-        state && state->installed && !state->unsafe) {
+        state && state->presentOk && state->installed && !state->unsafe) {
         IGGtScanoutFill fill={};
         const UInt32 fillVerdict=igGtScanoutFillRect32(
             &state->plan,state->width,state->height,state->strideBytes,
@@ -341,6 +415,8 @@ IOReturn IntelGtBringup::fillScanoutRect32(UInt32 x, UInt32 y, UInt32 w, UInt32 
         setProperty("GTScanoutFillVerdict",(UInt64)fillVerdict,32);
         if (!igGtScanoutFillSucceeded(fillVerdict)) {
             result=kIOReturnBadArgument;
+        } else if (!validateScanoutMapping()) {
+            result=kIOReturnNotReady;
         } else {
             const GTBlitSurface32 dest={fill.gpuAddress,fill.bytes,fill.pitch};
             if (++fSequence==0u) ++fSequence;
@@ -351,11 +427,56 @@ IOReturn IntelGtBringup::fillScanoutRect32(UInt32 x, UInt32 y, UInt32 w, UInt32 
             } else if (!submitBatch(fSequence)) {
                 fFaulted=true;
                 result=kIOReturnIOError;
+            } else if (!validateScanoutMapping()) {
+                result=kIOReturnNotReady;
             } else {
                 result=kIOReturnSuccess;
             }
         }
     }
+    IOLockUnlock(fQueueLock);
+    return result;
+}
+
+IOReturn IntelGtBringup::copyScanoutRect32(const void *pixels, UInt32 sourceBytes,
+                                         UInt32 x, UInt32 y, UInt32 w, UInt32 h, UInt32 pitch)
+{
+    if (!pixels || !fQueueLock) return kIOReturnBadArgument;
+    IOLockLock(fQueueLock);
+    IOReturn result=kIOReturnNotReady;
+    IGGtScanoutUploadResult upload={};
+    setProperty("GTScanoutCopyCompleted",false);
+    IntelGtScanoutRuntimeState *state=fScanoutRuntime;
+    if (fStage==4 && fCompleted && fRetired && !fFaulted && fCPU &&
+        state && state->presentOk && state->installed && !state->unsafe) {
+        const IGGtScanoutUploadInput input={static_cast<const unsigned char *>(pixels),
+            x,y,w,h,pitch,sourceBytes};
+        const IGGtScanoutUploadTarget target={state->plan,state->width,state->height,
+            state->strideBytes,state->plane.words[IG_GTSL_CTL]};
+        const IGGtScanoutUploadStorage storage={fCPU+SourceGpuAddress,PageBytes,SourceGpuAddress,
+            reinterpret_cast<UInt32 *>(fCPU+BatchPoolOffset),16u,FenceGpuAddress,&fSequence};
+        const IGGtScanoutUploadIo io={this,
+            [](void *context)->bool {
+                return static_cast<IntelGtBringup *>(context)->validateScanoutMapping();
+            },
+            [](void *context,IGU32 sequence)->bool {
+                return static_cast<IntelGtBringup *>(context)->submitBatch(sequence);
+            }};
+        const UInt32 verdict=igGtScanoutUpload32(&input,&target,&storage,&io,&upload);
+        if (verdict==IG_GTSU_OK) result=kIOReturnSuccess;
+        else if (verdict==IG_GTSU_BAD_INPUT || verdict==IG_GTSU_BAD_TARGET) result=kIOReturnBadArgument;
+        else if (verdict==IG_GTSU_MAPPING_CHANGED) result=kIOReturnNotReady;
+        else result=kIOReturnIOError;
+        if (verdict==IG_GTSU_SUBMIT_FAILED) fFaulted=true;
+    }
+    setProperty("GTScanoutCopyVerdict",upload.verdict,32);
+    setProperty("GTScanoutCopyVerdictName",igGtScanoutUploadVerdictName(upload.verdict));
+    setProperty("GTScanoutCopyDetail",upload.detail,32);
+    setProperty("GTScanoutCopyRows",upload.rowsCompleted,32);
+    setProperty("GTScanoutCopyBands",upload.bandsCompleted,32);
+    setProperty("GTScanoutCopyBytes",upload.pixelBytesCompleted,32);
+    setProperty("GTScanoutCopyIOReturn",(UInt32)result,32);
+    setProperty("GTScanoutCopyCompleted",result==kIOReturnSuccess);
     IOLockUnlock(fQueueLock);
     return result;
 }
@@ -367,13 +488,12 @@ IOReturn IntelGtBringup::scanoutPlaneSize32(UInt32 *outWidth, UInt32 *outHeight)
     *outWidth=0u;
     *outHeight=0u;
 
-    // Same lock and state as fillScanoutRect32(), which re-checks the rectangle
-    // against these numbers. 4 is the highest iggt-bringup value start()
-    // accepts (IntelGtBringup.cpp), so >=4 is the stage-4 gate. Reads only.
+    // Same lock and stage as fillScanoutRect32(), which re-checks the rectangle
+    // against these numbers. Stage 5 does not map the inherited scanout.
     IOLockLock(fQueueLock);
     IOReturn result=kIOReturnNotReady;
     const IntelGtScanoutRuntimeState *state=fScanoutRuntime;
-    if (fStage>=4 && state && state->presentOk && state->installed && !state->unsafe) {
+    if (fStage==4 && state && state->presentOk && state->installed && !state->unsafe) {
         *outWidth=state->width;
         *outHeight=state->height;
         result=kIOReturnSuccess;
@@ -385,7 +505,7 @@ IOReturn IntelGtBringup::scanoutPlaneSize32(UInt32 *outWidth, UInt32 *outHeight)
 bool IntelGtBringup::drawScanoutProbe(void)
 {
     // start() calls this once at stage 4, after submitCopy() has completed and
-    // retired the self-test copy. A refusal leaves the panel untouched.
+    // retired the self-test copy. Later mapping loss may fail after a GPU write.
     const IOReturn ret=fillScanoutRect32(ProbeX,ProbeY,ProbeWidth,ProbeHeight,ProbeColor);
     setProperty("GTScanoutFillIOReturn",(UInt64)(UInt32)ret,32);
     const bool done=(ret==kIOReturnSuccess);

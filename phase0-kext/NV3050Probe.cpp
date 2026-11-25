@@ -1563,8 +1563,8 @@ void NV3050Probe::publishGspBootResult(const NVGspBoot *machine)
     setProperty("NVGspBootActivePolls", (UInt64)machine->activePolls, 32);
 
     //
-    // The five diagnostic words, each published ONLY if this run actually read
-    // it. NVGspBoot zero-initialises all five and assigns each one inside the
+    // The diagnostic words, each published ONLY if this run actually read
+    // it. NVGspBoot zero-initialises them and assigns each one inside the
     // state that reads it, so a run that stops at PROBE never touches
     // riscvCpuctl, privErrStat or hubErrStat -- and publishing the zero would
     // be byte-identical to publishing a register that genuinely read clear.
@@ -1587,6 +1587,8 @@ void NV3050Probe::publishGspBootResult(const NVGspBoot *machine)
         setProperty("NVGspBootPrivErrStat", (UInt64)machine->privErrStat, 32);
     if (nvGspBootWasRead(machine, NVGSP_READ_HUB_ERR_STAT))
         setProperty("NVGspBootHubErrStat",  (UInt64)machine->hubErrStat,  32);
+    if (nvGspBootWasRead(machine, NVGSP_READ_MAILBOX0))
+        setProperty("NVGspBootMailbox0", (UInt64)machine->mailbox0, 32);
 
     //
     // The DECODE of that pair, guarded by the conjunction of both bits rather
@@ -1615,18 +1617,13 @@ void NV3050Probe::publishGspBootResult(const NVGspBoot *machine)
     // published above (t-4f5027). nvGspRiscvStarted() mirrors
     // kernel_gsp_tu102.c:592-601: ACTIVE_STAT || (MAILBOX0 & 0x80000000).
     //
-    // This machine reads RISCV_CPUCTL but never MAILBOX0, so the gate is fed
-    // a zero MAILBOX0. Zero can only make the OR false, never true: a true
-    // result is measured, a false one is NOT. Publishing false as "not
-    // started" would be the fabricated NV_ERR_NOT_READY the guards above
-    // exist to prevent, so it is published as unknown instead. Nothing is
-    // published when RISCV_CPUCTL itself was not read. Pure decode; no MMIO.
+    // The pure verdict distinguishes active, suspended, inactive, incomplete
+    // and unreadable samples. A never-read word cannot become startup evidence.
+    // Publish the not-evaluated case explicitly on runs stopped before this
+    // sample, so an absent key is not confused with an inactive processor.
     //
-    if (nvGspBootWasRead(machine, NVGSP_READ_RISCV_CPUCTL))
-        setProperty("NVGspBootRiscvStarted",
-                    nvGspRiscvStarted(machine->riscvCpuctl, 0u)
-                        ? "started (RISCV_CPUCTL.ACTIVE_STAT)"
-                        : "unknown (inactive, MAILBOX0 not read)");
+    setProperty("NVGspBootRiscvStarted",
+                nvGspBootStartupVerdictName(nvGspBootStartupVerdict(machine)));
 
     setProperty("NVGspWritesAllowed", fAllowGspWrites);
 

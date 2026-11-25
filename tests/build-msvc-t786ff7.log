@@ -1,0 +1,205 @@
+-- Configuring done (0.4s)
+-- Generating done (0.1s)
+-- Build files have been written to: D:/nerd shit/other projects/mac os/tests/build
+ninja: no work to do.
+
+=== running tests ===
+Test project D:/nerd shit/other projects/mac os/tests/build
+      Start  1: test_decode
+ 1/97 Test  #1: test_decode ........................................................   Passed    0.05 sec
+      Start  2: test_falcon
+ 2/97 Test  #2: test_falcon ........................................................   Passed    0.02 sec
+      Start  3: test_riscv_ucode
+ 3/97 Test  #3: test_riscv_ucode ...................................................   Passed    0.03 sec
+      Start  4: test_gsp_boot
+ 4/97 Test  #4: test_gsp_boot ......................................................   Passed    0.03 sec
+      Start  5: test_gsp_stage
+ 5/97 Test  #5: test_gsp_stage .....................................................   Passed    0.03 sec
+      Start  6: test_intel_display
+ 6/97 Test  #6: test_intel_display .................................................   Passed    0.06 sec
+      Start  7: test_intel_gpu_id
+ 7/97 Test  #7: test_intel_gpu_id ..................................................   Passed    0.06 sec
+      Start  8: test_intel_framebuffer
+ 8/97 Test  #8: test_intel_framebuffer .............................................   Passed    0.07 sec
+      Start  9: test_intel_display_names
+ 9/97 Test  #9: test_intel_display_names ...........................................   Passed    0.14 sec
+      Start 10: test_intel_scanout
+10/97 Test #10: test_intel_scanout .................................................   Passed    0.05 sec
+      Start 11: test_intel_sink_surface
+11/97 Test #11: test_intel_sink_surface ............................................   Passed    0.06 sec
+      Start 12: test_intel_sink_publish
+12/97 Test #12: test_intel_sink_publish ............................................   Passed    0.05 sec
+      Start 13: test_intel_plane_program
+13/97 Test #13: test_intel_plane_program ...........................................   Passed    0.04 sec
+      Start 14: test_intel_sink_alloc
+14/97 Test #14: test_intel_sink_alloc ..............................................   Passed    0.04 sec
+      Start 15: test_intel_sink_rehearse
+15/97 Test #15: test_intel_sink_rehearse ...........................................   Passed    0.04 sec
+      Start 16: test_intel_pixel
+16/97 Test #16: test_intel_pixel ...................................................   Passed    0.05 sec
+      Start 17: test_intel_fb_present
+17/97 Test #17: test_intel_fb_present ..............................................   Passed    0.05 sec
+      Start 18: test_intel_gt_cmd
+18/97 Test #18: test_intel_gt_cmd ..................................................   Passed    0.03 sec
+      Start 19: test_intel_gt_exec
+19/97 Test #19: test_intel_gt_exec .................................................   Passed    0.03 sec
+      Start 20: test_intel_gt_context
+20/97 Test #20: test_intel_gt_context ..............................................   Passed    0.04 sec
+      Start 21: test_intel_gt_image
+21/97 Test #21: test_intel_gt_image ................................................   Passed    0.03 sec
+      Start 22: test_intel_gt_blt
+22/97 Test #22: test_intel_gt_blt ..................................................   Passed    0.03 sec
+      Start 23: test_intel_gt_batch
+23/97 Test #23: test_intel_gt_batch ................................................   Passed    0.04 sec
+      Start 24: test_intel_gt_ring
+24/97 Test #24: test_intel_gt_ring .................................................   Passed    0.04 sec
+      Start 25: test_intel_gt_fence
+25/97 Test #25: test_intel_gt_fence ................................................   Passed    0.03 sec
+      Start 26: test_intel_gt_reset
+26/97 Test #26: test_intel_gt_reset ................................................   Passed    0.07 sec
+      Start 27: test_intel_gt_forcewake
+27/97 Test #27: test_intel_gt_forcewake ............................................   Passed    0.05 sec
+      Start 28: test_intel_gt_render_context
+28/97 Test #28: test_intel_gt_render_context .......................................   Passed    0.05 sec
+      Start 29: test_intel_gt_copy_plan
+29/97 Test #29: test_intel_gt_copy_plan ............................................   Passed    0.04 sec
+      Start 30: test_intel_gt_csb
+30/97 Test #30: test_intel_gt_csb ..................................................   Passed    0.03 sec
+      Start 31: test_intel_gt_dispatch
+31/97 Test #31: test_intel_gt_dispatch .............................................   Passed    0.03 sec
+      Start 32: test_intel_gt_lrc
+32/97 Test #32: test_intel_gt_lrc ..................................................   Passed    0.05 sec
+      Start 33: test_intel_gt_ppgtt
+33/97 Test #33: test_intel_gt_ppgtt ................................................   Passed    0.04 sec
+      Start 34: test_intel_sink_candidate
+34/97 Test #34: test_intel_sink_candidate ..........................................   Passed    0.03 sec
+      Start 35: test_intel_sink_ggtt
+35/97 Test #35: test_intel_sink_ggtt ...............................................   Passed    0.03 sec
+      Start 36: test_intel_sink_peer
+36/97 Test #36: test_intel_sink_peer ...............................................   Passed    0.03 sec
+      Start 37: test_nv_ampere_channel
+37/97 Test #37: test_nv_ampere_channel .............................................   Passed    0.05 sec
+      Start 38: test_nv_ampere_copy
+38/97 Test #38: test_nv_ampere_copy ................................................   Passed    0.08 sec
+      Start 39: test_nv_ampere_fence
+39/97 Test #39: test_nv_ampere_fence ...............................................   Passed    0.07 sec
+      Start 40: test_nv_ampere_rm_plan
+40/97 Test #40: test_nv_ampere_rm_plan .............................................   Passed    0.05 sec
+      Start 41: test_nv_ampere_submit
+41/97 Test #41: test_nv_ampere_submit ..............................................   Passed    0.03 sec
+      Start 42: test_nv_gsp_bootargs_rehearsal
+42/97 Test #42: test_nv_gsp_bootargs_rehearsal .....................................   Passed    0.03 sec
+      Start 43: test_nv_gsp_booter_fuse
+43/97 Test #43: test_nv_gsp_booter_fuse ............................................   Passed    0.02 sec
+      Start 44: test_nv_gsp_cached_args
+44/97 Test #44: test_nv_gsp_cached_args ............................................   Passed    0.02 sec
+      Start 45: test_nv_gsp_fw_container
+45/97 Test #45: test_nv_gsp_fw_container ...........................................   Passed    0.02 sec
+      Start 46: test_nv_gsp_libos_init
+46/97 Test #46: test_nv_gsp_libos_init .............................................   Passed    0.03 sec
+      Start 47: test_nv_gsp_queue_dma
+47/97 Test #47: test_nv_gsp_queue_dma ..............................................   Passed    0.03 sec
+      Start 48: test_nv_gsp_queue_init
+48/97 Test #48: test_nv_gsp_queue_init .............................................   Passed    0.03 sec
+      Start 49: test_nv_gsp_queue_memory
+49/97 Test #49: test_nv_gsp_queue_memory ...........................................   Passed    0.03 sec
+      Start 50: test_nv_gsp_queue_observe
+50/97 Test #50: test_nv_gsp_queue_observe ..........................................   Passed    0.05 sec
+      Start 51: test_nv_gsp_queue_plan
+51/97 Test #51: test_nv_gsp_queue_plan .............................................   Passed    0.04 sec
+      Start 52: test_nv_gsp_queue_regs
+52/97 Test #52: test_nv_gsp_queue_regs .............................................   Passed    0.04 sec
+      Start 53: test_nv_gsp_queue_rx
+53/97 Test #53: test_nv_gsp_queue_rx ...............................................   Passed    0.05 sec
+      Start 54: test_nv_gsp_queue_tx
+54/97 Test #54: test_nv_gsp_queue_tx ...............................................   Passed    0.03 sec
+      Start 55: test_nv_gsp_radix3
+55/97 Test #55: test_nv_gsp_radix3 .................................................   Passed    0.05 sec
+      Start 56: test_nv_gsp_rm_image
+56/97 Test #56: test_nv_gsp_rm_image ...............................................   Passed    0.04 sec
+      Start 57: test_nv_gsp_rpc_frame
+57/97 Test #57: test_nv_gsp_rpc_frame ..............................................   Passed    0.03 sec
+      Start 58: test_nv_gsp_rpc_response
+58/97 Test #58: test_nv_gsp_rpc_response ...........................................   Passed    0.04 sec
+      Start 59: test_nv_gsp_rpc_transaction
+59/97 Test #59: test_nv_gsp_rpc_transaction ........................................   Passed    0.04 sec
+      Start 60: test_nv_gsp_wpr_boot_ucode
+60/97 Test #60: test_nv_gsp_wpr_boot_ucode .........................................   Passed    0.04 sec
+      Start 61: test_nv_gsp_wpr_ga107
+61/97 Test #61: test_nv_gsp_wpr_ga107 ..............................................   Passed    0.03 sec
+      Start 62: test_nv_gsp_wpr_image
+62/97 Test #62: test_nv_gsp_wpr_image ..............................................   Passed    0.04 sec
+      Start 63: test_nv_gsp_wpr_meta
+63/97 Test #63: test_nv_gsp_wpr_meta ...............................................   Passed    0.04 sec
+      Start 64: test_nv_gsp_wpr_candidate
+64/97 Test #64: test_nv_gsp_wpr_candidate ..........................................   Passed    0.05 sec
+      Start 65: test_nv_gsp_wpr_ga107_facts
+65/97 Test #65: test_nv_gsp_wpr_ga107_facts ........................................   Passed    0.04 sec
+      Start 66: test_nv_gsp_wpr_sysmem
+66/97 Test #66: test_nv_gsp_wpr_sysmem .............................................   Passed    0.07 sec
+      Start 67: test_nv_ampere_channel_runtime
+67/97 Test #67: test_nv_ampere_channel_runtime .....................................   Passed    0.05 sec
+      Start 68: test_nv_ampere_copy_publication_bridge
+68/97 Test #68: test_nv_ampere_copy_publication_bridge .............................   Passed    0.09 sec
+      Start 69: test_nv_ampere_copy_publication_runtime
+69/97 Test #69: test_nv_ampere_copy_publication_runtime ............................   Passed    0.05 sec
+      Start 70: test_nv_ga107_pci_identity
+70/97 Test #70: test_nv_ga107_pci_identity .........................................   Passed    0.20 sec
+      Start 71: test_nv_gsp_rpc_receive_tracker
+71/97 Test #71: test_nv_gsp_rpc_receive_tracker ....................................   Passed    0.07 sec
+      Start 72: test_nv_gsp_booter_success_retirement_plan
+72/97 Test #72: test_nv_gsp_booter_success_retirement_plan .........................   Passed    0.05 sec
+      Start 73: test_nv_intel_shared_surface_handoff_anchored_provenance
+73/97 Test #73: test_nv_intel_shared_surface_handoff_anchored_provenance ...........   Passed    0.05 sec
+      Start 74: test_nv_intel_shared_surface_handoff_provenance
+74/97 Test #74: test_nv_intel_shared_surface_handoff_provenance ....................   Passed    0.04 sec
+      Start 75: test_intel_display_transaction_lifetime
+75/97 Test #75: test_intel_display_transaction_lifetime ............................   Passed    0.06 sec
+      Start 76: test_intel_plane_program_plan
+76/97 Test #76: test_intel_plane_program_plan ......................................   Passed    0.06 sec
+      Start 77: test_intel_plane_retirement_evidence
+77/97 Test #77: test_intel_plane_retirement_evidence ...............................   Passed    0.05 sec
+      Start 78: test_intel_plane_transition_plan
+78/97 Test #78: test_intel_plane_transition_plan ...................................   Passed    0.06 sec
+      Start 79: test_nv_gsp_booter_exec_sequence_plan
+79/97 Test #79: test_nv_gsp_booter_exec_sequence_plan ..............................   Passed    0.05 sec
+      Start 80: test_nv_gsp_booter_recovery_plan
+80/97 Test #80: test_nv_gsp_booter_recovery_plan ...................................   Passed    0.03 sec
+      Start 81: test_nv_gsp_booter_transaction_lifetime
+81/97 Test #81: test_nv_gsp_booter_transaction_lifetime ............................   Passed    0.03 sec
+      Start 82: test_nv_gsp_booter_transaction_recovery_contract
+82/97 Test #82: test_nv_gsp_booter_transaction_recovery_contract ...................   Passed    0.03 sec
+      Start 83: test_nv_intel_shared_copy_lifetime
+83/97 Test #83: test_nv_intel_shared_copy_lifetime .................................   Passed    0.04 sec
+      Start 84: test_nv_intel_shared_surface_handoff
+84/97 Test #84: test_nv_intel_shared_surface_handoff ...............................   Passed    0.04 sec
+      Start 85: test_intel_gt_fill
+85/97 Test #85: test_intel_gt_fill .................................................   Passed    0.03 sec
+      Start 86: test_intel_gt_surface_handle_abi
+86/97 Test #86: test_intel_gt_surface_handle_abi ...................................   Passed    0.04 sec
+      Start 87: test_intel_sink_ggtt_txn
+87/97 Test #87: test_intel_sink_ggtt_txn ...........................................   Passed    0.03 sec
+      Start 88: test_intel_gt_surface
+88/97 Test #88: test_intel_gt_surface ..............................................   Passed    0.05 sec
+      Start 89: test_intel_gt_surface_handles
+89/97 Test #89: test_intel_gt_surface_handles ......................................   Passed    0.07 sec
+      Start 90: test_intel_gt_surface_txn
+90/97 Test #90: test_intel_gt_surface_txn ..........................................   Passed    0.08 sec
+      Start 91: test_intel_plane_live_observe
+91/97 Test #91: test_intel_plane_live_observe ......................................   Passed    0.07 sec
+      Start 92: test_nv_gsp_booter_fuse_patch_policy
+92/97 Test #92: test_nv_gsp_booter_fuse_patch_policy ...............................   Passed    0.11 sec
+      Start 93: test_nv_gsp_booter_hs
+93/97 Test #93: test_nv_gsp_booter_hs ..............................................   Passed    0.06 sec
+      Start 94: test_nv_gsp_booter_patch
+94/97 Test #94: test_nv_gsp_booter_patch ...........................................   Passed    0.07 sec
+      Start 95: test_nv_gsp_booter_run_plan
+95/97 Test #95: test_nv_gsp_booter_run_plan ........................................   Passed    0.07 sec
+      Start 96: test_nv_intel_shared_surface_handoff_provenance_teardown_success
+96/97 Test #96: test_nv_intel_shared_surface_handoff_provenance_teardown_success ...   Passed    0.05 sec
+      Start 97: test_nv_intel_shared_surface_handoff_teardown_failure
+97/97 Test #97: test_nv_intel_shared_surface_handoff_teardown_failure ..............   Passed    0.04 sec
+
+100% tests passed, 0 tests failed out of 97
+
+Total Test time (real) =   4.89 sec

@@ -61,7 +61,54 @@ superseded banner explaining what actually blocked it — not the CD delivery
 channel every card was built around, but the guest having no toolchain at all.
 Do not open a card assuming its premise still holds.
 
-- `intel-handoff45.md` — latest Intel continuation from handoff44/commit cbcfa70.
+- `intel-handoff66.md` — latest Intel continuation: native macOS SSH and live
+  peripheral evidence; measured touchpad cache bug and initial GPU loader failures.
+- `intel-handoff65.md` — earlier Intel continuation: setup saved for kenny;
+  measured ALC897 and installed/verified the peripheral EFI, first test boot pending.
+- `intel-handoff64.md` — earlier Intel continuation: complete peripheral test
+  bundle ready, Bluetooth built, exact 25G342 KDK/symbol evidence recorded.
+- `intel-handoff63.md` — earlier Intel continuation: Setup Assistant reached;
+  Wi-Fi/touchpad candidate and optional laptop helpers prepared; Bluetooth build underway.
+- `intel-handoff62.md` — earlier Intel continuation: APFS installer logs prove
+  successful 26.7.3 install and completed template migration; boot Windowsn't for setup.
+- `intel-handoff61.md` — earlier Intel continuation: first installer restart,
+  fresh APFS layout; OpenCore is slot 7 again, resume via its installer entry.
+- `intel-handoff60.md` — earlier Intel continuation: installing to Windowsn't,
+  scoped surface sessions and known-answer capture helper, full native/host checks passed.
+- `intel-handoff59.md` — earlier Intel continuation: USB/tethering work, approved
+  100 GB target created; OpenCore GPT slot is now 8, macOS target is slot 6.
+- `intel-handoff58.md` — earlier Intel continuation: Recovery now boots; USB
+  controllers stay off, with captured port facts and a scoped RHUB workaround.
+- `intel-handoff57.md` — earlier Intel continuation: first diagnostic boot timed
+  out to Windows; corrected recovery label/menu, and F11 instructions for retry.
+- `intel-handoff56.md` — earlier Intel continuation: verified live laptop SSH,
+  preserved EFI backups and installed diagnostic OpenCore; PC Mullvad must stay on.
+- `intel-handoff55.md` — earlier Intel continuation: BGRA8 scanout upload,
+  current-mapping validation, GPU known-answer client and Windows target access.
+- `intel-handoff54.md` — earlier Intel continuation: read-only startup topology
+  observation, acknowledged-forcewake prerequisites and truthful plan diagnostics.
+- `intel-handoff53.md` — earlier Intel continuation: source-backed TGL fuse
+  decoding and a default MCR steering plan, with separate L3-bank requirements.
+- `intel-handoff52.md` — earlier Intel continuation: inherited UC3 validation,
+  BCS0 cache defaults, source-backed ring barriers and owned-state restoration.
+- `intel-handoff51.md` — earlier Intel continuation: acknowledged CSB retirement,
+  cumulative interrupt-delivery diagnostics, and a read-only hardware capture tool.
+- `intel-handoff50.md` — earlier Intel continuation: native kext/client builds
+  and exact-build KDK symbol validation pass in the recreated macOS VM.
+- `intel-handoff49.md` — earlier Intel continuation: register-aware write
+  semantics are wired into the BCS0 backend; user-approved recreation of the
+  native-build VM is underway from the preserved disk.
+- `intel-handoff48.md` — earlier Intel continuation: descriptor-backed COPY/FILL
+  transport is implemented with fixed ABI validation and balanced call-local
+  staging. The registered VMware build directory is currently missing.
+- `intel-handoff47.md` — earlier Intel continuation: source-backed BCS0 context
+  workaround pages are installed, including required AUX invalidation, and
+  the administrator-only stage-4 scanout selector is reachable from userspace.
+- `intel-handoff46.md` — earlier Intel continuation: bounded BCS0-only recovery
+  is wired into the backend, with prefetch/forcewake handling, ring and CSB
+  reinitialization, and idle-checked teardown after an aborted job. Read it for
+  current verification and payload status.
+- `intel-handoff45.md` — earlier Intel continuation from handoff44/commit cbcfa70.
   Explicit render descriptor composition and WSL stdin syntax checking are
   implemented; exec suite 123 checks and register gate 300 checks. The sixtieth
   payload matches the checkout. No writer, GPU submission or new hardware boot
@@ -430,7 +477,28 @@ Do not open a card assuming its premise still holds.
   time-critical rather than important: attaching an external display BEFORE the
   one boot makes Q3 answerable on a second pipe and converts several policy
   constants into measurements, and it cannot be done afterwards.
-- `3050-handoff44.md` — most recent NVIDIA handoff, and the one to read first on
+- `3050-handoff53.md` — latest NVIDIA continuation: executable bootstrap tail,
+  source-correct 610 transport, and callback-validated init-done reception.
+- `3050-handoff52.md` — earlier NVIDIA continuation: the bounded normal-boot
+  prefix coordinates FWSEC, GSP preparation and SEC2 with preflight/retention.
+- `3050-handoff51.md` — earlier NVIDIA continuation: bounded ELF metadata
+  extraction and exact firmware-release checks, including the recovered real image.
+- `3050-handoff50.md` — earlier NVIDIA continuation: bounded FWSEC-FRTS callback
+  execution with guarded writes, fresh facts and conservative firmware retention.
+- `3050-handoff49.md` — earlier NVIDIA continuation: source-backed FWSEC-FRTS
+  execution planning, V3 DMA rebasing and ordered scratch/WPR result checks.
+- `3050-handoff48.md` — earlier NVIDIA continuation: the bounded callback-only
+  SEC2 runner is integrated, with fresh late facts and conservative retention.
+- `3050-handoff47.md` — earlier NVIDIA continuation: indexed SEC2 Booter Load
+  sequencing now covers reset propagation, DMA regions, PKC/start and halt
+  readback, with explicit runtime facts and retained quarantine requirements.
+- `3050-handoff46.md` — earlier NVIDIA continuation: FWSEC-FRTS command and
+  private-DMEM builder integrated; MAILBOX0 startup observations distinguish
+  suspended/inactive/unreadable states, and all-ones CPU reads cannot claim RUNNING.
+- `3050-handoff45.md` — earlier NVIDIA continuation: corrected the default GSP
+  heap clamp and added a final complete-reservation check against GA107's
+  256 MiB pre-scrubbed window, including unaligned framebuffer boundaries.
+- `3050-handoff44.md` — earlier NVIDIA handoff, and the historical baseline on
   this side. It closes `3050-handoff43.md` §7 item 2 and found no defect in
   shipping code: `phase0-kext/` is content-identical, so it owes no
   `build-payload/` rebuild, and its §5 explains why the rebuild handoff43 §6

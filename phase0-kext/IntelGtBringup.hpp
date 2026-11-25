@@ -10,9 +10,11 @@
 #include <IOKit/IOLocks.h>
 #include <IOKit/IOUserClient.h>
 #include "IntelGtSurfaceHandles.hpp"
+#include "IntelGtMocs.hpp"
 
 struct IntelGtSurfaceRuntimeState;
 struct IntelGtScanoutRuntimeState;
+struct IGGtScanoutPlaneSample;
 struct IGGtTeardownState; // IntelGtTeardown.hpp
 // GT-2 (t-b13634), iggt-bringup=5 only. Forward declarations keep this header
 // free of the event-source headers; IntelGtBringup.cpp includes them.
@@ -27,8 +29,8 @@ public:
     bool start(IOService *provider) override;
     void stop(IOService *provider) override;
     void free(void) override;
-    // t-5110bd (INTEL-PM). Registered only once a submission has made BCS0 and
-    // the pool hardware-visible. Power-down attempts the proven-idle release of
+    // t-5110bd (INTEL-PM). Registered once cache programming or submission
+    // retains BCS0 hardware state. Power-down attempts the proven-idle release of
     // IntelGtTeardown.hpp; otherwise the queue stays quarantined and latched off.
     IOReturn setPowerState(unsigned long powerStateOrdinal, IOService *whatDevice) override;
     IOReturn newUserClient(task_t task, void *securityID, UInt32 type,
@@ -55,6 +57,8 @@ public:
     // presents. The caller names pixels, never a GPU address. Synchronous:
     // returns after fence completion and CSB retirement, like the fills above.
     IOReturn fillScanoutRect32(UInt32 x, UInt32 y, UInt32 w, UInt32 h, UInt32 color);
+    IOReturn copyScanoutRect32(const void *pixels, UInt32 sourceBytes,
+                              UInt32 x, UInt32 y, UInt32 w, UInt32 h, UInt32 pitch);
     // Width and height of that sampled plane, for the user client's rectangle
     // check (IntelGtScanoutRect.hpp). kIOReturnNotReady unless iggt-bringup>=4
     // mapped a sample whose igPresentVerdict() was IG_PRESENT_OK (t-619d61).
@@ -69,6 +73,8 @@ private:
     IntelGtSurfaceRuntimeState *fSurfaceRuntime;
     IntelGtScanoutRuntimeState *fScanoutRuntime;
     IGGtSurfaceHandleArena fSurfaceHandles = {};
+    IGGtMocsState fMocs = {};
+    IGGtMocsIo mocsIo(void);
     volatile UInt8 *fMMIO;
     UInt8 *fCPU;
     UInt64 fBarBytes, fBusAddress, fSavedPtes[PoolPages];
@@ -83,12 +89,16 @@ private:
     // t-5110bd (INTEL-PM) teardown facts, read into IGGtTeardownState:
     //  fSubmitted        an EL_CTRL load was attempted; cleared only after the
     //                    release list has ended
-    //  fSubmitRetained   submitBatch() took the service self-retain
+    //  fSubmitRetained   cache-register programming or submitBatch() took the
+    //                   hardware-state self-retain
     //  fHangObserved     fence/CSB timeout or failed doorbell store; never the
     //                    stop() refuse-new-work latch
     //  fRestoreUncertain a release walk re-quarantined part-way
     //  fPMJoined         PMinit() ran, so stop() owes PMstop()
     bool fSubmitted, fSubmitRetained, fHangObserved, fRestoreUncertain, fPMJoined;
+    // A reset aborts the job. This proof permits a later idle-checked teardown,
+    // never a successful completion report or automatic replay of that job.
+    bool fResetAttempted, fResetQuiesced;
     UInt64 fIdleSleepAssertion; // IOPMDriverAssertionID (RootDomain.h); 0 = none
     void teardownState(IGGtTeardownState *out);
     bool releaseOwnedEngine(const char *why);
@@ -111,6 +121,7 @@ private:
     IOWorkLoop *fIrqLoop;
     IOFilterInterruptEventSource *fIrqSource;
     volatile UInt32 fIrqIir;
+    volatile UInt32 fIrqObserved;
     volatile SInt32 fIrqCount;
     UInt32 fOldRingImr;
     bool fIrqMasksSaved, fIrqMasterSet, fIrqArmed;
@@ -121,10 +132,12 @@ private:
     bool armInterrupt(void);
     void restoreInterruptMasks(void);
     void sleepForInterrupt(UInt32 bits);
+    void publishIrqEvidence(void);
     UInt32 read32(UInt32 offset);
     bool write32(UInt32 offset, UInt32 value);
     bool wait32(UInt32 offset, UInt32 mask, UInt32 wanted, UInt32 polls);
     bool acquireWake(UInt32 request, UInt32 ack, bool &held);
+    void observeMcr(UInt32 vendorId, UInt32 deviceId);
     void releaseWake(void);
     bool claimEngine(void);
     bool allocateMemory(void);
@@ -132,6 +145,8 @@ private:
     bool releasePersistentSurface(void);
     // Borrowed inherited scanout: private leaf tables hung from pd[1..].
     bool mapScanout(void);
+    void sampleScanout(IGGtScanoutPlaneSample *sample);
+    bool validateScanoutMapping(void);
     bool drawScanoutProbe(void);
     bool releaseScanout(void);
     bool installGGTT(void);
@@ -139,7 +154,9 @@ private:
     bool submitCopy(void);
     bool submitBatch(UInt32 sequence);
     bool waitForRetirement(void);
-    void restoreGGTT(void);
+    bool recoverOwnedEngine(void);
+    bool reinitializeAfterReset(void);
+    bool restoreGGTT(void);
     void cleanup(void);
     void fail(const char *reason);
 };

@@ -153,6 +153,7 @@ DOCS = (
     # (NV-KEXTLOAD-RUNBOOK) -- so the red had no active owner to go back to.
     "3050-gsp-boot-gap.md",
     "OPERATOR-ACTION-3050-kextload.md",
+    "OPERATOR-ACTION-intel-gt-stages.md",
 )
 
 # Directories that hold no path these docs can legitimately name by basename,
@@ -522,6 +523,9 @@ FLOORS = {
     # INTEL-DEVICE-IDS.md: one under 1 is zero, and a zero floor cannot fail.
     "3050-gsp-boot-gap.md":             (27, 3, 0),
     "OPERATOR-ACTION-3050-kextload.md": (20, 1, 6),
+    # Measured 2026-11-15: 7 file tokens, 1 directory, 1 fenced command.
+    # Same-call HARDWARE.md control remains 6/2/7.
+    "OPERATOR-ACTION-intel-gt-stages.md": (5, 1, 1),
 }
 
 

@@ -1,0 +1,27 @@
+INTEL LAPTOP SETUP
+
+1. Copy the ZIP to the Windows laptop and choose Extract All.
+2. Double-click START-HERE.cmd in the extracted folder.
+3. Accept the Windows administrator prompt. OpenSSH installation can take several minutes.
+4. Send back the new intel-laptop-report-...zip file created in the same folder.
+
+Python 3.8 or newer is required. If needed, install Python from:
+https://www.python.org/downloads/windows/
+
+The script installs/enables Windows OpenSSH Server, adds the build computer's
+public key to the effective authorized-key file, applies Windows SSH key-file
+permissions, and enables an SSH firewall rule for the local network.
+Existing authorized keys are preserved. Existing SSH configuration is read to
+choose the key file. A custom configuration that needs manual changes is
+reported in the output ZIP.
+
+The report contains Windows version, CPU/GPU/model information, disk/partition
+layout, boot entries, network addresses, SSH setup logs and public-key fingerprints.
+It is saved locally, including when a setup step fails. No account password is needed.
+
+After returning the report, keep both computers on the same network for SSH.
+LOCAL_SSH_READY means that the laptop's SSH service is listening locally; the
+build computer still needs to confirm the connection.
+
+Manual launch, if desired:
+    py -3 setup-intel-laptop.py

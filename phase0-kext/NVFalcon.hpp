@@ -85,8 +85,9 @@
 
 //
 // The FALCON2 aperture sits one 4 KiB block above the engine base. The GSP
-// value above is spelled out by dev_riscv_pri.h; SEC2's is not, but the trace
-// settles it: the driver writes BCR_CTRL for SEC2 at absolute 0x841668, and
+// value above is spelled out by dev_riscv_pri.h; SEC2 is explicitly defined by
+// ampere/ga102/dev_falcon_second_pri.h:28 and used by kernel_sec2_ga102.c:47.
+// The trace corroborates it: BCR_CTRL for SEC2 is at absolute 0x841668, and
 // 0x841668 - 0x668 == 0x841000 == NV_PSEC_BASE + NV_FALCON_BLOCK_SIZE. The
 // same +0x1000 relationship holds for GSP (0x111000 - 0x110000), so this is
 // the general rule rather than a coincidence of one engine.
@@ -140,6 +141,11 @@
 #define NV_PFALCON_FALCON_HWCFG2_MEM_SCRUBBING_SHIFT  12  // 12:12
 #define NV_PFALCON_FALCON_HWCFG2_MEM_SCRUBBING_MASK   0x01
 #define NV_PFALCON_FALCON_HWCFG2_MEM_SCRUBBING_DONE   0x00
+
+// ampere/ga102/dev_falcon_v4_addendum.h:27-29; used by the best-effort
+// pre-reset wait in kernel_falcon_ga102.c:201-224.
+#define NV_PFALCON_FALCON_HWCFG2_RESET_READY_SHIFT   31
+#define NV_PFALCON_FALCON_HWCFG2_RESET_READY_MASK    0x01
 
 #define NV_PFALCON_FALCON_HWCFG                  0x00000108
 #define NV_PFALCON_FALCON_HWCFG_IMEM_SIZE_SHIFT  0       // 8:0
@@ -377,6 +383,8 @@
 // The trace pins the base down: SEC2 writes 0x840600 and 0x840624, and
 // 0x840624 - 0x840600 == 0x24 == NV_PFALCON_FBIF_CTL's offset within FBIF.
 // Two registers, one known stride, one consistent answer -- FBIF is at +0x600.
+// Source confirmation: ampere/ga102/dev_sec_addendum.h:26 defines the absolute
+// SEC2 FBIF base 0x840600; kernel_sec2_ga102.c:48 assigns it to fbifBase.
 //
 // This block is what makes a physical-address DMA legal. Without it the
 // falcon requires a context DMA, which a kext with no framebuffer allocator
@@ -492,6 +500,10 @@ static inline bool nvFbifAllowsPhysNoCtx(NVU32 fbifctl)
 // ADDR_HI reads ZERO when WPR2 is down. That is the entire test --
 // kgspIsWpr2Up_TU102() is just DRF_VAL(_VAL, ADDR_HI) != 0.
 // ---------------------------------------------------------------------------
+
+// turing/tu102/dev_bus.h:27, absolute BAR0 scratch registers. FWSEC-FRTS
+// reads index 0x0e (kernel_gsp_frts_tu102.c:133-135,497-498).
+#define NV_PBUS_VBIOS_SCRATCH(i)                 (0x00001400 + (i) * 4)
 
 #define NV_PFB_PRI_MMU_WPR2_ADDR_LO              0x001FA824
 #define NV_PFB_PRI_MMU_WPR2_ADDR_LO_VAL_SHIFT    4       // 31:4

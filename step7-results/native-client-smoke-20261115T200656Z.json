@@ -1,0 +1,36 @@
+[
+  {
+    "args": [],
+    "exit": 2,
+    "stdout": "",
+    "stderr": "Usage:\n  iggt-blit input.bgra output.bgra width height pitch\n  iggt-blit --fill output.bgra width height pitch color\n  iggt-blit --self-test\n  iggt-blit --surface-alloc width height pitch\n  iggt-blit --surface-fill handle color\n  iggt-blit --surface-copy source_handle destination_handle\n  iggt-blit --surface-free handle\n  iggt-blit --scanout-fill x y width height color\n  iggt-blit --scanout-copy input.bgra x y width height pitch\n  iggt-blit --scanout-demo x y\ncolor/handles accept decimal or 0x-prefixed values. Staging surface max: 65536 bytes.\nStaging/upload width/height <=1024; pitch <=4096 bytes and a multiple of 4.\nPersistent handles expose no GPU/IOVA address; free them when finished.\n--scanout-fill needs iggt-bringup=4 and an IG_PRESENT_OK scanout sample; a rectangle\noutside the sampled plane is refused, never clipped.\n--scanout-copy/--scanout-demo need iggt-bringup=4 and a current linear BGRX8888 plane.\nUploads use BGRA8 input without alpha blending; failure may leave earlier bands updated.\n--scanout-demo uploads a fixed 128x128 color checker. Completion does not verify displayed pixels.\nRequires administrator; staging/persistent modes need iggt-bringup=3.\nPersistent surfaces additionally require iggt-surface-install=1. No CPU fallback.\n"
+  },
+  {
+    "args": [
+      "--self-test"
+    ],
+    "exit": 1,
+    "stdout": "SELF-TEST BEGIN backend=IntelGtBringup pattern=v1 cases=8 iterations=3 operations=48\n",
+    "stderr": "IntelGtBringup is not registered; no CPU fallback\nSELF-TEST FAIL cases=0/8 operations=0/48\n"
+  },
+  {
+    "args": [
+      "--scanout-demo",
+      "32",
+      "32"
+    ],
+    "exit": 1,
+    "stdout": "",
+    "stderr": "IntelGtBringup is not registered; no CPU fallback\nscanout upload unavailable: requires IntelGtBringup at iggt-bringup=4\n"
+  },
+  {
+    "args": [
+      "--scanout-demo",
+      "4294967295",
+      "0"
+    ],
+    "exit": 2,
+    "stdout": "",
+    "stderr": "scanout upload: coordinate overflow in x+width or y+height\n"
+  }
+]

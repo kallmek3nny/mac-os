@@ -1,0 +1,57 @@
+{
+  "scope": "known-answer client plus driver-published evidence from one boot",
+  "requested_stage": 3,
+  "checks": [
+    {
+      "name": "before-stage evidence",
+      "status": "INCOMPLETE",
+      "observed": null,
+      "expected": null,
+      "detail": ""
+    },
+    {
+      "name": "boot identity available",
+      "status": "PASS",
+      "observed": "99d922c6-eebf-4dcb-a81c-070c641dc35a",
+      "expected": null,
+      "detail": ""
+    },
+    {
+      "name": "native client available",
+      "status": "PASS",
+      "observed": "ce1738f66a3415ffeffba04f8bffce9289e35cde5947fcb665635e29a6e6b3a0",
+      "expected": null,
+      "detail": ""
+    },
+    {
+      "name": "service identity available",
+      "status": "INCOMPLETE",
+      "observed": null,
+      "expected": null,
+      "detail": ""
+    },
+    {
+      "name": "known-answer run skipped",
+      "status": "INCOMPLETE",
+      "observed": "baseline evidence or client unavailable",
+      "expected": null,
+      "detail": ""
+    }
+  ],
+  "attempted": false,
+  "captured_at_utc": "2026-11-15T23:14:20.933278+00:00",
+  "commands": [
+    {
+      "argv": [
+        "/usr/sbin/sysctl",
+        "-n",
+        "kern.bootsessionuuid"
+      ],
+      "exit_code": 0,
+      "error": ""
+    }
+  ],
+  "client": "/Users/kenny/nv3050-native-20261115T200656Z/phase0-kext/build/iggt-blit",
+  "client_sha256_before": "ce1738f66a3415ffeffba04f8bffce9289e35cde5947fcb665635e29a6e6b3a0",
+  "status": "INCOMPLETE"
+}

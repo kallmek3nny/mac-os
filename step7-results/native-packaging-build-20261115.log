@@ -1,0 +1,9 @@
+# IOCFUnserialize rejects CRLF XML even when plutil -lint accepts it.
+# Serialize the built dictionary as canonical XML, independent of checkout EOLs.
+plutil -convert xml1 -o build/NV3050Probe.kext/Contents/Info.plist Info.plist
+build/NV3050Probe.kext/Contents/Info.plist: OK
+built build/NV3050Probe.kext
+/Library/Developer/CommandLineTools/usr/bin/clang++ -arch x86_64 -isysroot /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk -std=c++17 -O2 -Wall -Wextra -I . \
+		-framework IOKit -framework CoreFoundation -o build/iggt-blit ../tools/iggt-blit.cpp
+
+BUILD_EXIT=0

@@ -25,23 +25,32 @@
 //   GEN12_CTX_RCS_INDIRECT_CTX_OFFSET_DEFAULT 0xD << 6     = 0x00000340
 //     intel_lrc_reg.h:51, intel_lrc.c:774-775, :813-814
 //
-// Fixture: context image at GGTT 0x00200000, ce->wa_bb_page 0x10, so the
+// Raw-helper fixture: context image at GGTT 0x00200000, wa_bb_page 0x10, so the
 // INDIRECT_CTX page is at 0x00210000 and PER_CTX_BB at 0x00211000. Slot GGTT
 // addresses are 0x00200000 + LRC_STATE_OFFSET 0x1000 + slot * 4:
 //   CTX_TIMESTAMP 0x23          -> 0x0020108C
 //   CMD_BUF_CCTL value 0xB6 + 1 -> 0x002012DC
 //   GPR0 value 0x74 + 1         -> 0x002011D4
 //
-// What a green run does NOT say: that Tiger Lake executes these pages. Both
-// Linux emitters end with gen12_emit_aux_table_inv() (intel_lrc.c:1358 RCS,
-// :1386 XCS), which the header names UNKNOWN and does not emit, so the batch
-// pinned here is the header's batch, not yet Linux's Tiger Lake batch.
+// The bounded BCS0 context tests below use the SOURCE-DERIVED page 2 instead
+// (intel_engine_cs.c:50,269-271,335-339; intel_lrc.c:1076-1084) inside the
+// actual 16-page context reservation. BCS0 adds gen8_engine_cs.c:207-218:
+//   LRI(1) | MI_LRI_MMIO_REMAP_EN                         = 0x11020001
+//   GEN12_BCS0_AUX_INV / AUX_INV                          = 0x4248 / 1
+//   MI_SEMAPHORE_WAIT_TOKEN | REGISTER_POLL | POLL | EQ   = 0x0E01C003
+// (intel_gpu_commands.h:123-130,155,158; intel_gt_regs.h:341,353).
+// TGL has no flat CCS; this eight-dword suffix is required, not a no-op.
+//
+// What a green run does NOT say: that Tiger Lake executes these pages. RCS
+// and the other raw XCS helpers still omit their aux invalidation, so those
+// are explicitly partial rehearsals and are not used by the context writer.
 // IG_GTWA_WRITE_BATCH_OVERSIZE is also unreachable through the public API on
 // Tiger Lake: the padded RCS batch is exactly the 32-dword scratch, which
 // testLengths() pins so a longer emitter cannot slip past unnoticed.
 #include <cstdio>
 #include <cstring>
 #include "IntelGtWaBb.hpp"
+#include "IntelGtPpgtt.hpp"
 
 static int gChecks = 0;
 static int gFailures = 0;
@@ -138,7 +147,7 @@ static bool slotsZero(const IGGtWaBbSlots *s)
     0x150C0001u, 0x00000600u, 0x000003A8u,              /* :1268-1272 */ \
     0x150C0001u, 0x00000600u, 0x000003A8u               /* :1274-1278 */
 
-// gen12_emit_indirect_ctx_rcs() :1350-1362 on Tiger Lake, before padding.
+// Partial gen12_emit_indirect_ctx_rcs() :1350-1362 rehearsal, before padding.
 static const IGU32 kRcsBatch[24] = {
     TIMESTAMP_WA_DWORDS_0x200000,
     // gen12_emit_cmd_buf_wa() :1304-1316
@@ -150,11 +159,15 @@ static const IGU32 kRcsBatch[24] = {
     0x11000001u, 0x000020D8u, 0x00400040u,
 };
 
-// gen12_emit_indirect_ctx_xcs() :1376-1377 on Tiger Lake, before padding.
-static const IGU32 kXcsBatch[14] = {
+// gen12_emit_indirect_ctx_xcs() :1376-1386 on TGL BCS0, before padding.
+static const IGU32 kBcsBatch[22] = {
     TIMESTAMP_WA_DWORDS_0x200000,
     // gen12_emit_restore_scratch() :1288-1294
     0x14C80002u, 0x00000600u, 0x002011D4u, 0x00000000u,
+    // gen12_emit_aux_table_inv() gen8_engine_cs.c:207-218. Absolute GT
+    // offset in BOTH commands, not 0x26248 (BCS base + AUX_INV) or RCS's 0x4208.
+    0x11020001u, 0x00004248u, 0x00000001u,
+    0x0E01C003u, 0x00000000u, 0x00004248u, 0x00000000u, 0x00000000u,
 };
 
 // setup_predicate_disable_wa() :1048-1063 at dword 0x200 of the INDIRECT_CTX
@@ -189,8 +202,8 @@ static void testEncoders(void)
 static void testLengths(void)
 {
     std::printf("\n2. batch lengths and cacheline padding\n");
-    checkU32("RCS emits 10 + 7 + 4 + 3", igGtWaBbEmitDwords(IG_GT_ENGINE_RENDER), 24u);
-    checkU32("BCS emits 10 + 4", igGtWaBbEmitDwords(IG_GT_ENGINE_BLT), 14u);
+    checkU32("partial RCS emits 10 + 7 + 4 + 3", igGtWaBbEmitDwords(IG_GT_ENGINE_RENDER), 24u);
+    checkU32("BCS emits 10 + 4 + 8", igGtWaBbEmitDwords(IG_GT_ENGINE_BLT), 22u);
     checkU32("bad engine emits nothing", igGtWaBbEmitDwords(99u), 0u);
     checkU32("pad 0", igGtWaBbPaddedDwords(0u), 0u);
     checkU32("pad 1", igGtWaBbPaddedDwords(1u), 16u);
@@ -200,7 +213,7 @@ static void testLengths(void)
     checkU32("pad 24", igGtWaBbPaddedDwords(24u), 32u);
     checkU32("RCS padded batch fills the 32-dword scratch exactly",
              igGtWaBbIndirectDwords(IG_GT_ENGINE_RENDER), 32u);
-    checkU32("BCS padded batch", igGtWaBbIndirectDwords(IG_GT_ENGINE_BLT), 16u);
+    checkU32("BCS padded batch", igGtWaBbIndirectDwords(IG_GT_ENGINE_BLT), 32u);
     checkU32("bad engine padded batch", igGtWaBbIndirectDwords(99u), 0u);
 }
 
@@ -208,21 +221,21 @@ static void testVerdictNames(void)
 {
     std::printf("\n3. verdict names\n");
     static const char kUnknown[] = "unknown wa bb verdict";
-    checkU32("verdict limit", IG_GTWA_WRITE_LIMIT, 12u);
+    checkU32("verdict limit", IG_GTWA_WRITE_LIMIT, 13u);
     checkU32("ok verdict value", IG_GTWA_WRITE_OK, 1u);
     check("ok name", std::strcmp(igGtWaBbVerdictName(1u), "ok") == 0);
-    for (IGU32 v = 0u; v < 12u; ++v) {
+    for (IGU32 v = 0u; v < 13u; ++v) {
         char l[64];
         std::snprintf(l, sizeof(l), "verdict %u has its own name", (unsigned)v);
         check(l, std::strcmp(igGtWaBbVerdictName(v), kUnknown) != 0);
-        for (IGU32 w = v + 1u; w < 12u; ++w) {
+        for (IGU32 w = v + 1u; w < 13u; ++w) {
             std::snprintf(l, sizeof(l), "verdicts %u and %u differ",
                           (unsigned)v, (unsigned)w);
             check(l, std::strcmp(igGtWaBbVerdictName(v),
                                  igGtWaBbVerdictName(w)) != 0);
         }
     }
-    check("limit is unknown", std::strcmp(igGtWaBbVerdictName(12u), kUnknown) == 0);
+    check("limit is unknown", std::strcmp(igGtWaBbVerdictName(13u), kUnknown) == 0);
     check("all-ones is unknown",
           std::strcmp(igGtWaBbVerdictName(0xFFFFFFFFu), kUnknown) == 0);
     check("ok succeeds", igGtWaBbSucceeded(1u));
@@ -233,11 +246,12 @@ static void testVerdictNames(void)
 // Everything outside the batch and the predicate block, for a write at
 // kCtx/kPage: INDIRECT_CTX page cleared, PER_CTX_BB terminated, the rest of the
 // PER_CTX_BB page and the guard left as the caller supplied them.
-static void checkPageFrame(const char *label, const IGU32 *pages, IGU32 padded)
+static void checkPageFrame(const char *label, const IGU32 *pages,
+                            IGU32 emitted, IGU32 padded)
 {
     char l[96];
     std::snprintf(l, sizeof(l), "%s NOOP padding", label);
-    check(l, allValue(pages, padded == 32u ? 24u : 14u, padded, 0x00000000u));
+    check(l, allValue(pages, emitted, padded, 0x00000000u));
     std::snprintf(l, sizeof(l), "%s page cleared up to 0x200", label);
     check(l, allValue(pages, padded, 0x200u, 0x00000000u));
     std::snprintf(l, sizeof(l), "%s predicate block", label);
@@ -254,7 +268,7 @@ static void checkPageFrame(const char *label, const IGU32 *pages, IGU32 padded)
 
 static void testRcsPages(void)
 {
-    std::printf("\n4. RCS0 workaround pages\n");
+    std::printf("\n4. partial RCS0 workaround rehearsal\n");
     poison(gPages, WA_TOTAL_DWORDS);
     IGGtWaBbSlots slots;
     poisonSlots(&slots);
@@ -265,7 +279,7 @@ static void testRcsPages(void)
     checkU32("RCS pages succeed", verdict, IG_GTWA_WRITE_OK);
     checkU32("RCS padded length", padded, 32u);
     checkDwords("RCS batch", gPages, kRcsBatch, 24u);
-    checkPageFrame("RCS", gPages, 32u);
+    checkPageFrame("partial RCS", gPages, 24u, 32u);
     // lrc_setup_bb_per_ctx() :794-797: 0x00211000 | FORCE 0x4 | VALID 0x1
     checkU32("RCS slot 0x13 PER_CTX_BB", slots.perCtxValue, 0x00211005u);
     // lrc_setup_indirect_ctx() :809-810: 0x00210000 | 128 bytes / 64
@@ -285,12 +299,12 @@ static void testXcsPages(void)
                                              IG_GT_ENGINE_BLT, kCtx, kPage,
                                              &slots, &padded);
     checkU32("BCS pages succeed", verdict, IG_GTWA_WRITE_OK);
-    checkU32("BCS padded length", padded, 16u);
-    checkDwords("BCS batch", gPages, kXcsBatch, 14u);
-    checkPageFrame("BCS", gPages, 16u);
+    checkU32("BCS padded length", padded, 32u);
+    checkDwords("BCS batch", gPages, kBcsBatch, 22u);
+    checkPageFrame("BCS", gPages, 22u, 32u);
     checkU32("BCS slot 0x13 PER_CTX_BB", slots.perCtxValue, 0x00211005u);
-    // 64 bytes / 64
-    checkU32("BCS slot 0x15 INDIRECT_CTX", slots.indirectCtxValue, 0x00210001u);
+    // 128 bytes / 64
+    checkU32("BCS slot 0x15 INDIRECT_CTX", slots.indirectCtxValue, 0x00210002u);
     checkU32("BCS slot 0x17 INDIRECT_CTX_OFFSET", slots.indirectCtxOffsetValue,
              0x00000340u);
 
@@ -305,9 +319,10 @@ static void testXcsPages(void)
     check("same pages without length out-pointer",
           sameSpan(gPages, gPagesB, WA_TOTAL_DWORDS));
     checkU32("same slot 0x15 without length out-pointer",
-             again.indirectCtxValue, 0x00210001u);
+             again.indirectCtxValue, 0x00210002u);
 
-    // Every other XCS class runs the same emitter (intel_lrc.c:1559-1561).
+    // Other raw XCS helpers are still partial: timestamp + restore-scratch,
+    // without their own aux invalidation. They must not inherit BCS0's register.
     const IGU32 others[2] = { IG_GT_ENGINE_BSD, IG_GT_ENGINE_VEBOX };
     for (IGU32 k = 0u; k < 2u; ++k) {
         const IGU32 engine = others[k];
@@ -325,8 +340,10 @@ static void testXcsPages(void)
         } else {
             std::snprintf(l, sizeof(l), "engine %u pages succeed", (unsigned)engine);
             checkU32(l, v, IG_GTWA_WRITE_OK);
-            std::snprintf(l, sizeof(l), "engine %u pages equal BCS0", (unsigned)engine);
-            check(l, sameSpan(gPages, gPagesB, WA_TOTAL_DWORDS));
+            std::snprintf(l, sizeof(l), "engine %u partial prefix", (unsigned)engine);
+            check(l, sameSpan(kBcsBatch, gPagesB, 14u));
+            std::snprintf(l, sizeof(l), "engine %u no BCS0 aux suffix", (unsigned)engine);
+            check(l, allValue(gPagesB, 14u, 32u, 0u));
             std::snprintf(l, sizeof(l), "engine %u slot 0x15", (unsigned)engine);
             checkU32(l, s.indirectCtxValue, 0x00210001u);
         }
@@ -351,7 +368,7 @@ static void testGgttBounds(void)
     checkU32("top predicate address", gPages[0x201], 0xFFFFEFF8u);
     checkU32("top second predicate address", gPages[0x207], 0xFFFFEFF8u);
     checkU32("top slot 0x13", slots.perCtxValue, 0xFFFFF005u);
-    checkU32("top slot 0x15", slots.indirectCtxValue, 0xFFFFE001u);
+    checkU32("top slot 0x15", slots.indirectCtxValue, 0xFFFFE002u);
     checkU32("top slot 0x17", slots.indirectCtxOffsetValue, 0x00000340u);
 }
 
@@ -430,7 +447,7 @@ static void testSlotValues(void)
              igGtWaBbSlotValues(IG_GT_ENGINE_BLT, kCtx, kPage, &slots),
              IG_GTWA_WRITE_OK);
     checkU32("BCS 0x13", slots.perCtxValue, 0x00211005u);
-    checkU32("BCS 0x15", slots.indirectCtxValue, 0x00210001u);
+    checkU32("BCS 0x15", slots.indirectCtxValue, 0x00210002u);
     checkU32("BCS 0x17", slots.indirectCtxOffsetValue, 0x00000340u);
 
     poisonSlots(&slots);
@@ -474,7 +491,7 @@ static void testInstallSlots(void)
              igGtWaBbInstallSlots(reg, 28u, IG_GT_ENGINE_BLT, &slots),
              IG_GTWA_WRITE_OK);
     checkU32("BCS installed 0x13", reg[0x13], 0x00211005u);
-    checkU32("BCS installed 0x15", reg[0x15], 0x00210001u);
+    checkU32("BCS installed 0x15", reg[0x15], 0x00210002u);
     checkU32("BCS installed 0x17", reg[0x17], 0x00000340u);
     bool othersSame = true;
     for (IGU32 i = 0u; i < 64u; ++i) {
@@ -564,6 +581,160 @@ static void testInstallRefusalsAreAtomic(void)
     check("uncomposed page untouched", allValue(reg, 0u, 64u, POISON));
 }
 
+// Match IntelGtBringup's owned pool: context reservation pages 0..15,
+// ring/source/dest/fence/PML4/PDP/PD/PT/batch at pages 16..24, 32 pages total.
+// One extra guard follows the whole pool. Expected offsets are literals so
+// changing the writer's page constant cannot move the tests' expectations.
+static IGU32 gPool[0x8000u + 8u];
+static IGU32 gBefore[0x8000u + 8u];
+
+static bool prepareBcs0Pool(void)
+{
+    poison(gPool, 0x8000u + 8u);
+    IGU32 *const regs = gPool + 0x400u;
+    IGU32 words = 0u;
+    const IGU64 root = 0x123450000ull;
+    if (igGtLrcWriteFirstBlock(regs, 0x400u, IG_GT_ENGINE_BLT, 0x1000u,
+                               0x00210000ull, 0u, 0u, true, &words) != IG_GTLRC_WRITE_OK) {
+        return false;
+    }
+    if (igGtPpgttWriteLrcRootBlock(regs, 0x400u, IG_GT_ENGINE_BLT,
+                                  IG_GTX_CTXDESC_LEGACY64_I915_3, &root, 1u,
+                                  &words) != IG_GTPG_ROOT_OK) {
+        return false;
+    }
+    regs[0x34u] = igGtLrcCloseWord();
+    return true;
+}
+
+static void testBcs0ContextBacking(void)
+{
+    std::printf("\n11. BCS0 pages inside the actual context reservation\n");
+    check("BCS0 context fixture composed", prepareBcs0Pool());
+    std::memcpy(gBefore, gPool, sizeof(gPool));
+    IGGtWaBbSlots slots;
+    poisonSlots(&slots);
+    IGU32 words = POISON;
+    checkU32("reserved span and installed pool compose",
+             igGtWaBbWriteBcs0Context(gPool, 0x4000u, kCtx, 32u, &slots, &words),
+             IG_GTWA_WRITE_OK);
+    checkU32("COPY image includes HWSP and occupies two pages",
+             IG_GTWA_BCS0_CONTEXT_PAGES_I915_2, 2u);
+    checkU32("BCS0 indirect batch padded to two cachelines", words, 32u);
+    checkU32("PER_CTX pointer uses page 3 and FORCE|VALID", slots.perCtxValue, 0x00203005u);
+    checkU32("INDIRECT_CTX pointer uses page 2 and size 2", slots.indirectCtxValue, 0x00202002u);
+    checkU32("indirect batch offset is 0xD cachelines", slots.indirectCtxOffsetValue, 0x340u);
+    checkU32("installed PER_CTX pointer", gPool[0x413u], 0x00203005u);
+    checkU32("installed INDIRECT_CTX pointer", gPool[0x415u], 0x00202002u);
+    checkU32("installed batch offset", gPool[0x417u], 0x340u);
+    check("HWSP never overwritten", sameSpan(gPool, gBefore, 0x400u));
+    bool registersSame = true;
+    for (IGU32 i = 0x400u; i < 0x800u; ++i) {
+        if (i == 0x413u || i == 0x415u || i == 0x417u) continue;
+        if (gPool[i] != gBefore[i]) registersSame = false;
+    }
+    check("first block, private root block and closing word preserved", registersSame);
+    checkDwords("BCS0 batch at page 2", gPool + 0x800u, kBcsBatch, 22u);
+    check("BCS0 NOOP padding after aux wait", allValue(gPool, 0x816u, 0x820u, 0u));
+    static const IGU32 predicate[11] = {
+        0x10400002u, 0x00202FF8u, 0u, 0u, 0x05008000u, 0x00800000u,
+        0x10400002u, 0x00202FF8u, 0u, 1u, 0x05000000u,
+    };
+    checkDwords("predicate block at indirect page + 2048", gPool + 0xA00u, predicate, 11u);
+    check("indirect storage cleared outside commands",
+          allValue(gPool, 0x820u, 0xA00u, 0u) && allValue(gPool, 0xA0Bu, 0xC00u, 0u));
+    checkU32("PER_CTX terminator at page 3", gPool[0xC00u], 0x05000000u);
+    check("PER_CTX tail and spare context pages untouched",
+          allValue(gPool, 0xC01u, 0x4000u, POISON));
+    check("ring/source/dest/fence/PPGTT/batch and trailing guard untouched",
+          sameSpan(gPool + 0x4000u, gBefore + 0x4000u, 0x4000u + 8u));
+
+    // The four-page exact-fit boundary is sufficient; an entire 32-page pool
+    // need not be mapped to compose just the context and its two WA pages.
+    check("exact-fit fixture composed", prepareBcs0Pool());
+    checkU32("exact-fit CPU span and GGTT prefix accepted",
+             igGtWaBbWriteBcs0Context(gPool, 0x1000u, 0xFFFFC000ull, 4u, &slots, 0),
+             IG_GTWA_WRITE_OK);
+    checkU32("last-page PER_CTX pointer", gPool[0x413u], 0xFFFFF005u);
+    checkU32("penultimate-page INDIRECT_CTX pointer", gPool[0x415u], 0xFFFFE002u);
+    checkU32("top timestamp still addresses state page", gPool[0x802u], 0xFFFFD08Cu);
+    checkU32("top scratch still addresses state page", gPool[0x80Cu], 0xFFFFD1D4u);
+    checkU32("top predicate still addresses indirect storage", gPool[0xA01u], 0xFFFFEFF8u);
+    check("exact-fit guard untouched", allValue(gPool, 0x1000u, 0x8000u + 8u, POISON));
+}
+
+static void testBcs0ContextRefusals(void)
+{
+    std::printf("\n12. BCS0 context bounds, residency and preflight refusals\n");
+    struct Case {
+        const char *label;
+        IGU32 spanDwords;
+        IGU64 ggtt;
+        IGU32 mappedPages;
+        IGU32 corruptSlot;
+        IGU32 want;
+    };
+    const Case cases[] = {
+        { "one dword short", 0xFFFu, kCtx, 32u, 0u, IG_GTWA_WRITE_SPAN_TOO_SHORT },
+        { "only engine image reserved", 0x800u, kCtx, 32u, 0u, IG_GTWA_WRITE_SPAN_TOO_SHORT },
+        { "PER_CTX would overlap next region", 0xC00u, kCtx, 32u, 0u, IG_GTWA_WRITE_SPAN_TOO_SHORT },
+        { "no installed GGTT pages", 0x4000u, kCtx, 0u, 0u, IG_GTWA_WRITE_NOT_GGTT_RESIDENT },
+        { "WA pages not mapped", 0x4000u, kCtx, 2u, 0u, IG_GTWA_WRITE_NOT_GGTT_RESIDENT },
+        { "PER_CTX page not mapped", 0x4000u, kCtx, 3u, 0u, IG_GTWA_WRITE_NOT_GGTT_RESIDENT },
+        { "unaligned context", 0x4000u, kCtx + 4u, 32u, 0u, IG_GTWA_WRITE_BAD_CONTEXT_ADDRESS },
+        { "context at 4 GiB", 0x4000u, 0x100000000ull, 32u, 0u, IG_GTWA_WRITE_BAD_CONTEXT_ADDRESS },
+        { "WA end past 4 GiB", 0x4000u, 0xFFFFD000ull, 32u, 0u, IG_GTWA_WRITE_ABOVE_GGTT_CEILING },
+        { "PER_CTX offset slot wrong", 0x4000u, kCtx, 32u, 0x12u, IG_GTWA_WRITE_BLOCK_NOT_COMPOSED },
+        { "INDIRECT_CTX offset slot wrong", 0x4000u, kCtx, 32u, 0x14u, IG_GTWA_WRITE_BLOCK_NOT_COMPOSED },
+        { "batch-offset register slot wrong", 0x4000u, kCtx, 32u, 0x16u, IG_GTWA_WRITE_BLOCK_NOT_COMPOSED },
+    };
+    for (const Case &c : cases) {
+        check("refusal fixture composed", prepareBcs0Pool());
+        if (c.corruptSlot) gPool[0x400u + c.corruptSlot] ^= 4u;
+        std::memcpy(gBefore, gPool, sizeof(gPool));
+        IGGtWaBbSlots slots;
+        poisonSlots(&slots);
+        IGU32 words = POISON;
+        checkU32(c.label, igGtWaBbWriteBcs0Context(gPool, c.spanDwords, c.ggtt,
+                                                   c.mappedPages, &slots, &words), c.want);
+        check("refusal leaves entire pool and guard unchanged",
+              sameSpan(gPool, gBefore, 0x8000u + 8u));
+        check("refusal clears output pointers", slotsZero(&slots));
+        checkU32("refusal clears output length", words, 0u);
+    }
+
+    IGGtWaBbSlots slots;
+    poisonSlots(&slots);
+    IGU32 words = POISON;
+    checkU32("null context refused before pointer arithmetic",
+             igGtWaBbWriteBcs0Context(0, 0x4000u, kCtx, 32u, &slots, &words),
+             IG_GTWA_WRITE_NULL_SPAN);
+    check("null context clears output pointers", slotsZero(&slots));
+    checkU32("null context clears length", words, 0u);
+    check("null-output fixture composed", prepareBcs0Pool());
+    std::memcpy(gBefore, gPool, sizeof(gPool));
+    words = POISON;
+    checkU32("null output slots refused",
+             igGtWaBbWriteBcs0Context(gPool, 0x4000u, kCtx, 32u, 0, &words),
+             IG_GTWA_WRITE_NULL_SLOTS);
+    check("null output slots leave pool unchanged", sameSpan(gPool, gBefore, 0x8000u + 8u));
+    checkU32("null output slots clear length", words, 0u);
+
+    // A correctly composed RCS block is still the WRONG block for this entry
+    // point. Refuse it before placing any BCS0 batch in the backing.
+    checkU32("RCS first block fixture",
+             igGtLrcWriteFirstBlock(gPool + 0x400u, 0x400u, IG_GT_ENGINE_RENDER,
+                                    0x1000u, 0x00210000ull, 0u, 0u, true, &words),
+             IG_GTLRC_WRITE_OK);
+    std::memcpy(gBefore, gPool, sizeof(gPool));
+    checkU32("RCS context refused by BCS0 writer",
+             igGtWaBbWriteBcs0Context(gPool, 0x4000u, kCtx, 32u, &slots, &words),
+             IG_GTWA_WRITE_BLOCK_NOT_COMPOSED);
+    check("RCS refusal leaves pool unchanged", sameSpan(gPool, gBefore, 0x8000u + 8u));
+    check("RCS refusal clears output pointers", slotsZero(&slots));
+    checkU32("RCS refusal clears length", words, 0u);
+}
+
 int main(void)
 {
     std::printf("IntelGtWaBb.hpp -- Tiger Lake Gen12 per-context wa batch pages\n");
@@ -577,6 +748,8 @@ int main(void)
     testSlotValues();
     testInstallSlots();
     testInstallRefusalsAreAtomic();
+    testBcs0ContextBacking();
+    testBcs0ContextRefusals();
     std::printf("\n%d checks, %d failures\n", gChecks, gFailures);
     return gFailures ? 1 : 0;
 }

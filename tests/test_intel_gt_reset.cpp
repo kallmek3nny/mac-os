@@ -66,6 +66,7 @@
 //
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 
 #include "IntelGtReset.hpp"
 
@@ -634,6 +635,240 @@ static void testResetVerdict(void)
              IG_GTR_RESET_READY);
 }
 
+// Register-level simulator for the production recovery executor. Reset
+// acknowledgement clears engine state; masked stores do not read back their
+// upper-half enables. Failure injection covers every write and each poll stage.
+struct ResetFixture {
+    struct Write { IGU32 offset, value; } writes[32];
+    IGU32 writeCount=0, readCount=0, now=0, resetWrites=0, reinitCalls=0;
+    IGU32 failWrite=0, dropWrite=0, unreadable=0, busy=0, stuckPass=0;
+    IGU32 readyDelay=20, domainDelay=20, powerDelay=0;
+    IGU32 readyStart=0, domainStart=0, msg=0, power=31;
+    IGU32 mi=0x200, mode=8, ctl=0, hws=0, csb=0, head=64, tail=128;
+    bool stopStuck=false, readyStuck=false, powerStuck=false, cat=false;
+    bool domainActive=false, reinitFails=false, postcheckFails=false, unsafeReinit=false;
+    IGU32 state[1024], ring[1024];
+
+    ResetFixture() {
+        std::memset(state,0,sizeof(state));
+        for (IGU32 &word:ring) word=0xa5a5a5a5u;
+        IGU32 words=0;
+        igGtLrcWriteFirstBlock(state,1024,IG_GT_ENGINE_BLT,4096,0x210000,64,128,true,&words);
+    }
+    static IGU32 read(void *context,IGU32 offset) {
+        ResetFixture &f=*static_cast<ResetFixture *>(context);
+        ++f.readCount;
+        if (offset==f.unreadable) return 0xffffffffu;
+        switch (offset) {
+        case 0x941c:
+            if (f.busy) return f.busy;
+            if (!f.domainActive) return 0;
+            if (f.stuckPass==f.resetWrites || f.now-f.domainStart<f.domainDelay) return 4;
+            f.domainActive=false;
+            f.mi=0x200; f.mode=0; f.ctl=0; f.head=f.tail=0;
+            return 0;
+        case 0x2209c: return f.stopStuck ? (f.mi & ~0x200u) : f.mi;
+        case 0x2229c: return f.mode;
+        case 0x220d0:
+            if (f.cat) return f.ctl|4;
+            if ((f.ctl&1) && !f.readyStuck && f.now-f.readyStart>=f.readyDelay) f.ctl|=2;
+            return f.ctl;
+        case 0x800c: return f.msg;
+        case 0xa2a0: return f.powerStuck || f.now<f.powerDelay ? 0 : f.power;
+        case 0x22080: return f.hws;
+        case 0x223a0: return f.csb;
+        case 0x22034: return f.postcheckFails ? 4 : f.head;
+        case 0x22030: return f.tail;
+        default: return 0xffffffffu;
+        }
+    }
+    static bool write(void *context,IGU32 offset,IGU32 value) {
+        ResetFixture &f=*static_cast<ResetFixture *>(context);
+        if (f.writeCount>=32) return false;
+        f.writes[f.writeCount++]={offset,value};
+        if (f.writeCount==f.failWrite) return false;
+        if (f.writeCount==f.dropWrite) return true;
+        IGU32 *reg=nullptr;
+        switch (offset) {
+        case 0x2209c: reg=&f.mi; break;
+        case 0x2229c: reg=&f.mode; break;
+        case 0x220d0: reg=&f.ctl; f.readyStart=f.now; break;
+        case 0x223a0: reg=&f.csb; break;
+        case 0x22080: f.hws=value; return true;
+        case 0x941c:
+            if (value!=4 || f.domainActive) return false;
+            ++f.resetWrites; f.domainActive=true; f.domainStart=f.now; return true;
+        default: return false;
+        }
+        *reg=(*reg & ~(value>>16)) | (value & (value>>16));
+        return true;
+    }
+    static void delay(void *context,IGU32 us) {
+        static_cast<ResetFixture *>(context)->now+=us;
+    }
+    static bool reinit(void *context) {
+        ResetFixture &f=*static_cast<ResetFixture *>(context);
+        ++f.reinitCalls;
+        if (f.resetWrites!=2 || f.domainActive || (f.mi&0x300)!=0x300 || !(f.mode&0x400))
+            f.unsafeReinit=true;
+        if (f.reinitFails) return false;
+        return igGtrResetBcsQueueImage(f.state,1024,f.ring,1024);
+    }
+    IGGtBcsResetIo io() { return {this,read,write,delay,reinit}; }
+    IGGtBcsResetResult run() {
+        IGGtBcsResetIo ops=io();
+        IGGtBcsResetResult r={};
+        igGtrRecoverBcs0(&ops,true,true,0x200000,&r);
+        return r;
+    }
+};
+
+static void testBcsRecoveryGolden(void)
+{
+    ResetFixture f;
+    const IGGtBcsResetResult r=f.run();
+    checkU32("recovery stops the reset engine",r.verdict,IG_GTR_RECOVERY_OK);
+    checkU32("recovery finished phase",r.phase,IG_GTR_PHASE_DONE);
+    checkU32("TGL needs two acknowledged domain resets",r.domainPasses,2);
+    checkBool("reset request cancelled",r.requestCancelled,true);
+    checkBool("queue reinitialized",r.queueReinitialized,true);
+    checkU32("queue image reset once",f.reinitCalls,1);
+    checkBool("image reset only after both acks and restop",f.unsafeReinit,false);
+    checkU32("stopped engine stays stopped",f.mi & 0x300,0x300);
+    checkU32("prefetch stays disabled",f.mode & 0x400,0x400);
+    checkU32("HWS is rebound to the owned GGTT page",f.hws,0x200000);
+    checkU32("CSB read and write pointers reset to slot eleven",f.csb,0x0b0b);
+    checkU32("saved ring head reset",f.state[5],0);
+    checkU32("saved ring tail reset",f.state[7],0);
+    checkU32("saved context is restore-inhibited",f.state[3],0x00090009);
+    bool empty=true;
+    for (IGU32 word:f.ring) empty=empty && word==0;
+    checkBool("all old ring commands discarded",empty,true);
+    // Literal vectors from the cited i915 registers: no FULL reset (bit 0), no
+    // old Gen6 BLT domain (bit 3), no EL_CTRL doorbell, no display registers.
+    const ResetFixture::Write expected[]={
+        {0x2209c,0x01000100},{0x2229c,0x04000400},{0x220d0,0x00010001},
+        {0x941c,4},{0x941c,4},{0x220d0,0x00010000},
+        {0x2209c,0x01000100},{0x2229c,0x04000400},{0x22080,0x00200000},
+        {0x223a0,0xffff0b0b},{0x223a0,0xffff0b0b},
+    };
+    checkU32("exact recovery store count",f.writeCount,11);
+    for (IGU32 i=0;i<11 && i<f.writeCount;++i) {
+        checkU32("ordered recovery register",f.writes[i].offset,expected[i].offset);
+        checkU32("ordered recovery value",f.writes[i].value,expected[i].value);
+    }
+    checkU32("bounded polling plus post-reset settle",f.now,110);
+
+    ResetFixture deadline;
+    deadline.readyDelay=700; deadline.domainDelay=2000;
+    checkU32("ack on each exact deadline succeeds",deadline.run().verdict,IG_GTR_RECOVERY_OK);
+    checkU32("deadline time is finite",deadline.now,4750);
+
+    ResetFixture pending;
+    pending.msg=0x0a000a00; pending.power=5; pending.powerDelay=51;
+    const IGGtBcsResetResult p=pending.run();
+    checkU32("pending forcewake domains awaited",p.verdict,IG_GTR_RECOVERY_OK);
+    checkU32("both halves of pending domain mask decoded",p.pendingFwMask,5);
+    checkU32("masked-out pending bits ignored",igGtrBcsPendingFwMask(0x02000a00),1);
+    checkU32("no enable half means no pending domain",igGtrBcsPendingFwMask(0x00003e00),0);
+    checkU32("unreadable pending mask is not empty",igGtrBcsPendingFwMask(0xffffffff),0xffffffff);
+    checkU32("GPM delay is included before reset",pending.now,162);
+}
+
+static void testBcsRecoveryFailures(void)
+{
+    // The phase is part of the diagnosis: these are different failures even
+    // when they return the same timeout verdict. No case may touch queue memory.
+    const struct { IGU32 phase,passes; } cases[]={
+        {IG_GTR_PHASE_STOP,0},{IG_GTR_PHASE_PENDING_FW,0},{IG_GTR_PHASE_READY,0},
+        {IG_GTR_PHASE_DOMAIN,0},{IG_GTR_PHASE_DOMAIN,1},
+    };
+    for (IGU32 i=0;i<5;++i) {
+        ResetFixture f;
+        if (i==0) f.stopStuck=true;
+        if (i==1) { f.msg=0x02000200; f.powerStuck=true; }
+        if (i==2) f.readyStuck=true;
+        if (i>=3) f.stuckPass=i-2;
+        const IGGtBcsResetResult r=f.run();
+        checkU32("stalled recovery refuses",r.verdict,IG_GTR_RECOVERY_TIMEOUT);
+        checkU32("stalled phase reported",r.phase,cases[i].phase);
+        checkU32("only completed reset passes counted",r.domainPasses,cases[i].passes);
+        checkU32("stalled recovery never rebuilds queue",f.reinitCalls,0);
+        checkU32("stalled recovery preserves ring bytes",f.ring[0],0xa5a5a5a5);
+        checkBool("stalled recovery has a finite bound",f.now<=100000,true);
+        if (i<3) checkU32("no GDRST before all preconditions",f.resetWrites,0);
+        if (i==2) {
+            checkBool("READY timeout cancels request",r.requestCancelled,true);
+            checkU32("READY timeout is 700 us",f.now,700);
+        }
+    }
+    ResetFixture busy;
+    busy.busy=2; // some other domain is resetting
+    checkU32("another domain reset is not overwritten",busy.run().verdict,IG_GTR_RECOVERY_RESET_BUSY);
+    checkU32("busy reset causes no stores",busy.writeCount,0);
+    ResetFixture cat;
+    cat.cat=true;
+    checkU32("CAT_ERROR never takes a forced reset shortcut",cat.run().verdict,IG_GTR_RECOVERY_CAT_ERROR);
+    checkU32("CAT_ERROR causes no domain reset",cat.resetWrites,0);
+
+    const IGU32 unreadable[]={0x941c,0x2209c,0x2229c,0x800c,0x220d0,0x22080,0x223a0,0x22034,0x22030};
+    for (IGU32 reg:unreadable) {
+        ResetFixture f; f.unreadable=reg;
+        const IGGtBcsResetResult r=f.run();
+        checkU32("all-ones is not a successful handshake",r.verdict,IG_GTR_RECOVERY_DEVICE_GONE);
+        checkU32("unreadable register identified",r.offset,reg);
+    }
+    for (IGU32 index=1;index<=11;++index) {
+        ResetFixture f; f.failWrite=index;
+        const IGGtBcsResetResult r=f.run();
+        checkU32("each rejected store prevents recovery",r.verdict,IG_GTR_RECOVERY_WRITE_FAILED);
+        checkBool("failed writes never cause unsafe image edits",f.unsafeReinit,false);
+    }
+    for (IGU32 index:{1u,2u,3u,9u,10u}) {
+        ResetFixture f; f.dropWrite=index;
+        checkBool("acknowledged but lost store is detected",f.run().verdict!=IG_GTR_RECOVERY_OK,true);
+    }
+    ResetFixture image;
+    image.reinitFails=true;
+    checkU32("image rebuild failure refuses",image.run().verdict,IG_GTR_RECOVERY_REINIT_FAILED);
+    ResetFixture post;
+    post.postcheckFails=true;
+    checkU32("nonempty hardware ring after reset refuses",post.run().verdict,IG_GTR_RECOVERY_POSTCHECK_FAILED);
+}
+
+static void testBcsRecoveryGuards(void)
+{
+    for (IGU32 i=0;i<4;++i) {
+        ResetFixture f;
+        IGGtBcsResetIo ops=f.io();
+        if (i==2) ops.write32=nullptr;
+        IGGtBcsResetResult r={};
+        const IGU32 v=igGtrRecoverBcs0(&ops,i!=0,i!=1,i==3 ? 0x200001 : 0x200000,&r);
+        checkU32("invalid recovery prerequisite refused",v,
+                 i<2 ? IG_GTR_RECOVERY_NOT_OWNED : IG_GTR_RECOVERY_BAD_IO);
+        checkU32("guard prevents even a read",f.readCount,0);
+        checkU32("guard prevents all writes",f.writeCount,0);
+    }
+    ResetFixture f;
+    IGGtBcsResetIo ops=f.io();
+    checkU32("null report prevents reset",igGtrRecoverBcs0(&ops,true,true,0x200000,nullptr),
+             IG_GTR_RECOVERY_BAD_IO);
+    checkU32("null report has no side effects",f.writeCount,0);
+    for (IGU32 v=0;v<IG_GTR_RECOVERY_LIMIT;++v)
+        checkBool("each recovery verdict is named",std::strcmp(igGtrRecoveryVerdictName(v),"unknown")!=0,true);
+    checkStr("unknown recovery verdict",igGtrRecoveryVerdictName(IG_GTR_RECOVERY_LIMIT),"unknown");
+
+    IGU32 before[1024];
+    std::memcpy(before,f.state,sizeof(before));
+    checkBool("short state image refused",igGtrResetBcsQueueImage(f.state,27,f.ring,1024),false);
+    checkBool("short ring refused",igGtrResetBcsQueueImage(f.state,1024,f.ring,1023),false);
+    checkBool("null state refused",igGtrResetBcsQueueImage(nullptr,1024,f.ring,1024),false);
+    checkBool("malformed span leaves saved image intact",std::memcmp(before,f.state,sizeof(before))==0,true);
+    f.state[4]=0x2034; // a render-engine image, not BCS0
+    checkBool("foreign context image refused",igGtrResetBcsQueueImage(f.state,1024,f.ring,1024),false);
+    checkU32("foreign context refusal preserves ring",f.ring[0],0xa5a5a5a5);
+}
+
 int main(void)
 {
     std::printf("test_intel_gt_reset -- IntelGtReset.hpp recovery layer\n\n");
@@ -647,6 +882,9 @@ int main(void)
     testOffsetComposition();
     testWaitVerdictOrdering();
     testResetVerdict();
+    testBcsRecoveryGolden();
+    testBcsRecoveryFailures();
+    testBcsRecoveryGuards();
 
     std::printf("\n%d checks, %d failures\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;

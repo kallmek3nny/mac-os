@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: MIT
-// Pure model of NVIDIA GspStatusQueueInit() (message_queue_cpu.c), called from
-// kgspBootstrap_TU102() on normal boot only. No MMIO, fence, shared-memory or
-// queue-pointer writes happen here, and nothing here sets
-// NVGspQueueBackingStatusQueueInitializedByHost.
+// Pure model of NVIDIA GspStatusQueueInit(), defined at
+// reference/open-gpu-kernel-modules/src/nvidia/src/kernel/gpu/gsp/
+// message_queue_cpu.c:339-415. kgspBootstrap_TU102() calls it on normal boot
+// only (gsp/arch/turing/kernel_gsp_tu102.c:609-612), inside
+// NV_ASSERT_OK_OR_RETURN, so any non-NV_OK status aborts bootstrap; resume and
+// GC6 exit skip it because GSP-RM restores queue state (:606-607). No MMIO,
+// fence, shared-memory or queue-pointer writes happen here, and nothing here
+// sets NVGspQueueBackingStatusQueueInitializedByHost.
 #ifndef NV_GSP_STATUS_QUEUE_INIT_HPP
 #define NV_GSP_STATUS_QUEUE_INIT_HPP
 
@@ -10,8 +14,11 @@
 
 using NVGspStatusInitU32 = unsigned int;
 
-// GspStatusQueueInit(): 4 s default; emulation/simulation maxes the timeout
-// out at NV_U32_MAX and adds GPU_TIMEOUT_FLAGS_BYPASS_THREAD_STATE.
+// GspStatusQueueInit(): 4 s default (message_queue_cpu.c:345, with
+// GPU_TIMEOUT_FLAGS_DEFAULT at :346); emulation/simulation maxes the timeout
+// out at NV_U32_MAX (:350-356) and adds GPU_TIMEOUT_FLAGS_BYPASS_THREAD_STATE
+// (:363); gpuSetTimeout() arms both (:366). NV_U32_MAX us is a bounded
+// deadline of about 71.6 min, not an unbounded wait.
 #define NV_GSP_STATUS_QUEUE_INIT_TIMEOUT_US           4000000u
 #define NV_GSP_STATUS_QUEUE_INIT_EMU_SIM_TIMEOUT_US   0xffffffffu
 
@@ -92,15 +99,18 @@ static inline NVGspStatusQueueInitPolicy nvGspStatusQueueInitPolicy(bool emulati
 }
 
 // Replay GspStatusQueueInit() over recorded per-iteration observations. Source
-// order per iteration: full fence, msgqRxLink() (success returns NV_OK at
-// once), osSpinLoop(), gpuCheckTimeout() (expiry breaks with its status),
-// kgspDumpGspLogs(), kgspHealthCheck_HAL() (failure breaks with
-// NV_ERR_RESET_REQUIRED). So the first link attempt always runs even past the
-// deadline, and a timeout outranks an unhealthy GSP in the same iteration.
-// The source cleans up only when nRet < 0; this model treats every rejected
-// link as negative, so every failure exit after an attempt requests
-// _gspMsgQueueCleanup(). A layout msgqRxLink() can never accept is retried
-// until the deadline, as in the source; lastLinkVerdict shows why.
+// order per iteration (message_queue_cpu.c:369-404): full fence (:372),
+// msgqRxLink() (:374-375; success returns NV_OK at once, :377-390, after
+// threadStateResetTimeout() only when the bypass flag is set, :386-387),
+// osSpinLoop() (:392), gpuCheckTimeout() (:394-396; expiry breaks with its
+// status), kgspDumpGspLogs() (:398), kgspHealthCheck_HAL() (:399-403; failure
+// breaks with NV_ERR_RESET_REQUIRED). So the first link attempt always runs
+// even past the deadline, and a timeout outranks an unhealthy GSP in the same
+// iteration. The source cleans up only when nRet < 0 (:406-412); this model
+// treats every rejected link as negative, so every failure exit after an
+// attempt requests _gspMsgQueueCleanup(). A layout msgqRxLink() can never
+// accept is retried until the deadline, as in the source (:369 has no retry
+// cap); lastLinkVerdict shows why.
 // elapsedUs >= timeoutUs is this model's deadline test; the exact boundary
 // tick is pinned by host tests, not quoted from gpuCheckTimeout().
 // Exhausted observations without an exit yield PENDING. *out is written on

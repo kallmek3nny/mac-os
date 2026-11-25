@@ -173,9 +173,11 @@ $(MACOS_DIR)/$(KEXT_NAME): $(OBJECTS)
 	@mkdir -p $(MACOS_DIR)
 	$(CXX) $(LDFLAGS) -o $@ $(OBJECTS)
 
-$(CONTENTS)/Info.plist: Info.plist
+$(CONTENTS)/Info.plist: Info.plist Makefile
 	@mkdir -p $(CONTENTS)
-	cp Info.plist $@
+	# IOCFUnserialize rejects CRLF XML even when plutil -lint accepts it.
+	# Serialize the built dictionary as canonical XML, independent of checkout EOLs.
+	plutil -convert xml1 -o $@ $<
 	@plutil -lint $@
 
 $(BUILD_DIR)/%.o: %.cpp

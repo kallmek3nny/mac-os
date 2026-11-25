@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Pure, bounded extraction plan for the .fwimage section of NVIDIA GSP ELF containers.
+// Pure, bounded section extraction and release checks for NVIDIA GSP ELF containers.
 #ifndef NV_GSP_FW_CONTAINER_HPP
 #define NV_GSP_FW_CONTAINER_HPP
 
@@ -19,6 +19,10 @@ using NVGspFwU64 = unsigned long long;
 #define NV_GSP_FW_ELF32_SHDR_BYTES            40u
 #define NV_GSP_FW_ELF64_SHDR_BYTES            64u
 #define NV_GSP_FW_IMAGE_NAME                  ".fwimage"
+#define NV_GSP_FW_VERSION_NAME                ".fwversion"
+#define NV_GSP_FW_GA10X_SIGNATURE_NAME         ".fwsignature_ga10x"
+#define NV_GSP_FW_SECTION_NAME_MAX_BYTES      64u // local selector-span policy
+#define NV_GSP_FW_VERSION_STORAGE_BYTES       64u // kernel_gsp.c:5747-5751, exclusive size bound
 
 #define NV_GSP_FW_CONTAINER_NOT_ATTEMPTED     0u
 #define NV_GSP_FW_CONTAINER_OK                1u
@@ -48,6 +52,8 @@ struct NVGspFwImageSection {
     NVGspFwU64 fileOffset;
     NVGspFwU64 fileBytes;
 };
+
+using NVGspFwSection = NVGspFwImageSection;
 
 static inline bool nvGspFwContainerSucceeded(NVGspFwU32 verdict)
 {
@@ -151,12 +157,20 @@ static inline bool nvGspFwNameIsExact(const NVGspFwU8 *strtab,
 // result. Both ELF32 and ELF64 are accepted because NVIDIA's libelf supports
 // both and the GSP callsite does not assert one class. Only little-endian
 // current-version containers are accepted on this GA107/macOS path.
-static inline NVGspFwU32 nvGspFindFwImageSection(const NVGspFwU8 *blob,
-                                                 NVGspFwU64 blobBytes,
-                                                 NVGspFwImageSection *out)
+static inline NVGspFwU32 nvGspFindFwSection(const NVGspFwU8 *blob,
+                                            NVGspFwU64 blobBytes,
+                                            const char *wantedName,
+                                            NVGspFwU32 wantedNameBytes,
+                                            NVGspFwSection *out)
 {
     if (!blob) return NV_GSP_FW_CONTAINER_NULL_BLOB;
     if (!out) return NV_GSP_FW_CONTAINER_NULL_OUTPUT;
+    // The selector is a bounded caller span including exactly one final NUL.
+    // Data-section refusal codes retain their original .fwimage spellings.
+    if (!wantedName || wantedNameBytes < 2u || wantedNameBytes > NV_GSP_FW_SECTION_NAME_MAX_BYTES ||
+        wantedName[wantedNameBytes - 1u] != '\0') return NV_GSP_FW_CONTAINER_BAD_NAME;
+    for (NVGspFwU32 i = 0u; i + 1u < wantedNameBytes; ++i)
+        if (wantedName[i] == '\0') return NV_GSP_FW_CONTAINER_BAD_NAME;
     if (blobBytes < NV_GSP_FW_ELF32_EHDR_BYTES)
         return NV_GSP_FW_CONTAINER_SHORT;
 
@@ -234,7 +248,7 @@ static inline NVGspFwU32 nvGspFindFwImageSection(const NVGspFwU8 *blob,
         const NVGspFwU32 nameOff = nvGspFwRead32(sh + nameField);
         bool wellFormed = false;
         const bool isWanted = nvGspFwNameIsExact(strtab, strBytes, nameOff,
-                                                 NV_GSP_FW_IMAGE_NAME,
+                                                 wantedName,
                                                  &wellFormed);
         if (!wellFormed) return NV_GSP_FW_CONTAINER_BAD_NAME;
         if (!isWanted) continue;
@@ -263,6 +277,182 @@ static inline NVGspFwU32 nvGspFindFwImageSection(const NVGspFwU8 *blob,
     if (!found) return NV_GSP_FW_CONTAINER_NOT_FOUND;
     *out = staged;
     return NV_GSP_FW_CONTAINER_OK;
+}
+
+// Compatibility entry point: the legacy image-only rehearsal still has the
+// same validation and result codes; it does not imply firmware-release checks.
+static inline NVGspFwU32 nvGspFindFwImageSection(const NVGspFwU8 *blob,
+                                                NVGspFwU64 blobBytes,
+                                                NVGspFwImageSection *out)
+{
+    return nvGspFindFwSection(blob, blobBytes, NV_GSP_FW_IMAGE_NAME,
+                             sizeof(NV_GSP_FW_IMAGE_NAME), out);
+}
+
+// Source basis under reference/open-gpu-kernel-modules:
+// src/nvidia/src/kernel/gpu/gsp/kernel_gsp.c:5715-5773 verifies .fwversion
+// against NV_VERSION_STRING by exact size and bytes. :5839-5885 performs that
+// check BEFORE selecting .fwimage and the chip-specific signature section.
+// src/nvidia/generated/g_kernel_gsp_nvoc.h:273-278 gives the section names.
+// src/nvidia/arch/nvalloc/common/inc/nv-firmware-chip-family-select.h:46-50
+// maps non-GA100 Ampere (including GA107) to GA10X;
+// src/nvidia/arch/nvalloc/common/inc/nv-firmware.h:68 names it ga10x.
+// This helper models that ordinary, non-CC GA10x container only.
+//
+// POLICY: refuse embedded NUL/control/non-ASCII version bytes, overlapping
+// critical sections, and output aliasing. Signature bytes remain opaque: size
+// and presence do not prove authentication or Booter/RPC compatibility. Callers
+// keep input spans stable throughout a call. Nothing is allocated or executed.
+#define NV_GSP_FW_META_NOT_ATTEMPTED           0u
+#define NV_GSP_FW_META_OK                       1u
+#define NV_GSP_FW_META_NULL_BLOB                2u
+#define NV_GSP_FW_META_NULL_OUTPUT              3u
+#define NV_GSP_FW_META_VERSION_SECTION          4u
+#define NV_GSP_FW_META_VERSION_FORMAT           5u
+#define NV_GSP_FW_META_IMAGE_SECTION            6u
+#define NV_GSP_FW_META_SIGNATURE_SECTION        7u
+#define NV_GSP_FW_META_OVERLAP                  8u
+#define NV_GSP_FW_META_EXPECTED_VERSION         9u
+#define NV_GSP_FW_META_VERSION_MISMATCH         10u
+#define NV_GSP_FW_META_OUTPUT_ALIAS             11u
+#define NV_GSP_FW_META_LIMIT                    12u
+
+struct NVGspFwMetadata {
+    NVGspFwSection versionSection;
+    NVGspFwSection imageSection;
+    NVGspFwSection signatureSection;
+    NVGspFwU32 versionBytes; // includes the final NUL, always less than 64
+    char version[NV_GSP_FW_VERSION_STORAGE_BYTES];
+};
+
+static inline bool nvGspFwMetadataSucceeded(NVGspFwU32 verdict)
+{
+    return verdict == NV_GSP_FW_META_OK;
+}
+
+static inline const char *nvGspFwMetadataVerdictName(NVGspFwU32 verdict)
+{
+    switch (verdict) {
+    case NV_GSP_FW_META_NOT_ATTEMPTED:    return "not-attempted";
+    case NV_GSP_FW_META_OK:               return "ok";
+    case NV_GSP_FW_META_NULL_BLOB:        return "null-blob";
+    case NV_GSP_FW_META_NULL_OUTPUT:      return "null-output";
+    case NV_GSP_FW_META_VERSION_SECTION: return "version-section-refused";
+    case NV_GSP_FW_META_VERSION_FORMAT:  return "version-format-refused";
+    case NV_GSP_FW_META_IMAGE_SECTION:   return "image-section-refused";
+    case NV_GSP_FW_META_SIGNATURE_SECTION:return "ga10x-signature-section-refused";
+    case NV_GSP_FW_META_OVERLAP:         return "critical-sections-overlap";
+    case NV_GSP_FW_META_EXPECTED_VERSION:return "expected-version-span-refused";
+    case NV_GSP_FW_META_VERSION_MISMATCH:return "firmware-release-mismatch";
+    case NV_GSP_FW_META_OUTPUT_ALIAS:    return "output-alias-or-span-wrap";
+    default:                             return "unknown";
+    }
+}
+
+#if defined(__UINTPTR_TYPE__)
+using NVGspFwPtr = __UINTPTR_TYPE__;
+#elif defined(_MSC_VER) && defined(_WIN64)
+using NVGspFwPtr = unsigned __int64;
+#elif defined(_MSC_VER)
+using NVGspFwPtr = unsigned int;
+#else
+#error "NVGspFwContainer.hpp requires a pointer-sized unsigned integer type"
+#endif
+
+static inline bool nvGspFwOutputAliases(const void *a, NVGspFwU64 aBytes,
+                                        const void *b, NVGspFwU64 bBytes)
+{
+    const NVGspFwPtr ap = (NVGspFwPtr)a, bp = (NVGspFwPtr)b;
+    const NVGspFwPtr max = ~(NVGspFwPtr)0;
+    if (aBytes > max - ap || bBytes > max - bp) return true;
+    return aBytes && bBytes && ap < bp + bBytes && bp < ap + aBytes;
+}
+
+static inline bool nvGspFwVersionSpanValid(const char *version, NVGspFwU64 bytes)
+{
+    if (!version || bytes < 2u || bytes >= NV_GSP_FW_VERSION_STORAGE_BYTES ||
+        version[bytes - 1u] != '\0') return false;
+    for (NVGspFwU64 i = 0u; i + 1u < bytes; ++i) {
+        const NVGspFwU8 c = (NVGspFwU8)version[i];
+        if (c < 0x21u || c > 0x7eu) return false;
+    }
+    return true;
+}
+
+// Internal helpers mutate only an invocation-owned temporary, never public out.
+static inline NVGspFwU32 nvGspFwMetadataVersion(const NVGspFwU8 *blob,
+    NVGspFwU64 blobBytes, NVGspFwMetadata &staged)
+{
+    if (nvGspFindFwSection(blob, blobBytes, NV_GSP_FW_VERSION_NAME,
+            sizeof(NV_GSP_FW_VERSION_NAME), &staged.versionSection) != NV_GSP_FW_CONTAINER_OK)
+        return NV_GSP_FW_META_VERSION_SECTION;
+    const char *version = (const char *)(blob + staged.versionSection.fileOffset);
+    if (!nvGspFwVersionSpanValid(version, staged.versionSection.fileBytes))
+        return NV_GSP_FW_META_VERSION_FORMAT;
+    staged.versionBytes = (NVGspFwU32)staged.versionSection.fileBytes;
+    for (NVGspFwU32 i = 0u; i < staged.versionBytes; ++i) staged.version[i] = version[i];
+    return NV_GSP_FW_META_OK;
+}
+
+static inline bool nvGspFwSectionsOverlap(const NVGspFwSection &a, const NVGspFwSection &b)
+{
+    // Called only on spans already bounded against the same container.
+    return a.fileOffset < b.fileOffset + b.fileBytes && b.fileOffset < a.fileOffset + a.fileBytes;
+}
+
+static inline NVGspFwU32 nvGspFwMetadataPayloads(const NVGspFwU8 *blob,
+    NVGspFwU64 blobBytes, NVGspFwMetadata &staged)
+{
+    if (nvGspFindFwImageSection(blob, blobBytes, &staged.imageSection) != NV_GSP_FW_CONTAINER_OK)
+        return NV_GSP_FW_META_IMAGE_SECTION;
+    if (nvGspFindFwSection(blob, blobBytes, NV_GSP_FW_GA10X_SIGNATURE_NAME,
+            sizeof(NV_GSP_FW_GA10X_SIGNATURE_NAME), &staged.signatureSection) != NV_GSP_FW_CONTAINER_OK)
+        return NV_GSP_FW_META_SIGNATURE_SECTION;
+    if (nvGspFwSectionsOverlap(staged.versionSection, staged.imageSection) ||
+        nvGspFwSectionsOverlap(staged.versionSection, staged.signatureSection) ||
+        nvGspFwSectionsOverlap(staged.imageSection, staged.signatureSection)) return NV_GSP_FW_META_OVERLAP;
+    return NV_GSP_FW_META_OK;
+}
+
+// Observe a complete GA10x container without asserting an expected driver release.
+// Every refusal leaves public output untouched.
+static inline NVGspFwU32 nvGspReadGa10xFwMetadata(const NVGspFwU8 *blob,
+    NVGspFwU64 blobBytes, NVGspFwMetadata *out)
+{
+    if (!blob) return NV_GSP_FW_META_NULL_BLOB;
+    if (!out) return NV_GSP_FW_META_NULL_OUTPUT;
+    if (nvGspFwOutputAliases(out, sizeof(*out), blob, blobBytes)) return NV_GSP_FW_META_OUTPUT_ALIAS;
+    NVGspFwMetadata staged = {};
+    NVGspFwU32 verdict = nvGspFwMetadataVersion(blob, blobBytes, staged);
+    if (verdict != NV_GSP_FW_META_OK) return verdict;
+    verdict = nvGspFwMetadataPayloads(blob, blobBytes, staged);
+    if (verdict != NV_GSP_FW_META_OK) return verdict;
+    *out = staged;
+    return NV_GSP_FW_META_OK;
+}
+
+// expectedVersion is a bounded span INCLUDING NUL. Equality is byte-exact, as
+// in OpenRM; no normalization or cross-release compatibility is inferred.
+// Version mismatch takes precedence over image/signature selection failures.
+static inline NVGspFwU32 nvGspPlanGa10xFwForRelease(const NVGspFwU8 *blob,
+    NVGspFwU64 blobBytes, const char *expectedVersion, NVGspFwU32 expectedBytes,
+    NVGspFwMetadata *out)
+{
+    if (!blob) return NV_GSP_FW_META_NULL_BLOB;
+    if (!out) return NV_GSP_FW_META_NULL_OUTPUT;
+    if (nvGspFwOutputAliases(out, sizeof(*out), blob, blobBytes) ||
+        nvGspFwOutputAliases(out, sizeof(*out), expectedVersion, expectedBytes)) return NV_GSP_FW_META_OUTPUT_ALIAS;
+    if (!nvGspFwVersionSpanValid(expectedVersion, expectedBytes)) return NV_GSP_FW_META_EXPECTED_VERSION;
+    NVGspFwMetadata staged = {};
+    NVGspFwU32 verdict = nvGspFwMetadataVersion(blob, blobBytes, staged);
+    if (verdict != NV_GSP_FW_META_OK) return verdict;
+    if (staged.versionBytes != expectedBytes) return NV_GSP_FW_META_VERSION_MISMATCH;
+    for (NVGspFwU32 i = 0u; i < expectedBytes; ++i)
+        if (staged.version[i] != expectedVersion[i]) return NV_GSP_FW_META_VERSION_MISMATCH;
+    verdict = nvGspFwMetadataPayloads(blob, blobBytes, staged);
+    if (verdict != NV_GSP_FW_META_OK) return verdict;
+    *out = staged;
+    return NV_GSP_FW_META_OK;
 }
 
 #endif // NV_GSP_FW_CONTAINER_HPP

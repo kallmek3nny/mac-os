@@ -1,0 +1,2 @@
+SOURCE_FILES_VERIFIED=152
+ARTIFACTS={"NV3050Probe.kext/Contents/Info.plist": {"bytes": 7357, "sha256": "fc78ed0e1d61973e0faaacc71c5b8180620ecb58b6d7c39ac98506e794485c3f"}, "NV3050Probe.kext/Contents/MacOS/NV3050Probe": {"bytes": 384936, "sha256": "e7b450b11651068ebcadb6449c6dbb8b14b2e54a54467202a5d386efbfee1bf0"}, "iggt-blit": {"bytes": 13920, "sha256": "0b1a54e1b2cf477d1b2937d96e6962ca1b1e8fa0c170311cdb8a07cf58db10df"}}

@@ -120,6 +120,8 @@ static void checkResult(const char *label,
 #define ABS_RISCV_CPUCTL      0x00111388u
 #define ABS_RISCV_PRIV_ERR    0x00111500u
 #define ABS_RISCV_HUB_ERR     0x00111510u
+// dev_gsp.h: NV_PGSP_FALCON_MAILBOX0; this startup observation is source-based.
+#define ABS_FALCON_MAILBOX0   0x00110040u
 
 // Phase 5 DMA block, spec section 3.3.
 #define ABS_DMATRFBASE        0x00110110u
@@ -2270,8 +2272,12 @@ static void testReadTranslators(void)
         // If this fires after adding a read, the fix is to name the new address
         // above, not to raise the number.
         //
-        checkU32("  exactly four distinct addresses were read",
-                 gFix.readOffsetCount, 4u);
+        checkBool("  GSP MAILBOX0 read in the Falcon block",
+                  fixtureWasRead(ABS_FALCON_MAILBOX0), true);
+        checkBool("  MAILBOX0 never mistranslated into the RISC-V block",
+                  fixtureWasRead(ABS_FALCON_MAILBOX0 + ENGINE_PAGE_DELTA), false);
+        checkU32("  exactly five distinct addresses were read",
+                 gFix.readOffsetCount, 5u);
 
         //
         // The helper's own negative control. Every "NOT read" assertion above
@@ -2360,21 +2366,25 @@ static void testReadTranslators(void)
         checkBool("  DMATRFCMD absent: skipFirmwareLoad really skipped DMA",
                   fixtureWasRead(ABS_DMATRFCMD), false);
 
-        checkU32("  exactly five distinct addresses were read",
-                 gFix.readOffsetCount, 5u);
+        checkBool("  inactive core also samples GSP MAILBOX0",
+                  fixtureWasRead(ABS_FALCON_MAILBOX0), true);
+        checkBool("  inactive core avoids the wrong mailbox aperture",
+                  fixtureWasRead(ABS_FALCON_MAILBOX0 + ENGINE_PAGE_DELTA), false);
+        checkU32("  exactly six distinct addresses were read",
+                 gFix.readOffsetCount, 6u);
 
         checkBool("  MOD_SEL was written, and is not in the READ set",
                   fixtureWasRead(ABS_BROM_MOD_SEL), false);
 
         //
         // The union over both runs is the machine's whole read-site inventory:
-        // six addresses, with three (falcon CPUCTL, falcon HWCFG2, RISC-V
-        // CPUCTL) shared. Spelled as arithmetic over the two measured counts so
+        // seven addresses, with four (falcon CPUCTL, falcon HWCFG2, RISC-V
+        // CPUCTL and MAILBOX0) shared. Spelled as arithmetic over the two measured counts so
         // that a read site added to EITHER path breaks it, rather than only the
         // path whose count happens to be checked.
         //
-        checkU32("the two runs cover six distinct read sites",
-                 runACount + gFix.readOffsetCount - 3u, 6u);
+        checkU32("the two runs cover seven distinct read sites",
+                 runACount + gFix.readOffsetCount - 4u, 7u);
     }
 
     //
@@ -2776,7 +2786,7 @@ static void testReadMask(void)
     }
 
     //
-    // The five bits must be DISTINCT. A copy-paste duplicate would make two
+    // The six bits must be DISTINCT. A copy-paste duplicate would make two
     // words share one flag, and the publisher would emit an unmeasured value
     // whenever its twin had been read.
     //
@@ -2785,9 +2795,10 @@ static void testReadMask(void)
                   | (NVU32)NVGSP_READ_HWCFG2
                   | (NVU32)NVGSP_READ_RISCV_CPUCTL
                   | (NVU32)NVGSP_READ_PRIV_ERR_STAT
-                  | (NVU32)NVGSP_READ_HUB_ERR_STAT;
+                  | (NVU32)NVGSP_READ_HUB_ERR_STAT
+                  | (NVU32)NVGSP_READ_MAILBOX0;
 
-        checkU32("the five bits are distinct and disjoint", all, 0x1Fu);
+        checkU32("the six bits are distinct and disjoint", all, 0x3Fu);
     }
 
     //
@@ -2822,7 +2833,8 @@ static void testReadMask(void)
         checkBool("A: HUB_ERR_STAT was NOT read",
                   nvGspBootWasRead(&m, NVGSP_READ_HUB_ERR_STAT), false);
 
-        checkU32("A: mask is exactly the three", m.readMask, 0x07u);
+        checkBool("A: MAILBOX0 was read", nvGspBootWasRead(&m, NVGSP_READ_MAILBOX0), true);
+        checkU32("A: mask is exactly the four startup words", m.readMask, 0x27u);
         checkU32("A: and the unread words are still zero", m.privErrStat, 0u);
     }
 
@@ -2857,7 +2869,7 @@ static void testReadMask(void)
                   nvGspBootWasRead(&m, NVGSP_READ_PRIV_ERR_STAT), true);
         checkBool("B: HUB_ERR_STAT was read",
                   nvGspBootWasRead(&m, NVGSP_READ_HUB_ERR_STAT), true);
-        checkU32("B: mask is all five", m.readMask, 0x1Fu);
+        checkU32("B: mask is all six", m.readMask, 0x3Fu);
     }
 
     //
@@ -2931,6 +2943,84 @@ static void testReadMask(void)
 }
 
 
+static void testStartupObservation(void)
+{
+    section("GSP startup: measured ACTIVE_STAT or processor-suspended evidence");
+    checkU32("null startup is not evaluated", nvGspBootStartupVerdict(nullptr),
+             NVGSP_STARTUP_NOT_EVALUATED);
+    const struct {
+        NVU32 mask, cpu, mailbox;
+        NVGspStartupVerdict expected;
+    } samples[] = {
+        {0x00u,0x80u,0x80000000u,NVGSP_STARTUP_NOT_EVALUATED},
+        {0x04u,0x80u,0xffffffffu,NVGSP_STARTUP_ACTIVE},
+        {0x20u,0xffffffffu,0x80000000u,NVGSP_STARTUP_SUSPENDED},
+        {0x24u,0x00u,0x00000000u,NVGSP_STARTUP_INACTIVE},
+        {0x04u,0x00u,0x80000000u,NVGSP_STARTUP_INCOMPLETE},
+        {0x20u,0x80u,0x00000000u,NVGSP_STARTUP_INCOMPLETE},
+        {0x24u,0xffffffffu,0x00u,NVGSP_STARTUP_UNREADABLE},
+        {0x24u,0x00u,0xffffffffu,NVGSP_STARTUP_UNREADABLE},
+        {0x24u,0xffffffffu,0xffffffffu,NVGSP_STARTUP_UNREADABLE},
+        {0x24u,0x80u,0xffffffffu,NVGSP_STARTUP_ACTIVE},
+        {0x24u,0xffffffffu,0x80000000u,NVGSP_STARTUP_SUSPENDED},
+        {0x24u,0x80u,0x80000000u,NVGSP_STARTUP_ACTIVE},
+        {0x20u,0x00u,0xffffffffu,NVGSP_STARTUP_UNREADABLE},
+    };
+    for (const auto &sample : samples) {
+        NVGspBoot m = {};
+        m.readMask = sample.mask;
+        m.riscvCpuctl = sample.cpu;
+        m.mailbox0 = sample.mailbox;
+        checkU32("startup verdict respects both read flags and values",
+                 nvGspBootStartupVerdict(&m), sample.expected);
+    }
+    const char *names[] = {
+        "not evaluated", "started (RISCV_CPUCTL.ACTIVE_STAT)",
+        "started (MAILBOX0 processor suspended)", "not started (inactive and not suspended)",
+        "unknown (incomplete startup sample)", "unknown (startup register unreadable)"
+    };
+    checkU32("all startup verdict names covered", sizeof(names)/sizeof(names[0]), NVGSP_STARTUP_LIMIT);
+    for (NVU32 i = 0; i < sizeof(names)/sizeof(names[0]); ++i)
+        checkBool("startup name is diagnostic", std::strcmp(
+            nvGspBootStartupVerdictName(static_cast<NVGspStartupVerdict>(i)),names[i]) == 0, true);
+    checkBool("unknown startup code remains unknown", std::strcmp(
+        nvGspBootStartupVerdictName(NVGSP_STARTUP_LIMIT),"unknown") == 0, true);
+
+    const struct {
+        NVU32 cpu, mailbox;
+        NVGspBootResult result;
+        NVGspStartupVerdict startup;
+    } boots[] = {
+        {0x80u,0x00u,NVGSP_RESULT_RUNNING,NVGSP_STARTUP_ACTIVE},
+        {0x00u,0x80000000u,NVGSP_RESULT_ERR_ACTIVE_TIMEOUT,NVGSP_STARTUP_SUSPENDED},
+        {0x00u,0x00u,NVGSP_RESULT_ERR_ACTIVE_TIMEOUT,NVGSP_STARTUP_INACTIVE},
+        {0xffffffffu,0x00u,NVGSP_RESULT_ERR_ACTIVE_TIMEOUT,NVGSP_STARTUP_UNREADABLE},
+        {0xffffffffu,0xffffffffu,NVGSP_RESULT_ERR_ACTIVE_TIMEOUT,NVGSP_STARTUP_UNREADABLE},
+        {0x80u,0xffffffffu,NVGSP_RESULT_RUNNING,NVGSP_STARTUP_ACTIVE},
+        {0xffffffffu,0x80000000u,NVGSP_RESULT_ERR_ACTIVE_TIMEOUT,NVGSP_STARTUP_SUSPENDED},
+        {0x00u,0xffffffffu,NVGSP_RESULT_ERR_ACTIVE_TIMEOUT,NVGSP_STARTUP_UNREADABLE},
+    };
+    for (const auto &boot : boots) {
+        fixtureReset(OBS_CPUCTL_HALTED,OBS_HWCFG2_SCRUB_DONE,boot.cpu,0u,0u);
+        gFix.regs[ABS_FALCON_MAILBOX0/4u] = boot.mailbox;
+        NVGspBootParams params = nvGspBootObservedParams();
+        params.skipFirmwareLoad = true;
+        params.maxActivePolls = 2u;
+        NVGspBoot m;
+        nvGspBootInit(&m,fixtureIo(true),params);
+        checkU32("mailbox starts unmeasured",m.mailbox0,0u);
+        checkResult("unreadable or suspended CPU cannot report RUNNING",
+                    nvGspBootRun(&m,100u),boot.result);
+        checkU32("last mailbox sample retained",m.mailbox0,boot.mailbox);
+        checkBool("mailbox read bit follows the actual read",nvGspBootWasRead(&m,NVGSP_READ_MAILBOX0),true);
+        checkU32("live startup samples feed the same verdict",nvGspBootStartupVerdict(&m),boot.startup);
+        bool mailboxWritten = false;
+        for (NVU32 i=0u; i<gFix.writeCount && i<FIXTURE_MAX_WRITES; ++i)
+            mailboxWritten = mailboxWritten || gFix.writes[i].offset == ABS_FALCON_MAILBOX0;
+        checkBool("startup observation never writes MAILBOX0",mailboxWritten,false);
+    }
+}
+
 int main(void)
 {
     std::printf("NVGspBoot.hpp -- Phase 4 GSP bringup state machine\n");
@@ -2949,6 +3039,7 @@ int main(void)
     testBromParamsStateSequence();
     testReadTranslators();
     testReadMask();
+    testStartupObservation();
     testNames();
     testDmaSingleChunk();
     testDmaHighAddress();

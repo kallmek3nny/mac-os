@@ -1,0 +1,9 @@
+{
+  "archive": "artifacts\\gt-build\\native-20261115T232051Z.tar.gz",
+  "archive_sha256": "415857bdfbf0bb595188610705332585f7969536f1f9a4a948cdd75be62527db",
+  "source_hashes_verified": 163,
+  "artifact_hashes_verified": 11,
+  "native_build_log": "step7-results\\native-build-scoped-tail-20261115T232050Z.log",
+  "native_codegen": "passed",
+  "client_vm_no_target_smoke": "passed"
+}

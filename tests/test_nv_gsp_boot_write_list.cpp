@@ -272,6 +272,9 @@ static void testGoldenList(const Fixture &f)
         checkRow(got.write == want.write, i, "write kind");
         checkRow(got.reg == want.reg, i, "absolute BAR0 offset");
         checkRow(got.value == want.value, i, "value");
+        const bool resetField = i < 2u;
+        checkRow(got.readModifyWrite == resetField, i, "ENGINE requires RMW, not a blind store");
+        checkRow(got.mask == (resetField ? 1u : 0u), i, "only ENGINE RESET bit is replaced");
         checkRow(std::strcmp(nvGspBootWriteName(got.write), want.writeName) == 0, i,
                  "write name");
         checkRow(std::strcmp(nvGspBootstrapWriteStepName(got.step), "unknown") != 0, i,
@@ -421,6 +424,15 @@ static const ListCase kListCases[] = {
       NV_GSP_BOOT_WRITELIST_ERR_OFFSET },
 
     // Wrong value.
+    { "engine reset converted to blind full-register write",
+      [](NVGspBootWriteListPlan &l) { l.entries[0].readModifyWrite = false; },
+      NV_GSP_BOOT_WRITELIST_ERR_VALUE },
+    { "engine reset mask widened",
+      [](NVGspBootWriteListPlan &l) { l.entries[1].mask = 0xffffffffu; },
+      NV_GSP_BOOT_WRITELIST_ERR_VALUE },
+    { "mailbox converted to RMW",
+      [](NVGspBootWriteListPlan &l) { l.entries[3].readModifyWrite = true; },
+      NV_GSP_BOOT_WRITELIST_ERR_VALUE },
     { "engine reset assert written as release",
       [](NVGspBootWriteListPlan &l) { l.entries[0].value = 0u; },
       NV_GSP_BOOT_WRITELIST_ERR_VALUE },
@@ -655,7 +667,7 @@ static void testNullsAndNames(const NVGspBootstrapWriteOrderPlan &order)
                       "write kind names are distinct");
 }
 
-int main()
+static void runTests()
 {
     Fixture f;
     static const char kBlobPath[] = NV_FIRMWARE_DIR "/booter_load-570.144.bin";
@@ -663,8 +675,7 @@ int main()
     if (f.blob.empty()) {
         checkThat(false, "fixture loaded and non-empty");
         std::fprintf(stderr, "fixture missing or empty: %s\n", kBlobPath);
-        std::printf("\n%d checks, %d failures\n", static_cast<int>(gChecks), static_cast<int>(gFailures));
-        return 1;
+        return;
     }
     f.observed = observation(0u);
     f.image = privateImage(f.blob, f.observed);
@@ -684,7 +695,11 @@ int main()
         checkThat(false, "negative-control fixtures");
     }
     testNullsAndNames(order);
+}
 
+int main()
+{
+    runTests();
     std::printf("\n%d checks, %d failures\n", static_cast<int>(gChecks), static_cast<int>(gFailures));
     return gFailures == 0 ? 0 : 1;
 }

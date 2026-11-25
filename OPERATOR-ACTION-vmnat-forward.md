@@ -6,8 +6,12 @@
 ssh -p 2222 kenny@127.0.0.1
 ```
 
-That reaches the macOS guest's sshd with the ProtonVPN kill switch **up**. Type
-the account password at the prompt; nothing else is needed.
+That reaches the macOS guest's sshd with the ProtonVPN kill switch **up**. From
+this host it logs in with no password: the host's public key is in the guest's
+`~/.ssh/authorized_keys` (see `OPERATOR-ACTION-guest-key.md`), and
+`scp -P 2222 kenny@127.0.0.1:<log>` has already pulled a file back with nobody
+at the console. From any other machine, type the account password at the
+prompt.
 
 ---
 
@@ -34,6 +38,10 @@ up end to end. "Permission denied" appeared because that probe ran with
 password; the method list in the message is sshd telling us `password` and
 `keyboard-interactive` **are** accepted. Run the command interactively and type
 the password.
+
+That was the state before the host key was installed. The `BatchMode=yes` probe
+has not been rerun since then. The evidence that publickey now works is the
+password-less `scp` recorded in `OPERATOR-ACTION-guest-key.md`.
 
 Note the contrast with the pre-VPN-era failure mode: "Permission denied" from a
 WFP block is `WSAEACCES` and arrives with no banner and no host key. Read the

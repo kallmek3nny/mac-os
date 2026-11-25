@@ -124,8 +124,16 @@ fetched for t-54e66a.
 | Symbol | Real signature | Shim | Verdict |
 |---|---|---|---|
 | `IOMemoryDescriptor::map` | `virtual IOMemoryMap* (IOOptionBits = 0)` | same | MATCHES |
+| `IOMemoryDescriptor::readBytes` | `virtual IOByteCount (IOByteCount, void*, IOByteCount)` | same | MATCHES |
+| `IOMemoryDescriptor::writeBytes` | `virtual IOByteCount (IOByteCount, const void*, IOByteCount)` | same | MATCHES |
+| `IOMemoryDescriptor::prepare` / `complete` | `virtual IOReturn (IODirection = kIODirectionNone)` | non-pure declarations | FLATTER |
 | `IOMemoryMap::getVirtualAddress` | `virtual IOVirtualAddress ()` | same | MATCHES |
 | `IOMemoryMap::getLength` | `virtual IOByteCount ()` | same | MATCHES |
+
+The descriptor byte-transfer and base prepare/complete declarations were checked
+against xnu-11417.140.69 on 2026-11-15; pinned links are recorded in
+`reference/apple-iokit-transport/PROVENANCE.md`. Direction constants now live in
+the base descriptor shim, so clients need not include the buffer subclass first.
 
 ### `IOKit/IODeviceMemory.h`
 

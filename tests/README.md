@@ -539,10 +539,14 @@ shape that is correct here could still be wrong about what the real
 `IOMemoryDescriptor` does with a directional `complete()`. That only settles on
 hardware.
 
-The kext has still never been compiled. IOKit API usage and the `OSDeclare`/
-`OSDefine` macro expansion against the real `libkern` are unproven until Step 7
-puts them in front of Apple's clang. Expect that first `make` to fail on
-something.
+The kext has still never been **loaded**. It is no longer uncompiled: Step 7 was
+answered on 2026-08-14, and the kext builds and links against Apple's real KPI
+in the macOS 15.7.9 (24G830) guest. The log is
+`step7-results/step7-build-SUCCESS.log`; the earlier failed attempt is kept
+alongside it as `step7-results/step7-build.log`. That settles IOKit API usage
+and the `OSDeclare`/`OSDefine` macro expansion against the real `libkern` at
+compile and link time only. Whether any of it behaves correctly at runtime stays
+unproven until the kext is `kextload`ed on hardware.
 
 `phase0-kext/Makefile` is a narrower case and worth stating precisely, because
 "unproven" covers two different things there. Whether the flags are *correct for

@@ -542,6 +542,9 @@ add_kext_test(test_intel_gt_reset test_intel_gt_reset.cpp)
 # bit, because 0xFFFFFFFF has FORCEWAKE_KERNEL set and would otherwise report
 # a dead BAR as an awake well.
 add_kext_test(test_intel_gt_forcewake test_intel_gt_forcewake.cpp)
+add_kext_test(test_intel_gt_reg_semantics test_intel_gt_reg_semantics.cpp)
+add_kext_test(test_intel_gt_mocs test_intel_gt_mocs.cpp)
+add_kext_test(test_intel_gt_mcr test_intel_gt_mcr.cpp)
 
 # Tiger Lake RCS0 logical-ring-context register state
 # (phase0-kext/IntelGtRenderContext.hpp, t-786ff7, intel-handoff45 Still open 1).
@@ -571,6 +574,7 @@ add_kext_test(test_intel_gt_teardown test_intel_gt_teardown.cpp)
 
 # Intel GT engine and sink layers.
 add_kext_test(test_intel_gt_copy_plan test_intel_gt_copy_plan.cpp)
+add_kext_test(test_intel_gt_scanout test_intel_gt_scanout.cpp)
 add_kext_test(test_intel_gt_csb test_intel_gt_csb.cpp)
 add_kext_test(test_intel_gt_dispatch test_intel_gt_dispatch.cpp)
 add_kext_test(test_intel_gt_lrc test_intel_gt_lrc.cpp)
@@ -752,3 +756,26 @@ add_kext_test(test_nv_gsp_fwsec_vbios test_nv_gsp_fwsec_vbios.cpp)
 # rebuilt from the repo root on both the working-tree and staged copies:
 # 244 checks, 0 failures. An earlier 348 figure here did not reproduce.
 add_kext_test(test_nv_gsp_boot_write_list test_nv_gsp_boot_write_list.cpp)
+
+# Registered on 2026-11-03: test_nv_gsp_init_rpc_plan, the host suite for
+# phase0-kext/NVGspInitRpcPlan.hpp (card t-ee79e7, NV-GSP-INIT-RPCS-GAP). It
+# pins the kgspSendInitRpcs send order (GSP_SET_SYSTEM_INFO fn 72, then
+# SET_REGISTRY fn 73), the RPC count, consecutive sequence numbers and atomic
+# refusals. Pure data: no queue writes, no MMIO.
+add_kext_test(test_nv_gsp_init_rpc_plan test_nv_gsp_init_rpc_plan.cpp)
+
+# GA107 FWSEC-FRTS command bytes and atomic private-DMEM preparation (t-18be89).
+add_kext_test(test_nv_gsp_fwsec_frts test_nv_gsp_fwsec_frts.cpp)
+
+# Sequential SEC2 callback runner and journalled device simulation (t-a18bdb).
+add_kext_test(test_nv_gsp_booter_sec2_runner test_nv_gsp_booter_sec2_runner.cpp)
+
+# FWSEC-FRTS callback runner, synthetic image/register/time journal (t-ac0e59).
+add_kext_test(test_nv_gsp_fwsec_frts_runner test_nv_gsp_fwsec_frts_runner.cpp)
+
+# Normal-boot prefix through observed SEC2 completion (t-579d56).
+add_kext_test(test_nv_gsp_boot_prefix test_nv_gsp_boot_prefix.cpp)
+
+# Scoped Intel connection lifetime and the source-backed NVIDIA bootstrap tail.
+add_kext_test(test_intel_gt_client_surfaces test_intel_gt_client_surfaces.cpp)
+add_kext_test(test_nv_gsp_boot_completion test_nv_gsp_boot_completion.cpp)

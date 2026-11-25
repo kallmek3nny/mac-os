@@ -2,6 +2,8 @@
 #ifndef IntelGtBlitUserClient_hpp
 #define IntelGtBlitUserClient_hpp
 #include <IOKit/IOUserClient.h>
+#include <IOKit/IOLocks.h>
+#include "IntelGtClientSurfaces.hpp"
 class IntelGtBringup;
 class IntelGtBlitUserClient : public IOUserClient {
     OSDeclareDefaultStructors(IntelGtBlitUserClient)
@@ -15,6 +17,11 @@ public:
                             IOExternalMethodDispatch *dispatch = nullptr,
                             OSObject *target = nullptr, void *reference = nullptr) override;
 private:
+    IOReturn dispatchMethod(UInt32 selector, IOExternalMethodArguments *arguments);
+    IOReturn releaseOwnedSurface(UInt64 handle);
+    IOReturn closeSurfaces(void);
     IntelGtBringup *fOwner;
+    IOLock *fCallLock;
+    IGGtClientSurfaces fSurfaces;
 };
 #endif

@@ -1,0 +1,596 @@
+=== clang ===
+clang version 19.1.5
+
+=== 1. headers standalone ===
+  ok   NVDecode.hpp
+  ok   NVFalcon.hpp
+  ok   NVRiscvUcode.hpp
+  ok   NVGspBoot.hpp
+  ok   NVGspStage.hpp
+  ok   IntelDisplay.hpp
+  ok   IntelGpuId.hpp
+  ok   IntelFramebuffer.hpp
+  ok   IntelScanout.hpp
+  ok   IntelSinkSurface.hpp
+  ok   IntelSinkPublish.hpp
+  ok   IntelSinkAlloc.hpp
+  ok   IntelPlaneProgram.hpp
+  ok   IntelSinkRehearse.hpp
+  ok   IntelPixel.hpp
+  ok   IntelPanel.hpp
+  ok   IntelTiming.hpp
+  ok   IntelDisplayNames.hpp
+  ok   IntelFbPresent.hpp
+  ok   IntelGtCmd.hpp
+  ok   IntelGtExec.hpp
+  ok   IntelGtContext.hpp
+  ok   IntelGtImage.hpp
+  ok   IntelGtBlt.hpp
+  ok   IntelGtBatch.hpp
+  ok   IntelGtRing.hpp
+  ok   IntelGtFence.hpp
+  ok   IntelGtReset.hpp
+  ok   IntelGtForcewake.hpp
+  ok   IntelGtTeardown.hpp
+  ok   IntelDisplayTransactionLifetime.hpp
+  ok   IntelGtBlitter.hpp
+  ok   IntelGtCopyPlan.hpp
+  ok   IntelGtCsb.hpp
+  ok   IntelGtDispatch.hpp
+  ok   IntelGtLrc.hpp
+  ok   IntelGtMocs.hpp
+  ok   IntelGtMcr.hpp
+  ok   IntelGtMcrObserve.hpp
+  ok   IntelGtPpgtt.hpp
+  ok   IntelGtRenderContext.hpp
+  ok   IntelGtWaBb.hpp
+  ok   IntelGtBlitTransport.hpp
+  ok   IntelGtScanoutMap.hpp
+  ok   IntelGtScanoutLive.hpp
+  ok   IntelGtScanoutUpload.hpp
+  ok   IntelGtSurface.hpp
+  ok   IntelGtSurfaceHandles.hpp
+  ok   IntelGtRegSemantics.hpp
+  ok   IntelGtSurfaceTxn.hpp
+  ok   IntelGtScanoutRect.hpp
+  ok   IntelPlaneLiveObserve.hpp
+  ok   IntelPlaneProgramPlan.hpp
+  ok   IntelPlaneRetirementEvidence.hpp
+  ok   IntelPlaneTransitionPlan.hpp
+  ok   IntelSinkCandidate.hpp
+  ok   IntelSinkGgtt.hpp
+  ok   IntelSinkGgttTxn.hpp
+  ok   IntelSinkPeer.hpp
+  ok   NVAmpereChannel.hpp
+  ok   NVAmpereChannelRuntime.hpp
+  ok   NVAmpereCopy.hpp
+  ok   NVAmpereCopyPublicationBridge.hpp
+  ok   NVAmpereCopyPublicationRuntime.hpp
+  ok   NVAmpereFence.hpp
+  ok   NVAmpereRmPlan.hpp
+  ok   NVAmpereSubmit.hpp
+  ok   NVPushbuffer.hpp
+  ok   NVGa107PciIdentity.hpp
+  ok   NVGspBooterExecSequencePlan.hpp
+  ok   NVGspBooterSec2Runner.hpp
+  ok   NVGspBooterFuse.hpp
+  ok   NVGspBooterFusePatchPolicy.hpp
+  ok   NVGspBooterHs.hpp
+  ok   NVGspBooterPatch.hpp
+  ok   NVGspBooterRecoveryPlan.hpp
+  ok   NVGspBooterRunPlan.hpp
+  ok   NVGspBooterSuccessRetirementPlan.hpp
+  ok   NVGspBooterTransactionLifetime.hpp
+  ok   NVGspBootWriteList.hpp
+  ok   NVGspBootPrefixRunner.hpp
+  ok   NVGspCachedArgs.hpp
+  ok   NVGspFwContainer.hpp
+  ok   NVGspFwsecVbios.hpp
+  ok   NVGspFwsecFrts.hpp
+  ok   NVGspFwsecFrtsExec.hpp
+  ok   NVGspFwsecFrtsRunner.hpp
+  ok   NVGspLibosInit.hpp
+  ok   NVGspQueueDma.hpp
+  ok   NVGspQueueInit.hpp
+  ok   NVGspQueueLiveEvidence.hpp
+  ok   NVGspQueueMemory.hpp
+  ok   NVGspQueueObserve.hpp
+  ok   NVGspQueuePlan.hpp
+  ok   NVGspQueueRegs.hpp
+  ok   NVGspQueueRx.hpp
+  ok   NVGspQueueTx.hpp
+  ok   NVGspRadix3.hpp
+  ok   NVGspRmImage.hpp
+  ok   NVGspRpcFrame.hpp
+  ok   NVGspRpcReceiveTracker.hpp
+  ok   NVGspRpcResponse.hpp
+  ok   NVGspRpcTransaction.hpp
+  ok   NVGspInitRpcPlan.hpp
+  ok   NVGspStatusQueueInit.hpp
+  ok   NVGspWprBootDma.hpp
+  ok   NVGspWprBootUcode.hpp
+  ok   NVGspWprCandidate.hpp
+  ok   NVGspWprGa107.hpp
+  ok   NVGspWprGa107Facts.hpp
+  ok   NVGspWprImage.hpp
+  ok   NVGspWprMeta.hpp
+  ok   NVGspWprSysmem.hpp
+  ok   NvIntelSharedCopyLifetime.hpp
+  ok   NvIntelSharedSurfaceHandoff.hpp
+  ok   NvIntelSharedSurfaceHandoffAnchoredProvenance.hpp
+  ok   NvIntelSharedSurfaceHandoffProvenance.hpp
+
+=== 2. section 1 covers every header ===
+header coverage: 117/134 parsed standalone
+  standalone  IntelDisplay.hpp
+  standalone  IntelDisplayNames.hpp
+  standalone  IntelDisplayTransactionLifetime.hpp
+  standalone  IntelFbPresent.hpp
+  standalone  IntelFramebuffer.hpp
+  standalone  IntelGpuId.hpp
+  standalone  IntelGtBatch.hpp
+  standalone  IntelGtBlitTransport.hpp
+  standalone  IntelGtBlitter.hpp
+  standalone  IntelGtBlt.hpp
+  standalone  IntelGtCmd.hpp
+  standalone  IntelGtContext.hpp
+  standalone  IntelGtCopyPlan.hpp
+  standalone  IntelGtCsb.hpp
+  standalone  IntelGtDispatch.hpp
+  standalone  IntelGtExec.hpp
+  standalone  IntelGtFence.hpp
+  standalone  IntelGtForcewake.hpp
+  standalone  IntelGtImage.hpp
+  standalone  IntelGtLrc.hpp
+  standalone  IntelGtMcr.hpp
+  standalone  IntelGtMcrObserve.hpp
+  standalone  IntelGtMocs.hpp
+  standalone  IntelGtPpgtt.hpp
+  standalone  IntelGtRegSemantics.hpp
+  standalone  IntelGtRenderContext.hpp
+  standalone  IntelGtReset.hpp
+  standalone  IntelGtRing.hpp
+  standalone  IntelGtScanoutLive.hpp
+  standalone  IntelGtScanoutMap.hpp
+  standalone  IntelGtScanoutRect.hpp
+  standalone  IntelGtScanoutUpload.hpp
+  standalone  IntelGtSurface.hpp
+  standalone  IntelGtSurfaceHandles.hpp
+  standalone  IntelGtSurfaceTxn.hpp
+  standalone  IntelGtTeardown.hpp
+  standalone  IntelGtWaBb.hpp
+  standalone  IntelPanel.hpp
+  standalone  IntelPixel.hpp
+  standalone  IntelPlaneLiveObserve.hpp
+  standalone  IntelPlaneProgram.hpp
+  standalone  IntelPlaneProgramPlan.hpp
+  standalone  IntelPlaneRetirementEvidence.hpp
+  standalone  IntelPlaneTransitionPlan.hpp
+  standalone  IntelScanout.hpp
+  standalone  IntelSinkAlloc.hpp
+  standalone  IntelSinkCandidate.hpp
+  standalone  IntelSinkGgtt.hpp
+  standalone  IntelSinkGgttTxn.hpp
+  standalone  IntelSinkPeer.hpp
+  standalone  IntelSinkPublish.hpp
+  standalone  IntelSinkRehearse.hpp
+  standalone  IntelSinkSurface.hpp
+  standalone  IntelTiming.hpp
+  standalone  NVAmpereChannel.hpp
+  standalone  NVAmpereChannelRuntime.hpp
+  standalone  NVAmpereCopy.hpp
+  standalone  NVAmpereCopyPublicationBridge.hpp
+  standalone  NVAmpereCopyPublicationRuntime.hpp
+  standalone  NVAmpereFence.hpp
+  standalone  NVAmpereRmPlan.hpp
+  standalone  NVAmpereSubmit.hpp
+  standalone  NVDecode.hpp
+  standalone  NVFalcon.hpp
+  standalone  NVGa107PciIdentity.hpp
+  standalone  NVGspBoot.hpp
+  standalone  NVGspBootPrefixRunner.hpp
+  standalone  NVGspBootWriteList.hpp
+  standalone  NVGspBooterExecSequencePlan.hpp
+  standalone  NVGspBooterFuse.hpp
+  standalone  NVGspBooterFusePatchPolicy.hpp
+  standalone  NVGspBooterHs.hpp
+  standalone  NVGspBooterPatch.hpp
+  standalone  NVGspBooterRecoveryPlan.hpp
+  standalone  NVGspBooterRunPlan.hpp
+  standalone  NVGspBooterSec2Runner.hpp
+  standalone  NVGspBooterSuccessRetirementPlan.hpp
+  standalone  NVGspBooterTransactionLifetime.hpp
+  standalone  NVGspCachedArgs.hpp
+  standalone  NVGspFwContainer.hpp
+  standalone  NVGspFwsecFrts.hpp
+  standalone  NVGspFwsecFrtsExec.hpp
+  standalone  NVGspFwsecFrtsRunner.hpp
+  standalone  NVGspFwsecVbios.hpp
+  standalone  NVGspInitRpcPlan.hpp
+  standalone  NVGspLibosInit.hpp
+  standalone  NVGspQueueDma.hpp
+  standalone  NVGspQueueInit.hpp
+  standalone  NVGspQueueLiveEvidence.hpp
+  standalone  NVGspQueueMemory.hpp
+  standalone  NVGspQueueObserve.hpp
+  standalone  NVGspQueuePlan.hpp
+  standalone  NVGspQueueRegs.hpp
+  standalone  NVGspQueueRx.hpp
+  standalone  NVGspQueueTx.hpp
+  standalone  NVGspRadix3.hpp
+  standalone  NVGspRmImage.hpp
+  standalone  NVGspRpcFrame.hpp
+  standalone  NVGspRpcReceiveTracker.hpp
+  standalone  NVGspRpcResponse.hpp
+  standalone  NVGspRpcTransaction.hpp
+  standalone  NVGspStage.hpp
+  standalone  NVGspStatusQueueInit.hpp
+  standalone  NVGspWprBootDma.hpp
+  standalone  NVGspWprBootUcode.hpp
+  standalone  NVGspWprCandidate.hpp
+  standalone  NVGspWprGa107.hpp
+  standalone  NVGspWprGa107Facts.hpp
+  standalone  NVGspWprImage.hpp
+  standalone  NVGspWprMeta.hpp
+  standalone  NVGspWprSysmem.hpp
+  standalone  NVPushbuffer.hpp
+  standalone  NVRiscvUcode.hpp
+  standalone  NvIntelSharedCopyLifetime.hpp
+  standalone  NvIntelSharedSurfaceHandoff.hpp
+  standalone  NvIntelSharedSurfaceHandoffAnchoredProvenance.hpp
+  standalone  NvIntelSharedSurfaceHandoffProvenance.hpp
+  via compile IntelDisplayProbe.hpp (angle-bracket include; reached from IntelDisplayProbe.cpp, IntelFbPresentProbe.cpp, IntelGtBlitUserClient.cpp, IntelGtBringup.cpp, IntelGtBringupSurface.cpp, IntelGtProbe.cpp, IntelGtSurfaceStageService.cpp, IntelSinkCandidateService.cpp, NV3050Probe.cpp, NVGspBootArgsRehearsalService.cpp, NVGspQueueBackingService.cpp, NVGspQueueObserver.cpp, NVGspRmImageStageService.cpp, NVGspWprBootUcodeStageService.cpp, NVGspWprFactsObserver.cpp, NVGspWprMetaStageService.cpp, NVPeerMapperProbe.cpp)
+  via compile IntelFbPresentProbe.hpp (angle-bracket include; reached from IntelDisplayProbe.cpp, IntelFbPresentProbe.cpp, IntelGtBlitUserClient.cpp, IntelGtBringup.cpp, IntelGtBringupSurface.cpp, IntelGtProbe.cpp, IntelGtSurfaceStageService.cpp, IntelSinkCandidateService.cpp, NV3050Probe.cpp, NVGspBootArgsRehearsalService.cpp, NVGspQueueBackingService.cpp, NVGspQueueObserver.cpp, NVGspRmImageStageService.cpp, NVGspWprBootUcodeStageService.cpp, NVGspWprFactsObserver.cpp, NVGspWprMetaStageService.cpp, NVPeerMapperProbe.cpp)
+  via compile IntelGtBlitUserClient.hpp (angle-bracket include; reached from IntelDisplayProbe.cpp, IntelFbPresentProbe.cpp, IntelGtBlitUserClient.cpp, IntelGtBringup.cpp, IntelGtBringupSurface.cpp, IntelGtProbe.cpp, IntelGtSurfaceStageService.cpp, IntelSinkCandidateService.cpp, NV3050Probe.cpp, NVGspBootArgsRehearsalService.cpp, NVGspQueueBackingService.cpp, NVGspQueueObserver.cpp, NVGspRmImageStageService.cpp, NVGspWprBootUcodeStageService.cpp, NVGspWprFactsObserver.cpp, NVGspWprMetaStageService.cpp, NVPeerMapperProbe.cpp)
+  via compile IntelGtBringup.hpp (angle-bracket include; reached from IntelDisplayProbe.cpp, IntelFbPresentProbe.cpp, IntelGtBlitUserClient.cpp, IntelGtBringup.cpp, IntelGtBringupSurface.cpp, IntelGtProbe.cpp, IntelGtSurfaceStageService.cpp, IntelSinkCandidateService.cpp, NV3050Probe.cpp, NVGspBootArgsRehearsalService.cpp, NVGspQueueBackingService.cpp, NVGspQueueObserver.cpp, NVGspRmImageStageService.cpp, NVGspWprBootUcodeStageService.cpp, NVGspWprFactsObserver.cpp, NVGspWprMetaStageService.cpp, NVPeerMapperProbe.cpp)
+  via compile IntelGtProbe.hpp (angle-bracket include; reached from IntelDisplayProbe.cpp, IntelFbPresentProbe.cpp, IntelGtBlitUserClient.cpp, IntelGtBringup.cpp, IntelGtBringupSurface.cpp, IntelGtProbe.cpp, IntelGtSurfaceStageService.cpp, IntelSinkCandidateService.cpp, NV3050Probe.cpp, NVGspBootArgsRehearsalService.cpp, NVGspQueueBackingService.cpp, NVGspQueueObserver.cpp, NVGspRmImageStageService.cpp, NVGspWprBootUcodeStageService.cpp, NVGspWprFactsObserver.cpp, NVGspWprMetaStageService.cpp, NVPeerMapperProbe.cpp)
+  via compile IntelGtSurfaceRuntime.hpp (angle-bracket include; reached from IntelDisplayProbe.cpp, IntelFbPresentProbe.cpp, IntelGtBlitUserClient.cpp, IntelGtBringup.cpp, IntelGtBringupSurface.cpp, IntelGtProbe.cpp, IntelGtSurfaceStageService.cpp, IntelSinkCandidateService.cpp, NV3050Probe.cpp, NVGspBootArgsRehearsalService.cpp, NVGspQueueBackingService.cpp, NVGspQueueObserver.cpp, NVGspRmImageStageService.cpp, NVGspWprBootUcodeStageService.cpp, NVGspWprFactsObserver.cpp, NVGspWprMetaStageService.cpp, NVPeerMapperProbe.cpp)
+  via compile IntelGtSurfaceStageService.hpp (angle-bracket include; reached from IntelDisplayProbe.cpp, IntelFbPresentProbe.cpp, IntelGtBlitUserClient.cpp, IntelGtBringup.cpp, IntelGtBringupSurface.cpp, IntelGtProbe.cpp, IntelGtSurfaceStageService.cpp, IntelSinkCandidateService.cpp, NV3050Probe.cpp, NVGspBootArgsRehearsalService.cpp, NVGspQueueBackingService.cpp, NVGspQueueObserver.cpp, NVGspRmImageStageService.cpp, NVGspWprBootUcodeStageService.cpp, NVGspWprFactsObserver.cpp, NVGspWprMetaStageService.cpp, NVPeerMapperProbe.cpp)
+  via compile IntelSinkCandidateService.hpp (angle-bracket include; reached from IntelDisplayProbe.cpp, IntelFbPresentProbe.cpp, IntelGtBlitUserClient.cpp, IntelGtBringup.cpp, IntelGtBringupSurface.cpp, IntelGtProbe.cpp, IntelGtSurfaceStageService.cpp, IntelSinkCandidateService.cpp, NV3050Probe.cpp, NVGspBootArgsRehearsalService.cpp, NVGspQueueBackingService.cpp, NVGspQueueObserver.cpp, NVGspRmImageStageService.cpp, NVGspWprBootUcodeStageService.cpp, NVGspWprFactsObserver.cpp, NVGspWprMetaStageService.cpp, NVPeerMapperProbe.cpp)
+  via compile NV3050Probe.hpp (angle-bracket include; reached from IntelDisplayProbe.cpp, IntelFbPresentProbe.cpp, IntelGtBlitUserClient.cpp, IntelGtBringup.cpp, IntelGtBringupSurface.cpp, IntelGtProbe.cpp, IntelGtSurfaceStageService.cpp, IntelSinkCandidateService.cpp, NV3050Probe.cpp, NVGspBootArgsRehearsalService.cpp, NVGspQueueBackingService.cpp, NVGspQueueObserver.cpp, NVGspRmImageStageService.cpp, NVGspWprBootUcodeStageService.cpp, NVGspWprFactsObserver.cpp, NVGspWprMetaStageService.cpp, NVPeerMapperProbe.cpp)
+  via compile NVGspBootArgsRehearsalService.hpp (angle-bracket include; reached from IntelDisplayProbe.cpp, IntelFbPresentProbe.cpp, IntelGtBlitUserClient.cpp, IntelGtBringup.cpp, IntelGtBringupSurface.cpp, IntelGtProbe.cpp, IntelGtSurfaceStageService.cpp, IntelSinkCandidateService.cpp, NV3050Probe.cpp, NVGspBootArgsRehearsalService.cpp, NVGspQueueBackingService.cpp, NVGspQueueObserver.cpp, NVGspRmImageStageService.cpp, NVGspWprBootUcodeStageService.cpp, NVGspWprFactsObserver.cpp, NVGspWprMetaStageService.cpp, NVPeerMapperProbe.cpp)
+  via compile NVGspQueueBackingService.hpp (angle-bracket include; reached from IntelDisplayProbe.cpp, IntelFbPresentProbe.cpp, IntelGtBlitUserClient.cpp, IntelGtBringup.cpp, IntelGtBringupSurface.cpp, IntelGtProbe.cpp, IntelGtSurfaceStageService.cpp, IntelSinkCandidateService.cpp, NV3050Probe.cpp, NVGspBootArgsRehearsalService.cpp, NVGspQueueBackingService.cpp, NVGspQueueObserver.cpp, NVGspRmImageStageService.cpp, NVGspWprBootUcodeStageService.cpp, NVGspWprFactsObserver.cpp, NVGspWprMetaStageService.cpp, NVPeerMapperProbe.cpp)
+  via compile NVGspQueueObserver.hpp (angle-bracket include; reached from IntelDisplayProbe.cpp, IntelFbPresentProbe.cpp, IntelGtBlitUserClient.cpp, IntelGtBringup.cpp, IntelGtBringupSurface.cpp, IntelGtProbe.cpp, IntelGtSurfaceStageService.cpp, IntelSinkCandidateService.cpp, NV3050Probe.cpp, NVGspBootArgsRehearsalService.cpp, NVGspQueueBackingService.cpp, NVGspQueueObserver.cpp, NVGspRmImageStageService.cpp, NVGspWprBootUcodeStageService.cpp, NVGspWprFactsObserver.cpp, NVGspWprMetaStageService.cpp, NVPeerMapperProbe.cpp)
+  via compile NVGspRmImageStageService.hpp (angle-bracket include; reached from IntelDisplayProbe.cpp, IntelFbPresentProbe.cpp, IntelGtBlitUserClient.cpp, IntelGtBringup.cpp, IntelGtBringupSurface.cpp, IntelGtProbe.cpp, IntelGtSurfaceStageService.cpp, IntelSinkCandidateService.cpp, NV3050Probe.cpp, NVGspBootArgsRehearsalService.cpp, NVGspQueueBackingService.cpp, NVGspQueueObserver.cpp, NVGspRmImageStageService.cpp, NVGspWprBootUcodeStageService.cpp, NVGspWprFactsObserver.cpp, NVGspWprMetaStageService.cpp, NVPeerMapperProbe.cpp)
+  via compile NVGspWprBootUcodeStageService.hpp (angle-bracket include; reached from IntelDisplayProbe.cpp, IntelFbPresentProbe.cpp, IntelGtBlitUserClient.cpp, IntelGtBringup.cpp, IntelGtBringupSurface.cpp, IntelGtProbe.cpp, IntelGtSurfaceStageService.cpp, IntelSinkCandidateService.cpp, NV3050Probe.cpp, NVGspBootArgsRehearsalService.cpp, NVGspQueueBackingService.cpp, NVGspQueueObserver.cpp, NVGspRmImageStageService.cpp, NVGspWprBootUcodeStageService.cpp, NVGspWprFactsObserver.cpp, NVGspWprMetaStageService.cpp, NVPeerMapperProbe.cpp)
+  via compile NVGspWprFactsObserver.hpp (angle-bracket include; reached from IntelDisplayProbe.cpp, IntelFbPresentProbe.cpp, IntelGtBlitUserClient.cpp, IntelGtBringup.cpp, IntelGtBringupSurface.cpp, IntelGtProbe.cpp, IntelGtSurfaceStageService.cpp, IntelSinkCandidateService.cpp, NV3050Probe.cpp, NVGspBootArgsRehearsalService.cpp, NVGspQueueBackingService.cpp, NVGspQueueObserver.cpp, NVGspRmImageStageService.cpp, NVGspWprBootUcodeStageService.cpp, NVGspWprFactsObserver.cpp, NVGspWprMetaStageService.cpp, NVPeerMapperProbe.cpp)
+  via compile NVGspWprMetaStageService.hpp (angle-bracket include; reached from IntelDisplayProbe.cpp, IntelFbPresentProbe.cpp, IntelGtBlitUserClient.cpp, IntelGtBringup.cpp, IntelGtBringupSurface.cpp, IntelGtProbe.cpp, IntelGtSurfaceStageService.cpp, IntelSinkCandidateService.cpp, NV3050Probe.cpp, NVGspBootArgsRehearsalService.cpp, NVGspQueueBackingService.cpp, NVGspQueueObserver.cpp, NVGspRmImageStageService.cpp, NVGspWprBootUcodeStageService.cpp, NVGspWprFactsObserver.cpp, NVGspWprMetaStageService.cpp, NVPeerMapperProbe.cpp)
+  via compile NVPeerMapperProbe.hpp (angle-bracket include; reached from IntelDisplayProbe.cpp, IntelFbPresentProbe.cpp, IntelGtBlitUserClient.cpp, IntelGtBringup.cpp, IntelGtBringupSurface.cpp, IntelGtProbe.cpp, IntelGtSurfaceStageService.cpp, IntelSinkCandidateService.cpp, NV3050Probe.cpp, NVGspBootArgsRehearsalService.cpp, NVGspQueueBackingService.cpp, NVGspQueueObserver.cpp, NVGspRmImageStageService.cpp, NVGspWprBootUcodeStageService.cpp, NVGspWprFactsObserver.cpp, NVGspWprMetaStageService.cpp, NVPeerMapperProbe.cpp)
+  ok   check-header-coverage.py
+
+=== 3. kext against the IOKit shim ===
+  ok   NV3050Probe.cpp
+  ok   IntelDisplayProbe.cpp
+  ok   IntelFbPresentProbe.cpp
+  ok   IntelGtProbe.cpp
+  ok   IntelGtBlitUserClient.cpp
+  ok   IntelGtBringup.cpp
+  ok   IntelGtBringupSurface.cpp
+  ok   IntelGtSurfaceStageService.cpp
+  ok   IntelSinkCandidateService.cpp
+  ok   NVGspBootArgsRehearsalService.cpp
+  ok   NVGspQueueBackingService.cpp
+  ok   NVGspQueueObserver.cpp
+  ok   NVGspRmImageStageService.cpp
+  ok   NVGspWprBootUcodeStageService.cpp
+  ok   NVGspWprFactsObserver.cpp
+  ok   NVGspWprMetaStageService.cpp
+  ok   NVPeerMapperProbe.cpp
+
+=== 4. gate-invoked tools have tests ===
+tool coverage: 13/13 gate-invoked tools have a test module
+  check-documented-paths.py
+      invoked by CLAUDE.md, check-kext-syntax.bat
+      covered by test_check_documented_paths.py
+  check-header-coverage.py
+      invoked by check-kext-syntax.bat
+      covered by test_check_header_coverage.py
+  check-kext-bundle.py
+      invoked by check-kext-syntax.bat
+      covered by test_check_kext_bundle.py
+  check-kext-personalities.py
+      invoked by check-kext-syntax.bat
+      covered by test_check_kext_personalities.py
+  check-negative-controls.py
+      invoked by check-kext-syntax.bat
+      covered by test_check_negative_controls.py
+  check-prepare-balance.py
+      invoked by check-kext-syntax.bat
+      covered by test_check_prepare_balance.py
+  check-registers.py
+      invoked by CLAUDE.md, check-kext-syntax.bat
+      covered by test_check_documented_paths.py, test_documented_paths.py, test_intel_gate_nonvacuity.py, test_intel_gt_exec_source_checks.py, test_intel_gt_mcr_source_checks.py, test_intel_gt_mocs_source_checks.py, test_intel_gt_reset_source_checks.py, test_intel_gt_wa_bb_source_checks.py, test_tools_parsing.py
+  check-structors.py
+      invoked by check-kext-syntax.bat
+      covered by test_check_structors.py
+  check-tool-coverage.py
+      invoked by check-kext-syntax.bat
+      covered by test_check_tool_coverage.py
+  deliver-via-cd.py
+      invoked by CLAUDE.md
+      covered by test_deliver_via_cd.py, test_guest_build_kext.py
+  parse-dcb.py
+      invoked by CLAUDE.md
+      covered by test_parse_dcb.py
+  parse-vbios.py
+      invoked by CLAUDE.md
+      covered by test_parse_vbios.py
+  read-igpu-mmio.py
+      invoked by CLAUDE.md
+      covered by test_igpu_mmio_ranges.py
+
+not gate-invoked, tests not required (48): _force-foreground-probe.py, _hfs-catalog-walk.py, _hook-probe.py, _igpu-reader-dryrun.py, _input-block-probe.py, _lead_post_driver_cards.py, _lead_post_driver_cards_2.py, _lead_post_driver_cards_3.py, _thunk-probe.py, _token-probe.py, _vbios-explore.py, _vbios-explore2.py, _vbios-explore3.py, _vbios-explore4.py, _vbios-explore5.py, apfs-extract.py, apfs-gpu-stack.py, apfs-jumpstart.py, apfs-volumes.py, build-installassistant-iso.py, build-step7-payload.py, collapse-sequence.py, dma-summary.py, dmg2raw.py, dyld-cache-images.py, dylib_exports.py, extract-gpu-kexts.py, extract-kexts.py, find-display-matches.py, find-kexts-in-image.py, identify-gpu.py, iggt-capture.py, kc_symbols.py, lzbitmap-probe.py, macho_inspect.py, metal-bundle-inventory.py, parse-mmiotrace.py, png-crop.py, png-delta.py, ppm-to-png.py, qcow2-read.py, qcow2_zero_census.py, qemu-boot-sonoma.py, vm-screenshot.py, vm-type.py, vmdk-read.py, vmware-log-parse.py, vmware-osk.py
+  ok   check-tool-coverage.py
+
+=== 5. structors pairing ===
+sources scanned : 155 (IntelDisplay.hpp, IntelDisplayNames.hpp, IntelDisplayProbe.cpp, IntelDisplayProbe.hpp, IntelDisplayTransactionLifetime.hpp, IntelFbPresent.hpp, IntelFbPresentProbe.cpp, IntelFbPresentProbe.hpp, IntelFramebuffer.hpp, IntelGpuId.hpp, IntelGtBatch.hpp, IntelGtBlitABI.h, IntelGtBlitter.hpp, IntelGtBlitTransport.hpp, IntelGtBlitUserClient.cpp, IntelGtBlitUserClient.hpp, IntelGtBlt.hpp, IntelGtBringup.cpp, IntelGtBringup.hpp, IntelGtBringupSurface.cpp, IntelGtCmd.hpp, IntelGtContext.hpp, IntelGtCopyPlan.hpp, IntelGtCsb.hpp, IntelGtDispatch.hpp, IntelGtExec.hpp, IntelGtFence.hpp, IntelGtFill.cpp, IntelGtForcewake.hpp, IntelGtImage.hpp, IntelGtLrc.hpp, IntelGtMcr.hpp, IntelGtMcrObserve.hpp, IntelGtMocs.hpp, IntelGtPersistentSurfaces.cpp, IntelGtPpgtt.hpp, IntelGtProbe.cpp, IntelGtProbe.hpp, IntelGtRegSemantics.hpp, IntelGtRenderContext.hpp, IntelGtReset.hpp, IntelGtRing.hpp, IntelGtScanout.cpp, IntelGtScanoutLive.hpp, IntelGtScanoutMap.hpp, IntelGtScanoutRect.hpp, IntelGtScanoutUpload.hpp, IntelGtSurface.hpp, IntelGtSurfaceHandles.hpp, IntelGtSurfaceRuntime.hpp, IntelGtSurfaceStageService.cpp, IntelGtSurfaceStageService.hpp, IntelGtSurfaceTxn.hpp, IntelGtTeardown.hpp, IntelGtWaBb.hpp, IntelPanel.hpp, IntelPixel.hpp, IntelPlaneLiveObserve.hpp, IntelPlaneProgram.hpp, IntelPlaneProgramPlan.hpp, IntelPlaneRetirementEvidence.hpp, IntelPlaneTransitionPlan.hpp, IntelScanout.hpp, IntelSinkAlloc.hpp, IntelSinkCandidate.hpp, IntelSinkCandidateService.cpp, IntelSinkCandidateService.hpp, IntelSinkGgtt.hpp, IntelSinkGgttTxn.hpp, IntelSinkPeer.hpp, IntelSinkPublish.hpp, IntelSinkRehearse.hpp, IntelSinkSurface.hpp, IntelTiming.hpp, NV3050Probe.cpp, NV3050Probe.hpp, NVAmpereChannel.hpp, NVAmpereChannelRuntime.hpp, NVAmpereCopy.hpp, NVAmpereCopyPublicationBridge.hpp, NVAmpereCopyPublicationRuntime.hpp, NVAmpereFence.hpp, NVAmpereRmPlan.hpp, NVAmpereSubmit.hpp, NVDecode.hpp, NVFalcon.hpp, NVGa107PciIdentity.hpp, NVGspBoot.hpp, NVGspBootArgsRehearsalService.cpp, NVGspBootArgsRehearsalService.hpp, NVGspBooterExecSequencePlan.hpp, NVGspBooterFuse.hpp, NVGspBooterFusePatchPolicy.hpp, NVGspBooterHs.hpp, NVGspBooterPatch.hpp, NVGspBooterRecoveryPlan.hpp, NVGspBooterRunPlan.hpp, NVGspBooterSec2Runner.hpp, NVGspBooterSuccessRetirementPlan.hpp, NVGspBooterTransactionLifetime.hpp, NVGspBootPrefixRunner.hpp, NVGspBootWriteList.hpp, NVGspCachedArgs.hpp, NVGspFwContainer.hpp, NVGspFwsecFrts.hpp, NVGspFwsecFrtsExec.hpp, NVGspFwsecFrtsRunner.hpp, NVGspFwsecVbios.hpp, NVGspInitRpcPlan.hpp, NVGspLibosInit.hpp, NVGspQueueBackingService.cpp, NVGspQueueBackingService.hpp, NVGspQueueDma.hpp, NVGspQueueInit.hpp, NVGspQueueLiveEvidence.hpp, NVGspQueueMemory.hpp, NVGspQueueObserve.hpp, NVGspQueueObserver.cpp, NVGspQueueObserver.hpp, NVGspQueuePlan.hpp, NVGspQueueRegs.hpp, NVGspQueueRx.hpp, NVGspQueueTx.hpp, NVGspRadix3.hpp, NVGspRmImage.hpp, NVGspRmImageStageService.cpp, NVGspRmImageStageService.hpp, NVGspRpcFrame.hpp, NVGspRpcReceiveTracker.hpp, NVGspRpcResponse.hpp, NVGspRpcTransaction.hpp, NVGspStage.hpp, NVGspStatusQueueInit.hpp, NVGspWprBootDma.hpp, NVGspWprBootUcode.hpp, NVGspWprBootUcodeStageService.cpp, NVGspWprBootUcodeStageService.hpp, NVGspWprCandidate.hpp, NVGspWprFactsObserver.cpp, NVGspWprFactsObserver.hpp, NVGspWprGa107.hpp, NVGspWprGa107Facts.hpp, NVGspWprImage.hpp, NVGspWprMeta.hpp, NVGspWprMetaStageService.cpp, NVGspWprMetaStageService.hpp, NVGspWprSysmem.hpp, NvIntelSharedCopyLifetime.hpp, NvIntelSharedSurfaceHandoff.hpp, NvIntelSharedSurfaceHandoffAnchoredProvenance.hpp, NvIntelSharedSurfaceHandoffProvenance.hpp, NVPeerMapperProbe.cpp, NVPeerMapperProbe.hpp, NVPushbuffer.hpp, NVRiscvUcode.hpp)
+structors pairs : 16 declared, 16 defined
+  ok   IntelDisplayProbe : IOService
+  ok   IntelFbPresentProbe : IOFramebuffer
+  ok   IntelGtBlitUserClient : IOUserClient
+  ok   IntelGtBringup : IOService
+  ok   IntelGtProbe : IOService
+  ok   IntelGtSurfaceStageService : IOService
+  ok   IntelSinkCandidateService : IOService
+  ok   NV3050Probe : IOService
+  ok   NVGspBootArgsRehearsalService : IOService
+  ok   NVGspQueueBackingService : IOService
+  ok   NVGspQueueObserver : IOService
+  ok   NVGspRmImageStageService : IOService
+  ok   NVGspWprBootUcodeStageService : IOService
+  ok   NVGspWprFactsObserver : IOService
+  ok   NVGspWprMetaStageService : IOService
+  ok   NVPeerMapperProbe : IOService
+
+16/16 passed, 0 failed
+  ok   check-structors.py
+
+=== 6. documented paths resolve ===
+  DIRECT   .claude-crew
+  ABSOLUTE /Volumes
+  DIRECT   3050-handoff26.md
+  DIRECT   3050-handoff27.md
+  DIRECT   3050-handoff28.md
+  DIRECT   3050-handoff29.md
+  DIRECT   3050-handoff30.md
+  DIRECT   3050-handoff31.md
+  DIRECT   3050-handoff32.md
+  DIRECT   3050-handoff33.md
+  DIRECT   3050-handoff34.md
+  DIRECT   3050-handoff35.md
+  DIRECT   3050-handoff36.md
+  DIRECT   3050-handoff37.md
+  DIRECT   3050-handoff38.md
+  DIRECT   3050-handoff43.md
+  DIRECT   3050-handoff44.md
+  DIRECT   3050-handoff45.md
+  DIRECT   3050-handoff46.md
+  DIRECT   3050-handoff47.md
+  DIRECT   3050-handoff48.md
+  DIRECT   3050-handoff49.md
+  DIRECT   3050-handoff50.md
+  DIRECT   3050-handoff51.md
+  DIRECT   3050-handoff52.md
+  DIRECT   HANDOFF.md
+  ABSENT   IOKit/IODeviceMemory.h
+  TAIL     Info.plist
+  TAIL     IntelDisplay.hpp
+  TAIL     IntelDisplayNames.hpp
+  TAIL     IntelDisplayProbe.cpp
+  TAIL     IntelFramebuffer.hpp
+  TAIL     IntelGpuId.hpp
+  TAIL     IntelGtExec.hpp
+  TAIL     IntelGtProbe.cpp
+  TAIL     NV3050Probe.cpp
+  TAIL     NVDecode.hpp
+  TAIL     NVFalcon.hpp
+  TAIL     NVGspBoot.hpp
+  TAIL     NVGspStage.hpp
+  TAIL     NVRiscvUcode.hpp
+  DIRECT   OPERATOR-ACTION-step7-build.md
+  DIRECT   PHASE4-GSP-BRINGUP.md
+  DIRECT   PLAN.md
+  ABSENT   __init__.py
+  TAIL     build-msvc.bat
+  DIRECT   build-payload
+  DIRECT   build-payload/kext-src.tar
+  DIRECT   build-payload/step7-payload.iso
+  TAIL     check-kext-syntax.bat
+  TAIL     check-registers.py
+  SYSTEM   cmd.exe
+  DIRECT   dcb-report.txt
+  DIRECT   handoff10.md
+  DIRECT   handoff11.md
+  DIRECT   handoff12.md
+  DIRECT   handoff13.md
+  DIRECT   handoff14.md
+  DIRECT   handoff15.md
+  DIRECT   handoff16.md
+  DIRECT   handoff17.md
+  DIRECT   handoff18.md
+  DIRECT   handoff19.md
+  DIRECT   handoff2.md
+  DIRECT   handoff20.md
+  DIRECT   handoff21.md
+  DIRECT   handoff22.md
+  DIRECT   handoff23.md
+  DIRECT   handoff24.md
+  DIRECT   handoff25.md
+  DIRECT   handoff3.md
+  DIRECT   handoff4.md
+  DIRECT   handoff5.md
+  DIRECT   handoff6.md
+  DIRECT   handoff7.md
+  DIRECT   handoff8.md
+  DIRECT   handoff9.md
+  DIRECT   igpu-results
+  DIRECT   igpu-results/tgl-capture-2026-08-16-022556.txt
+  DIRECT   igpu-results/tgl-final-capture-2026-08-18-201412.txt
+  DIRECT   intel-handoff26.md
+  DIRECT   intel-handoff27.md
+  DIRECT   intel-handoff28.md
+  DIRECT   intel-handoff29.md
+  DIRECT   intel-handoff30.md
+  DIRECT   intel-handoff31.md
+  DIRECT   intel-handoff32.md
+  DIRECT   intel-handoff33.md
+  DIRECT   intel-handoff34.md
+  DIRECT   intel-handoff35.md
+  DIRECT   intel-handoff36.md
+  DIRECT   intel-handoff37.md
+  DIRECT   intel-handoff38.md
+  DIRECT   intel-handoff39.md
+  DIRECT   intel-handoff40.md
+  DIRECT   intel-handoff45.md
+  DIRECT   intel-handoff46.md
+  DIRECT   intel-handoff47.md
+  DIRECT   intel-handoff48.md
+  DIRECT   intel-handoff49.md
+  DIRECT   intel-handoff50.md
+  DIRECT   intel-handoff51.md
+  DIRECT   intel-handoff52.md
+  DIRECT   intel-handoff53.md
+  DIRECT   intel-handoff54.md
+  DIRECT   intel-handoff55.md
+  ABSENT   libkern/libkern.h
+  DIRECT   phase0-kext
+  DIRECT   phase0-kext/IntelDisplay.hpp
+  DIRECT   phase0-kext/IntelDisplayNames.hpp
+  DIRECT   phase0-kext/IntelDisplayProbe.cpp
+  DIRECT   phase0-kext/IntelFbPresentProbe.cpp
+  DIRECT   phase0-kext/IntelGtCmd.hpp
+  DIRECT   phase0-kext/IntelGtFence.hpp
+  DIRECT   phase0-kext/IntelGtImage.hpp
+  DIRECT   phase0-kext/IntelGtProbe.cpp
+  DIRECT   phase0-kext/NV3050Probe.cpp
+  DIRECT   phase0-kext/NVFalcon.hpp
+  DIRECT   phase0-kext/NVGspBoot.hpp
+  DIRECT   phase0-kext/NVRiscvUcode.hpp
+  DIRECT   reference
+  DIRECT   reference/ga107-firmware
+  GLOB     reference/ga107-firmware/*.bin
+  DIRECT   reference/ga107-firmware/vbios-ga107.rom
+  DIRECT   reference/i915
+  TAIL     run-python-tests.bat
+  OUTSIDE  site-packages/tests/__init__.py
+  DIRECT   step7-results/step7-build-SUCCESS.log
+  TAIL     test_check_header_coverage.py
+  TAIL     test_documented_paths.py
+  BUILD    test_gsp_boot.exe
+  TAIL     test_gsp_stage.cpp
+  TAIL     test_intel_display_names.cpp
+  TAIL     test_kext_makefile.py
+  TAIL     test_line_endings.py
+  DIRECT   tests
+  GLOB     tests/*.cpp
+  DIRECT   tests/CMakeLists.txt
+  BUILD    tests/build
+  DIRECT   tests/build-msvc.bat
+  DIRECT   tests/check-kext-syntax.bat
+  DIRECT   tests/kextshim
+  DIRECT   tests/kextshim/IOKit/graphics/IOFramebuffer.h
+  DIRECT   tests/kextshim/libkern/libkern.h
+  DIRECT   tests/run-python-tests.bat
+  DIRECT   tests/test_check_count_floor.py
+  DIRECT   tests/test_decode.cpp
+  DIRECT   tests/test_documented_paths.py
+  DIRECT   tests/test_gsp_boot.cpp
+  DIRECT   tests/test_gsp_stage.cpp
+  DIRECT   tests/test_igpu_final_capture_embedded.py
+  DIRECT   tests/test_igpu_mmio_ranges.py
+  DIRECT   tests/test_intel_display.cpp
+  DIRECT   tests/test_intel_display_names.cpp
+  DIRECT   tests/test_intel_framebuffer.cpp
+  DIRECT   tests/test_intel_gpu_id.cpp
+  DIRECT   tests/test_intel_gt_fence.cpp
+  DIRECT   tests/test_intel_probe_fence_shape.py
+  DIRECT   tests/test_intel_probe_image_shape.py
+  DIRECT   tests/test_intel_probe_mmio_path.py
+  DIRECT   tests/test_intel_publisher_sample_shape.py
+  DIRECT   tests/test_intel_scanout.cpp
+  DIRECT   tests/test_line_endings.py
+  DIRECT   tests/test_parse_dcb.py
+  DIRECT   tests/test_parse_vbios.py
+  DIRECT   tests/test_probe_dead_read_publication.py
+  DIRECT   tests/test_probe_gsp_boot_publication.py
+  DIRECT   tests/test_probe_identity_publication.py
+  DIRECT   tests/test_probe_register_access_refusals.py
+  DIRECT   tests/test_probe_wpr2_publication.py
+  DIRECT   tests/test_riscv_ucode.cpp
+  DIRECT   tools
+  DIRECT   tools/check-documented-paths.py
+  DIRECT   tools/check-registers.py
+  DIRECT   tools/deliver-via-cd.py
+  DIRECT   tools/guest-build-kext.sh
+  DIRECT   tools/igpu-capture.sh
+  DIRECT   tools/igpu-final-capture.sh
+  DIRECT   tools/parse-dcb.py
+  DIRECT   tools/parse-vbios.py
+  DIRECT   tools/read-igpu-mmio.py
+  DIRECT   tools/read-igpu-mmio.sh
+  DIRECT   vbios-report.txt
+check-documented-paths: 183 documented paths all account for (3 ABSENT, 1 ABSOLUTE, 2 BUILD, 149 DIRECT, 2 GLOB, 1 OUTSIDE, 1 SYSTEM, 24 TAIL)
+  ok   check-documented-paths.py
+
+=== 7. Info.plist personalities name the target silicon ===
+accepted GA107 device IDs from DEVICE-IDS.md: 0x2582, 0x2584, 0x25A0, 0x25A2, 0x25A5, 0x25AB, 0x25AC, 0x25E0, 0x25E2, 0x25E5, 0x25EC
+accepted TGL device IDs from INTEL-DEVICE-IDS.md: 0x9A40, 0x9A49, 0x9A59, 0x9A60, 0x9A68, 0x9A70, 0x9A78, 0x9AC0, 0x9AC9, 0x9AD9, 0x9AF8
+  OK   IntelDisplayProbe.IOPCIMatch 0x9a688086 -- device 0x9A68 is a TGL ID in INTEL-DEVICE-IDS.md
+  OK   IntelFbPresentProbe.IOPCIMatch 0x9a688086 -- device 0x9A68 is a TGL ID in INTEL-DEVICE-IDS.md
+  OK   IntelGtBringup.IOPCIMatch 0x9a688086 -- device 0x9A68 is a TGL ID in INTEL-DEVICE-IDS.md
+  OK   IntelGtSurfaceStageService.IOPCIMatch 0x9a688086 -- device 0x9A68 is a TGL ID in INTEL-DEVICE-IDS.md
+  OK   IntelSinkCandidateService.IOPCIMatch 0x9a688086 -- device 0x9A68 is a TGL ID in INTEL-DEVICE-IDS.md
+  OK   NV3050Probe.IOPCIMatch 0x25a210de -- device 0x25A2 is a GA107 ID in DEVICE-IDS.md
+  OK   NVGspBootArgsRehearsalService.IOPCIMatch 0x25a210de -- device 0x25A2 is a GA107 ID in DEVICE-IDS.md
+  OK   NVGspQueueBackingService.IOPCIMatch 0x25a210de -- device 0x25A2 is a GA107 ID in DEVICE-IDS.md
+  OK   NVGspQueueObserver.IOPCIMatch 0x25a210de -- device 0x25A2 is a GA107 ID in DEVICE-IDS.md
+  OK   NVGspRmImageStageService.IOPCIMatch 0x25a210de -- device 0x25A2 is a GA107 ID in DEVICE-IDS.md
+  OK   NVGspWprBootUcodeStageService.IOPCIMatch 0x25a210de -- device 0x25A2 is a GA107 ID in DEVICE-IDS.md
+  OK   NVGspWprFactsObserver.IOPCIMatch 0x25a210de -- device 0x25A2 is a GA107 ID in DEVICE-IDS.md
+  OK   NVGspWprMetaStageService.IOPCIMatch 0x25a210de -- device 0x25A2 is a GA107 ID in DEVICE-IDS.md
+  OK   NVPeerMapperProbe.IOPCIMatch 0x25a210de -- device 0x25A2 is a GA107 ID in DEVICE-IDS.md
+check-kext-personalities: 14 personality(ies), 14 match token(s), all naming documented target silicon
+  ok   check-kext-personalities.py
+
+=== 8. Info.plist bundle identity agrees with the Makefile and sources ===
+check-kext-bundle: OK -- 66 checks, bundle identity agrees with phase0-kext/Makefile and phase0-kext/
+  ok   check-kext-bundle.py
+
+=== 9. every complete() is guarded by a flag that tracks its prepare() ===
+check-prepare-balance: OK -- 167 checks, every release is guarded by a flag that tracks its acquire (4 pair kind(s) known)
+  ok   check-prepare-balance.py
+
+=== 10. negative control -- baseline must PASS ===
+  ok   baseline
+
+=== 11. negative control -- each defect must FAIL ===
+  ok   NVNEG_BAD_OVERRIDE diagnosed
+  ok   NVNEG_BAD_FORMAT diagnosed
+  ok   NVNEG_TYPO_MEMBER diagnosed
+  ok   NVNEG_UNRELATED_CAST diagnosed
+  ok   NVNEG_DMA_MAPPING_INT diagnosed
+  ok   NVNEG_DMA_BAD_SEGFUNC diagnosed
+  ok   NVNEG_DMA_VOID_MAPPER diagnosed
+  ok   NVNEG_BMD_TYPO_MEMBER diagnosed
+  ok   NVNEG_BMD_ARITY diagnosed
+  ok   NVNEG_BMD_VOID_PTR diagnosed
+  ok   NVNEG_BMD_CONST_PREPARE diagnosed
+
+=== 12. every NVNEG_* block is enumerated, and vice versa ===
+  11 negative control(s), defined set == enumerated set
+    NVNEG_BAD_FORMAT
+    NVNEG_BAD_OVERRIDE
+    NVNEG_BMD_ARITY
+    NVNEG_BMD_CONST_PREPARE
+    NVNEG_BMD_TYPO_MEMBER
+    NVNEG_BMD_VOID_PTR
+    NVNEG_DMA_BAD_SEGFUNC
+    NVNEG_DMA_MAPPING_INT
+    NVNEG_DMA_VOID_MAPPER
+    NVNEG_TYPO_MEMBER
+    NVNEG_UNRELATED_CAST
+VERDICT: PASS
+  ok   check-negative-controls.py
+
+=== ALL SYNTAX GATES PASSED ===
+Reminder: this is a parse, not a build. STEP 7 still required.

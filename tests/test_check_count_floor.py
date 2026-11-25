@@ -1381,7 +1381,11 @@ MEASURED = {
     # judgement is about the register WORD rather than about which engine produced
     # it. Read a drop of twenty as a deleted loop bound; a deleted group of
     # hand-written ordering assertions moves it by less.
-    "test_intel_gt_reset": 139,
+    # 2026-11-15: fresh MSVC build and direct run, 305 checks, 0 failures.
+    #   test_intel_gt_reset 305 checks, 0 failures
+    # Adds the production BCS0 reset executor, golden register trace, bounded
+    # timeout/write failures, ownership guards and atomic queue-image refusal.
+    "test_intel_gt_reset": 305,
     # Measured 2026-10-12 by running tests/build/test_intel_gt_forcewake.exe,
     # first reading of a new suite:
     #   test_intel_gt_forcewake 188 checks, 0 failures
@@ -1404,7 +1408,10 @@ MEASURED = {
     # g++ -std=c++17 -Wall -Wextra -Wpedantic build, zero warnings,
     # exited 0. NOT yet an MSVC reading; tests\build-msvc.bat turns it into the
     # gate's own number. Eleven groups, testNegativeControls among them.
-    "test_intel_gt_teardown": 2370,
+    # 2026-11-15: fresh MSVC build and direct run, 2382 checks, 0 failures.
+    #   test_intel_gt_teardown 2382 checks, 0 failures
+    # Reset quiescence permits a fresh idle check, never completion or sleep.
+    "test_intel_gt_teardown": 2382,
     "test_intel_gt_batch": 289,
     "test_intel_gt_blt": 213,
     "test_intel_gt_image": 111,
@@ -1419,7 +1426,41 @@ MEASURED = {
     #   test_intel_gt_wa_bb 308 checks, 0 failures
     # Exit code 0. This is a fresh reading of a new suite, not an arithmetic
     # edit of an earlier count.
-    "test_intel_gt_wa_bb": 308,
+    # Re-measured 2026-11-15 in the isolated BCS0 workaround worktree (t-bb1812):
+    # g++ -std=c++17 -Wall -Wextra -Werror, exit 0, no warnings.
+    #   test_intel_gt_wa_bb 461 checks, 0 failures
+    # COPY AUX suffix and bounded four-page context placement/residency.
+    # Reproduced by the integrated MSVC build and direct run on 2026-11-15.
+    "test_intel_gt_wa_bb": 461,
+    # Measured 2026-11-15, t-8dcae7, g++ -std=c++17 -Wall -Wextra -Werror:
+    #   test_intel_gt_reg_semantics 644 checks, 0 failures
+    # Reproduced by the integrated MSVC build and direct run on 2026-11-15.
+    # Exact row/width/BAR resolution, callback journals, masked hardware-owned
+    # bits, issuance-only ACK/reset/doorbell paths and refusal before callbacks.
+    "test_intel_gt_reg_semantics": 644,
+    # Measured 2026-11-15, t-dc7e41, g++ -std=c++17 -Wall -Wextra -Werror:
+    #   test_intel_gt_mocs 350 checks, 0 failures
+    # UC3/L3 inheritance, masked CMD and context BLIT programming, real semantic
+    # write callbacks, ring prefix/wrap/capacity, restore proofs and quarantine.
+    "test_intel_gt_mocs": 350,
+    # Measured 2026-11-15, t-d3fc58, g++ -std=c++17 -Wall -Wextra -Werror:
+    #   test_intel_gt_mcr 349 checks, 0 failures
+    # Independent fuse/selector literals cover minconfig DSS selection, L3
+    # overlap/fallback, exact masks, RMW preservation and atomic refusals.
+    # Re-measured 2026-11-15, t-b25210, strict g++ C++17:
+    #   test_intel_gt_mcr 923 checks, 0 failures
+    # Adds callback journals, forcewake/ownership prerequisites, dual snapshots,
+    # read failures, instability and fresh output to the original topology tests.
+    "test_intel_gt_mcr": 923,
+    # Measured 2026-11-15: production upload runner, literal packet simulation,
+    # live-plane/PTE checks and interrupted multi-band uploads.
+    #   test_intel_gt_scanout 1190 checks, 0 failures
+    "test_intel_gt_scanout": 1190,
+    # Measured 2026-11-15: g++ C++17, -Wall -Wextra -Werror -Wpedantic,
+    # with the existing IntelDisplay multiline-comment warning suppressed.
+    # Scoped lifetime and legacy cross-connection compatibility; no GPU I/O.
+    #   test_intel_gt_client_surfaces 201 checks, 0 failures
+    "test_intel_gt_client_surfaces": 201,
     "test_decode": 186,
     # Re-measured 2026-11-03 by running tests/build/test_falcon.exe after the
     # NV-GSP-RISCV-STARTED predicate (t-84985c) and its table-driven host test
@@ -1434,7 +1475,10 @@ MEASURED = {
     # Exit code 0. This is a fresh reading, not an arithmetic edit of the 214
     # previously recorded here.
     "test_riscv_ucode": 250,
-    "test_gsp_boot": 368,
+    # 2026-11-15: direct g++ run after MAILBOX0 startup observation, exit 0.
+    #   test_gsp_boot 443 checks, 0 failures
+    # Reproduced by the fresh MSVC build and direct run the same day.
+    "test_gsp_boot": 443,
     "test_gsp_stage": 181,
     "test_intel_display": 480,
     "test_intel_gpu_id": 77,
@@ -1499,7 +1543,11 @@ MEASURED = {
     #   test_nv_gsp_wpr_image 97 checks, 0 failures
     #   test_nv_gsp_wpr_meta 78 checks, 0 failures
     "test_intel_gt_copy_plan": 75,
-    "test_intel_gt_csb": 149,
+    # Re-measured 2026-11-15, t-39b7db, g++ -std=c++17 -Wall -Wextra -Werror:
+    #   test_intel_gt_csb 602 checks, 0 failures
+    # Callback wait read/validate/ACK/commit journal, stale retries, wrap,
+    # partial failures, final-poll success and the 11000-entry hard cap.
+    "test_intel_gt_csb": 602,
     "test_intel_gt_dispatch": 30,
     "test_intel_gt_lrc": 74,
     "test_intel_gt_ppgtt": 82,
@@ -1514,7 +1562,11 @@ MEASURED = {
     "test_nv_gsp_bootargs_rehearsal": 28,
     "test_nv_gsp_booter_fuse": 62,
     "test_nv_gsp_cached_args": 77,
-    "test_nv_gsp_fw_container": 81,
+    # Re-measured 2026-11-15, t-24dd4f, g++ -std=c++17 -Wall -Wextra
+    # -Werror -Wpedantic: ELF32/64 metadata selection, release mismatch,
+    # critical-span overlap, output aliases and atomic refusals.
+    #   test_nv_gsp_fw_container 297 checks, 0 failures
+    "test_nv_gsp_fw_container": 297,
     "test_nv_gsp_libos_init": 79,
     "test_nv_gsp_queue_dma": 207,
     "test_nv_gsp_queue_init": 84,
@@ -1528,9 +1580,16 @@ MEASURED = {
     "test_nv_gsp_rm_image": 45,
     "test_nv_gsp_rpc_frame": 59,
     "test_nv_gsp_rpc_response": 544,
-    "test_nv_gsp_rpc_transaction": 73,
+    # Re-measured 2026-11-03 after the init-RPC transaction cases landed
+    # (t-ee79e7): tests/build/test_nv_gsp_rpc_transaction.exe exited 0 with
+    #   test_nv_gsp_rpc_transaction 151 checks, 0 failures
+    # (the 73 in the comment block above is the earlier reading).
+    "test_nv_gsp_rpc_transaction": 151,
     "test_nv_gsp_wpr_boot_ucode": 41,
-    "test_nv_gsp_wpr_ga107": 61,
+    # 2026-11-15: fresh MSVC build and direct run, 91 checks, 0 failures.
+    #   test_nv_gsp_wpr_ga107 91 checks, 0 failures
+    # Default heap boundaries and the fully aligned pre-scrubbed reservation.
+    "test_nv_gsp_wpr_ga107": 91,
     "test_nv_gsp_wpr_image": 97,
     "test_nv_gsp_wpr_meta": 78,
     # Measured 2026-11-01, later the same day: first readings of the three WPR
@@ -1609,7 +1668,13 @@ MEASURED = {
     "test_intel_plane_program_plan": 127,
     "test_intel_plane_retirement_evidence": 116,
     "test_intel_plane_transition_plan": 77,
-    "test_nv_gsp_booter_exec_sequence_plan": 110,
+    # Re-measured 2026-11-15 (t-03be1b), g++ 16.1.0 with -std=c++17
+    # -Wall -Wextra -Werror -Wpedantic; explicit NV_FIRMWARE_DIR points to
+    # read-only main firmware. Indexed SEC2 traces, late facts, DMA bounds,
+    # atomic refusals and retention checks; exit 0.
+    #   test_nv_gsp_booter_exec_sequence_plan 1560 checks, 0 failures
+    # Reproduced by the integrated MSVC build and direct run on 2026-11-15.
+    "test_nv_gsp_booter_exec_sequence_plan": 1560,
     "test_nv_gsp_booter_recovery_plan": 141,
     # Measured 2026-11-01, after the six above: first readings of the GSP
     # booter transaction-lifetime and transaction recovery-contract suites and
@@ -1655,7 +1720,14 @@ MEASURED = {
     # every size still matches; static calls 0 -> 14 (bare check renamed to
     # checkTrue) -> 31. MSVC gate reading, exited 0:
     #   test_intel_gt_surface_handle_abi 31 checks, 0 failures
-    "test_intel_gt_surface_handle_abi": 31,
+    # 2026-11-15: g++ -std=c++17 -Wall -Wextra -Werror, exit 0.
+    # Fixed ABI transport checks cover inline/OOL mixtures, exact descriptor
+    # lengths/capacities, 64-bit truncation and atomic refusal.
+    #   test_intel_gt_surface_handle_abi 113 checks, 0 failures
+    # Reproduced by the integrated MSVC build and direct run on 2026-11-15.
+    # Re-measured 2026-11-15 with selector 7 descriptor-input / inline-response coverage.
+    #   test_intel_gt_surface_handle_abi 123 checks, 0 failures
+    "test_intel_gt_surface_handle_abi": 123,
     "test_intel_sink_ggtt_txn": 32,
     # Measured 2026-11-01, after the three above: first readings of the last
     # 10 unregistered suites (t-3abea7), registered once main() ended on the
@@ -1711,7 +1783,53 @@ MEASURED = {
     # wins, it silently overrode this one, so it was removed. NOT yet an MSVC
     # reading; tests\build-msvc.bat turns it into the gate's own number.
     #   test_nv_gsp_boot_write_list 244 checks, 0 failures
-    "test_nv_gsp_boot_write_list": 244,
+    # Re-measured 2026-11-15 (t-579d56), warning-clean g++ C++17: source-backed
+    # ENGINE field-mask/RMW semantics and rejection controls added.
+    #   test_nv_gsp_boot_write_list 259 checks, 0 failures
+    # Re-measured in main with its preserved pre-existing header/test changes:
+    #   test_nv_gsp_boot_write_list 268 checks, 0 failures
+    "test_nv_gsp_boot_write_list": 268,
+    # Measured 2026-11-15 (t-18be89), isolated worktree: g++ 16.1.0,
+    # -std=c++17 -Wall -Wextra -Werror -Wpedantic; exit 0. Synthetic FWSEC
+    # V2/V3 DMEM and command ABI cases; no real firmware or hardware execution.
+    #   test_nv_gsp_fwsec_frts 660 checks, 0 failures
+    # Reproduced after main-checkout integration by MSVC, 2026-11-15; exit 0.
+    # Re-measured 2026-11-15 (t-f1d3e4), same warning-clean g++ C++17 flags:
+    # V3 GSP-Falcon execution/image validation and result-observation tests.
+    #   test_nv_gsp_fwsec_frts 932 checks, 0 failures
+    "test_nv_gsp_fwsec_frts": 932,
+    # Measured 2026-11-15 (t-a18bdb), g++ 16.1.0, -std=c++17 -Wall -Wextra
+    # -Werror -Wpedantic; explicit NV_FIRMWARE_DIR reads main firmware only.
+    # Production runner over synthetic journalled I/O/time; exit 0.
+    #   test_nv_gsp_booter_sec2_runner 1543 checks, 0 failures
+    # Reproduced by the integrated MSVC build and direct run on 2026-11-15.
+    "test_nv_gsp_booter_sec2_runner": 1543,
+    # Measured 2026-11-15 (t-ac0e59), g++ 16.1.0 with -std=c++17 -Wall
+    # -Wextra -Werror -Wpedantic: production FWSEC runner, fully synthetic
+    # firmware/register/time fixture, exit 0. No hardware execution evidence.
+    #   test_nv_gsp_fwsec_frts_runner 391 checks, 0 failures
+    "test_nv_gsp_fwsec_frts_runner": 391,
+    # Measured 2026-11-15 (t-579d56), g++ -std=c++17 -Wall -Wextra -Werror
+    # -Wpedantic, read-only real Booter plus synthetic FWSEC/register/mapping.
+    #   test_nv_gsp_boot_prefix 195 checks, 0 failures
+    "test_nv_gsp_boot_prefix": 195,
+    # Measured 2026-11-15: g++ C++17 -Wall -Wextra -Werror -Wpedantic.
+    # Callback-driven 610 wire/queue execution and init-done fault injection.
+    #   test_nv_gsp_boot_completion 1016 checks, 0 failures
+    "test_nv_gsp_boot_completion": 1016,
+    # NV-GSP-INIT-RPCS-GAP (t-ee79e7, gap row 13): host suite for
+    # phase0-kext/NVGspInitRpcPlan.hpp (init-RPC send order and count).
+    # Measured 2026-11-03 with MSVC: after tests\build-msvc.bat (104/104 ctest
+    # passed), tests/build/test_nv_gsp_init_rpc_plan.exe exited 0 with
+    #   test_nv_gsp_init_rpc_plan 89 checks, 0 failures
+    "test_nv_gsp_init_rpc_plan": 89,
+    # NV-GSP-FWSEC-PARSE (t-7c8233): host suite for
+    # phase0-kext/NVGspFwsecVbios.hpp. It was registered in tests/CMakeLists.txt
+    # without a floor entry, so test_every_suite_on_disk_has_a_recorded_count
+    # failed on it. Measured 2026-11-03 with MSVC: after tests\build-msvc.bat
+    # (104/104 ctest passed), tests/build/test_nv_gsp_fwsec_vbios.exe exited 0 with
+    #   test_nv_gsp_fwsec_vbios 207 checks, 0 failures
+    "test_nv_gsp_fwsec_vbios": 207,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

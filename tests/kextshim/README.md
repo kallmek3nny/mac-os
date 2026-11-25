@@ -12,6 +12,12 @@ tests said nothing about whether the IOKit shell parses —
 `OSDeclareDefaultStructors`, `APPLE_KEXT_OVERRIDE`, `IOMemoryMap` calls, and
 the `Info.plist` personality were all unverified by construction.
 
+That blocker has since closed. Step 7 was answered on 2026-08-14: the kext
+builds and links against Apple's real KPI in the macOS 15.7.9 (24G830) guest
+(`step7-results/step7-build-SUCCESS.log`). The shim is still the fast
+Windows-side parse gate, but a green run here is no longer the strongest compile
+evidence the project has. The kext has still never been `kextload`ed.
+
 clang 19.1.5 ships inside Visual Studio 2022
 (`VC\Tools\Llvm\bin\clang++.exe`). Pointed at these stubs it parses the kext.
 

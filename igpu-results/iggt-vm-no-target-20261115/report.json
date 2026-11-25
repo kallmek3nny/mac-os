@@ -1,0 +1,70 @@
+{
+  "requested_stage": 3,
+  "scope": "driver-published boot-stage evidence",
+  "checks": [
+    {
+      "name": "8086:9a68 provider count",
+      "status": "INCOMPLETE",
+      "observed": 0,
+      "expected": 1,
+      "detail": ""
+    }
+  ],
+  "properties": {},
+  "status": "INCOMPLETE",
+  "captured_at_utc": "2026-11-15T17:44:29.367151+00:00",
+  "collector_sha256": "c508f5238531f234294a9ca51ceddbcd7b8a94156cf4c9dfad1a6890fb373679",
+  "commands": [
+    {
+      "argv": [
+        "/usr/sbin/ioreg",
+        "-a",
+        "-l",
+        "-p",
+        "IOService",
+        "-r",
+        "-c",
+        "IOPCIDevice",
+        "-d",
+        "2"
+      ],
+      "exit_code": 0,
+      "stdout": "ioreg-pci.plist",
+      "stderr": "ioreg-pci.plist.stderr.txt"
+    },
+    {
+      "argv": [
+        "/usr/sbin/sysctl",
+        "-n",
+        "kern.bootargs"
+      ],
+      "exit_code": 0,
+      "stdout": "boot-args.txt",
+      "stderr": "boot-args.txt.stderr.txt"
+    },
+    {
+      "argv": [
+        "/usr/bin/sw_vers"
+      ],
+      "exit_code": 0,
+      "stdout": "system-version.txt",
+      "stderr": "system-version.txt.stderr.txt"
+    },
+    {
+      "argv": [
+        "/usr/bin/log",
+        "show",
+        "--last",
+        "10m",
+        "--style",
+        "syslog",
+        "--predicate",
+        "eventMessage CONTAINS \"IntelGtBringup:\" OR eventMessage CONTAINS \"IntelGtScanout:\""
+      ],
+      "exit_code": 0,
+      "stdout": "driver-log.txt",
+      "stderr": "driver-log.txt.stderr.txt"
+    }
+  ],
+  "running_boot_args": ""
+}

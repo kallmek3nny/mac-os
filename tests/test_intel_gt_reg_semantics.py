@@ -34,13 +34,16 @@ WHICH one broke:
             register set to read back 0.
   ack       ACK_REGISTER rows cite the matching FORCEWAKE_ACK_* define at
             ackOffset; every other row has ackOffset 0.
-  hwowned   hwOwnedMask and hwOwnedCite come together, the cited define
-            evaluates to the mask, and a READBACK_EQUAL row owns no bits.
+  hwowned   hwOwnedMask and hwOwnedCite come together, the cited bit defines
+            OR to the mask, and a READBACK_EQUAL row owns no bits.
   unread    no vendored source reads a WRITE_ONLY or DOORBELL location back.
   consts    *_I915_<value> names match their values, and the masked-field
             shift and the BCS0 base match their vendored definitions.
-  isolated  the header has no MMIO spelling, includes only IntelGtCmd.hpp,
-            and no other phase0-kext source includes it or uses its names.
+  isolated  the header has no MMIO spelling and includes only IntelGtCmd.hpp;
+            only IntelGtBringup.cpp may consume it, never the read-only probe.
+  wiring    IntelGtBringup::write32 is the sole consumer, retains its ownership
+            and BAR gates, delegates the exact write and returns its verdict.
+            The interrupt writer cannot reach this helper.
 
 Design rule, carried from the sibling gates: the live tree and every mutant
 go through ONE audit() function. Mutants are planted in a TEMP COPY (the
@@ -60,6 +63,7 @@ ROOT = os.path.dirname(HERE)
 KEXT_DIR = 'phase0-kext'
 I915_DIR = os.path.join('reference', 'i915')
 HEADER = 'IntelGtRegSemantics.hpp'
+BRINGUP = 'IntelGtBringup.cpp'
 ALLOWED_INCLUDES = ('IntelGtCmd.hpp',)
 SOURCE_EXTS = ('.c', '.cpp', '.h', '.hpp', '.m', '.mm')
 
@@ -131,7 +135,7 @@ BLT_BASE_RE = re.compile(
 DEFINE_LINE_RE = re.compile(r'#define\s+(\w+)\s+(.+?)\s*$')
 STORE_RE = re.compile(
     r'\b(?:writel|writeq|ENGINE_WRITE_FW|ENGINE_WRITE|intel_uncore_write_fw'
-    r'|intel_uncore_write|raw_reg_write)\s*\(')
+    r'|intel_uncore_write|raw_reg_write|wa_masked_field_set|wa_write_clr_set)\s*\(')
 # Stores whose register argument is a symbol: the cited line must name the
 # row's register.
 NAMED_STORE_RE = re.compile(r'\b(ENGINE_WRITE(?:_FW)?|raw_reg_write)\s*\(')
@@ -149,7 +153,7 @@ WAIT_CLEARED_RE = re.compile(
     r'\s*([^,()]+?)\s*,\s*0\s*,')
 MASKED_IDIOM_RE = re.compile(
     r'\b_MASKED_BIT_ENABLE\s*\(|\b_MASKED_BIT_DISABLE\s*\(|\b_?_MASKED_FIELD\s*\('
-    r'|0xffff\s*<<\s*16')
+    r'|\bwa_masked_field_set\s*\(|0xffff\s*<<\s*16')
 QUEUE_LOW_RE = re.compile(
     r'writel\(\s*lower_32_bits\(desc\)\s*,'
     r'\s*execlists->submit_reg\s*\+\s*port\s*\*\s*2\s*\)')
@@ -162,7 +166,7 @@ MMIO_SPELLING_RE = re.compile(
     r'|getBytesNoCopy|IOMemoryMap)\b')
 USE_RE = re.compile(
     r'#\s*include\s*["<][^">]*IntelGtRegSemantics\.hpp[">]'
-    r'|\bigGtRegSemanticsRow\b|\bIGGtRegSemantics\b|\bIG_GTRS_\w+')
+    r'|\bigGtReg\w+\b|\bIGGtReg\w+\b|\bIG_GTRS_\w+')
 
 
 def strip_comments(src, keep_strings=True):
@@ -349,6 +353,19 @@ def check_row(tree, row, fail):
                  % (row.width, want))
 
     if k is not None:
+        # These two framework calls describe register operations, not raw
+        # stores. Re-derive their masked/unmasked meaning from their owners;
+        # accepting the call name alone would make the new rows vacuous.
+        if re.search(r'\bwa_(?:masked_field_set|write_clr_set)\s*\(', k):
+            wa = '\n'.join(tree.vendored('intel_workarounds.c') or ())
+            masked_owner = re.search(
+                r'wa_masked_field_set\([^}]+wa_add\(wal, reg, 0, _MASKED_FIELD\(mask, val\), mask, true\);', wa)
+            plain_owner = re.search(
+                r'wa_write_clr_set\([^}]+wa_add\(wal, reg, clear, set, clear \| set, false\);', wa)
+            uses_masked = re.search(r'\bwa_masked_field_set\s*\(', k)
+            if ((uses_masked and not masked_owner) or
+                    (not uses_masked and not plain_owner) or row.name not in k):
+                fail('kind', row.name, 'WA register operation owner or named target not established')
         masked = MASKED_IDIOM_RE.search(k)
         named = re.search(STORE_RE.pattern + r'[^;]*\b' + re.escape(row.name)
                           + r'\b', k)
@@ -390,6 +407,8 @@ def check_row(tree, row, fail):
             else:
                 ok = bool(re.search(r'POSTING_READ\s*\([^)]*\b'
                                     + re.escape(row.name) + r'\b', v))
+                if k is not None and re.search(r'\bwa_write_clr_set\s*\(', k):
+                    ok = 'intel_uncore_read_fw' in v and 'wa_verify' in v
         elif row.verify == MASKED_FIELD:
             ok = bool(MASKED_FIELD_DEFINE_RE.search(v))
         elif row.verify == INDIRECT_ONLY:
@@ -444,9 +463,18 @@ def check_row(tree, row, fail):
              'the low 16 bits')
     h = texts.get('hcite')
     if h is not None and row.hw:
-        value = eval_define(tree, CITE_RE.match(row.hcite).group(1), h)
+        # A contiguous cite may name multiple hardware-owned bits, e.g.
+        # RESET_CTL_CAT_ERROR and RESET_CTL_READY_TO_RESET. Every cited line
+        # must be evaluable; a partial parse cannot silently drop a status bit.
+        value = 0
+        for line in h.splitlines():
+            part = eval_define(tree, CITE_RE.match(row.hcite).group(1), line)
+            if part is None:
+                value = None
+                break
+            value |= part
         if value is None:
-            fail('hwowned', row.name, '%s is not a define this gate can '
+            fail('hwowned', row.name, '%s is not a set of defines this gate can '
                  'evaluate' % row.hcite)
         elif value != row.hw:
             fail('hwowned', row.name, '%s evaluates to 0x%X, row says 0x%X'
@@ -539,6 +567,61 @@ def check_consts(tree, defines, fail):
                      % (fname, int(m.group(1), 0), ours))
 
 
+def method_span(code, name):
+    """Brace-balanced method range; ignore comments and quoted braces."""
+    safe = _TOKEN.sub(lambda m: ' ' * len(m.group(0)), code)
+    found = re.search(r'\b(?:bool|void|UInt32|IOReturn|IGGtMocsIo)\s+IntelGtBringup::' + name
+                      + r'\s*\([^)]*\)\s*\{', safe)
+    if not found:
+        return None
+    start = found.end() - 1
+    depth = 0
+    for end in range(start, len(safe)):
+        depth += (safe[end] == '{') - (safe[end] == '}')
+        if depth == 0:
+            return start, end + 1
+    return None
+
+
+def check_bringup(raw, fail):
+    if INCLUDE_RE.findall(strip_comments(raw)).count(HEADER) != 1:
+        fail('wiring', BRINGUP, 'requires exactly one semantics-header include')
+    code = strip_comments(raw, keep_strings=False)
+    span = method_span(code, 'write32')
+    if span is None:
+        fail('wiring', BRINGUP, 'write32 consumer missing or malformed')
+        return
+    body = code[span[0]:span[1]]
+    compact = re.sub(r'\s+', '', body)
+    guard = ('{if(!fStage||!fOpened||!fMMIO||(o&3)||'
+             '(UInt64)o+4>fBarBytes)returnfalse;')
+    if not compact.startswith(guard):
+        fail('wiring', BRINGUP, 'ownership/alignment/BAR guard must precede the write path')
+    if compact.count('igGtRegWrite32(&io,fBarBytes,o,v,&result)') != 1:
+        fail('wiring', BRINGUP, 'exact location, value and BAR bound must reach the semantic writer')
+    if not compact.endswith('returnigGtRegWriteAccepted(verdict);}'):
+        fail('wiring', BRINGUP, 'write32 must return the semantic verdict, not generic readback or true')
+    if (len(re.findall(r'\bread32\s*\(', body)) != 1 or
+            'returnstatic_cast<IntelGtBringup*>(context)->read32(offset);' not in compact):
+        fail('wiring', BRINGUP, 'readback belongs only in the helper-controlled load callback')
+    # The generic accessors log and publish; reaching them indirectly from the
+    # primary interrupt path is just as invalid as calling this helper there.
+    for name in ('irqWrite32', 'irqFilter'):
+        irq = method_span(code, name)
+        if irq is None:
+            fail('wiring', BRINGUP, '%s primary-interrupt path missing' % name)
+            continue
+        unsafe = re.search(r'\b(?:read32|write32|GTLOG|IOLog|setProperty|IOSleep|'
+                           r'IOMalloc\w*|IOLockAlloc|IOLockLock|IOLockSleep\w*)\s*\('
+                           r'|\bnew\b', code[irq[0]:irq[1]])
+        if unsafe:
+            fail('wiring', BRINGUP, '%s reaches thread-context operation %s'
+                 % (name, unsafe.group(0)))
+    for use in USE_RE.finditer(code):
+        if not span[0] <= use.start() < span[1]:
+            fail('wiring', BRINGUP, 'semantics use outside write32: %s' % use.group(0))
+
+
 def check_isolated(root, raw, fail):
     for m in MMIO_SPELLING_RE.finditer(strip_comments(raw, keep_strings=False)):
         fail('isolated', HEADER, 'MMIO spelling %r outside a comment'
@@ -548,15 +631,20 @@ def check_isolated(root, raw, fail):
             fail('isolated', HEADER, 'includes %s; the table stays '
                  'dependency-free' % inc)
     kext = os.path.join(root, KEXT_DIR)
+    consumer = os.path.join(kext, BRINGUP)
+    if os.path.isfile(consumer):
+        check_bringup(_read(consumer), fail)
+    else:
+        fail('wiring', BRINGUP, 'required consumer missing')
     for fname in sorted(os.listdir(kext)):
         path = os.path.join(kext, fname)
-        if (fname == HEADER or not fname.endswith(SOURCE_EXTS)
+        if (fname in (HEADER, BRINGUP) or not fname.endswith(SOURCE_EXTS)
                 or not os.path.isfile(path)):
             continue
         m = USE_RE.search(strip_comments(_read(path)))
         if m:
-            fail('isolated', fname, 'reaches the semantics table (%s); it '
-                 'has no call sites yet' % m.group(0).strip())
+            fail('isolated', fname, 'reaches the semantics helper (%s); only '
+                 'IntelGtBringup::write32 may consume it' % m.group(0).strip())
 
 
 def audit(root):
@@ -595,6 +683,9 @@ class IntelGtRegSemanticsGate(unittest.TestCase):
         self.hdr = os.path.join(self.root, KEXT_DIR, HEADER)
         self.original = _read(os.path.join(ROOT, KEXT_DIR, HEADER))
         self.write(self.hdr, self.original)
+        self.bringup = os.path.join(self.root, KEXT_DIR, BRINGUP)
+        self.original_bringup = _read(os.path.join(ROOT, KEXT_DIR, BRINGUP))
+        self.write(self.bringup, self.original_bringup)
 
     @staticmethod
     def write(path, text):
@@ -626,6 +717,13 @@ class IntelGtRegSemanticsGate(unittest.TestCase):
         self.assertEqual(n, 1, pattern)
         self.write(path, src)
 
+    def plant_writer(self, before, after):
+        start, end = method_span(self.original_bringup, 'write32')
+        body = self.original_bringup[start:end]
+        self.assertEqual(body.count(before), 1)
+        self.write(self.bringup, self.original_bringup[:start]
+                   + body.replace(before, after) + self.original_bringup[end:])
+
     def assertBroke(self, subject, *props):
         failures, _ = audit(self.root)
         self.assertTrue(failures, 'mutant passed')
@@ -639,13 +737,13 @@ class IntelGtRegSemanticsGate(unittest.TestCase):
         """The real header against the real vendored tree."""
         failures, rows = audit(ROOT)
         self.assertEqual(failures, [])
-        self.assertEqual(rows, 21)
+        self.assertEqual(rows, 23)
 
     def test_untouched_copy_passes(self):
         """The baseline every control below is planted into."""
         failures, rows = audit(self.root)
         self.assertEqual(failures, [])
-        self.assertEqual(rows, 21)
+        self.assertEqual(rows, 23)
 
     def test_wrong_offset_fails_define(self):
         self.plant_row('RING_HWS_PGA', 0x80, offset='0x84')
@@ -668,6 +766,26 @@ class IntelGtRegSemanticsGate(unittest.TestCase):
                        verify=READBACK_EQUAL)
         self.assertBroke('RING_MODE_GEN7', 'kind', 'verify')
 
+    def test_command_cache_default_must_be_masked(self):
+        self.plant_row('RING_CMD_CCTL', 0xC4, kind=PLAIN, verify=READBACK_EQUAL)
+        self.assertBroke('RING_CMD_CCTL', 'kind', 'verify')
+
+    def test_blit_cache_default_must_be_unmasked(self):
+        self.plant_row('BLIT_CCTL', 0x204, kind=MASKED, verify=MASKED_FIELD)
+        self.assertBroke('BLIT_CCTL', 'kind', 'verify')
+
+    def test_masked_wa_owner_is_checked(self):
+        self.plant_vendored('intel_workarounds.c',
+                            r'(wa_add\(wal, reg, 0, _MASKED_FIELD\(mask, val\), mask, )true',
+                            r'\g<1>false')
+        self.assertBroke('RING_CMD_CCTL', 'kind')
+
+    def test_plain_wa_owner_is_checked(self):
+        self.plant_vendored('intel_workarounds.c',
+                            r'(wa_add\(wal, reg, clear, set, clear \| set, )false',
+                            r'\g<1>true')
+        self.assertBroke('BLIT_CCTL', 'kind')
+
     def test_doorbell_readback_fails_pair(self):
         """The hazard the table exists for: proving a doorbell by readback."""
         self.plant_row('RING_EXECLIST_CONTROL', 0x550, verify=READBACK_EQUAL)
@@ -688,7 +806,7 @@ class IntelGtRegSemanticsGate(unittest.TestCase):
         self.write(self.hdr, self.original[:m.start()]
                    + self.original[m.end() + tail.end():])
         failures, rows = audit(self.root)
-        self.assertEqual(rows, 20)
+        self.assertEqual(rows, 22)
         self.assertEqual({s for _, s, _ in failures},
                          {'table', 'RING_EXECLIST_SQ_CONTENTS'}, failures)
         self.assertEqual({p for p, _, _ in failures}, {'table', 'queue'})
@@ -696,6 +814,10 @@ class IntelGtRegSemanticsGate(unittest.TestCase):
     def test_wrong_hw_owned_mask_fails_hwowned(self):
         self.plant_row('RING_MI_MODE', 0x9C, hw='0x100')
         self.assertBroke('RING_MI_MODE', 'hwowned')
+
+    def test_cat_error_cannot_be_omitted_from_hw_owned_mask(self):
+        self.plant_row('RING_RESET_CTL', 0xD0, hw='0x2')
+        self.assertBroke('RING_RESET_CTL', 'hwowned')
 
     def test_uncited_hw_owned_mask_fails_hwowned(self):
         self.plant_row('RING_CONTEXT_STATUS_PTR', 0x3A0, hcite='')
@@ -740,10 +862,63 @@ class IntelGtRegSemanticsGate(unittest.TestCase):
                           r' { *r = 0u; }\n')
         self.assertBroke(HEADER, 'isolated')
 
-    def test_call_site_fails_isolated(self):
-        self.write(os.path.join(self.root, KEXT_DIR, 'IntelGtBringup.cpp'),
-                   '#include "IntelGtRegSemantics.hpp"\n')
-        self.assertBroke('IntelGtBringup.cpp', 'isolated')
+    def test_include_without_consumer_fails_wiring(self):
+        self.write(self.bringup, '#include "IntelGtRegSemantics.hpp"\n')
+        self.assertBroke(BRINGUP, 'wiring')
+
+    def test_missing_consumer_fails_wiring(self):
+        os.remove(self.bringup)
+        self.assertBroke(BRINGUP, 'wiring')
+
+    def test_probe_must_not_include_or_call_the_writer(self):
+        path = os.path.join(self.root, KEXT_DIR, 'IntelGtProbe.cpp')
+        for text in ('#include "IntelGtRegSemantics.hpp"\n',
+                     'void probe() { igGtRegWrite32(nullptr, 0, 0, 0, nullptr); }\n'):
+            with self.subTest(text=text):
+                self.write(path, text)
+                self.assertBroke('IntelGtProbe.cpp', 'isolated')
+
+    def test_missing_helper_call_fails_wiring(self):
+        self.plant_writer('igGtRegWrite32(', 'unrelatedWriter(')
+        self.assertBroke(BRINGUP, 'wiring')
+
+    def test_wrong_bar_bound_fails_wiring(self):
+        self.plant_writer('&io,fBarBytes,o,v,&result', '&io,0xffffffffu,o,v,&result')
+        self.assertBroke(BRINGUP, 'wiring')
+
+    def test_missing_ownership_gate_fails_wiring(self):
+        self.plant_writer('!fOpened || ', '')
+        self.assertBroke(BRINGUP, 'wiring')
+
+    def test_bypassed_verdict_fails_wiring(self):
+        self.plant_writer('return igGtRegWriteAccepted(verdict);', 'return true;')
+        self.assertBroke(BRINGUP, 'wiring')
+
+    def test_generic_post_write_readback_fails_wiring(self):
+        self.plant_writer('return igGtRegWriteAccepted(verdict);',
+                          'return read32(o) != 0xffffffff;')
+        self.assertBroke(BRINGUP, 'wiring')
+
+    def test_interrupt_writer_cannot_consume_the_helper(self):
+        start, _ = method_span(self.original_bringup, 'irqWrite32')
+        self.write(self.bringup, self.original_bringup[:start + 1]
+                   + '\n    IGGtRegWriteResult r={}; (void)r;\n'
+                   + self.original_bringup[start + 1:])
+        self.assertBroke(BRINGUP, 'wiring')
+
+    def test_interrupt_writer_cannot_delegate_to_generic_writer(self):
+        start, end = method_span(self.original_bringup, 'irqWrite32')
+        self.write(self.bringup, self.original_bringup[:start]
+                   + '{ write32(o,v); }' + self.original_bringup[end:])
+        self.assertBroke(BRINGUP, 'wiring')
+
+    def test_interrupt_filter_cannot_log_or_allocate(self):
+        start, _ = method_span(self.original_bringup, 'irqFilter')
+        for statement in ('GTLOG("unexpected");', 'IOMalloc(4);', 'IOSleep(1);'):
+            with self.subTest(statement=statement):
+                self.write(self.bringup, self.original_bringup[:start + 1]
+                           + statement + self.original_bringup[start + 1:])
+                self.assertBroke(BRINGUP, 'wiring')
 
     def test_comment_mention_is_not_a_call_site(self):
         """Prose about the table is documentation, not wiring."""

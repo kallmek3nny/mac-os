@@ -1,6 +1,8 @@
 downloads/
 reference/open-gpu-kernel-modules/
+build/
 tests/build/
+tests/build-gcc/
 __pycache__/
 .pytest_cache/
 *.pyc
@@ -8,6 +10,7 @@ __pycache__/
 *.ilk
 *.pdb
 *.obj
+*.exe
 
 # Apple binaries extracted from the macOS guest (dyld shared cache, dylibs,
 # Metal driver bundles, metallibs). Local reverse-engineering reference only;

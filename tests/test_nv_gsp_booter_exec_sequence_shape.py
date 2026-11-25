@@ -2,6 +2,7 @@
 """Pin the GA107 SEC2 executor planner as pure, semantic, and fail-closed."""
 
 from pathlib import Path
+import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,14 +20,38 @@ for forbidden in (
     "regRead",
     "fBar0Base",
     "volatile",
-    "NV_PFALCON",
-    "NV_PRISCV",
     "registerOffset",
     "writeStep",
     "commandStream",
 ):
     if forbidden in text:
-        fail(f"planner leaks a runtime/register programming surface: {forbidden}")
+        fail(f"planner leaks a runtime programming surface: {forbidden}")
+
+
+def runtime_io_call(source: str) -> bool:
+    # The indexed SEC2 extension deliberately carries register constants in
+    # step.reg/value. Those data expressions do not access a GPU. The I/O
+    # boundary remains forbidden, including the existing GSP writer callback.
+    source = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*.*?\*/',
+                    "", source, flags=re.S)
+    return bool(re.search(
+        r"\b(?:read32|write32|nvGspBootRead|nvGspBootWrite|OSRead\w*|OSWrite\w*)\s*\(",
+        source))
+
+
+if runtime_io_call(text):
+    fail("pure SEC2 planner calls a hardware I/O boundary")
+
+# Controls preserve the meaningful distinction behind this gate: allowing a
+# staged address must never allow the same address to be read or written.
+if runtime_io_call("step.reg = nvSecFalconReg(NV_PFALCON_FALCON_CPUCTL);"):
+    fail("purity check mistakes address composition for hardware access")
+if runtime_io_call('// intended consumer: nvGspBootWrite()\nconst char *s = "write32(reg, value)";'):
+    fail("purity check mistakes comments or strings for hardware access")
+for mutation in ("write32(step.reg, step.value);", "nvGspBootWrite(m, step.reg, step.value);",
+                 "OSReadLittleInt32(bar, step.reg);"):
+    if not runtime_io_call(mutation):
+        fail("purity check missed an injected hardware call")
 
 start = text.find("struct NVGspBooterExecSequencePlan {")
 if start < 0:
@@ -69,7 +94,7 @@ for item in required:
     if item not in text:
         fail(f"missing pinned safety/source fact: {item}")
 
-if "staged.runtimeWriteAuthorized = true;" in text:
+if re.search(r"\bruntimeWriteAuthorized\s*=\s*true\s*;", text):
     fail("pure planner must never authorize runtime writes")
 
 print("GA107 SEC2 exec-sequence source shape: all checks passed")

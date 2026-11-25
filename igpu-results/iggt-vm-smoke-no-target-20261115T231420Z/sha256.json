@@ -1,0 +1,16 @@
+{
+  "before/boot-args.txt": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+  "before/boot-args.txt.stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "before/driver-log.txt": "8d3856fd1b1c984ab3f9f7f4db238d8dede1155d175eb017c780fe999fb72489",
+  "before/driver-log.txt.stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "before/ioreg-pci.plist": "27281ed11f2da3468748c67c76e1d15173f22305b293fe1eefe983ecc96c54e8",
+  "before/ioreg-pci.plist.stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "before/report.json": "8b0b276cc522bdb0c33d11c0fd67ae861f325af00900abd9802382d7da1663bf",
+  "before/report.txt": "8cd1c5bda7206d8e256c1c70590d443f1971527bda92b403c0c9e26b163f327c",
+  "before/system-version.txt": "31fd674ddb951680692d7b68cafdeab5baa6b3e82aae843269dad73b53f25fc5",
+  "before/system-version.txt.stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "boot-before.stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "boot-before.stdout.txt": "4316679ff58cc9e7226581508ffaf5dec6390cccdf7a74203578c6568e72ab48",
+  "report.json": "bf2c3205d21bb50c8379ed4aefa3247e677fdca3a859c7070298eaef27b92339",
+  "report.txt": "ae3a3482912cf2d26df8c0c3c54cb0ed7f634b2b45550e03a3fedb16f52bb7cf"
+}

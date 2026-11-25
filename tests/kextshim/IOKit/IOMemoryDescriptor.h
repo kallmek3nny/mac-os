@@ -10,6 +10,14 @@
 #include <IOKit/IOTypes.h>
 #include <libkern/c++/OSObject.h>
 
+// Available to every memory descriptor, not only IOBufferMemoryDescriptor.
+// The base-class prepare()/complete() declarations below use these defaults.
+#define kIODirectionNone  0x0
+#define kIODirectionIn    0x1
+#define kIODirectionOut   0x2
+#define kIODirectionOutIn 0x3
+#define kIODirectionInOut 0x3
+
 class IOMemoryMap : public OSObject {
 public:
     virtual IOVirtualAddress getVirtualAddress();
@@ -31,6 +39,15 @@ class IOMemoryDescriptor : public OSObject {
 public:
     virtual IOMemoryMap *map(IOOptionBits options = 0);
     virtual IOByteCount  getLength() const;
+
+    // xnu-11417.140.69: prepared descriptor byte transfers, with the request
+    // direction Out and response direction In. Exact signatures and source
+    // links: reference/apple-iokit-transport/PROVENANCE.md. prepare/complete
+    // are non-pure here to keep this intentionally flattened shim concrete.
+    virtual IOByteCount readBytes(IOByteCount offset, void *bytes, IOByteCount withLength);
+    virtual IOByteCount writeBytes(IOByteCount offset, const void *bytes, IOByteCount withLength);
+    virtual IOReturn prepare(IODirection forDirection = kIODirectionNone);
+    virtual IOReturn complete(IODirection forDirection = kIODirectionNone);
 
     // Added for t-0b7117. IntelSinkCandidateService.cpp:454 calls
     // getPhysicalSegment(0, &segmentBytes, kIOMemoryMapperNone). LP64

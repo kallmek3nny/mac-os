@@ -5,6 +5,16 @@ two unnecessary. It needs **no password** and **no long typing** — one short
 command at the macOS console, once, and every future host→guest operation runs
 without a human.
 
+**Done 2026-08-14 — nothing on this card is still asked of the operator.** The
+host's public key is in the guest's `~/.ssh/authorized_keys`, and that was
+shown by using it: `scp -P 2222 kenny@127.0.0.1:<log>` returned
+`step7-results/step7-build.log` byte-for-byte, 1582 bytes, with no password and
+nobody at the console. The STEP 7 build was launched over the same channel (see
+`OPERATOR-ACTION-step7-build.md`). Do not run the command below again: the key
+is already there, and the host-side server it fetches from may no longer be
+running. The card stays as the record of how the channel works and how to
+repair it.
+
 ---
 
 ## The command
@@ -75,6 +85,11 @@ vmnet8 address and therefore the host talking to itself.
 As of filing, the log holds five entries and **all five are from
 `192.168.255.1`**. Every one is a host-side verification curl. The guest has
 never fetched.
+
+That was the log at filing time. The key has since been installed (see the
+banner at the top), so this paragraph no longer shows that the guest cannot
+reach the server. The card does not record whether the key arrived through this
+fetch or by another route.
 
 ---
 

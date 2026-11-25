@@ -1,0 +1,20 @@
+clang++ -arch x86_64 -std=c++17 -Wall -Wextra -Werror -Wpedantic -fsyntax-only -x c++ -mkernel -fapple-kext -fno-rtti -fno-exceptions -fno-builtin -nostdinc -nostdinc++ /Users/kenny/nv3050-native-20261115T174738Z/phase0-kext/NVGspFwsecFrtsExec.hpp /Users/kenny/nv3050-native-20261115T174738Z/phase0-kext/NVGspBooterSec2Runner.hpp
+/Users/kenny/nv3050-native-20261115T174738Z/phase0-kext/NVGspFwsecFrtsExec.hpp:71:27: error: unused function 'nvFwsecFrtsExecVerdictName' [-Werror,-Wunused-function]
+   71 | static inline const char *nvFwsecFrtsExecVerdictName(NVFwsecFrtsExecVerdict v)
+      |                           ^~~~~~~~~~~~~~~~~~~~~~~~~~
+/Users/kenny/nv3050-native-20261115T174738Z/phase0-kext/NVGspFwsecFrtsExec.hpp:242:38: error: unused function 'nvFwsecFrtsPlanExecution' [-Werror,-Wunused-function]
+  242 | static inline NVFwsecFrtsExecVerdict nvFwsecFrtsPlanExecution(
+      |                                      ^~~~~~~~~~~~~~~~~~~~~~~~
+/Users/kenny/nv3050-native-20261115T174738Z/phase0-kext/NVGspFwsecFrtsExec.hpp:456:37: error: unused function 'nvFwsecFrtsObserveCompletion' [-Werror,-Wunused-function]
+  456 | static inline NVFwsecFrtsCompletion nvFwsecFrtsObserveCompletion(
+      |                                     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+3 errors generated.
+/Users/kenny/nv3050-native-20261115T174738Z/phase0-kext/NVGspBooterSec2Runner.hpp:153:27: error: unused function 'nvGspBooterSec2RunStatusName' [-Werror,-Wunused-function]
+  153 | static inline const char *nvGspBooterSec2RunStatusName(NVGspBooterSec2RunStatus status)
+      |                           ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/Users/kenny/nv3050-native-20261115T174738Z/phase0-kext/NVGspBooterSec2Runner.hpp:473:40: error: unused function 'nvGspRunBooterSec2' [-Werror,-Wunused-function]
+  473 | static inline NVGspBooterSec2RunStatus nvGspRunBooterSec2(
+      |                                        ^~~~~~~~~~~~~~~~~~
+2 errors generated.
+
+NATIVE_HEADER_EXIT=1

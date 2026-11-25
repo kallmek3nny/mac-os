@@ -187,6 +187,7 @@ SOURCE_HEADERS = [
     SWREF / "ampere" / "ga102" / "dev_gc6_island.h",
     SWREF / "ampere" / "ga102" / "dev_gc6_island_addendum.h",
     SWREF / "ampere" / "ga102" / "dev_falcon_v4.h",
+    SWREF / "ampere" / "ga102" / "dev_falcon_v4_addendum.h",
     SWREF / "ampere" / "ga102" / "dev_falcon_second_pri.h",
     SWREF / "ampere" / "ga102" / "dev_riscv_pri.h",
     SWREF / "ampere" / "ga102" / "dev_gsp.h",
@@ -197,6 +198,7 @@ SOURCE_HEADERS = [
     # independent corroboration rather than a second copy of one guess.
     #
     SWREF / "turing" / "tu102" / "dev_fb.h",
+    SWREF / "turing" / "tu102" / "dev_bus.h",
 ]
 
 # --------------------------------------------------------------------------
@@ -327,6 +329,9 @@ FALCON_CHECKS = [
     ("field", "NV_PFALCON_FALCON_HWCFG2_MEM_SCRUBBING_SHIFT",
               "NV_PFALCON_FALCON_HWCFG2_MEM_SCRUBBING_MASK",
               "NV_PFALCON_FALCON_HWCFG2_MEM_SCRUBBING"),
+    ("field", "NV_PFALCON_FALCON_HWCFG2_RESET_READY_SHIFT",
+              "NV_PFALCON_FALCON_HWCFG2_RESET_READY_MASK",
+              "NV_PFALCON_FALCON_HWCFG2_RESET_READY"),
     ("field", "NV_PFALCON_FALCON_HWCFG_IMEM_SIZE_SHIFT",
               "NV_PFALCON_FALCON_HWCFG_IMEM_SIZE_MASK",
               "NV_PFALCON_FALCON_HWCFG_IMEM_SIZE"),
@@ -421,6 +426,7 @@ FALCON_CHECKS = [
 ]
 
 FALCON_PARAM_MACRO_CHECKS = [
+    ("NV_PBUS_VBIOS_SCRATCH", "NV_PBUS_VBIOS_SCRATCH"),
     ("NV_PFALCON_FALCON_IMEMC", "NV_PFALCON_FALCON_IMEMC"),
     ("NV_PFALCON_FALCON_IMEMD", "NV_PFALCON_FALCON_IMEMD"),
     ("NV_PFALCON_FALCON_IMEMT", "NV_PFALCON_FALCON_IMEMT"),
@@ -3573,6 +3579,539 @@ def intel_gt_csb_checks(rep):
         rep.failed(f"{name}", "_I915_ CSB constant not derived by intel_gt_csb_checks()")
 
 
+def intel_gt_reset_checks(rep):
+    """Derive every cited reset constant and its line from Linux v6.12."""
+    header = ROOT / "phase0-kext" / "IntelGtReset.hpp"
+    paths = [header] + [I915 / name for name in (
+        "intel_engine_regs.h", "intel_gt_regs.h", "intel_reset.c", "intel_engine_cs.c")]
+    for path in paths:
+        if not path.is_file():
+            rep.failed("reset sources", f"{path.name} not found")
+            return
+    texts = {path.name: path.read_text(encoding="utf-8") for path in paths}
+    ours, _ = parse_defines(header)
+    covered = set()
+
+    def check(name, filename, want, source_pos, symbol):
+        covered.add(name)
+        got = resolve(name, ours)
+        label = f"{name} vs {symbol}"
+        if got is None or want is None or got != want:
+            rep.failed(label, f"kext {got}, upstream {want}")
+        else:
+            rep.passed(label, hex(got))
+        cite = re.search(r"^#define[ \t]+" + re.escape(name) +
+                         r"[ \t]+[^\n]*?//[ \t]*(\w+\.[ch]):(\d+)",
+                         texts[header.name], re.M)
+        line = texts[filename].count("\n", 0, source_pos) + 1 if source_pos is not None else None
+        if cite is None or cite.group(1) != filename or int(cite.group(2)) != line:
+            rep.failed(f"{name} citation", f"expected {filename}:{line}")
+        else:
+            rep.passed(f"{name} citation", f"{filename}:{line}")
+
+    registers = {
+        "IG_GTR_RESET_CTL_OFFSET_I915_0xD0": ("intel_engine_regs.h", "RING_RESET_CTL"),
+        "IG_GTR_MI_MODE_OFFSET_I915_0x9C": ("intel_engine_regs.h", "RING_MI_MODE"),
+        "IG_GTR_RESET_REQUEST_I915_BIT0": ("intel_engine_regs.h", "RESET_CTL_REQUEST_RESET"),
+        "IG_GTR_RESET_READY_I915_BIT1": ("intel_engine_regs.h", "RESET_CTL_READY_TO_RESET"),
+        "IG_GTR_RESET_CAT_ERROR_I915_BIT2": ("intel_engine_regs.h", "RESET_CTL_CAT_ERROR"),
+        "IG_GTR_STOP_RING_I915_BIT8": ("intel_engine_regs.h", "STOP_RING"),
+        "IG_GTR_RING_MODE_OFFSET_I915_0x29C": ("intel_engine_regs.h", "RING_MODE_GEN7"),
+        "IG_GTR_HWS_OFFSET_I915_0x80": ("intel_engine_regs.h", "RING_HWS_PGA"),
+        "IG_GTR_PREFETCH_DISABLE_I915_BIT10": ("intel_engine_regs.h", "GEN12_GFX_PREFETCH_DISABLE"),
+        "IG_GTR_GDRST_I915_0x941C": ("intel_gt_regs.h", "GEN6_GDRST"),
+        "IG_GTR_BCS_DOMAIN_I915_BIT2": ("intel_gt_regs.h", "GEN11_GRDOM_BLT"),
+        "IG_GTR_MSG_IDLE_BCS_I915_0x800C": ("intel_gt_regs.h", "MSG_IDLE_BCS"),
+        "IG_GTR_PENDING_FW_MASK_I915_0x3E00": ("intel_gt_regs.h", "MSG_IDLE_FW_MASK"),
+        "IG_GTR_PENDING_FW_SHIFT_I915_9": ("intel_gt_regs.h", "MSG_IDLE_FW_SHIFT"),
+        "IG_GTR_PWRGT_STATUS_I915_0xA2A0": ("intel_gt_regs.h", "GEN9_PWRGT_DOMAIN_STATUS"),
+    }
+    for name, (filename, symbol) in registers.items():
+        text = texts[filename]
+        match = re.search(r"^#define[ \t]+" + symbol + r"(?:\(base\))?[ \t]+([^\n]+)", text, re.M)
+        want = None
+        if match:
+            body = strip_comments(match.group(1)).strip()
+            mmio = re.fullmatch(r"_MMIO\((?:\(base\)\s*\+\s*)?(0x[0-9a-fA-F]+)\)", body)
+            want = int(mmio.group(1), 16) if mmio else i915_resolve(symbol, {symbol: body})
+        check(name, filename, want, match.start() if match else None, symbol)
+
+    timings = {
+        "IG_GTR_READY_TIMEOUT_US_I915_700": (
+            "intel_reset.c", "gen8_engine_reset_prepare",
+            r"__intel_wait_for_register_fw\(uncore,\s*reg,\s*mask,\s*ack,\s*(\d+),"),
+        "IG_GTR_DOMAIN_TIMEOUT_US_I915_2000": (
+            "intel_reset.c", "gen6_hw_domain_reset",
+            r"__intel_wait_for_register_fw\(uncore,\s*GEN6_GDRST,\s*hw_domain_mask,\s*0,\s*(\d+),"),
+        "IG_GTR_FW_TIMEOUT_US_I915_5000": (
+            "intel_engine_cs.c", "__gpm_wait_for_fw_complete",
+            r"GEN9_PWRGT_DOMAIN_STATUS,\s*fw_mask,\s*fw_mask,\s*(\d+),"),
+        "IG_GTR_DOMAIN_PASSES_I915_2": (
+            "intel_reset.c", "gen6_hw_domain_reset",
+            r"loops\s*=\s*GRAPHICS_VER_FULL\(gt->i915\)\s*<\s*IP_VER\(12,\s*70\)\s*\?\s*(\d+)\s*:\s*1"),
+        "IG_GTR_SETTLE_US_I915_50": ("intel_reset.c", "gen6_hw_domain_reset", r"udelay\((\d+)\)"),
+        "IG_GTR_FW_DELAY_US_I915_1": ("intel_engine_cs.c", "__gpm_wait_for_fw_complete", r"udelay\((\d+)\)"),
+    }
+    for name, (filename, function, pattern) in timings.items():
+        body = re.search(r"\b" + function + r"\s*\([^;{}]*\)\s*\{.*?^\}",
+                         texts[filename], re.S | re.M)
+        match = re.search(pattern, body.group(0)) if body else None
+        check(name, filename, int(match.group(1)) if match else None,
+              body.start() + match.start(1) if match else None, function)
+
+    binding = re.search(r"\[BCS0\]\s*=\s*(\w+)", texts["intel_engine_cs.c"])
+    if binding is None or binding.group(1) != "GEN11_GRDOM_BLT":
+        rep.failed("BCS0 reset domain binding", "expected GEN11_GRDOM_BLT in get_reset_domain()")
+    else:
+        rep.passed("BCS0 reset domain binding", binding.group(1))
+    declared = {name for name in ours if name.startswith("IG_GTR_") and "_I915_" in name}
+    for name in sorted(declared - covered):
+        rep.failed(name, "cited reset constant is not derived by intel_gt_reset_checks()")
+
+
+def intel_gt_wa_bb_checks(rep):
+    """BCS0 workaround integration constants and prerequisites, Linux v6.12.
+
+    These checks cover the newly enabled COPY path, not the incomplete raw
+    RCS/other-XCS rehearsals in IntelGtWaBb.hpp. Missing evidence fails closed.
+    """
+    hdr_path = ROOT / "phase0-kext" / "IntelGtWaBb.hpp"
+    names = ("intel_engine_cs.c", "intel_lrc.c", "intel_engine.h",
+             "gen8_engine_cs.c", "intel_gt_regs.h", "intel_gpu_commands.h",
+             "i915_drv.h", "i915_pci.c", "intel_gt.h", "intel_gt.c")
+    files = {name: I915 / name for name in names}
+    files[hdr_path.name] = hdr_path
+    source = {}
+    for name, path in files.items():
+        if not path.is_file():
+            rep.failed("BCS0 workaround sources", f"{name} not found -- no evidence")
+            return
+        source[name] = "\n".join(join_continuations(
+            strip_comments(path.read_text(encoding="utf-8")).splitlines()))
+    definitions, _ = parse_defines(hdr_path)
+
+    def number(pattern, text):
+        match = re.search(pattern, text)
+        return int(match.group(1), 0) if match else None
+
+    def body(name, text):
+        match = re.search(r"\b" + name + r"\([^;{}]*\)\s*\{(.*?)^\}",
+                          text, re.M | re.S)
+        return match.group(1) if match else ""
+
+    def compact(text):
+        return re.sub(r"\s+", "", text)
+
+    def kcheck(name, want, origin):
+        got = resolve(name, definitions)
+        label = f"{name} vs {origin}"
+        if got is None or want is None or got != want:
+            rep.failed(label, f"kext {got}, upstream {want}")
+        else:
+            rep.passed(label, hex(got))
+
+    def prerequisite(label, ok):
+        if ok:
+            rep.passed(label, "Linux v6.12 source matches")
+        else:
+            rep.failed(label, "required BCS0 source path not established")
+
+    eng = source["intel_engine_cs.c"]
+    lrc = source["intel_lrc.c"]
+    aux = source["gen8_engine_cs.c"]
+    regs = source["intel_gt_regs.h"]
+    cmds = source["intel_gpu_commands.h"]
+    pages = number(r"#define\s+GEN8_LR_CONTEXT_OTHER_SIZE\s+\((\d+)\s*\*\s*PAGE_SIZE\)", eng)
+    kcheck("IG_GTWA_BCS0_CONTEXT_PAGES_I915_2", pages, "GEN8_LR_CONTEXT_OTHER_SIZE / PAGE_SIZE")
+    size = compact(body("intel_engine_context_size", eng))
+    prerequisite("BCS0 uses the OTHER context size",
+                 "caseCOPY_ENGINE_CLASS:caseOTHER_CLASS:"
+                 "if(GRAPHICS_VER(gt->i915)<8)return0;"
+                 "returnGEN8_LR_CONTEXT_OTHER_SIZE;" in size)
+    allocation = body("__lrc_alloc_state", lrc)
+    count = number(r"context_size\s*\+=\s*PAGE_SIZE\s*\*\s*(\d+)\s*;", allocation)
+    kcheck("IG_GTWA_PAGE_COUNT_I915_2", count, "__lrc_alloc_state appended pages")
+    prerequisite("BCS0 workaround pages follow the rounded engine image",
+                 "context_size=round_up(engine->context_size,I915_GTT_PAGE_SIZE);" in compact(allocation)
+                 and "if(GRAPHICS_VER(engine->i915)>=12){ce->wa_bb_page=context_size/PAGE_SIZE;"
+                     in compact(allocation))
+    placement = compact(body("context_wabb", lrc))
+    prerequisite("BCS0 PER_CTX follows INDIRECT_CTX by one page",
+                 "ptr=ce->lrc_reg_state;ptr-=LRC_STATE_OFFSET;"
+                 "ptr+=context_wa_bb_offset(ce);ptr+=per_ctx?PAGE_SIZE:0;" in placement)
+    update = compact(body("lrc_update_regs", lrc))
+    prerequisite("BCS0 selects XCS and installs both workaround batches",
+                 "fn=gen12_emit_indirect_ctx_xcs;if(ce->engine->class==RENDER_CLASS)"
+                 "fn=gen12_emit_indirect_ctx_rcs;" in update
+                 and "setup_indirect_ctx_bb(ce,engine,fn);"
+                     "setup_per_ctx_bb(ce,engine,xehp_emit_per_ctx_bb);" in update)
+
+    cache = number(r"#define\s+CACHELINE_BYTES\s+(\d+)", source["intel_engine.h"])
+    kcheck("IG_GTWA_CACHELINE_BYTES_I915_64", cache, "CACHELINE_BYTES")
+    cache_dwords = (cache // 4 if cache is not None and
+                    "#defineCACHELINE_DWORDS(CACHELINE_BYTES/sizeof(u32))"
+                    in compact(source["intel_engine.h"]) else None)
+    kcheck("IG_GTWA_CACHELINE_DWORDS_I915_16", cache_dwords, "CACHELINE_DWORDS")
+    kcheck("IG_GTWA_BCS0_AUX_INV_REG_I915_0x4248",
+           number(r"#define\s+GEN12_BCS0_AUX_INV\s+_MMIO\((0x[0-9a-fA-F]+)\)", regs),
+           "GEN12_BCS0_AUX_INV")
+    for ours, upstream, text in (
+            ("IG_GTWA_AUX_INV_I915_0x1", "AUX_INV", regs),
+            ("IG_GTWA_MI_LRI_MMIO_REMAP_EN_I915_0x20000", "MI_LRI_MMIO_REMAP_EN", cmds)):
+        bit = number(r"#define\s+" + upstream + r"\s+REG_BIT\((\d+)\)", text)
+        kcheck(ours, 1 << bit if bit is not None else None, upstream)
+    wait = re.search(r"#define\s+MI_SEMAPHORE_WAIT_TOKEN\s+MI_INSTR\((0x[0-9a-fA-F]+),\s*(\d+)\)", cmds)
+    kcheck("IG_GTWA_MI_OPCODE_SEMAPHORE_WAIT_I915_0x1C",
+           int(wait.group(1), 0) if wait else None, "MI_SEMAPHORE_WAIT_TOKEN opcode")
+    kcheck("IG_GTWA_MI_SEMAPHORE_WAIT_TOKEN_LEN_I915_3",
+           int(wait.group(2)) if wait else None, "MI_SEMAPHORE_WAIT_TOKEN length")
+    for ours, upstream in (
+            ("IG_GTWA_MI_SEMAPHORE_REGISTER_POLL_I915_0x10000", "MI_SEMAPHORE_REGISTER_POLL"),
+            ("IG_GTWA_MI_SEMAPHORE_POLL_I915_0x8000", "MI_SEMAPHORE_POLL"),
+            ("IG_GTWA_MI_SEMAPHORE_SAD_EQ_SDD_I915_0x4000", "MI_SEMAPHORE_SAD_EQ_SDD")):
+        match = re.search(r"#define\s+" + upstream + r"\s+\((\d+)\s*<<\s*(\d+)\)", cmds)
+        kcheck(ours, int(match.group(1)) << int(match.group(2)) if match else None, upstream)
+    emit = body("gen12_emit_aux_table_inv", aux)
+    kcheck("IG_GTWA_AUX_INV_DWORDS_I915_8",
+           len(re.findall(r"\*cs\+\+\s*=", emit)) if emit else None,
+           "gen12_emit_aux_table_inv emitted dwords")
+    prerequisite("BCS0 selects its AUX_INV register",
+                 "caseBCS0:returnGEN12_BCS0_AUX_INV;" in compact(body("gen12_get_aux_inv_reg", aux)))
+    prerequisite("AUX invalidation requires a valid register and no flat CCS",
+                 "returni915_mmio_reg_valid(reg)&&!HAS_FLAT_CCS(engine->i915);"
+                 in compact(body("gen12_needs_ccs_aux_inv", aux))
+                 and "if(!gen12_needs_ccs_aux_inv(engine))returncs;" in compact(emit))
+    prerequisite("XCS emits AUX invalidation after restoring scratch",
+                 "cs=gen12_emit_restore_scratch(ce,cs);" in compact(body("gen12_emit_indirect_ctx_xcs", lrc))
+                 and "returngen12_emit_aux_table_inv(ce->engine,cs);"
+                     in compact(body("gen12_emit_indirect_ctx_xcs", lrc)))
+
+    # Expand the actual TGL feature chain, rather than inferring HAS_FLAT_CCS
+    # from the product name. Omitted static-initializer fields are zero.
+    pci_definitions, _ = parse_defines(I915 / "i915_pci.c")
+    match = re.search(r"static const struct intel_device_info tgl_info\s*=\s*\{(.*?)^\};",
+                      source["i915_pci.c"], re.M | re.S)
+    tgl = match.group(1) if match else ""
+    for _ in range(len(pci_definitions) + 1):
+        expanded = re.sub(r"\b[A-Z][A-Z0-9_]+\b",
+                          lambda m: pci_definitions.get(m.group(), m.group()), tgl)
+        if expanded == tgl:
+            break
+        tgl = expanded
+    chain_ok = bool(match) and not re.search(r"\b\w+_FEATURES\b", tgl)
+    flat = re.findall(r"\.has_flat_ccs\s*=\s*(\w+)", tgl)
+    prerequisite("TGL has no flat CCS",
+                 chain_ok and (not flat or flat[-1] in ("0", "false"))
+                 and "#defineHAS_FLAT_CCS(i915)(INTEL_INFO(i915)->has_flat_ccs)"
+                     in compact(source["i915_drv.h"]))
+    gens = re.findall(r"\bGEN\((\d+)\)", tgl)
+    rels = re.findall(r"\.__runtime\.graphics\.ip\.rel\s*=\s*(\d+)", tgl)
+    ip = (int(gens[-1]), int(rels[-1]) if rels else 0) if gens else None
+    fast = body("intel_gt_needs_wa_16018031267", source["intel_gt.c"])
+    fast_range = re.fullmatch(
+        r"\s*return\s+IS_GFX_GT_IP_RANGE\(gt,\s*IP_VER\((\d+),\s*(\d+)\),"
+        r"\s*IP_VER\((\d+),\s*(\d+)\)\);\s*", fast)
+    excluded = False
+    if fast_range and ip is not None:
+        low = tuple(map(int, fast_range.group(1, 2)))
+        high = tuple(map(int, fast_range.group(3, 4)))
+        excluded = not low <= ip <= high
+    prerequisite("TGL excludes the fastcolor per-context batch",
+                 chain_ok and ip == (12, 0) and excluded
+                 and "#defineNEEDS_FASTCOLOR_BLT_WABB(engine)("
+                     "intel_gt_needs_wa_16018031267(engine->gt)&&"
+                     "engine->class==COPY_ENGINE_CLASS&&engine->instance==0)"
+                     in compact(source["intel_gt.h"]))
+    prerequisite("TGL uses the primary GT register block",
+                 chain_ok and ".extra_gt_list" not in tgl
+                 and "phys_addr=pci_resource_start(pdev,mmio_bar);"
+                     in compact(body("intel_gt_probe_all", source["intel_gt.c"]))
+                 and "ret=intel_gt_tile_setup(gt,phys_addr);"
+                     in compact(body("intel_gt_probe_all", source["intel_gt.c"])))
+
+
+def intel_gt_mocs_checks(rep):
+    """TGL BCS0 inherited UC3, cache-field arithmetic and context prefix."""
+    hdr_path = ROOT / "phase0-kext" / "IntelGtMocs.hpp"
+    names = ("intel_mocs.c", "intel_workarounds.c", "intel_engine_regs.h",
+             "intel_gpu_commands.h", "intel_gt_regs.h", "intel_engine_types.h",
+             "gen8_engine_cs.c", "intel_lrc.h", "i915_pci.c")
+    source = {}
+    for name, path in [(hdr_path.name, hdr_path)] + [(n, I915 / n) for n in names]:
+        if not path.is_file():
+            rep.failed("MOCS sources", f"{name} not found -- no evidence")
+            return
+        source[name] = "\n".join(join_continuations(path.read_text(encoding="utf-8").splitlines()))
+    definitions, _ = parse_defines(hdr_path)
+    mocs_defs, mocs_params = parse_defines(I915 / "intel_mocs.c")
+    engine_defs, _ = parse_defines(I915 / "intel_engine_regs.h")
+    covered = set()
+
+    def number(pattern, text):
+        match = re.search(pattern, text)
+        return int(match.group(1), 0) if match else None
+
+    def body(name, text):
+        match = re.search(r"\b" + name + r"\([^;{}]*\)\s*\{(.*?)^\}", text, re.M | re.S)
+        return match.group(1) if match else ""
+
+    def compact(text):
+        return re.sub(r"\s+", "", strip_comments(text))
+
+    def check(name, want, origin):
+        covered.add(name)
+        got = resolve(name, definitions)
+        label = f"{name} vs {origin}"
+        if got is None or want is None or got != want:
+            rep.failed(label, f"kext {got}, upstream {want}")
+        else:
+            rep.passed(label, hex(got))
+
+    def require(label, ok):
+        if ok:
+            rep.passed(label, "Linux v6.12 source matches")
+        else:
+            rep.failed(label, "required TGL cache path not established")
+
+    mocs = source["intel_mocs.c"]
+    wa = source["intel_workarounds.c"]
+    regs = source["intel_engine_regs.h"]
+    gtregs = source["intel_gt_regs.h"]
+    commands = source["intel_gpu_commands.h"]
+    tgl = re.search(r"else if \(IS_TIGERLAKE\(i915\) \|\| IS_ROCKETLAKE\(i915\)\)\s*\{(.*?)\}\s*else", mocs, re.S)
+    uc = number(r"table->uc_index\s*=\s*(\d+)", tgl.group(1)) if tgl else None
+    check("IG_GTM_UC_INDEX_I915_3", uc, "TGL uc_index")
+    check("IG_GTM_TABLE_ENTRIES_I915_64", resolve("GEN9_NUM_MOCS_ENTRIES", mocs_defs), "GEN9_NUM_MOCS_ENTRIES")
+    table = re.search(r"tgl_mocs_table\[\]\s*=\s*\{(.*?)^\};", mocs, re.M | re.S)
+    require("TGL selects its published MOCS table", bool(tgl and table) and
+            "table->table = tgl_mocs_table;" in tgl.group(1) and "GEN11_MOCS_ENTRIES" in table.group(1))
+    # The generic define reader handles single-argument macros and strips an
+    # initial comment as a trailing comment. These two compound macros need
+    # their joined, comment-stripped source instead.
+    entries = re.search(r"^#define\s+GEN11_MOCS_ENTRIES\s+([^\n]+)", strip_comments(mocs), re.M)
+    entry = re.search(r"MOCS_ENTRY\(\s*" + str(uc) + r"\s*,\s*([^,]+),\s*([^,)]+)\)",
+                      entries.group(1)) if uc is not None and entries else None
+
+    def cache_value(expr):
+        result = 0
+        for name in expr.split("|"):
+            macro = re.fullmatch(r"(\w+)\((\d+)\)", mocs_defs.get(name.strip(), ""))
+            if not macro or macro.group(1) not in mocs_params:
+                return None
+            shift = number(r"<<\s*(\d+)", mocs_params[macro.group(1)][1])
+            if shift is None:
+                return None
+            result |= int(macro.group(2)) << shift
+        return result
+
+    check("IG_GTM_UC_CONTROL_I915_0x5", cache_value(entry.group(1)) if entry else None, "TGL UC control expression")
+    check("IG_GTM_UC_L3CC_I915_0x10", cache_value(entry.group(2)) if entry else None, "TGL UC L3 expression")
+    global_reg = re.search(r"#define\s+GEN12_GLOBAL_MOCS\(i\)\s+_MMIO\((0x[0-9a-fA-F]+)\s*\+\s*\(i\)\s*\*\s*(\d+)\)", gtregs)
+    l3_reg = re.search(r"#define\s+GEN9_LNCFCMOCS\(i\)\s+_MMIO\((0x[0-9a-fA-F]+)\s*\+\s*\(i\)\s*\*\s*(\d+)\)", gtregs)
+    check("IG_GTM_GLOBAL_BASE_I915_0x4000", int(global_reg.group(1), 0) if global_reg else None, "GEN12_GLOBAL_MOCS base")
+    check("IG_GTM_L3_BASE_I915_0xB020", int(l3_reg.group(1), 0) if l3_reg else None, "GEN9_LNCFCMOCS base")
+    check("IG_GTM_TABLE_STRIDE_I915_4", int(global_reg.group(2)) if global_reg and l3_reg and
+          global_reg.group(2) == l3_reg.group(2) else None, "MOCS/L3 register strides")
+    combine = body("l3cc_combine", mocs)
+    check("IG_GTM_L3_LANE_SHIFT_I915_16", number(r"high\s*<<\s*(\d+)", combine), "l3cc_combine high lane")
+    require("odd MOCS entry uses high L3 lane", "returnlow|(u32)high<<16;" in compact(combine) and
+            "l3cc_combine(get_entry_l3cc((t),2*i),get_entry_l3cc((t),2*i+1))" in compact(mocs))
+    pci, _ = parse_defines(I915 / "i915_pci.c")
+    require("TGL uses global MOCS", ".has_global_mocs = 1" in pci.get("GEN12_FEATURES", "") and
+            re.search(r"tgl_info\s*=\s*\{\s*GEN12_FEATURES,", source["i915_pci.c"]) is not None)
+    for name, upstream in (("IG_GTM_CMD_OFFSET_I915_0xC4", "RING_CMD_CCTL"),
+                            ("IG_GTM_BLIT_OFFSET_I915_0x204", "BLIT_CCTL")):
+        check(name, number(r"#define\s+" + upstream + r"\(base\)\s+_MMIO\(\(base\)\s*\+\s*(0x[0-9a-fA-F]+)\)", regs), upstream)
+
+    def field(name):
+        match = re.fullmatch(r"REG_GENMASK\((\d+),\s*(\d+)\)", engine_defs.get(name, ""))
+        if not match:
+            return None, None
+        hi, lo = map(int, match.groups())
+        return ((1 << (hi + 1)) - 1) & ~((1 << lo) - 1), lo
+
+    cmd_w, cmd_shift = field("CMD_CCTL_WRITE_OVERRIDE_MASK")
+    cmd_r, _ = field("CMD_CCTL_READ_OVERRIDE_MASK")
+    blit_d, blit_shift = field("BLIT_CCTL_DST_MOCS_MASK")
+    blit_s, _ = field("BLIT_CCTL_SRC_MOCS_MASK")
+    check("IG_GTM_CMD_MASK_I915_0x3FFF", cmd_w | cmd_r if cmd_w is not None and cmd_r is not None else None, "CMD_CCTL masks")
+    check("IG_GTM_BLIT_MASK_I915_0x7F7F", blit_d | blit_s if blit_d is not None and blit_s is not None else None, "BLIT_CCTL masks")
+    check("IG_GTM_CMD_WRITE_SHIFT_I915_7", cmd_shift, "CMD write field low bit")
+    check("IG_GTM_BLIT_DST_SHIFT_I915_8", blit_shift, "BLIT destination field low bit")
+    cmd_macro = re.search(r"^#define\s+CMD_CCTL_MOCS_OVERRIDE\(write,\s*read\)\s+([^\n]+)", regs, re.M)
+    blit_macro = re.search(r"^#define\s+BLIT_CCTL_MOCS\(dst,\s*src\)\s+([^\n]+)", regs, re.M)
+    shifts = re.findall(r"\)\s*<<\s*(\d+)", (cmd_macro.group(1) if cmd_macro else "") +
+                        (blit_macro.group(1) if blit_macro else ""))
+    check("IG_GTM_INDEX_SHIFT_I915_1", int(shifts[0]) if len(shifts) == 4 and len(set(shifts)) == 1 else None, "MOCS index-to-value shifts")
+    for name, upstream in (("IG_GTM_MI_ARB_CHECK_OPCODE_I915_0x5", "MI_ARB_CHECK"),
+                            ("IG_GTM_MI_FLUSH_OPCODE_I915_0x26", "MI_FLUSH_DW")):
+        check(name, number(r"#define\s+" + upstream + r"\s+MI_INSTR\((0x[0-9a-fA-F]+),", commands), upstream)
+    pre = body("preparser_disable", source["gen8_engine_cs.c"])
+    bit = number(r"1\s*<<\s*(\d+)", pre)
+    check("IG_GTM_PREPARSER_ENABLE_I915_0x100", 1 << bit if bit is not None else None, "preparser_disable enable")
+    for name, upstream in (("IG_GTM_FLUSH_STORE_INDEX_I915_0x200000", "MI_FLUSH_DW_STORE_INDEX"),
+                            ("IG_GTM_FLUSH_STORE_DW_I915_0x4000", "MI_FLUSH_DW_OP_STOREDW"),
+                            ("IG_GTM_FLUSH_INVALIDATE_I915_0x40000", "MI_INVALIDATE_TLB"),
+                            ("IG_GTM_FLUSH_CCS_I915_0x10000", "MI_FLUSH_DW_CCS")):
+        bit = number(r"#define\s+" + upstream + r"\s+\(1\s*<<\s*(\d+)\)", commands)
+        check(name, 1 << bit if bit is not None else None, upstream)
+    scratch = number(r"#define\s+LRC_PPHWSP_SCRATCH\s+(0x[0-9a-fA-F]+)", source["intel_lrc.h"])
+    check("IG_GTM_HWS_SCRATCH_I915_0xD0", scratch * 4 if scratch is not None else None, "LRC_PPHWSP_SCRATCH_ADDR")
+    require("BCS0 context cache setup preserves unrelated bits",
+            "if(engine->class==COPY_ENGINE_CLASS)" in compact(body("gen12_ctx_gt_mocs_init", wa)) and
+            "wa_write_clr_set(wal,BLIT_CCTL(engine->mmio_base),BLIT_CCTL_MASK,BLIT_CCTL_MOCS(mocs,mocs));"
+            in compact(body("gen12_ctx_gt_mocs_init", wa)))
+    engine = compact(body("engine_fake_wa_init", wa))
+    require("Gen12 command defaults use UC read/write indices", "mocs_r=engine->gt->mocs.uc_index;mocs_w=engine->gt->mocs.uc_index;" in engine and
+            "wa_masked_field_set(wal,RING_CMD_CCTL(engine->mmio_base),CMD_CCTL_MOCS_MASK,CMD_CCTL_MOCS_OVERRIDE(mocs_w,mocs_r));" in engine)
+    ctx = compact(body("intel_engine_emit_ctx_wa", wa))
+    flush = "rq->engine->emit_flush(rq,EMIT_BARRIER)"
+    lri = "*cs++=MI_LOAD_REGISTER_IMM(wal->count);"
+    require("context LRI is ordinary and bracketed by barriers", ctx.count(flush) == 2 and lri in ctx and
+            ctx.find(flush) < ctx.find(lri) < ctx.rfind(flush) and "val&=~wa->clr;val|=wa->set;" in ctx and
+            "*cs++=i915_mmio_reg_offset(wa->reg);*cs++=val;" in ctx and "*cs++=MI_NOOP;" in ctx)
+    require("EMIT_BARRIER flushes and invalidates", "#defineEMIT_BARRIER(EMIT_INVALIDATE|EMIT_FLUSH)" in compact(source["intel_engine_types.h"]))
+    require("LRI requires a leading NOOP", "Always issue a MI_NOOP _before_ the MI_LOAD_REGISTER_IMM" in commands)
+    xcs = compact(body("gen12_emit_flush_xcs", source["gen8_engine_cs.c"]))
+    require("COPY barrier includes CCS and AUX invalidation", "rq->engine->class==COPY_ENGINE_CLASS)cmd|=MI_FLUSH_DW_CCS;" in xcs and
+            "cs=gen12_emit_aux_table_inv(rq->engine,cs);" in xcs and "*cs++=preparser_disable(true);" in xcs and
+            "*cs++=preparser_disable(false);" in xcs)
+    for name in sorted(set(re.findall(r"#define\s+(IG_GTM_\w*_I915_\w*)\b", source[hdr_path.name])) - covered):
+        rep.failed(name, "MOCS constant not covered by the source checker")
+
+
+def intel_gt_mcr_checks(rep):
+    """Pre-12.55 TGL fuse polarity, SSEU dimensions and default MCR plan."""
+    hdr_path = ROOT / "phase0-kext" / "IntelGtMcr.hpp"
+    names = ("intel_sseu.c", "intel_sseu.h", "intel_gt_mcr.c", "intel_gt_regs.h",
+             "intel_workarounds.c", "i915_pci.c")
+    source = {}
+    for name, path in [(hdr_path.name, hdr_path)] + [(n, I915 / n) for n in names]:
+        if not path.is_file():
+            rep.failed("MCR sources", f"{name} not found -- no evidence")
+            return
+        source[name] = "\n".join(join_continuations(strip_comments(
+            path.read_text(encoding="utf-8")).splitlines()))
+    definitions, _ = parse_defines(hdr_path)
+    covered = set()
+
+    def body(name, text):
+        match = re.search(r"\b" + name + r"\([^;{}]*\)\s*\{(.*?)^\}", text, re.M | re.S)
+        return match.group(1) if match else ""
+
+    def compact(text):
+        return re.sub(r"\s+", "", text)
+
+    def number(pattern, text):
+        match = re.search(pattern, text)
+        return int(match.group(1), 0) if match else None
+
+    def check(name, want, origin):
+        covered.add(name)
+        got = resolve(name, definitions)
+        label = f"{name} vs {origin}"
+        if got is None or want is None or got != want:
+            rep.failed(label, f"kext {got}, upstream {want}")
+        else:
+            rep.passed(label, hex(got))
+
+    def require(label, ok):
+        if ok:
+            rep.passed(label, "Linux v6.12 source matches")
+        else:
+            rep.failed(label, "required Tiger Lake MCR source path not established")
+
+    regs = source["intel_gt_regs.h"]
+    for ours, upstream in (
+            ("IG_GTMCR_SLICE_ENABLE_REG_I915_0x9138", "GEN11_GT_SLICE_ENABLE"),
+            ("IG_GTMCR_DSS_ENABLE_REG_I915_0x913C", "GEN12_GT_GEOMETRY_DSS_ENABLE"),
+            ("IG_GTMCR_L3_FUSE_REG_I915_0x9118", "GEN10_MIRROR_FUSE3"),
+            ("IG_GTMCR_SELECTOR_REG_I915_0xFDC", "GEN8_MCR_SELECTOR")):
+        check(ours, number(r"#define\s+" + upstream + r"\s+_MMIO\((0x[0-9a-fA-F]+)\)", regs), upstream)
+    for ours, upstream in (("IG_GTMCR_SLICE_ENABLE_MASK_I915_0xFF", "GEN11_GT_S_ENA_MASK"),
+                            ("IG_GTMCR_L3_DISABLE_MASK_I915_0xF", "GEN10_L3BANK_MASK")):
+        check(ours, number(r"#define\s+" + upstream + r"\s+(0x[0-9a-fA-F]+|\d+)", regs), upstream)
+    sseu = source["intel_sseu.c"]
+    gen12 = body("gen12_sseu_info_init", sseu)
+    dimensions = re.search(r"intel_sseu_set_info\(sseu,\s*(\d+),\s*(\d+),\s*(\d+)\)", gen12)
+    max_dss = int(dimensions.group(2)) if dimensions else None
+    check("IG_GTMCR_TGL_MAX_DSS_I915_6", max_dss, "gen12_sseu_info_init max_subslices")
+    check("IG_GTMCR_TGL_SLICE_MASK_I915_0x1", number(r"s_en\s*!=\s*(0x[0-9a-fA-F]+|\d+)", gen12), "TGL slice-enable expectation")
+    require("TGL SSEU uses one slice and direct geometry DSS enables",
+            bool(dimensions) and dimensions.group(1) == "1" and
+            "s_en=intel_uncore_read(uncore,GEN11_GT_SLICE_ENABLE)&GEN11_GT_S_ENA_MASK;" in compact(gen12) and
+            "g_dss_en=intel_uncore_read(uncore,GEN12_GT_GEOMETRY_DSS_ENABLE);" in compact(gen12) and
+            "gen11_compute_sseu_info(sseu,g_dss_en,eu_en);" in compact(gen12))
+    compute = compact(body("gen11_compute_sseu_info", sseu))
+    require("TGL DSS mask is limited by max_subslices independently of EUs",
+            "valid_ss_mask=GENMASK(sseu->max_subslices-1,0);" in compute and
+            "sseu->slice_mask|=BIT(0);sseu->subslice_mask.hsw[0]=ss_en&valid_ss_mask;" in compute)
+    require("MCR receives the same HSW-style slice bitmap",
+            "return sseu->subslice_mask.hsw[slice];" in body("intel_sseu_get_hsw_subslices", sseu) and
+            "u8 hsw[GEN_MAX_HSW_SLICES];" in source["intel_sseu.h"])
+    choose = compact(body("intel_sseu_info_init", sseu))
+    require("TGL selects the pre-Xe_HP SSEU decoder",
+            "if(GRAPHICS_VER_FULL(i915)>=IP_VER(12,55))xehp_sseu_info_init(gt);"
+            "elseif(GRAPHICS_VER(i915)>=12)gen12_sseu_info_init(gt);" in choose)
+    mcr = source["intel_gt_mcr.c"]
+    l3 = re.search(r"else if \(GRAPHICS_VER\(i915\) >= 11 &&\s*"
+                   r"GRAPHICS_VER_FULL\(i915\) < IP_VER\(12, 55\)\)\s*\{(.*?)\}\s*else", mcr, re.S)
+    require("TGL L3 fuse is active-low with no newer-IP bank expansion", bool(l3) and
+            "gt->info.l3bank_mask=~intel_uncore_read(gt->uncore,GEN10_MIRROR_FUSE3)&GEN10_L3BANK_MASK;"
+            in compact(l3.group(1)))
+
+    field_values = {}
+    for field, arg, ours_max, ours_shift in (
+            ("GEN11_MCR_SLICE", "slice", "IG_GTMCR_SLICE_MAX_I915_0xF", "IG_GTMCR_SLICE_SHIFT_I915_27"),
+            ("GEN11_MCR_SUBSLICE", "subslice", "IG_GTMCR_SUBSLICE_MAX_I915_0x7", "IG_GTMCR_SUBSLICE_SHIFT_I915_24")):
+        match = re.search(r"#define\s+" + field + r"\(" + arg + r"\)\s+[^\n]*&\s*"
+                          r"(0x[0-9a-fA-F]+|\d+)\)\s*<<\s*(\d+)", regs)
+        maximum, shift = (int(match.group(1), 0), int(match.group(2))) if match else (None, None)
+        check(ours_max, maximum, field + " value mask")
+        check(ours_shift, shift, field + " shift")
+        field_values[field] = maximum
+        mask_arg = number(r"#define\s+" + field + r"_MASK\s+" + field + r"\((0x[0-9a-fA-F]+|\d+)\)", regs)
+        require(field + " RMW mask covers the complete field", maximum is not None and mask_arg == maximum)
+    require("TGL DSS IDs fit the selector field", max_dss is not None and
+            field_values["GEN11_MCR_SUBSLICE"] is not None and
+            0 < max_dss <= field_values["GEN11_MCR_SUBSLICE"] + 1)
+    wa = source["intel_workarounds.c"]
+    default = body("icl_wa_init_mcr", wa)
+    check("IG_GTMCR_DEFAULT_SLICE_I915_0", number(r"__add_mcr_wa\(gt,\s*wal,\s*(\d+),\s*subslice\)", default), "icl_wa_init_mcr slice")
+    require("default steering uses lowest enabled DSS before testing L3 overlap",
+            "subslice=__ffs(intel_sseu_get_hsw_subslices(sseu,0));" in compact(default) and
+            "if(gt->info.l3bank_mask&BIT(subslice))gt->steering_table[L3BANK]=NULL;" in compact(default) and
+            "icl_wa_init_mcr(gt,wal);" in compact(body("gen12_gt_workarounds_init", wa)))
+    setter = compact(body("__set_mcr_steering", wa))
+    require("default selector setup is RMW of only slice/subslice fields",
+            "mcr=GEN11_MCR_SLICE(slice)|GEN11_MCR_SUBSLICE(subslice);" in setter and
+            "mcr_mask=GEN11_MCR_SLICE_MASK|GEN11_MCR_SUBSLICE_MASK;" in setter and
+            "wa_write_clr_set(wal,steering_reg,mcr_mask,mcr);" in setter and
+            "__set_mcr_steering(wal,GEN8_MCR_SELECTOR,slice,subslice);" in compact(body("__add_mcr_wa", wa)))
+    require("separate L3BANK steering uses its lowest enabled bank",
+            "caseL3BANK:*group=0;*instance=__ffs(gt->info.l3bank_mask);break;"
+            in compact(body("get_nonterminated_steering", mcr)))
+
+    # Resolve the actual TGL feature chain: do not infer the absence of newer
+    # mslice steering from the product name or a default invented by this gate.
+    pci_defs, _ = parse_defines(I915 / "i915_pci.c")
+    match = re.search(r"tgl_info\s*=\s*\{(.*?)^\};", source["i915_pci.c"], re.M | re.S)
+    tgl = match.group(1) if match else ""
+    for _ in range(len(pci_defs) + 1):
+        expanded = re.sub(r"\b[A-Z][A-Z0-9_]+\b", lambda m: pci_defs.get(m.group(), m.group()), tgl)
+        if expanded == tgl:
+            break
+        tgl = expanded
+    gens = re.findall(r"\bGEN\((\d+)\)", tgl)
+    rels = re.findall(r"\.__runtime\.graphics\.ip\.rel\s*=\s*(\d+)", tgl)
+    mslice = re.findall(r"\.has_mslice_steering\s*=\s*(\w+)", tgl)
+    require("TGL is IP 12.0 without Xe_HP mslice steering",
+            bool(match and gens) and gens[-1] == "12" and (not rels or rels[-1] == "0") and
+            (not mslice or mslice[-1] in ("0", "false")) and not re.search(r"\b\w+_FEATURES\b", tgl))
+    for name in sorted(set(re.findall(r"#define\s+(IG_GTMCR_\w*_I915_\w*)\b", source[hdr_path.name])) - covered):
+        rep.failed(name, "MCR constant not covered by the source checker")
+
+
 def intel_gt_citation_checks(rep, gt_cmd, gt_probe, gt_ctx,
                              engine_text, lrc_text, cmds_text):
     """
@@ -4258,6 +4797,10 @@ def main():
     intel_gt_forcewake_checks(rep)
     intel_gt_exec_checks(rep)
     intel_gt_csb_checks(rep)
+    intel_gt_reset_checks(rep)
+    intel_gt_wa_bb_checks(rep)
+    intel_gt_mocs_checks(rep)
+    intel_gt_mcr_checks(rep)
 
     intel_verdict_set_checks(rep, intel, "IG_MODE_", 7, "igModeConsistent()")
     intel_verdict_set_checks(rep, intel, "IG_LINK_", 4, "igTransconfDdiLinked()")

@@ -116,6 +116,7 @@ static IGGtTeardownState makeState(IGU32 flags)
     s.restoreUncertain  = has(flags, kRestore);
     s.forcewakeHeld     = has(flags, kWake);
     s.dmaHeld           = has(flags, kDma);
+    s.resetQuiesced     = false;
     return s;
 }
 
@@ -752,6 +753,28 @@ static void testNegativeControls(void)
              igGtTeardownSleepVerdict(&claimed), IG_GTTD_SLEEP_REFUSE_ENGINE_OWNED);
 }
 
+static void testResetQuiescence(void)
+{
+    IGGtTeardownState s=makeState(kClaimed|kSubmitted|kHang|kWake|kDma);
+    checkU32("unretired hang is quarantined",igGtTeardownPrecheck(&s),IG_GTTD_PRE_QUARANTINE_HANG);
+    s.resetQuiesced=true;
+    checkU32("proven reset allows only an idle check",igGtTeardownPrecheck(&s),IG_GTTD_PRE_STOP_AND_SAMPLE);
+    checkTrue("reset never invents CSB retirement",!s.retired);
+    checkTrue("reset retains the failed-job diagnosis",s.hangObserved);
+    checkTrue("reset alone does not release",!igGtTeardownMayRelease(igGtTeardownPrecheck(&s),IG_GTTD_IDLE_NOT_ATTEMPTED));
+    checkTrue("reset plus failed idle probe stays held",!igGtTeardownMayRelease(igGtTeardownPrecheck(&s),IG_GTTD_IDLE_RING_NOT_EMPTY));
+    checkTrue("reset plus fresh idle proof permits release",igGtTeardownMayRelease(igGtTeardownPrecheck(&s),IG_GTTD_IDLE_PROVEN));
+    checkU32("reset does not allow sleep with backing held",igGtTeardownSleepVerdict(&s),IG_GTTD_SLEEP_REFUSE_QUARANTINED);
+    s.restoreUncertain=true;
+    checkU32("reset cannot cure uncertain mapping restores",igGtTeardownPrecheck(&s),IG_GTTD_PRE_QUARANTINE_RESTORE);
+    s.restoreUncertain=false; s.submissionPending=true;
+    checkU32("reset proof with pending work contradicts itself",igGtTeardownPrecheck(&s),IG_GTTD_PRE_QUARANTINE_INCONSISTENT);
+    s.submissionPending=false; s.engineClaimed=false;
+    checkU32("reset cannot authorize an unowned release",igGtTeardownPrecheck(&s),IG_GTTD_PRE_QUARANTINE_INCONSISTENT);
+    s=makeState(kRetired); s.resetQuiesced=true;
+    checkU32("unsubmitted reset proof is inconsistent",igGtTeardownPrecheck(&s),IG_GTTD_PRE_QUARANTINE_INCONSISTENT);
+}
+
 int main(void)
 {
     testVerdictNames();
@@ -765,6 +788,7 @@ int main(void)
     testSleepWalk();
     testFailClosed();
     testNegativeControls();
+    testResetQuiescence();
 
     std::printf("\n%d checks, %d failures\n", gChecks, gFailures);
     return gFailures ? 1 : 0;

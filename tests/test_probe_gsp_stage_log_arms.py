@@ -132,11 +132,41 @@ def body_of(text, signature):
     return None
 
 
+def evaluation_condition(condition, flag):
+    """True/False for a direct flag test or its negation; None otherwise."""
+    condition = condition.strip()
+    while condition.startswith("(") and condition.endswith(")"):
+        condition = condition[1:-1].strip()
+    match = re.fullmatch(r"(!)?\s*(?:\w+\s*(?:\.|->)\s*)?" + re.escape(flag), condition)
+    return not bool(match.group(1)) if match else None
+
+
+def statement_span(body, start):
+    """The next braced block or single statement; excludes adjacent branches."""
+    while start < len(body) and body[start].isspace():
+        start += 1
+    if start >= len(body):
+        return None
+    if body[start] != "{":
+        end = body.find(";", start)
+        return (start, end + 1) if end >= 0 else None
+    depth = 1
+    for end in range(start + 1, len(body)):
+        if body[end] == "{":
+            depth += 1
+        elif body[end] == "}":
+            depth -= 1
+            if depth == 0:
+                return start, end + 1
+    return None
+
+
 def if_guarded_spans(body, flag):
-    """Spans of `body` governed by an ``if`` whose condition mentions `flag`.
+    """Spans that execute only when the evaluated flag is true.
 
     Balanced walks on both the condition parens and the body braces, never a
-    negated character class.
+    negated character class. ``if (!flag) ... else ...`` protects the ELSE,
+    not the first branch; merely mentioning the flag is not a guard.
     """
     spans = []
     for m in re.finditer(r"\bif\s*\(", body):
@@ -148,27 +178,20 @@ def if_guarded_spans(body, flag):
             elif body[i] == ")":
                 depth -= 1
             i += 1
-        if flag not in body[m.end():i - 1]:
+        positive = evaluation_condition(body[m.end():i - 1], flag)
+        if positive is None:
             continue
-        j = i
-        while j < len(body) and body[j] in " \t\r\n":
-            j += 1
-        if j < len(body) and body[j] == "{":
-            depth = 0
-            k = j
-            while k < len(body):
-                if body[k] == "{":
-                    depth += 1
-                elif body[k] == "}":
-                    depth -= 1
-                    if depth == 0:
-                        spans.append((j + 1, k))
-                        break
-                k += 1
-        else:
-            k = body.find(";", j)
-            if k >= 0:
-                spans.append((j, k + 1))
+        first = statement_span(body, i)
+        if not first:
+            continue
+        if positive:
+            spans.append(first)
+            continue
+        otherwise = re.match(r"\s*else\b", body[first[1]:])
+        if otherwise:
+            alternative = statement_span(body, first[1] + otherwise.end())
+            if alternative:
+                spans.append(alternative)
     return spans
 
 
@@ -229,7 +252,20 @@ def ternary_guards(stmt):
     if FLAG not in stmt or "?" not in stmt:
         return False
     q = stmt.rindex("?")
-    if stmt.index(FLAG) > q:
+    start = q
+    depth = 0
+    while start:
+        ch = stmt[start - 1]
+        if ch == ")":
+            depth += 1
+        elif ch == "(":
+            if depth == 0:
+                break
+            depth -= 1
+        elif depth == 0 and ch in ",;={}":
+            break
+        start -= 1
+    if evaluation_condition(stmt[start:q], FLAG) is not True:
         return False
     tail = stmt[q + 1:]
     i = 0
@@ -427,6 +463,35 @@ class NegativeControls(unittest.TestCase):
 
     def test_positive_control_if_block_is_clean(self):
         self.assertEqual(guard_verdict(strip_comments(self.IF_BLOCK)), [])
+
+    def test_negated_if_guards_only_its_else(self):
+        body = '''
+            if (!plan.ucodeEvaluated) { NVLOG("not evaluated"); }
+            else { NVLOG("", nvRiscvUcodeVerdictName(plan.ucode)); }
+        '''
+        self.assertEqual(guard_verdict(strip_comments(body)), [])
+        inverted = body.replace("!plan.ucodeEvaluated", "plan.ucodeEvaluated")
+        self.assertTrue(guard_verdict(strip_comments(inverted)))
+
+    def test_negated_if_does_not_guard_its_true_branch(self):
+        body = self.IF_BLOCK.replace("if (plan.ucodeEvaluated)", "if (!plan.ucodeEvaluated)")
+        self.assertTrue(guard_verdict(strip_comments(body)))
+
+    def test_negated_ternary_does_not_guard_its_true_branch(self):
+        body = self.TERNARY.replace("plan.ucodeEvaluated ?", "!plan.ucodeEvaluated ?")
+        self.assertTrue(guard_verdict(strip_comments(body)))
+
+    def test_else_guard_does_not_cover_a_following_call(self):
+        body = '''
+            if (!plan.ucodeEvaluated) { NVLOG("not evaluated"); }
+            else { NVLOG("", nvRiscvUcodeVerdictName(plan.ucode)); }
+            NVLOG("", nvRiscvUcodeVerdictName(plan.ucode));
+        '''
+        self.assertEqual(len(unguarded_namer_calls(strip_comments(body))), 1)
+
+    def test_flag_in_a_disjunction_is_not_sufficient(self):
+        body = self.IF_BLOCK.replace("if (plan.ucodeEvaluated)", "if (plan.ucodeEvaluated || fallback)")
+        self.assertTrue(guard_verdict(strip_comments(body)))
 
     def test_dropping_the_ternary_guard_reddens(self):
         mutated = self.TERNARY.replace(

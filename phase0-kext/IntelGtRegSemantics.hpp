@@ -19,11 +19,14 @@
 //
 //  WHAT THIS HEADER DOES AND DOES NOT DO
 //  -------------------------------------
-//  Constants and one constant table, reached only through
-//  igGtRegSemanticsRow(). No MMIO, no call sites: nothing includes it yet
-//  and it is not wired to any write path.
-//  IntelGtProbe.cpp and its write bans are untouched. Every value and
-//  citation comes from the vendored Linux v6.12 i915 sources only:
+//  One constant table, exact BCS0/absolute MMIO resolution, and a callback
+//  writer used by IntelGtBringup::write32(). No MMIO dereference, allocation,
+//  logging or waiting lives here. The primary-interrupt writer stays separate.
+//  A successful store is ISSUED, not completed. Only PLAIN / MASKED_FIELD rows
+//  with software-owned comparison bits can return READBACK_MATCHED; even that
+//  does not establish a forcewake, reset, interrupt or submission completion.
+//  IntelGtProbe.cpp and its write bans are untouched. Register/bit values and
+//  row citations come from the vendored Linux v6.12 i915 sources only:
 //  reference/i915/intel_gt_regs.h, reference/i915/intel_engine_regs.h,
 //  reference/i915/intel_lrc_reg.h, reference/i915/i915_reg_defs.h,
 //  reference/i915/i915_reg.h, reference/i915/intel_uncore.c,
@@ -111,7 +114,7 @@
 #define IG_GTRS_VERIFY_POLL_CLEARED           5u
 #define IG_GTRS_VERIFY_LIMIT                  6u
 
-#define IG_GTRS_ROW_COUNT                     21u
+#define IG_GTRS_ROW_COUNT                     23u
 
 struct IGGtRegSemantics {
     const char *i915Name;    // vendored symbol named at defineCite
@@ -129,13 +132,12 @@ struct IGGtRegSemantics {
 };
 
 // Ordered as the bring-up stages them: wake, map, engine init, submit.
-// Consistent with IntelGtBringup.cpp today: it compares a readback only for
-// RING_HWS_PGA and the PTEs, waits on masked fields of RING_MODE_GEN7 and
-// RING_MI_MODE, polls the ack registers for forcewake, and never reads back
-// the submit queue or the execlist control doorbell.
+// The 32-bit writer below uses this table for permitted comparisons. Forcewake
+// ACK, engine readiness, reset completion and CSB retirement remain caller-owned
+// waits. GGTT PTEs belong to their separate 64-bit mapping path.
 //
-// A function, not a file-scope static const array: nothing includes this
-// header yet, so a file-scope table is an unused const variable, which
+// A function, not a file-scope static const array: a file-scope table is an
+// unused const variable when this header is parsed alone, which
 // -Wunused-const-variable turns into a hard error under -Werror (the
 // standalone HDRFLAGS syntax check caught exactly that at this table;
 // IntelPlaneProgram.hpp follows the same rule). The table holds literals
@@ -179,7 +181,10 @@ static inline const IGGtRegSemantics *igGtRegSemanticsRow(IGU32 index)
           IG_GTRS_KIND_MASKED, IG_GTRS_VERIFY_MASKED_FIELD, 0xFu, 0x0u,
           "intel_engine_regs.h:209", "intel_execlists_submission.c:2818-2819",
           "i915_reg_defs.h:194", "intel_lrc_reg.h:72" },
-        // Upstream sets GEN11_GFX_DISABLE_LEGACY_MODE as a masked bit.
+        // Upstream sets GEN11_GFX_DISABLE_LEGACY_MODE as a masked bit. BCS0
+        // recovery also sets GEN12_GFX_PREFETCH_DISABLE (bit 10), as required
+        // by Wa_22011802037 (intel_engine_cs.c:1636-1642). Both fields are
+        // checked as masked configuration and restored before releasing DMA.
         { "RING_MODE_GEN7", IG_GTRS_BASE_ENGINE, 0x29Cu, 32u,
           IG_GTRS_KIND_MASKED, IG_GTRS_VERIFY_MASKED_FIELD, 0x0u, 0x0u,
           "intel_engine_regs.h:192", "intel_execlists_submission.c:2940-2943",
@@ -216,8 +221,8 @@ static inline const IGGtRegSemantics *igGtRegSemanticsRow(IGU32 index)
           IG_GTRS_KIND_DOORBELL, IG_GTRS_VERIFY_INDIRECT_ONLY, 0x0u, 0x0u,
           "intel_engine_regs.h:234", "intel_execlists_submission.c:941",
           "intel_execlists_submission.c:2835", "" },
-        // Stage 5 (GT-2, iggt-bringup=5): the BCS0 interrupt. Nothing writes
-        // these rows yet. Tiger Lake takes gen11_irq_handler()
+        // Stage 5 (GT-2, iggt-bringup=5): the BCS0 interrupt.
+        // Tiger Lake takes gen11_irq_handler()
         // (i915_irq.c:560-593), and BCS0 is bank 0, bit GEN11_BCS
         // (intel_gt_regs.h:1571), so every indexed row is instance 0.
         //
@@ -274,8 +279,8 @@ static inline const IGGtRegSemantics *igGtRegSemanticsRow(IGU32 index)
           IG_GTRS_KIND_WRITE_1_TO_CLEAR, IG_GTRS_VERIFY_INDIRECT_ONLY, 0x0u,
           0x0u, "intel_gt_regs.h:1562", "intel_gt_irq.c:166",
           "intel_gt_irq.c:157", "" },
-        // Reset (INTEL-RESET, t-2f4e93): BCS0 hang recovery. Nothing writes
-        // these rows yet.
+        // Reset (INTEL-RESET, t-2f4e93): the callback-based executor in
+        // IntelGtReset.hpp writes these through IntelGtBringup::write32().
         //
         // Ready-for-reset handshake, BCS0-relative.
         // gen8_engine_reset_prepare() reads RING_RESET_CTL into reg
@@ -286,13 +291,13 @@ static inline const IGGtRegSemantics *igGtRegSemanticsRow(IGU32 index)
         // _MASKED_BIT_DISABLE (:606-608). As for RING_MI_MODE, the field
         // written is the masked request and the hardware-owned bit is the
         // handshake waited on, so READY_TO_RESET is never compared.
-        // CAT_ERROR (bit 2, intel_engine_regs.h:104) is hardware-set too
-        // (:574-583) and lies outside every field the bring-up writes; the
-        // bring-up does not take the CAT_ERROR bypass.
+        // CAT_ERROR (bit 2, intel_engine_regs.h:104) is hardware-set and cleared
+        // (:574-583) too. Exclude it even if a mask selects it; the bring-up
+        // does not take the CAT_ERROR bypass.
         { "RING_RESET_CTL", IG_GTRS_BASE_ENGINE, 0xD0u, 32u,
-          IG_GTRS_KIND_MASKED, IG_GTRS_VERIFY_MASKED_FIELD, 0x2u, 0x0u,
+          IG_GTRS_KIND_MASKED, IG_GTRS_VERIFY_MASKED_FIELD, 0x6u, 0x0u,
           "intel_engine_regs.h:103", "intel_reset.c:592",
-          "i915_reg_defs.h:194", "intel_engine_regs.h:105" },
+          "i915_reg_defs.h:194", "intel_engine_regs.h:104-105" },
         // Domain reset, absolute. gen6_hw_domain_reset() stores the domain
         // mask (intel_reset.c:299) and waits up to 2 ms for every requested
         // bit to read 0 (:302-305): the store starts the reset and the
@@ -308,11 +313,155 @@ static inline const IGGtRegSemantics *igGtRegSemanticsRow(IGU32 index)
           IG_GTRS_KIND_SELF_CLEARING, IG_GTRS_VERIFY_POLL_CLEARED, 0x0u,
           0x0u, "intel_gt_regs.h:661", "intel_reset.c:299",
           "intel_reset.c:302-305", "" },
+        // TGL COPY engine default: wa_masked_field_set expands to a masked
+        // register operation (intel_workarounds.c:323-327).
+        { "RING_CMD_CCTL", IG_GTRS_BASE_ENGINE, 0xC4u, 32u,
+          IG_GTRS_KIND_MASKED, IG_GTRS_VERIFY_MASKED_FIELD, 0x0u, 0x0u,
+          "intel_engine_regs.h:86", "intel_workarounds.c:2193-2196",
+          "i915_reg_defs.h:194", "" },
+        // BLIT_CCTL is unmasked (wa_write_clr_set, :246-249). Its normal
+        // context update uses LRI; this MMIO row is for stopped-engine restore.
+        // The generic WA application reads back at :1759-1764 and verifies the
+        // selected fields. Whole-value equality here is deliberately stricter:
+        // restoration must preserve every bit of the validated cold sample.
+        { "BLIT_CCTL", IG_GTRS_BASE_ENGINE, 0x204u, 32u,
+          IG_GTRS_KIND_PLAIN, IG_GTRS_VERIFY_READBACK_EQUAL, 0x0u, 0x0u,
+          "intel_engine_regs.h:136", "intel_workarounds.c:873-876",
+          "intel_workarounds.c:1759-1764", "" },
     };
 
     if (index >= IG_GTRS_ROW_COUNT)
         return nullptr;
     return &table[index];
+}
+
+// Exact 32-bit register lookup, never a range/nearest-row match. Engine rows
+// refer only to the BCS0 instance owned by this bring-up. The PTE row describes
+// writeq() (intel_ggtt.c:430-433), not MMIO offset zero or either 32-bit half of
+// a PTE, so it is excluded regardless of the requested width.
+static inline const IGGtRegSemantics *igGtRegSemanticsForMmio(
+    IGU32 offset, IGU32 widthBits, IGU64 barBytes)
+{
+    if (widthBits != 32u || (offset & 3u) || (IGU64)offset + 4u > barBytes)
+        return nullptr;
+    const IGGtRegSemantics *found = nullptr;
+    for (IGU32 i = 0u; i < IG_GTRS_ROW_COUNT; ++i) {
+        const IGGtRegSemantics *row = igGtRegSemanticsRow(i);
+        if (!row || row->widthBits != widthBits) continue;
+        IGU64 address = row->offset;
+        if (row->base == IG_GTRS_BASE_ENGINE)
+            address += IG_GTRS_BCS0_BASE_I915_0x22000;
+        else if (row->base != IG_GTRS_BASE_ABSOLUTE)
+            continue;
+        if (address != offset) continue;
+        if (found) return nullptr;
+        found = row;
+    }
+    return found;
+}
+
+#define IG_GTRS_WRITE_NOT_ATTEMPTED           0u
+#define IG_GTRS_WRITE_ISSUED                  1u
+#define IG_GTRS_WRITE_READBACK_MATCHED        2u
+#define IG_GTRS_WRITE_BAD_IO                  3u
+#define IG_GTRS_WRITE_BAD_LOCATION            4u
+#define IG_GTRS_WRITE_BAD_SEMANTICS           5u
+#define IG_GTRS_WRITE_STORE_FAILED            6u
+#define IG_GTRS_WRITE_READBACK_UNAVAILABLE    7u
+#define IG_GTRS_WRITE_READBACK_MISMATCH       8u
+#define IG_GTRS_WRITE_LIMIT                  9u
+
+struct IGGtRegWriteIo {
+    void *context;
+    // The store includes the platform ordering barrier. True means issued,
+    // not completed; false does not prove that hardware was untouched.
+    bool (*store)(void *, IGU32, IGU32);
+    IGU32 (*load)(void *, IGU32);
+};
+
+struct IGGtRegWriteResult {
+    const IGGtRegSemantics *row;
+    IGU32 compareMask;
+    IGU32 readback;
+    bool storeAttempted;
+    bool issued;
+    bool readAttempted;
+};
+
+static inline bool igGtRegWriteAccepted(IGU32 verdict)
+{
+    return verdict == IG_GTRS_WRITE_ISSUED || verdict == IG_GTRS_WRITE_READBACK_MATCHED;
+}
+
+static inline const char *igGtRegWriteVerdictName(IGU32 verdict)
+{
+    switch (verdict) {
+    case IG_GTRS_WRITE_NOT_ATTEMPTED:        return "not-attempted";
+    case IG_GTRS_WRITE_ISSUED:               return "issued-completion-not-checked";
+    case IG_GTRS_WRITE_READBACK_MATCHED:     return "software-field-readback-matched";
+    case IG_GTRS_WRITE_BAD_IO:               return "invalid-write-callbacks";
+    case IG_GTRS_WRITE_BAD_LOCATION:         return "unknown-unaligned-outside-or-wrong-width-register";
+    case IG_GTRS_WRITE_BAD_SEMANTICS:        return "unsupported-register-semantics";
+    case IG_GTRS_WRITE_STORE_FAILED:         return "store-callback-failed";
+    case IG_GTRS_WRITE_READBACK_UNAVAILABLE: return "readback-unavailable-or-all-ones-configuration";
+    case IG_GTRS_WRITE_READBACK_MISMATCH:    return "software-field-readback-mismatch";
+    default:                                return "unknown-write-verdict";
+    }
+}
+
+// One store, followed by at most one legitimate readback. ACK_REGISTER and
+// POLL_CLEARED belong to the caller's bounded waits (intel_uncore.c:124-126;
+// intel_reset.c:299-305,592-594). INDIRECT_ONLY has no same-location evidence.
+// A masked write selecting no software bits also reports issuance only.
+// POLICY: all-ones reads remain conservatively unavailable, even for a valid
+// all-masked RING_IMR, because this interface cannot distinguish those cases.
+// The caller owns stable mapping and non-aliasing callback/result storage.
+static inline IGU32 igGtRegWrite32(const IGGtRegWriteIo *io, IGU64 barBytes,
+                                   IGU32 offset, IGU32 value, IGGtRegWriteResult *out)
+{
+    if (!out) return IG_GTRS_WRITE_BAD_IO;
+    *out = IGGtRegWriteResult{};
+    out->row = igGtRegSemanticsForMmio(offset, 32u, barBytes);
+    if (!out->row) return IG_GTRS_WRITE_BAD_LOCATION;
+    if (!io || !io->context || !io->store) return IG_GTRS_WRITE_BAD_IO;
+
+    const IGGtRegSemantics &row = *out->row;
+    switch (row.verify) {
+    case IG_GTRS_VERIFY_READBACK_EQUAL:
+        if (row.kind != IG_GTRS_KIND_PLAIN || row.hwOwnedMask)
+            return IG_GTRS_WRITE_BAD_SEMANTICS;
+        out->compareMask = ~0u;
+        break;
+    case IG_GTRS_VERIFY_MASKED_FIELD:
+        if (row.kind != IG_GTRS_KIND_MASKED) return IG_GTRS_WRITE_BAD_SEMANTICS;
+        out->compareMask = (value >> IG_GTRS_MASK_SHIFT_I915_16) & ~row.hwOwnedMask;
+        break;
+    case IG_GTRS_VERIFY_ACK_REGISTER:
+        if (row.kind != IG_GTRS_KIND_MASKED || !row.ackOffset)
+            return IG_GTRS_WRITE_BAD_SEMANTICS;
+        break;
+    case IG_GTRS_VERIFY_INDIRECT_ONLY:
+        if (row.kind != IG_GTRS_KIND_WRITE_ONLY && row.kind != IG_GTRS_KIND_DOORBELL &&
+            row.kind != IG_GTRS_KIND_WRITE_1_TO_CLEAR) return IG_GTRS_WRITE_BAD_SEMANTICS;
+        break;
+    case IG_GTRS_VERIFY_POLL_CLEARED:
+        if (row.kind != IG_GTRS_KIND_SELF_CLEARING) return IG_GTRS_WRITE_BAD_SEMANTICS;
+        break;
+    default:
+        return IG_GTRS_WRITE_BAD_SEMANTICS;
+    }
+    if (out->compareMask && !io->load) return IG_GTRS_WRITE_BAD_IO;
+
+    out->storeAttempted = true;
+    if (!io->store(io->context, offset, value)) return IG_GTRS_WRITE_STORE_FAILED;
+    out->issued = true;
+    if (!out->compareMask) return IG_GTRS_WRITE_ISSUED;
+    out->readAttempted = true;
+    out->readback = io->load(io->context, offset);
+    if (out->readback == 0xFFFFFFFFu) return IG_GTRS_WRITE_READBACK_UNAVAILABLE;
+    if ((out->readback & out->compareMask) != (value & out->compareMask))
+        return IG_GTRS_WRITE_READBACK_MISMATCH;
+    return IG_GTRS_WRITE_READBACK_MATCHED;
 }
 
 #endif // IntelGtRegSemantics_hpp

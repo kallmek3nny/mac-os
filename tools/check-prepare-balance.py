@@ -354,6 +354,34 @@ def function_body(lines, openers, header_re):
     return None
 
 
+def borrowed_argument_scope(lines, openers, acquire_idx, receiver):
+    """A call-local descriptor borrowed from IOExternalMethodArguments.
+
+    XNU owns these objects. Their wire count must be balanced inside this one
+    method, with local flags rather than driver members shared across calls.
+    Recognize the typed parameter and direct alias, not a receiver-name list.
+    """
+    for opener in reversed(openers[acquire_idx]):
+        signature = "\n".join(lines[max(0, opener - 5):opener + 1])
+        definition = re.search(r"\b" + IDENT + r"::" + IDENT +
+                               r"\s*\([^{};]*\)\s*\{\s*$", signature)
+        if not definition:
+            continue
+        parameter = re.search(r"\bIOExternalMethodArguments\s*\*\s*(" + IDENT + r")",
+                              definition.group())
+        if not parameter:
+            continue
+        alias = re.compile(r"^\s*IOMemoryDescriptor\s*\*\s*" + re.escape(receiver) +
+                           r"\s*=\s*" + re.escape(parameter.group(1)) +
+                           r"\s*->\s*structure(?:Input|Output)Descriptor\s*;")
+        if any(alias.match(lines[j]) and openers[j] and openers[j][-1] == opener
+               for j in range(opener + 1, acquire_idx)):
+            end = block_close(lines, opener)
+            if end is not None:
+                return opener, end
+    return None
+
+
 class Checker(object):
     def __init__(self, root):
         self.root = root
@@ -524,7 +552,41 @@ class Checker(object):
                    "leaves the resource held with nothing recording it, so the "
                    "teardown skips %s() and it leaks."
                    % (rel, receiver, acquire, acquire_idx + 1, flag,
-                      flag_idx + 1, release))
+                       flag_idx + 1, release))
+
+        borrowed = borrowed_argument_scope(lines, openers, acquire_idx, receiver)
+        if borrowed is not None and acquire == "prepare" and release == "complete":
+            begin, end = borrowed
+            declaration = re.compile(r"^\s*bool\s+" + re.escape(flag) +
+                                     r"\s*(?:=\s*([^;]+))?;")
+            initializers = [(j, declaration.match(lines[j]))
+                            for j in range(begin + 1, acquire_idx)
+                            if declaration.match(lines[j])]
+            self.check(len(initializers) == 1 and
+                       (initializers[0][1].group(1) or "").strip() == "false" and
+                       openers[initializers[0][0]][-1] == begin,
+                       "%s -- borrowed %s requires a function-local `%s` initialized false"
+                       % (rel, receiver, flag))
+            sites = [j for j, target in releases if target == receiver]
+            self.check(all(begin < j < end for j in sites),
+                       "%s -- borrowed %s must be completed in the same function"
+                       % (rel, receiver))
+            first = min(sites)
+            self.check(flag_idx < first and not re.search(r"\b(?:return|goto|continue)\b",
+                       "\n".join(lines[flag_idx + 1:first])),
+                       "%s -- borrowed %s can exit before complete()" % (rel, receiver))
+            self.check(not re.search(r"\b(?:break|continue|goto)\b", between),
+                       "%s -- borrowed %s can exit before recording its prepare()"
+                       % (rel, receiver))
+            dropped = any(re.search(r"\b" + re.escape(receiver) + r"\s*->\s*release\s*\(", line)
+                          or any(squash(m.group(1)) == receiver for m in RELEASE_CHAIN_RE.finditer(line))
+                          for line in lines[begin + 1:end])
+            self.check(not dropped,
+                       "%s -- borrowed %s belongs to XNU and must not be released by the driver"
+                       % (rel, receiver))
+            self.check_releases(rel, lines, openers, receiver, release, meaning,
+                                flag, releases, base, owned=False)
+            return
 
         #
         # 2. Declared as a bool member, not a local. A local would reset to
@@ -617,7 +679,11 @@ class Checker(object):
                            "acquired."
                            % (rel, flag, span[0] + 1, span[1] + 1, release))
 
-        #
+        self.check_releases(rel, lines, openers, receiver, release, meaning,
+                            flag, releases, base)
+
+    def check_releases(self, rel, lines, openers, receiver, release, meaning,
+                       flag, releases, base, owned=True):
         # 4/5/6. Each release on this receiver: guarded by the flag, flag
         #        cleared BEFORE the call, object dropped AFTER it.
         #
@@ -655,6 +721,8 @@ class Checker(object):
                        "clearing first makes the second entry a no-op."
                        % (rel, idx + 1, flag, flag, guard + 1, release))
 
+            if not owned:
+                continue
             held = base + "->" + receiver if base else receiver
             dropped = [j for j, line in enumerate(lines)
                        if any(squash(m.group(1)) == held
