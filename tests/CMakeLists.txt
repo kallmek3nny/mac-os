@@ -643,6 +643,7 @@ add_kext_test(test_nv_ampere_copy_publication_runtime test_nv_ampere_copy_public
 # its 'failures?1:0' tail. First g++ 16.1.0 readings, zero warnings, exit 0:
 # 24 and 325 checks, 0 failures.
 add_kext_test(test_nv_ga107_pci_identity test_nv_ga107_pci_identity.cpp)
+add_kext_test(test_nv_ga107_boot_inputs test_nv_ga107_boot_inputs.cpp)
 add_kext_test(test_nv_gsp_rpc_receive_tracker test_nv_gsp_rpc_receive_tracker.cpp)
 
 # Registered later still on 2026-11-01. These three were unregistered only

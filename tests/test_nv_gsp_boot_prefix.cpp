@@ -335,6 +335,21 @@ static void testIsolationAndGuards(const Fixture &f)
     r.fwsecAttempted = r.gspAttempted = r.sec2Attempted = true;
     checkStatus("disabled prefix", nvGspRunNormalBootPrefix(&f.input,&io,&timing,&f.budget,&r), NV_GSP_PREFIX_DISABLED);
     checkBool("disabled makes zero callbacks and ignores stale output", dry.journal.empty() && !dry.timeCalls && !r.fwsecAttempted && !r.gspAttempted && !r.sec2Attempted);
+    const auto &firstWrite = r.firstPlannedFwsecWrite;
+    checkBool("disabled prefix reports the first FWSEC reset as a masked RMW",
+        r.stage == NV_GSP_PREFIX_PREFLIGHT && r.firstPlannedFwsecWriteIndex == 1u &&
+        firstWrite.name == NV_FWSEC_STEP_RESET_ASSERT && firstWrite.kind == NV_FWSEC_OP_RMW &&
+        firstWrite.reg == 0x001103c0u && firstWrite.mask == 1u && firstWrite.value == 1u);
+    checkBool("planning a store does not record issuance or retention",
+        !r.clockSamples && !r.fwsec.writeCalls && !r.retainFwsecFirmware && !r.quarantineGsp);
+    Sim executed;
+    run(f, executed, NV_GSP_PREFIX_OBSERVED_SEC2_COMPLETION);
+    const auto firstIssued = executed.find('w', firstWrite.reg);
+    checkBool("first planned store agrees with the first simulated RMW",
+        firstIssued == 2 && executed.journal[firstIssued - 1].kind == 'r' &&
+        executed.journal[firstIssued - 1].reg == firstWrite.reg &&
+        executed.journal[firstIssued].value ==
+            ((executed.journal[firstIssued - 1].value & ~firstWrite.mask) | firstWrite.value));
     NVGspPrepareRunResult dryPrep = {}; dryPrep.bcrIssued = true; dryPrep.libosMailboxIssuedMask = 3;
     checkBool("standalone disabled GSP preparation is stopped", nvGspRunBootPrepare(&f.input.gsp,&io,&timing,&f.budget.gsp,&dryPrep) == NV_GSP_PREP_RUN_DISABLED);
     checkBool("disabled GSP preparation clears stale issue evidence with zero callbacks", !dryPrep.bcrIssued &&

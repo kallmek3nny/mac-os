@@ -153,6 +153,7 @@ SUITES = (
     "test_nv_ampere_rm_plan.cpp",
     "test_nv_ampere_submit.cpp",
     "test_nv_ga107_pci_identity.cpp",
+    "test_nv_ga107_boot_inputs.cpp",
     "test_nv_gsp_boot_prefix.cpp",
     "test_nv_gsp_boot_completion.cpp",
     "test_nv_gsp_boot_write_list.cpp",
@@ -205,6 +206,7 @@ SUITES = (
     "test_nv_intel_shared_surface_handoff_teardown_failure.cpp",
     "test_nv_pushbuffer.cpp",
     "test_riscv_ucode.cpp",
+    "test_nv_vbios_acquire.cpp",
 )
 
 # Both formats, as measured. Group 1 of each is the leading count expression.
@@ -441,6 +443,7 @@ class BothFormatsStillInUseTests(unittest.TestCase):
              "test_nv_ampere_rm_plan.cpp",
              "test_nv_ampere_submit.cpp",
              "test_nv_ga107_pci_identity.cpp",
+             "test_nv_ga107_boot_inputs.cpp",
              "test_nv_gsp_boot_completion.cpp",
              "test_nv_gsp_boot_prefix.cpp",
              "test_nv_gsp_boot_write_list.cpp",
@@ -493,6 +496,7 @@ class BothFormatsStillInUseTests(unittest.TestCase):
              "test_nv_intel_shared_surface_handoff_teardown_failure.cpp",
              "test_nv_pushbuffer.cpp",
              "test_riscv_ucode.cpp"],
+             "test_nv_vbios_acquire.cpp",
             users)
 
     def test_every_suite_uses_exactly_one_known_format(self):

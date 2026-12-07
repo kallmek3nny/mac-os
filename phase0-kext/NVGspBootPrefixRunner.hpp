@@ -30,6 +30,8 @@
 #ifndef NV_GSP_BOOT_PREFIX_RUNNER_HPP
 #define NV_GSP_BOOT_PREFIX_RUNNER_HPP
 
+#define NV_GSP_PREFIX_NO_PLANNED_WRITE 0xffffffffu
+
 #include "NVGspBootWriteList.hpp"
 #include "NVGspFwsecFrtsRunner.hpp"
 #include "NVGspBooterSec2Runner.hpp"
@@ -338,6 +340,10 @@ struct NVGspBootPrefixResult {
     bool retainLibosList, retainLibosReferencedBacking, retainWprReferencedBacking;
     bool quarantineFwsecFirmware, quarantineBooterFirmware, quarantineWprMetadata;
     bool quarantineLibos, quarantineWprReferencedBacking, quarantineGsp, quarantineSec2;
+    // Present on NV_GSP_PREFIX_DISABLED only. For RMW, value is the field
+    // replacement under mask; the full word requires a fresh register read.
+    NVU32 firstPlannedFwsecWriteIndex;
+    NVFwsecFrtsExecStep firstPlannedFwsecWrite;
 };
 
 struct NVGspBootPrefixSpan { NVGspWprU64 address, bytes; };
@@ -423,6 +429,27 @@ static inline void nvGspBootPrefixFinish(NVGspBootPrefixResult &r, const NVGspBo
     r.quarantineSec2 = failed && r.sec2.writeCalls != 0;
 }
 
+// Inspect the same indexed FWSEC plan the runner consumes, without supplying
+// late facts or claiming that a read or poll succeeded. The normal prefix
+// always starts with FWSEC; if it cannot describe a first store without late
+// facts, fail the rehearsal rather than reporting a later stage's store.
+static inline bool nvGspBootPrefixDescribeFirstWrite(const NVFwsecFrtsExecPlan &plan,
+                                                     NVGspBootPrefixResult &result)
+{
+    result.firstPlannedFwsecWriteIndex = NV_GSP_PREFIX_NO_PLANNED_WRITE;
+    for (NVU32 index = 0; index < plan.stepCount; ++index) {
+        NVFwsecFrtsExecStep step = {};
+        if (nvFwsecFrtsExecutionStep(&plan, index, nullptr, &step) != NV_FWSEC_EXEC_OK)
+            return false;
+        if (step.kind != NV_FWSEC_OP_WRITE && step.kind != NV_FWSEC_OP_RMW)
+            continue;
+        result.firstPlannedFwsecWriteIndex = index;
+        result.firstPlannedFwsecWrite = step;
+        return true;
+    }
+    return false;
+}
+
 // All component plans, bindings, and budgets are checked BEFORE any callback.
 // Only local child return values from this invocation unlock the next stage.
 static inline NVGspBootPrefixStatus nvGspRunNormalBootPrefix(const NVGspBootPrefixInput *input,
@@ -445,7 +472,10 @@ static inline NVGspBootPrefixStatus nvGspRunNormalBootPrefix(const NVGspBootPref
     NVGspBootPrefixClock clock = {}; clock.source = timing; clock.maxElapsedUs = budget.maxElapsedUs;
     const NVGspRunTiming checked = {nvGspBootPrefixNow, nvGspBootPrefixDelay, &clock};
     NVGspWprU64 boundary = 0;
-    if (!io.allowWrites) r.status = NV_GSP_PREFIX_DISABLED;
+    if (!io.allowWrites) {
+        if (!nvGspBootPrefixDescribeFirstWrite(p.fwsec, r)) return NV_GSP_PREFIX_ERR_FWSEC_PLAN;
+        r.status = NV_GSP_PREFIX_DISABLED;
+    }
     else do {
         r.stage = NV_GSP_PREFIX_FWSEC;
         if (!nvGspBootPrefixNow(&clock, &boundary)) break;

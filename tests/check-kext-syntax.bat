@@ -368,6 +368,8 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL NVPushbuffer.hpp) else (echo   ok   
 REM NVIDIA GA107 PCI identity family (1), dependency-free, added under t-1b120d.
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107PciIdentity.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107PciIdentity.hpp) else (echo   ok   NVGa107PciIdentity.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107BootInputs.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107BootInputs.hpp) else (echo   ok   NVGa107BootInputs.hpp)
 REM NVIDIA GSP booter family (9), dependency-free, added under t-1b120d.
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspBooterExecSequencePlan.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspBooterExecSequencePlan.hpp) else (echo   ok   NVGspBooterExecSequencePlan.hpp)

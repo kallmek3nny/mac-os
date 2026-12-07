@@ -1811,8 +1811,10 @@ MEASURED = {
     "test_nv_gsp_fwsec_frts_runner": 391,
     # Measured 2026-11-15 (t-579d56), g++ -std=c++17 -Wall -Wextra -Werror
     # -Wpedantic, read-only real Booter plus synthetic FWSEC/register/mapping.
-    #   test_nv_gsp_boot_prefix 195 checks, 0 failures
-    "test_nv_gsp_boot_prefix": 195,
+    # Re-measured 2026-12-07 with the first-write dry rehearsal report and its
+    # executed-RMW correspondence check.
+    #   test_nv_gsp_boot_prefix 200 checks, 0 failures
+    "test_nv_gsp_boot_prefix": 200,
     # Measured 2026-11-15: g++ C++17 -Wall -Wextra -Werror -Wpedantic.
     # Callback-driven 610 wire/queue execution and init-done fault injection.
     #   test_nv_gsp_boot_completion 1016 checks, 0 failures
@@ -1830,6 +1832,11 @@ MEASURED = {
     # (104/104 ctest passed), tests/build/test_nv_gsp_fwsec_vbios.exe exited 0 with
     #   test_nv_gsp_fwsec_vbios 207 checks, 0 failures
     "test_nv_gsp_fwsec_vbios": 207,
+    # Measured 2026-12-07 with g++ C++17 -Wall -Wextra -Wpedantic -Werror.
+    # Synthetic GA107 facts, VBIOS outcome, fuse and mapping admission joins,
+    # including atomic refusal controls for every input family.
+    #   test_nv_ga107_boot_inputs 26 checks, 0 failures
+    "test_nv_ga107_boot_inputs": 26,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on
