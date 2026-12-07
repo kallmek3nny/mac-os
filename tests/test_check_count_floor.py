@@ -1813,8 +1813,8 @@ MEASURED = {
     # -Wpedantic, read-only real Booter plus synthetic FWSEC/register/mapping.
     # Re-measured 2026-12-07 with the first-write dry rehearsal report and its
     # executed-RMW correspondence check.
-    #   test_nv_gsp_boot_prefix 200 checks, 0 failures
-    "test_nv_gsp_boot_prefix": 200,
+    #   test_nv_gsp_boot_prefix 206 checks, 0 failures
+    "test_nv_gsp_boot_prefix": 206,
     # Measured 2026-11-15: g++ C++17 -Wall -Wextra -Werror -Wpedantic.
     # Callback-driven 610 wire/queue execution and init-done fault injection.
     #   test_nv_gsp_boot_completion 1016 checks, 0 failures

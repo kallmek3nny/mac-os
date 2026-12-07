@@ -37,7 +37,8 @@ refusals with **26 checks**.
 ## Host validation
 
 - Strict g++ C++17 with `-Wall -Wextra -Wpedantic -Werror`
-  `tests/test_nv_gsp_boot_prefix.cpp`: **200 checks, 0 failures**.
+  `tests/test_nv_gsp_boot_prefix.cpp`: **206 checks, 0 failures**. This includes
+  the admitted FWSEC/SEC2 plan-builder path and its private-image refusal.
 - The same strict host flags for `tests/test_nv_ga107_boot_inputs.cpp`:
   **26 checks, 0 failures**.
 - The same strict host build and run of `tests/test_nv_gsp_boot_completion.cpp`:

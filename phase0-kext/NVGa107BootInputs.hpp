@@ -39,6 +39,33 @@ struct NVGa107NormalBootInputs {
     bool valid;
 };
 
+struct NVGa107NormalBootSources {
+    const unsigned char *fwsecPrivateImage;
+    NVU32 fwsecPrivateImageBytes;
+    const unsigned char *booterContainer;
+    NVU32 booterContainerBytes;
+    const unsigned char *booterPrivateImage;
+    NVU32 booterPrivateImageBytes;
+    NVGspBooterFuseObservation booterFuse;
+    NVGspBooterHsU64 wprMetaDmaAddress;
+};
+
+struct NVGa107NormalBootPlans {
+    NVFwsecFrtsExecPlan fwsec;
+    NVGspBooterSec2Plan sec2;
+    bool valid;
+};
+
+enum NVGa107NormalBootPlanVerdict {
+    NV_GA107_NORMAL_BOOT_PLANS_OK,
+    NV_GA107_NORMAL_BOOT_PLANS_ERR_INPUT,
+    NV_GA107_NORMAL_BOOT_PLANS_ERR_ADMISSION,
+    NV_GA107_NORMAL_BOOT_PLANS_ERR_SOURCE,
+    NV_GA107_NORMAL_BOOT_PLANS_ERR_FWSEC,
+    NV_GA107_NORMAL_BOOT_PLANS_ERR_SEC2,
+    NV_GA107_NORMAL_BOOT_PLANS_ERR_ALIAS
+};
+
 static inline const char *nvGa107BootInputsVerdictName(NVGa107BootInputsVerdict verdict)
 {
     switch (verdict) {
@@ -50,6 +77,21 @@ static inline const char *nvGa107BootInputsVerdictName(NVGa107BootInputsVerdict 
     case NV_GA107_BOOT_INPUTS_ERR_VBIOS:      return "vbios";
     case NV_GA107_BOOT_INPUTS_ERR_MAPPING:    return "mapping";
     case NV_GA107_BOOT_INPUTS_ERR_ALIAS:      return "output-alias";
+    default:                                  return "unknown";
+    }
+}
+
+static inline const char *nvGa107NormalBootPlanVerdictName(
+    NVGa107NormalBootPlanVerdict verdict)
+{
+    switch (verdict) {
+    case NV_GA107_NORMAL_BOOT_PLANS_OK:       return "ok";
+    case NV_GA107_NORMAL_BOOT_PLANS_ERR_INPUT:return "null-input";
+    case NV_GA107_NORMAL_BOOT_PLANS_ERR_ADMISSION:return "admission";
+    case NV_GA107_NORMAL_BOOT_PLANS_ERR_SOURCE:return "source";
+    case NV_GA107_NORMAL_BOOT_PLANS_ERR_FWSEC:return "fwsec-plan";
+    case NV_GA107_NORMAL_BOOT_PLANS_ERR_SEC2:return "sec2-plan";
+    case NV_GA107_NORMAL_BOOT_PLANS_ERR_ALIAS:return "output-alias";
     default:                                  return "unknown";
     }
 }
@@ -157,6 +199,50 @@ static inline NVGa107BootInputsVerdict nvGa107BuildNormalBootInputs(
     staged.valid = true;
     *out = staged;
     return NV_GA107_BOOT_INPUTS_OK;
+}
+
+// Run the two existing immutable plan builders over the admitted records and
+// their separately staged private images. The source bytes are never copied or
+// modified here. This function only produces plans for a later coordinator.
+static inline NVGa107NormalBootPlanVerdict nvGa107PlanNormalBoot(
+    const NVGa107NormalBootInputs *inputs,
+    const NVGa107NormalBootSources *sources,
+    NVGa107NormalBootPlans *out)
+{
+    if (!inputs || !sources || !out)
+        return NV_GA107_NORMAL_BOOT_PLANS_ERR_INPUT;
+    if (nvFwsecFrtsAliases(out, sizeof(*out), inputs, sizeof(*inputs)) ||
+        nvFwsecFrtsAliases(out, sizeof(*out), sources, sizeof(*sources)))
+        return NV_GA107_NORMAL_BOOT_PLANS_ERR_ALIAS;
+    if (!inputs->valid)
+        return NV_GA107_NORMAL_BOOT_PLANS_ERR_ADMISSION;
+    if (!sources->fwsecPrivateImage || !sources->fwsecPrivateImageBytes ||
+        !sources->booterContainer || !sources->booterContainerBytes ||
+        !sources->booterPrivateImage || !sources->booterPrivateImageBytes ||
+        !sources->wprMetaDmaAddress || !sources->booterFuse.valid)
+        return NV_GA107_NORMAL_BOOT_PLANS_ERR_SOURCE;
+
+    NVGa107NormalBootPlans staged = {};
+    if (nvFwsecFrtsPlanExecution(
+            &inputs->fwsec,
+            sources->fwsecPrivateImage,
+            sources->fwsecPrivateImageBytes,
+            &inputs->fwsecRuntime,
+            &staged.fwsec) != NV_FWSEC_EXEC_OK)
+        return NV_GA107_NORMAL_BOOT_PLANS_ERR_FWSEC;
+    if (nvGspPlanGa107BooterSec2(
+            sources->booterContainer,
+            sources->booterContainerBytes,
+            &sources->booterFuse,
+            sources->booterPrivateImage,
+            sources->booterPrivateImageBytes,
+            sources->wprMetaDmaAddress,
+            &inputs->sec2Runtime,
+            &staged.sec2) != NV_GSP_BOOTER_SEC2_OK)
+        return NV_GA107_NORMAL_BOOT_PLANS_ERR_SEC2;
+    staged.valid = true;
+    *out = staged;
+    return NV_GA107_NORMAL_BOOT_PLANS_OK;
 }
 
 #endif // NV_GA107_BOOT_INPUTS_HPP

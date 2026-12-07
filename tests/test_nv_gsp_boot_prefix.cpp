@@ -3,6 +3,7 @@
 // Reuses the existing synthetic FWSEC fixture and a read-only real Booter Load
 // container. Neither fixture nor callback success is hardware execution proof.
 #include "NVGspBootPrefixRunner.hpp"
+#include "NVGa107BootInputs.hpp"
 #include "nv_fwsec_test_fixture.hpp"
 #include <cstdio>
 #include <cstring>
@@ -30,6 +31,7 @@ static void checkStatus(const char *label, NVGspBootPrefixStatus got, NVGspBootP
 struct Fixture {
     fwsec_test::Fixture fw;
     std::vector<unsigned char> booter, privateBooter;
+    NVGspBooterFuseObservation booterFuse = {};
     NVGspBootPrefixInput input = {};
     NVGspBootPrefixBudget budget = {};
 };
@@ -68,6 +70,7 @@ static Fixture fixture()
     obs.registerOffset = NV_GSP_GA107_SEC2_UCODE_VERSION_BASE_REG +
         (obs.ucodeId - NV_GSP_GA107_SEC2_UCODE_FIRST_ID) * NV_GSP_GA107_SEC2_UCODE_VERSION_STRIDE;
     obs.rawFuse = 0; obs.fuseVersion = nvGspBooterFuseVersionFromMask(0); obs.valid = true;
+    f.booterFuse = obs;
     f.privateBooter.resize(hs.firmwareBytes);
     NVGspBooterFusePatchPlan patched = {};
     checkBool("real Booter private copy patched", nvGspBuildObservedBooterPrivateImage(f.booter.data(), f.booter.size(),
@@ -383,6 +386,59 @@ static void testIsolationAndGuards(const Fixture &f)
         std::memcmp(before,&out,sizeof(out)) == 0);
 }
 
+static void testAdmittedPlanBuilder(const Fixture &f)
+{
+    NVGa107NormalBootInputs inputs = {};
+    inputs.fwsec.vbios = f.fw.rom.data();
+    inputs.fwsec.vbiosBytes = static_cast<NVU32>(f.fw.rom.size());
+    inputs.fwsec.expansionRomOffset = 0x40u;
+    inputs.fwsec.useDebugFwsec = false;
+    inputs.fwsec.ucodeFuseVersion = 0u;
+    inputs.fwsec.wprMeta = &f.fw.meta;
+    inputs.fwsecRuntime = f.fw.plan.runtime;
+    inputs.sec2Runtime = f.input.sec2.inputs;
+    inputs.valid = true;
+
+    NVGa107NormalBootSources sources = {};
+    sources.fwsecPrivateImage = f.fw.image.data();
+    sources.fwsecPrivateImageBytes = static_cast<NVU32>(f.fw.image.size());
+    sources.booterContainer = f.booter.data();
+    sources.booterContainerBytes = static_cast<NVU32>(f.booter.size());
+    sources.booterPrivateImage = f.privateBooter.data();
+    sources.booterPrivateImageBytes = static_cast<NVU32>(f.privateBooter.size());
+    sources.booterFuse = f.booterFuse;
+    sources.wprMetaDmaAddress = f.input.bindings.wprMetadataDmaAddress;
+
+    NVGa107NormalBootPlans plans = {};
+    checkBool("admitted sources build both execution plans",
+        nvGa107PlanNormalBoot(&inputs, &sources, &plans) == NV_GA107_NORMAL_BOOT_PLANS_OK);
+    checkBool("FWSEC plan is complete and source-derived",
+        plans.valid && plans.fwsec.valid && plans.fwsec.stepCount == f.fw.plan.stepCount &&
+        plans.fwsec.runtime.imageDmaAddress == f.fw.plan.runtime.imageDmaAddress);
+    checkBool("SEC2 plan is complete and target-specific",
+        plans.sec2.valid && plans.sec2.stepCount == f.input.sec2.stepCount &&
+        plans.sec2.inputs.chipId0 == f.input.sec2.inputs.chipId0);
+    checkBool("plan verdict names are explicit",
+        std::strcmp(nvGa107NormalBootPlanVerdictName(NV_GA107_NORMAL_BOOT_PLANS_OK), "ok") == 0 &&
+        std::strcmp(nvGa107NormalBootPlanVerdictName(NV_GA107_NORMAL_BOOT_PLANS_ERR_SEC2), "sec2-plan") == 0);
+
+    std::vector<unsigned char> badPrivate = f.fw.image;
+    badPrivate[0] ^= 1u;
+    sources.fwsecPrivateImage = badPrivate.data();
+    NVGa107NormalBootPlans refused;
+    std::memset(&refused, 0xa5, sizeof(refused));
+    unsigned char before[sizeof(refused)];
+    std::memcpy(before, &refused, sizeof(refused));
+    checkBool("FWSEC private image mismatch stops before SEC2 planning",
+        nvGa107PlanNormalBoot(&inputs, &sources, &refused) == NV_GA107_NORMAL_BOOT_PLANS_ERR_FWSEC &&
+        std::memcmp(before, &refused, sizeof(refused)) == 0);
+
+    sources.fwsecPrivateImage = f.fw.image.data();
+    inputs.valid = false;
+    checkBool("unadmitted input bundle cannot reach either plan builder",
+        nvGa107PlanNormalBoot(&inputs, &sources, &refused) == NV_GA107_NORMAL_BOOT_PLANS_ERR_ADMISSION);
+}
+
 int main()
 {
     const auto f = fixture();
@@ -390,6 +446,7 @@ int main()
         testNormal(f);
         testStageFailures(f);
         testGlobalClock(f);
+        testAdmittedPlanBuilder(f);
         testBindingsAndPreflight(f);
         testIsolationAndGuards(f);
     }
