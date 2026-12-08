@@ -65,8 +65,136 @@ request/reply assembly call is a branch in `AGXCompilePlan::execute`, so its pre
 alone does not establish which emission branch a given Metal source request takes.
 Three Golden Gate `AGXCompilerCore` routines required targeted analysis after the full
 image stalled in IDA. The `AGCLLVMCtx::compile` comparison on that build uses resolved
-assembly. The exact pass sequence, per-operation AGX instruction selection and correlation
-with freshly compiled machine code remain unverified.
+assembly.
+
+The backend's retained C++ symbols provide a pass inventory beyond the call to the legacy
+runner. Tahoe has 69 `PassInfoMixin<...>::name()` symbols and Golden Gate has 80. Both
+contain the compute-kernel common and validation passes, the generic IR and common
+initialization passes, the legacy compute variants, the translator passes, tensor and
+address-space lowering, runtime cleanup and alloca handling. Golden Gate additionally
+retains `AtomicPass`, `ReplaceMemCpyPass`, the quantization passes, matrix utility and
+verification passes, `YieldVerificationPass`, `FoldDeferredStaticAllocaSizePass`, and
+the SIMD matrix multiply and load/store passes. The complete retained-name inventory is
+preserved in [compiler-pass-inventory-arm64e.json](<D:/metalre-scratch/macos-26-27/compiler-pass-inventory-arm64e.json>).
+
+The compute construction path is partly recoverable from direct calls. In both builds,
+the compute-kernel base `addInitCompilePass` constructs a module pass object whose retained
+name is `InitCompileComputeKernelCommonPass`. The legacy compute subclass calls that base
+method and then constructs `InitCompileComputeShaderLegacyCollectIDPass`. The G10 subclass
+calls the same base method and then constructs `InitCompileComputeShaderG10Pass`. The
+common user-object initializer separately inserts `AlwaysInlinerPass`, and its body shows
+the alloca-hoisting transformation in the same initialization path. The AGX module pass
+manager has direct insertion wrappers for `AlwaysInlinerPass`, `ModuleToFunctionPassAdaptor`
+and `ReplaceTensorIntrinsicsPass`. The recovered calls establish these construction and
+nesting relationships. They do not establish the full order of every pass for every
+pipeline variant.
+
+The pass-order reports recover four proprietary pass classes at the `PassModel` and
+`PassInfoMixin` level on both arm64e builds. They are
+`InitCompileComputeKernelCommonPass`, `InitCompileComputeShaderLegacyPass`,
+`InitCompileComputeShaderLegacyCollectIDPass` and `InitCompileComputeShaderG10Pass`.
+The reports also recover direct template types for `AlwaysInlinerPass`,
+`InitCompileFragmentShaderPass`, `ModuleToFunctionPassAdaptor`, `LoopSimplifyPass` and
+`LCSSAPass`.
+
+The vtable-backed allocation sites can be resolved to concrete pass types by decoding the
+allocated object's vtable pointer and matching its `run` target against the retained
+symbols. This recovers the shader-family constructors `InitCompileAGPFragmentShaderPass`,
+`ValidateMaxTTPTGFragShaderGen3Pass`, `InitCompileAGPFragmentShaderGen3Pass`,
+`ValidateMaxTTPTGMeshShaderPass`, `InitCompileUserMeshShaderPass`,
+`ValidateMaxTTPTGMeshSWShaderPass`, `InitCompileUserMeshShaderSWPass`,
+`InitCompileUserObjectShaderBasePass`, `ValidateMaxTTPTGObjectShaderPass`,
+`ValidateMaxTTPTGObjectSWShaderPass`, `InitCompileAGPVertexShaderPass`,
+`InitCompileAGPVertexShaderAnalysisPass`, `InitCompileAGPVertexShaderRegularPass`,
+`InitCompileAGPVertexShaderPostTessellationPass`,
+`InitCompileAGPVertexShaderPostTessellationHWPass`, `ValidateMaxTTPTGKernelPass`,
+`InitCompileDynamicLibraryPass`, `ValidateMaxTTPTGDynamicLibraryPass`,
+`InitCompileUserFragmentShaderPass`, `InitCompileGLFragmentShaderPass`,
+`InitCompileGLVertexShaderPass`, `InitCompileTileShaderPass` and
+`InitCompileCommonPass`. The intersection builder's vtables resolve to
+`PostOrderFunctionAttrsPass`, `UnifyFunctionExitNodesPass`,
+`AGCLLVMUserIntersectionShaderPass`, `LICMPass`, `IndVarSimplifyPass`,
+`LoopUnrollPass`, `NewGVNPass`, `DSEPass`, `ADCEPass` and `SimplifyCFGPass`.
+This vtable mapping recovers concrete class names for the allocations whose Hex-Rays
+output shows only `&unk_...` values.
+
+The symbol surveys recover a wider exact class inventory through retained
+`PassInfoMixin<...>::name()` symbols. Shared examples include `InitCompileCommonPass`,
+`InitCompileUserObjectShaderBasePass`, `InitCompileUserFragmentShaderPass`,
+`InitCompileAGPFragmentShaderPass`, `InitCompileAGPVertexShaderPass`,
+`InitCompileAGPVertexShaderAnalysisPass`, `InitCompileTileShaderPass`,
+`ValidateMaxTTPTGKernelPass`, `AGCLLVMUserIntersectionShaderPass`,
+`ReplaceTensorIntrinsicsPass`, `RuntimeFunctionCleanupPass`,
+`ReplaceAddressSpaceCastsAndChecksPass` and `HoistAllocaToEntryPass`. Tahoe retains 69
+such symbols. Golden Gate retains 80 and adds `AtomicPass`, `ReplaceMemCpyPass`, the
+quantization and matrix passes, `YieldVerificationPass`, SIMD matrix passes and
+`air::FoldDeferredStaticAllocaSizePass`. This symbol evidence identifies exact pass class
+names, while the constructor bodies establish only the classes and labels described above.
+
+The intersection-shader initializer exposes a longer named optimization sequence on both
+builds. After creating the intersection-specific loop pass and metadata analysis, it adds
+`PostOrderFunctionAttrs`, `UnifyFunctionExitNodes`, `UserIntersectionShader`, loop
+canonicalization through `LICMPass` and `IndVarSimplify`, then `LoopUnroll`, `NewGVN`,
+`DSE`, `ADCE` and `SimplifyCFG`. It then calls the common object initializer. These names
+are pipeline labels passed to the module-to-function adaptor, so they establish insertion
+and relative order in this initializer. They do not identify every vtable-backed pass
+class used by the wider compiler.
+
+The manager evidence has two distinct forms. The AGX backend's
+`AGCLLVMCtx::runModuleManagerPasses` constructs the new-pass-manager analysis managers,
+registers module, CGSCC, function and loop analyses, cross-registers their proxies, and
+calls `llvm::PassManager<Module>::run(Module&, ModuleAnalysisManager)`. The AGX compile
+helper reached by `AGXCompilePlan::execute` also calls the legacy
+`llvm::legacy::PassManagerImpl::run(Module&)`. The report therefore records both manager
+families without treating the legacy call as the complete AGX lowering sequence.
+
+The direct ordering constraints currently proved are that `AGXCompilePlan::execute`
+dispatches either to the separate assembler plan or to the compile helper, the compute
+subclass extends the common initialization path before its legacy or G10-specific pass
+object is created, and the new pass manager executes after its analysis managers are
+configured. The compile-helper branch reaches the legacy pass-manager runner. The exact
+pass sequence for a selected AIR kernel, the per-operation AGX instruction-selection path
+and the mapping between these pass outputs and freshly compiled native AGX objects remain
+unverified. No supported local route has yet produced a fresh AGX object from the
+extracted AIR that could be compared byte-for-byte with the preserved G17P archive.
+
+The direct pass-construction reports are preserved separately from the broad compiler
+decompilations. Each pass-order report contains 57 recovered function entries at 52
+distinct entry addresses, including the compute initialization constructors, pass-manager
+insertion helpers and the surrounding AGX module-object routines.
+
+| Build | Broad compiler report | AGX backend report | Direct pass-order report | AIR lowering and runtime-linker report |
+|---|---|---|---|---|
+| Tahoe `25G83` arm64e | [`MTLCompiler-32024-broad.md`](<D:/metalre-scratch/macos-26-27/25G83-arm64e/lowering/MTLCompiler-32024-broad.md>) — 370 functions | [`AGXCompilerCore-full.md`](<D:/metalre-scratch/macos-26-27/25G83-arm64e/lowering/AGXCompilerCore-full.md>) — 218 functions | [`AGXCompilerCore-pass-order.md`](<D:/metalre-scratch/macos-26-27/25G83-arm64e/lowering/AGXCompilerCore-pass-order.md>) — 57 functions | [`libGPUCompilerImpl-32023-full.md`](<D:/metalre-scratch/macos-26-27/25G83-arm64e/lowering/libGPUCompilerImpl-32023-full.md>) — 74 functions |
+| Golden Gate `26B131` arm64e | [`MTLCompiler-32024-full.md`](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/MTLCompiler-32024-full.md>) — 354 functions | [`AGXCompilerCore-full.md`](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/AGXCompilerCore-full.md>) — 254 functions | [`AGXCompilerCore-pass-order.md`](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/AGXCompilerCore-pass-order.md>) — 57 functions | [`libGPUCompilerImpl-32023-full.md`](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/libGPUCompilerImpl-32023-full.md>) — 74 functions |
+
+The arm64e Hex-Rays coverage index is summarized below. The function counts are report
+contents, while the native archive count is an extracted-object count and has a different
+meaning.
+
+| Artifact | Architecture and build | Analysis form | Recovered or surveyed units | Evidence boundary |
+|---|---|---|---:|---|
+| `MTLCompiler-32024-broad.md` | arm64e Tahoe `25G83` | Hex-Rays decompilation | 370 functions | Broad Metal compiler and request orchestration coverage |
+| `AGXCompilerCore-full.md` | arm64e Tahoe `25G83` | Hex-Rays decompilation | 218 functions | AGX backend and compiler-core coverage |
+| `AGXCompilerCore-pass-order.md` | arm64e Tahoe `25G83` | Hex-Rays decompilation | 57 functions | Pass construction and insertion paths |
+| `libGPUCompilerImpl-32023-full.md` | arm64e Tahoe `25G83` | Hex-Rays decompilation | 74 functions | AIR device lowering and runtime-linker coverage |
+| `MTLCompiler-32024-full.md` | arm64e Golden Gate `26B131` | Hex-Rays decompilation | 354 functions | Metal compiler and request orchestration coverage |
+| `AGXCompilerCore-full.md` | arm64e Golden Gate `26B131` | Hex-Rays decompilation | 254 functions | AGX backend and compiler-core coverage |
+| `AGXCompilerCore-pass-order.md` | arm64e Golden Gate `26B131` | Hex-Rays decompilation | 57 functions | Pass construction and insertion paths |
+| `libGPUCompilerImpl-32023-full.md` | arm64e Golden Gate `26B131` | Hex-Rays decompilation | 74 functions | AIR device lowering and runtime-linker coverage |
+| Native Intel Tahoe compiler surveys | x86_64h Tahoe `25G342` | Symbols and disassembly | Survey artifacts | Assembly-level comparison without a matching Mach-O input for Hex-Rays |
+| Rosetta Golden Gate compiler surveys | Translated x86_64 view of `26B131` | Symbols and disassembly | Survey artifacts | Assembly-level comparison without a matching Mach-O input for Hex-Rays |
+| `agx-g17p-native-validated/` | AGX G17P native archive | Extraction and byte verification | 132 objects, 5,339,034 code bytes | Native output sample with tentative decoder boundaries |
+
+The Intel survey is under
+[`25G342-x86_64h/userspace-survey/`](<D:/metalre-scratch/macos-26-27/25G342-x86_64h/userspace-survey/>).
+The Rosetta survey is under
+[`26B131-rosetta-survey/`](<F:/metalre-26-27-archive/26B131-rosetta-survey/>).
+The arm64e pass inventory is preserved in
+[`compiler-pass-inventory-arm64e.json`](<D:/metalre-scratch/macos-26-27/compiler-pass-inventory-arm64e.json>),
+with 69 retained pass-name symbols for Tahoe and 80 for Golden Gate. The inventory and
+the pass-order reports identify pass classes and construction relationships. They do not
+by themselves recover the runtime order of every pass instance for every shader variant.
 
 ### Shipped native GPU code
 
@@ -91,6 +219,38 @@ and the Golden Gate listing contains G15–G18 archives but no G13 archive. Neit
 System Cryptex supplied a G13 sample for a matched M1 comparison. The available archive
 entries have yet to be mapped to the framework AIR functions above.
 [Native archive inventory](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/agx-g17p-native-validated/inventory.json>)
+
+### Recompilation boundary
+
+The extracted AIR is an LLVM bitcode payload held inside a metallib function record. The
+current tools can decode that payload and write readable LLVM IR, but they do not produce
+the private AIRNT object and pipeline-script structures consumed by the AGX emitter. The
+compiler's own serialization path is present in the decompilation. It creates a MetalLib
+executable for the module target triple, inserts a Metal function and writes a metallib
+memory buffer. Reaching that path still requires Apple's private compiler libraries and
+their matching runtime environment.
+
+The retained Metal symbols also expose internal binary-archive operations named
+`materializeAIRNTBlockForKey:reflectionType:`,
+`newRecompiledFunctionWithAIRNTObject:destinationArchive:error:` and
+`newRecompiledFunctionWithAIRNTObject:index:destinationArchive:error:`. These names show
+an archive-recompilation path around AIRNT objects. The methods are present in the Tahoe
+arm64e, Golden Gate arm64e, native Intel Tahoe and Golden Gate Rosetta Metal surveys.
+Their presence across those four artifacts confirms a shared archive-side interface
+across the compared compiler environments. They do not define a public API for accepting
+arbitrary extracted LLVM bitcode, and no retained artifact here supplies the AIRNT object
+wrapper or the archive key needed by those methods. The public pipeline archive APIs can
+preserve compiled pipeline outputs when run on a target system, but they do not provide a
+Windows-side AGX assembler.
+
+Consequently, this workspace can reproduce AIR extraction, LLVM-IR comparison, compiler
+call-graph evidence and byte-verified native-object extraction. It cannot currently
+recompile a representative AIR payload into a fresh G13 or G17P object. A meaningful
+byte comparison would require a matching Apple compiler/plugin execution, the target
+architecture selection and a way to associate the resulting object with the source AIR
+function. The available G17P archive remains an independent native sample until those
+three inputs exist. The relevant retained Metal symbol survey is in
+[the baseline Metal symbols](<D:/metalre-scratch/macos-26-27/baseline-smoke/Metal-AD660F07-B96D-3C9A-80CE-097A5D91A474.symbols.json>).
 
 ## M1 firmware queue and scheduler
 
@@ -143,7 +303,7 @@ switches contain these command types.
 | `4` | yes | yes | Recomputes the firmware-wide waiting state by scanning engine state records and publishes the result after a barrier-like control operation. |
 | `5` | yes | yes | Resets per-engine scheduling state, clears control masks, drains engine-side counters and releases the shared control buffer. |
 | `6` | yes | yes | Waits for per-engine counters to reach their required state and emits the corresponding diagnostic result. |
-| `8` | yes | yes | Matches a control sequence against the firmware sequence counter, updates a per-engine status word and records a completion event. |
+| `8` | yes | yes | Accepts the record only when its 64-bit field at `+0x18` matches a shared control-block value. A nonzero `+0x04` value dispatches the selected engine's command-transfer helper and stores status `2`; zero stores status `3`. When the runtime stop flag is clear, both accepted arms set a shared event bit and pass that event word to the common event-processing helper. |
 | `9` | yes | yes | Decrements a context or queue reference count, updates the global in-flight count and raises the next state event when the count reaches zero. |
 | `0xa`–`0xe` | yes | yes | Updates control flags, per-data-master state, and completion masks. Type `0xe` also writes a per-engine value and invalidates the associated state when its pair does not match. |
 | `0x10`, `0x11` | yes | no | Enable and disable a firmware control mode, followed by the mode-update helper. |
@@ -162,12 +322,12 @@ switches contain these command types.
 | `0x32`–`0x35` | no | yes | Clears a firmware statistics region, writes a mailbox command, and updates two control values. |
 | `0x37`, `0x38` | yes / no | no / yes | Tahoe type `0x37` sets a recovery flag. Golden Gate type `0x38` sets a recovery flag and arms a control bit. |
 
-This inventory identifies firmware-side control and completion state transitions. The
-records are not themselves an identified GPU command stream. The reviewed cases call
-helpers, update shared queue state and arm completion bits, while the engine register
-programming performed by those helpers still requires separate tracing.
+These are control-ring records, not GPU command words themselves. Type `8` is the
+exception in the dispatch behavior: it selects an engine helper that transfers words
+from an engine ring and updates that engine's queue state. The actual GPU command
+encoding and the meanings of the engine-facing fields remain unresolved.
 
-Three helper bodies sharpen that boundary. Command type `4` calls
+Further helper bodies sharpen that boundary. Command type `4` calls
 `0xffffff800001e3d0` on Tahoe and `0xffffff800001ef7c` on Golden Gate. Those helpers
 clear the shared scheduler masks, initialize the 256-entry control structures, walk
 each engine's 56-byte command descriptors and rebuild the per-engine ready masks. The
@@ -178,24 +338,55 @@ poll state.
 
 Command type `8` calls `0xffffff8000023068` on Tahoe and `0xffffff8000023f34` on
 Golden Gate. The helper returns immediately when its producer and consumer indices
-match. Otherwise it prepares the selected engine, writes a mailbox word with class
-`0xf0000` and an argument in the high 32 bits, waits for the firmware status bit, and
-copies command words from the source ring into the destination ring. It handles command
-buffers from `0x8000` through `0x20000` bytes in the recovered branch and updates the
-engine queue pointers and hardware-facing descriptor fields before the final barrier.
-The helper then writes packed queue-descriptor fields, issues a data barrier and calls
-the engine-specific finalizer. This is the strongest static evidence for the firmware
-command-transport step. The register names and the GPU microcommand meanings remain
+match. Otherwise it runs a three-stage engine handshake, writes the engine selector at
+shared control-block offset `+0x16860`, sends mailbox word `(argument << 32) | 0xf0000`
+at `+0x18030`, waits for the busy bit at `+0x18038` to clear, and transfers 32-bit words
+from the engine source ring into a destination stream. The explicit copy loop is guarded
+to unit sizes from `0x8000` through `0x20000` bytes; the other size branches do not
+execute that loop. It then updates engine queue pointers and writes packed per-engine
+queue state before a final barrier. This is direct static evidence for a firmware
+command-data transfer step. The register names and GPU command-word meanings remain
 unresolved.
 
-The type-8 helper's engine finalizers expose the completion handshake without naming
-the underlying registers. Tahoe and Golden Gate each write three dependent-poll words,
-wait for a status bit with a 28–30 microsecond floor, and then read four packed fields
-from a per-engine descriptor: two 22-bit values, an upper flag bit and a low ready bit.
-The helper derives the next queue index modulo the engine ring capacity and publishes
-those fields before the final data barrier. This establishes a firmware-to-engine
-command/acknowledgement protocol; it does not identify the hardware register block or
-prove that a Metal submission reached this path on a live device.
+The three handshake helpers are structurally matched across builds. They write request
+words at shared control-block offsets `+0x16860`, `+0x16870` and `+0x16878`, and poll bit
+0 at `+0x16868`, `+0x16870` and `+0x16878` respectively (the first waits for set; the
+latter two wait for clear). The first poll has a 30-microsecond floor and the latter
+polls have a 28-microsecond floor. The middle helper reads a per-engine 16-byte descriptor, extracts
+two 22-bit values, bit 31 of one word and bit 0 of another, and derives the next queue
+index modulo the engine ring capacity. The final helper waits for its poll and the caller
+rewrites the selector as `engine << 8`, clearing the low request bit. These are shared
+firmware-control-block fields, not identified hardware register names. The code
+establishes a firmware-to-engine command/acknowledgment protocol but does not prove that
+a Metal submission reached it on a live device.
+
+### Host device-control submission and completion
+
+The host-side path confirms the other half of this protocol. `AGXFirmware::submitDeviceControl`
+waits in 10-millisecond intervals while the 256-entry control ring is full, copies one
+record into the slot named by the write index, issues a barrier and advances the index.
+The slot stride is 48 bytes in Tahoe and 64 bytes in Golden Gate, matching the firmware
+consumer's record strides. `AGXArmFirmware::submitDeviceControl` sends the shared
+`0x84000000000011` firmware kick when requested by its flags or when ring occupancy
+exceeds 192 entries.
+
+`AGXFirmware::waitForDeviceControlCompletion` samples the control-ring values returned
+by virtual slots `+48` and `+56`; the ring accessors reject values at or above the
+256-entry capacity. It returns zero when those values are equal or when unsigned
+arithmetic satisfies `index48 - a2 > a3 - a2`. `AGXFirmware::submitCommand` snapshots
+the value returned by slot `+48` before submitting, and calls this wait helper only when
+its flags include bit `2`, passing the snapshot as `a2` and zero as `a3`. The exact role
+of the slot-`+48` value is left unnamed here; this return predicate alone does not
+establish GPU completion. Otherwise, the helper polls until its configured time budget
+expires or a device/channel stop check fires; that polling exit returns `0xE00002BC`.
+This host-side result is distinct from the firmware's per-engine poll handshake above.
+Together the paths expose host-to-firmware records, a firmware-to-engine transfer, and
+a host-observable ring-index boundary, while leaving GPU command semantics and live
+execution unverified.
+
+The matched decompilation exhibits are preserved in each build's
+`host-device-control.md`, `host-control-ring-accessors.md`, `rtkit-control-helpers.md`,
+`rtkit-engine-transport.md` and `rtkit-notify-helpers.md` under `firmware-execution/`.
 
 The recovery command calls `0xffffff8000026b00` on Tahoe and `0xffffff8000027ae4` on
 Golden Gate. It refreshes the timebase, rebuilds the callback tables when requested,
