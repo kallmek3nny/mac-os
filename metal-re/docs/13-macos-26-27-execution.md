@@ -388,16 +388,44 @@ share an identical first 96 bytes and their row headers also match.
 [Compiler barrier mapper](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:1369300>)
 
 The compiler helper produced `07 04 54 00 00 00` at index `0` for all five tested
-synthetic barrier records. At indices `1`–`4` it returned zero and left the output
-untouched. The enum `3` control emitted the same ten bytes at index `0` as the host
-helper. The compiler probe uses the default encoder-option value and substitutes
+hand-built barrier records. For those records, indices `1`–`4` returned zero and left
+the output untouched. The enum `3` control emitted the same ten bytes at index `0` as
+the host helper. The compiler probe uses the default encoder-option value and substitutes
 the stack guard and memory helpers in private emulator memory. It also replaces PAC
 instructions and uses a plain byte load in place of the acquire load on the
-initialized option. The six-byte barrier sample occurs zero times in the 132
-G17P raw code exports. The synthetic index and record have not been joined to the
-G17P compiler request or to the selected kernel's machine instructions.
+initialized option.
 [Compiler helper probe](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/probe-agx3-compiler-barrier.py>) ·
 [Archived output](<F:/metalre-26-27-archive/compiler-decompilation/26B131-arm64e/lowering/AGX3-compiler-barrier-probe.txt>)
+
+The compiler's `MCInst` translator maps opcode `0x1d2` through case `7` at
+`0x22239a338` to handler `0x2223b3b38`. That handler writes USC enum `4` and builds a
+96-byte barrier record. The decoded operand table maps field IDs `0x4b`, `0x1a` and
+`0x58` to operand positions 0, 1 and 2. The translator changes the record at indices
+1 and 2, and its branch for indices 3 and 4 also copies the third operand into the
+record at `+4` and sets two tag words at `+0xc` and `+0x10`. In the compiler emitter,
+the same index from `0x22370a230` reaches both the translation context and the
+encoding helper.
+[Translator dispatch](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:1298593>) ·
+[Barrier record construction](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:1325127>) ·
+[Emitter calls](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:1296668>)
+
+A paired emulation probe used operands `(0, 0x1000, 0x42)` and passed the translated
+record directly to the encoder at the same synthetic index. A zero-operand control
+at index 0 emitted `07 04 54 00 00 00`.
+
+| Index | Encoding selected | Bytes written |
+|---|---:|---|
+| 0 | 0 | `07 04 54 01 00 00` |
+| 1 and 2 | 0 | `07 40 00 06 00 00` |
+| 3 and 4 | 1 | `00 c4 00 c2 00 40 00 00` |
+
+All four distinct sequences had zero matches at any byte offset across the 132 raw
+G17P exports. The probe used private copies of the compiler code, substituted PAC
+instructions and resolved the operand-table pointer from the cache. It exercised the
+translator and encoding helper separately with synthetic inputs. The selected AIR
+kernel's machine opcode and the G17P compiler request's index remain open.
+[Paired probe](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/compare-agx3-barrier-probes.py>) ·
+[Archived records and output](<F:/metalre-26-27-archive/compiler-decompilation/26B131-arm64e/lowering/AGX3-barrier-mcinst-probe.txt>)
 
 ### Barrier encoding in the Golden Gate G17P host binary
 
