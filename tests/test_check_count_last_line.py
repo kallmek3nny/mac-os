@@ -152,9 +152,12 @@ SUITES = (
     "test_nv_ampere_fence.cpp",
     "test_nv_ampere_rm_plan.cpp",
     "test_nv_ampere_submit.cpp",
-    "test_nv_ga107_pci_identity.cpp",
     "test_nv_ga107_boot_inputs.cpp",
+    "test_nv_ga107_normal_boot_owner.cpp",
+    "test_nv_ga107_pci_identity.cpp",
+    "test_nv_ga107_prefix_contract.cpp",
     "test_nv_gsp_boot_prefix.cpp",
+    "test_nv_gsp_boot_prefix_owner_result.cpp",
     "test_nv_gsp_boot_completion.cpp",
     "test_nv_gsp_boot_write_list.cpp",
     "test_nv_gsp_bootargs_rehearsal.cpp",
@@ -205,8 +208,8 @@ SUITES = (
     "test_nv_intel_shared_surface_handoff_provenance_teardown_success.cpp",
     "test_nv_intel_shared_surface_handoff_teardown_failure.cpp",
     "test_nv_pushbuffer.cpp",
-    "test_riscv_ucode.cpp",
     "test_nv_vbios_acquire.cpp",
+    "test_riscv_ucode.cpp",
 )
 
 # Both formats, as measured. Group 1 of each is the leading count expression.
@@ -442,10 +445,13 @@ class BothFormatsStillInUseTests(unittest.TestCase):
              "test_nv_ampere_fence.cpp",
              "test_nv_ampere_rm_plan.cpp",
              "test_nv_ampere_submit.cpp",
-             "test_nv_ga107_pci_identity.cpp",
              "test_nv_ga107_boot_inputs.cpp",
+             "test_nv_ga107_normal_boot_owner.cpp",
+             "test_nv_ga107_pci_identity.cpp",
+             "test_nv_ga107_prefix_contract.cpp",
              "test_nv_gsp_boot_completion.cpp",
              "test_nv_gsp_boot_prefix.cpp",
+             "test_nv_gsp_boot_prefix_owner_result.cpp",
              "test_nv_gsp_boot_write_list.cpp",
              "test_nv_gsp_bootargs_rehearsal.cpp",
              "test_nv_gsp_booter_exec_sequence_plan.cpp",
@@ -495,8 +501,8 @@ class BothFormatsStillInUseTests(unittest.TestCase):
              "test_nv_intel_shared_surface_handoff_provenance_teardown_success.cpp",
              "test_nv_intel_shared_surface_handoff_teardown_failure.cpp",
              "test_nv_pushbuffer.cpp",
-             "test_riscv_ucode.cpp"],
              "test_nv_vbios_acquire.cpp",
+             "test_riscv_ucode.cpp"],
             users)
 
     def test_every_suite_uses_exactly_one_known_format(self):

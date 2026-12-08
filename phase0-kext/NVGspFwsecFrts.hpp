@@ -239,7 +239,7 @@ static inline NVFwsecFrtsVerdict nvFwsecFrtsLocateDmem(
 
         // F:357-383 chooses the population rank of the fuse bit in the sparse
         // VBIOS version mask, NOT the bit number and NOT count-1-version (Booter).
-        const NVU32 versions = nvFwsecRead16(in.vbios, desc + 40);
+        const NVU32 versions = nvFwsecRead16(in.vbios, desc + NV_FWSEC_DESC_V3_SIGNATURE_VERSIONS_OFFSET);
         if (in.ucodeFuseVersion >= 32 ||
             (versions & (1u << in.ucodeFuseVersion)) == 0)
             return NV_FWSEC_FRTS_ERR_FUSE_VERSION;

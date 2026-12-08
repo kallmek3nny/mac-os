@@ -525,6 +525,7 @@ static inline NVGspBooterHsU32 nvGspBooterSec2Validate(const NVGspBooterSec2Plan
         return NV_GSP_BOOTER_SEC2_ERR_CAPACITY;
     const NVGspBooterHsU64 wpr = ((NVGspBooterHsU64)s.mailbox1Input << 32) | s.mailbox0Input;
     if (!in.wprMetaGpuContiguous || in.wprMetaDmaBytes < NV_GSP_BOOTER_SEC2_WPR_PAGE_BYTES ||
+        (in.wprMetaDmaBytes & (NV_GSP_BOOTER_SEC2_WPR_PAGE_BYTES - 1u)) ||
         (wpr & (NV_GSP_BOOTER_SEC2_WPR_PAGE_BYTES - 1)) ||
         !nvGspBooterSec2AddressRange(wpr, in.wprMetaDmaBytes, ~0ull))
         return NV_GSP_BOOTER_SEC2_ERR_WPR;

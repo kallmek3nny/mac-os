@@ -370,6 +370,8 @@ REM NVIDIA GA107 PCI identity family (1), dependency-free, added under t-1b120d.
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107PciIdentity.hpp) else (echo   ok   NVGa107PciIdentity.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107BootInputs.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107BootInputs.hpp) else (echo   ok   NVGa107BootInputs.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107BootFacts.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107BootFacts.hpp) else (echo   ok   NVGa107BootFacts.hpp)
 REM NVIDIA GSP booter family (9), dependency-free, added under t-1b120d.
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspBooterExecSequencePlan.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspBooterExecSequencePlan.hpp) else (echo   ok   NVGspBooterExecSequencePlan.hpp)
@@ -396,6 +398,10 @@ REM NVGspBootWriteList.hpp, dependency-free (t-e7ecfd, gap doc rows 10-11).
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspBootWriteList.hpp) else (echo   ok   NVGspBootWriteList.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspBootPrefixRunner.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspBootPrefixRunner.hpp) else (echo   ok   NVGspBootPrefixRunner.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspBootPrefixOwnerResult.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspBootPrefixOwnerResult.hpp) else (echo   ok   NVGspBootPrefixOwnerResult.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107NormalBootOwner.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107NormalBootOwner.hpp) else (echo   ok   NVGa107NormalBootOwner.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspBootCompletionRunner.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspBootCompletionRunner.hpp) else (echo   ok   NVGspBootCompletionRunner.hpp)
 REM NVIDIA GSP family (26), dependency-free, added under t-1b120d.
@@ -407,6 +413,8 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspFwContainer.hpp) else (echo   o
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspFwsecVbios.hpp) else (echo   ok   NVGspFwsecVbios.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspFwsecFrts.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspFwsecFrts.hpp) else (echo   ok   NVGspFwsecFrts.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVVbiosAcquire.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVVbiosAcquire.hpp) else (echo   ok   NVVbiosAcquire.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspFwsecFrtsExec.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspFwsecFrtsExec.hpp) else (echo   ok   NVGspFwsecFrtsExec.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspFwsecFrtsRunner.hpp

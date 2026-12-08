@@ -394,9 +394,10 @@ static void testAdmittedPlanBuilder(const Fixture &f)
     inputs.fwsec.expansionRomOffset = 0x40u;
     inputs.fwsec.useDebugFwsec = false;
     inputs.fwsec.ucodeFuseVersion = 0u;
-    inputs.fwsec.wprMeta = &f.fw.meta;
+    inputs.fwsec.wprMeta = &f.input.bindings.wprMetadata;
     inputs.fwsecRuntime = f.fw.plan.runtime;
     inputs.sec2Runtime = f.input.sec2.inputs;
+    inputs.wprMetaDmaAddress = f.input.bindings.wprMetadataDmaAddress;
     inputs.valid = true;
 
     NVGa107NormalBootSources sources = {};
@@ -434,9 +435,93 @@ static void testAdmittedPlanBuilder(const Fixture &f)
         std::memcmp(before, &refused, sizeof(refused)) == 0);
 
     sources.fwsecPrivateImage = f.fw.image.data();
+    auto overlapping = inputs;
+    overlapping.sec2Runtime.firmwareDmaAddress = inputs.fwsecRuntime.imageDmaAddress;
+    checkBool("plan pair refuses overlapping firmware mappings atomically",
+        nvGa107PlanNormalBoot(&overlapping, &sources, &refused) == NV_GA107_NORMAL_BOOT_PLANS_ERR_SOURCE &&
+        std::memcmp(before, &refused, sizeof(refused)) == 0);
     inputs.valid = false;
     checkBool("unadmitted input bundle cannot reach either plan builder",
         nvGa107PlanNormalBoot(&inputs, &sources, &refused) == NV_GA107_NORMAL_BOOT_PLANS_ERR_ADMISSION);
+
+    NVGa107NormalBootPrefixSources prefixSources = {};
+    prefixSources.planSources = sources;
+    prefixSources.wprImageInput = f.input.bindings.wprImageInput;
+    prefixSources.wprMetadata = f.input.bindings.wprMetadata;
+    prefixSources.wprMetadataDmaAddress = f.input.bindings.wprMetadataDmaAddress;
+    prefixSources.wprMetadataMappingBytes = f.input.bindings.wprMetadataMappingBytes;
+    prefixSources.libosListDmaAddress = f.input.bindings.libosListDmaAddress;
+    prefixSources.libosListMappingBytes = f.input.bindings.libosListMappingBytes;
+    inputs.valid = true;
+    NVGspBootPrefixInput prefix = {};
+    const auto prefixVerdict = nvGa107BuildNormalBootPrefixInput(&inputs, &prefixSources, &prefix);
+    checkBool("admitted plans compose a complete prefix input",
+        prefixVerdict == NV_GA107_NORMAL_BOOT_PREFIX_OK);
+    checkBool("prefix composer regenerates the GSP plan from the LibOS address",
+        prefix.gsp.writes.libosListGpuAddress == prefixSources.libosListDmaAddress &&
+        prefix.gsp.chipId0 == inputs.fwsecRuntime.chipId0);
+    checkBool("prefix composer preserves the two execution plans",
+        prefix.fwsec.valid && prefix.sec2.valid &&
+        prefix.fwsec.stepCount == plans.fwsec.stepCount &&
+        prefix.sec2.stepCount == plans.sec2.stepCount);
+    checkStatus("composed prefix passes runner preflight",
+        nvGspBootPrefixValidate(prefix, f.budget), NV_GSP_PREFIX_ACTIVE);
+    checkBool("prefix verdict names are explicit",
+        std::strcmp(nvGa107NormalBootPrefixVerdictName(NV_GA107_NORMAL_BOOT_PREFIX_OK), "ok") == 0 &&
+        std::strcmp(nvGa107NormalBootPrefixVerdictName(NV_GA107_NORMAL_BOOT_PREFIX_ERR_BINDING), "binding") == 0);
+
+    auto brokenPrefix = prefixSources;
+    brokenPrefix.libosListDmaAddress += 0x1000;
+    checkBool("a separately mapped LibOS address is composed into the GSP plan",
+        nvGa107BuildNormalBootPrefixInput(&inputs, &brokenPrefix, &prefix) ==
+            NV_GA107_NORMAL_BOOT_PREFIX_OK &&
+        prefix.gsp.writes.libosListGpuAddress == brokenPrefix.libosListDmaAddress);
+
+    nvGa107BuildNormalBootPrefixInput(&inputs, &prefixSources, &prefix);
+    unsigned char prefixBefore[sizeof(prefix)];
+    std::memcpy(prefixBefore, &prefix, sizeof(prefix));
+    brokenPrefix = prefixSources;
+    brokenPrefix.wprMetadata.frtsOffset += 0x1000;
+    checkBool("metadata FRTS drift is refused",
+        nvGa107BuildNormalBootPrefixInput(&inputs, &brokenPrefix, &prefix) ==
+            NV_GA107_NORMAL_BOOT_PREFIX_ERR_METADATA &&
+        std::memcmp(prefixBefore, &prefix, sizeof(prefix)) == 0);
+
+    brokenPrefix = prefixSources;
+    brokenPrefix.wprMetadataDmaAddress += 0x1000;
+    checkBool("SEC2 WPR address drift is refused atomically",
+        nvGa107BuildNormalBootPrefixInput(&inputs, &brokenPrefix, &prefix) ==
+            NV_GA107_NORMAL_BOOT_PREFIX_ERR_BINDING &&
+        std::memcmp(prefixBefore, &prefix, sizeof(prefix)) == 0);
+
+    brokenPrefix = prefixSources;
+    brokenPrefix.planSources.wprMetaDmaAddress += 0x1000;
+    const auto sourceWprVerdict =
+        nvGa107BuildNormalBootPrefixInput(&inputs, &brokenPrefix, &prefix);
+    checkBool("plan-source WPR address drift is refused atomically",
+        sourceWprVerdict == NV_GA107_NORMAL_BOOT_PREFIX_ERR_BINDING &&
+        std::memcmp(prefixBefore, &prefix, sizeof(prefix)) == 0);
+
+    brokenPrefix = prefixSources;
+    brokenPrefix.libosListMappingBytes = 0x100;
+    checkBool("short LibOS mapping is refused",
+        nvGa107BuildNormalBootPrefixInput(&inputs, &brokenPrefix, &prefix) ==
+            NV_GA107_NORMAL_BOOT_PREFIX_ERR_MAPPING &&
+        std::memcmp(prefixBefore, &prefix, sizeof(prefix)) == 0);
+
+    brokenPrefix = prefixSources;
+    brokenPrefix.libosListDmaAddress = ~0ull - 0x100;
+    checkBool("LibOS mapping range overflow is refused",
+        nvGa107BuildNormalBootPrefixInput(&inputs, &brokenPrefix, &prefix) ==
+            NV_GA107_NORMAL_BOOT_PREFIX_ERR_MAPPING &&
+        std::memcmp(prefixBefore, &prefix, sizeof(prefix)) == 0);
+
+    brokenPrefix = prefixSources;
+    brokenPrefix.libosListDmaAddress = plans.fwsec.runtime.imageDmaAddress;
+    checkBool("LibOS backing cannot overlap the FWSEC image mapping",
+        nvGa107BuildNormalBootPrefixInput(&inputs, &brokenPrefix, &prefix) ==
+            NV_GA107_NORMAL_BOOT_PREFIX_ERR_MAPPING &&
+        std::memcmp(prefixBefore, &prefix, sizeof(prefix)) == 0);
 }
 
 int main()

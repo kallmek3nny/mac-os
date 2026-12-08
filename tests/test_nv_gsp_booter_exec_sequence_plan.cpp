@@ -610,6 +610,8 @@ static void testSec2Bounds(const std::vector<unsigned char> &blob)
     }
     checkSec2Refusal(blob, image, obs, good, kWprDma + 1, NV_GSP_BOOTER_SEC2_ERR_WPR);
     in = good; in.wprMetaDmaBytes = 4097;
+    checkSec2Refusal(blob, image, obs, in, kWprDma, NV_GSP_BOOTER_SEC2_ERR_WPR);
+    in.wprMetaDmaBytes = 8192;
     checkSec2Refusal(blob, image, obs, in, 0xfffffffffffff000ull, NV_GSP_BOOTER_SEC2_ERR_WPR);
     for (unsigned which = 0; which < 3; ++which) {
         in = good;

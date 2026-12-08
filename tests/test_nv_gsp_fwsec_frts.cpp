@@ -793,6 +793,11 @@ static void testExecutionRefusals()
     checkExecutionRefusal(good, image, r, NV_FWSEC_EXEC_ERR_CAPACITY);
     f = good; f.meta = metadata(0x10000000000ull);
     checkExecutionRefusal(f, image, runtime, NV_FWSEC_EXEC_ERR_WPR_OFFSET);
+    f.meta = metadata(0x10000000000ull - NV_GSP_GA107_FRTS_BYTES);
+    checkBool("FRTS can end exactly at the WPR2 address limit",
+              acceptedExecution(f, preparedExecImage(f), runtime).valid);
+    f.meta = metadata(f.meta.frtsOffset + NV_GSP_WPR_ALIGNMENT_BYTES);
+    checkExecutionRefusal(f, preparedExecImage(f), runtime, NV_FWSEC_EXEC_ERR_WPR_OFFSET);
     f = good; put32(f.rom.data(), 0xb0, 0x77f77);
     checkExecutionRefusal(f, image, runtime, NV_FWSEC_EXEC_ERR_PREPARATION);
     for (NVU32 offset : {0u, 0x201u, 0x380u, 0x500u}) {

@@ -111,6 +111,11 @@ static void checkObservationRefusals(const std::vector<unsigned char> &loadBlob)
     checkThat(nvGspPlanObservedBooterPatch(loadBlob.data(),loadBlob.size(),&dead,&sentinel)==
           NV_GSP_BOOTER_FUSE_PATCH_ERR_OBSERVATION,"dead BAR sentinel refused");
 
+    const auto privError=observation(0xbadf1234u);
+    checkThat(nvGspPlanObservedBooterPatch(loadBlob.data(),loadBlob.size(),&privError,&sentinel)==
+          NV_GSP_BOOTER_FUSE_PATCH_ERR_OBSERVATION,"privilege-error word refused even with matching version 32");
+    checkThat(sentinel.patch.signatureIndex==0x12345678u,"privilege-error refusal preserves patch output");
+
     auto wrongVersion=observation(0u);
     wrongVersion.fuseVersion=1u;
     checkThat(nvGspPlanObservedBooterPatch(loadBlob.data(),loadBlob.size(),&wrongVersion,&sentinel)==

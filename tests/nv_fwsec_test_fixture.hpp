@@ -4,6 +4,9 @@
 #ifndef NV_FWSEC_TEST_FIXTURE_HPP
 #define NV_FWSEC_TEST_FIXTURE_HPP
 #include "NVGspFwsecFrtsExec.hpp"
+#include "NVVbiosAcquire.hpp"
+#include "NVGspBooterFuse.hpp"
+#include <algorithm>
 #include <vector>
 
 namespace fwsec_test {
@@ -21,6 +24,29 @@ static inline void put16(unsigned char *p, NVU32 at, NVU32 value)
 static inline void put32(unsigned char *p, NVU32 at, NVU32 value)
 {
     put16(p, at, value & 65535u); put16(p, at + 2, value >> 16);
+}
+
+// Convert the rebase fixture below into a single checksummed PCI ROM
+// without moving the FWSEC bytes or invalidating the prepared DMA image.
+static inline void makeBaseRom(std::vector<unsigned char> &rom)
+{
+    const NVU32 pcir = 0x40;
+    const NVU32 bytes = static_cast<NVU32>(rom.size());
+    const NVU32 blocks = bytes / NV_VBIOS_IMAGE_BLOCK_BYTES;
+    std::fill_n(rom.begin(), 0x80, static_cast<unsigned char>(0));
+    put16(rom.data(), 0, NV_VBIOS_ROM_SIGNATURE);
+    rom[2] = static_cast<unsigned char>(blocks);
+    put16(rom.data(), NV_VBIOS_ROM_PCIR_PTR_OFFSET, pcir);
+    put32(rom.data(), pcir, NV_VBIOS_PCIR_SIGNATURE);
+    put16(rom.data(), pcir + 4, NV_GSP_GA107_PCI_VENDOR_ID);
+    put16(rom.data(), pcir + 6, NV_GSP_GA107_PCI_DEVICE_ID);
+    put16(rom.data(), pcir + NV_VBIOS_PCIR_LEN_OFFSET, 0x18);
+    put16(rom.data(), pcir + NV_VBIOS_PCIR_IMAGE_LEN_OFFSET, blocks);
+    rom[pcir + NV_VBIOS_PCIR_CODE_TYPE_OFFSET] = NV_VBIOS_CODE_TYPE_BASE;
+    rom[pcir + NV_VBIOS_PCIR_LAST_IMAGE_OFFSET] = NV_VBIOS_LAST_IMAGE_BIT;
+    put32(rom.data(), 0xb0, 0x100);
+    put32(rom.data(), 0x106 + NV_FWSEC_TABLE_ENTRY_DESC_PTR_OFFSET, 0x200);
+    rom.back() -= static_cast<unsigned char>(nvVbiosByteSum8(rom.data(), bytes));
 }
 template <typename Check> static Fixture make(Check check)
 {

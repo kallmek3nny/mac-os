@@ -40,12 +40,11 @@
 //   FalconUcodeTablePtr  relative to the PCI EXPANSION ROM (:575-576)
 //   entry DescPtr        relative to the PCI EXPANSION ROM (:629, :671)
 //
-// expansionRomOffset is where the expansion ROM starts inside the caller's
-// buffer. A dump read through the PCI ROM BAR starts AT the expansion ROM, so
-// it is 0 there; an image carrying a container ahead of the 55 AA header
-// would not be. Adding it to the token DataPtr as well, or forgetting it on
-// the table pointer, reads plausible-looking bytes from the wrong place -- and
-// the table header is six bytes with no magic, so nothing would object.
+// expansionRomOffset is the first extension image's offset minus the first
+// base image's length when both exist, and zero otherwise. The caller passes
+// ROM bytes starting at the first PCI image. See nvVbiosExpansionRomOffset()
+// and OpenRM's kernel_gsp_vbios_tu102.c:403-412. Apply the offset only to the
+// Falcon table and descriptor pointers. BIT token DataPtr is a file offset.
 //
 // Hence NVFwsecDesc reports each rebased pointer twice: as stored, and as the
 // file offset this parser actually read.
@@ -140,6 +139,8 @@
 #define NV_FWSEC_DESC_VERSION_V3                 3
 #define NV_FWSEC_DESC_V2_SIZE_60                 60
 #define NV_FWSEC_DESC_V3_SIZE_44                 44
+#define NV_FWSEC_DESC_V3_UCODE_ID_OFFSET         38
+#define NV_FWSEC_DESC_V3_SIGNATURE_VERSIONS_OFFSET 40
 
 // ---------------------------------------------------------------------------
 // Observed values -- reference/ga107-firmware/vbios-ga107.rom, measured by

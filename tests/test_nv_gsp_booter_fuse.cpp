@@ -218,6 +218,20 @@ static void testObservationDecode(void)
     checkU32("dead-read refusal leaves version untouched", sentinel.fuseVersion, 0x44444444u);
     checkBool("dead-read refusal leaves valid untouched", sentinel.valid, true);
 
+    unsigned char before[sizeof(sentinel)];
+    std::memcpy(before, &sentinel, sizeof(sentinel));
+    const NVU32 privErrors[] = {0xbadf0000u, 0xbadf1234u, 0xbadfffffu};
+    for (NVU32 raw : privErrors) {
+        checkU32("SEC2 privilege-error word is a dead read",
+                 nvGspDecodeGa107BooterFuse(&p, raw, &sentinel),
+                 NV_GSP_BOOTER_FUSE_DEAD_READ);
+        checkBool("privilege-error refusal preserves the observation",
+                  std::memcmp(before, &sentinel, sizeof(sentinel)) == 0, true);
+    }
+    checkU32("word above the privilege-error family is readable",
+             nvGspDecodeGa107BooterFuse(&p, 0xbae00000u, &o), NV_GSP_BOOTER_FUSE_OK);
+    checkU32("readable high-bit word yields version 32", o.fuseVersion, 32u);
+
     NVGspBooterFuseReadPlan bad = {3u, 0x0082414cu, true};
     checkU32("noncanonical plan refused",
              nvGspDecodeGa107BooterFuse(&bad, 1u, &sentinel),

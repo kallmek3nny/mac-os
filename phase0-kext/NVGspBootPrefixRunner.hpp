@@ -35,6 +35,7 @@
 #include "NVGspBootWriteList.hpp"
 #include "NVGspFwsecFrtsRunner.hpp"
 #include "NVGspBooterSec2Runner.hpp"
+#include "NVGspWprGa107.hpp"
 #include "NVGspWprImage.hpp"
 #include "NVGspWprSysmem.hpp"
 
@@ -356,12 +357,9 @@ static inline bool nvGspBootPrefixSpansOverlap(const NVGspBootPrefixSpan &a, con
     return a.address <= b.address ? b.address - a.address < a.bytes : a.address - b.address < b.bytes;
 }
 
-static inline NVGspBootPrefixStatus nvGspBootPrefixValidate(const NVGspBootPrefixInput &in,
-                                                          const NVGspBootPrefixBudget &budget)
+// The composer and the runner must agree on which GPU mappings can coexist.
+static inline NVGspBootPrefixStatus nvGspBootPrefixValidateBindings(const NVGspBootPrefixInput &in)
 {
-    if (nvFwsecFrtsExecValidate(&in.fwsec) != NV_FWSEC_EXEC_OK) return NV_GSP_PREFIX_ERR_FWSEC_PLAN;
-    if (nvGspValidateBootPrepare(&in.gsp) != NV_GSP_PREP_OK) return NV_GSP_PREFIX_ERR_GSP_PLAN;
-    if (nvGspBooterSec2Validate(&in.sec2) != NV_GSP_BOOTER_SEC2_OK) return NV_GSP_PREFIX_ERR_SEC2_PLAN;
     const auto &b = in.bindings; const auto &m = b.wprMetadata;
     NVGspWprMetaV1 expected = {};
     if (nvGspBuildColdBootWprMeta(&b.wprImageInput, &expected) != NV_GSP_WPR_IMAGE_OK)
@@ -369,6 +367,26 @@ static inline NVGspBootPrefixStatus nvGspBootPrefixValidate(const NVGspBootPrefi
     const unsigned char *have = (const unsigned char *)&m, *want = (const unsigned char *)&expected;
     static_assert(sizeof(NVGspWprMetaV1) == NV_GSP_WPR_META_V1_BYTES, "WPR V1 ABI");
     for (NVU32 i = 0; i < sizeof(m); ++i) if (have[i] != want[i]) return NV_GSP_PREFIX_ERR_METADATA;
+    // Regenerate the GA107 placement from the captured boundaries and sizes.
+    // Re-serializing the supplied layout alone would validate the same bad offsets twice.
+    NVGspGa107WprInput ga107Input = {};
+    ga107Input.fbSize = b.wprImageInput.framebufferBytes;
+    ga107Input.vgaWorkspaceOffset = b.wprImageInput.vgaWorkspaceOffset;
+    ga107Input.mmuLockValid = b.wprImageInput.mmuLockValid;
+    ga107Input.mmuLockLo = b.wprImageInput.mmuLockLo;
+    ga107Input.bootloaderSize = b.wprImageInput.bootloaderBytes;
+    ga107Input.radix3ElfSize = b.wprImageInput.radix3ElfBytes;
+    NVGspGa107WprPlan expectedGa107 = {};
+    if (nvGspPlanGa107ColdBootWpr(&ga107Input, &expectedGa107) != NV_GSP_GA107_WPR_POLICY_OK)
+        return NV_GSP_PREFIX_ERR_METADATA;
+    NVGspWprImageInput expectedImage = b.wprImageInput;
+    expectedImage.layout = expectedGa107.layout;
+    NVGspWprMetaV1 expectedGa107Metadata = {};
+    if (nvGspBuildColdBootWprMeta(&expectedImage, &expectedGa107Metadata) != NV_GSP_WPR_IMAGE_OK)
+        return NV_GSP_PREFIX_ERR_METADATA;
+    const unsigned char *expectedBytes = (const unsigned char *)&expectedGa107Metadata;
+    for (NVU32 i = 0; i < sizeof(m); ++i)
+        if (have[i] != expectedBytes[i]) return NV_GSP_PREFIX_ERR_METADATA;
     const NVGspWprU64 sec2Argument = ((NVGspWprU64)in.sec2.sequence.mailbox1Input << 32) | in.sec2.sequence.mailbox0Input;
     if (in.fwsec.runtime.chipId0 != in.gsp.chipId0 || in.gsp.chipId0 != in.sec2.inputs.chipId0 ||
         m.frtsOffset != in.fwsec.frtsOffset || m.frtsSize != NV_GSP_GA107_FRTS_BYTES ||
@@ -376,6 +394,7 @@ static inline NVGspBootPrefixStatus nvGspBootPrefixValidate(const NVGspBootPrefi
         in.gsp.writes.libosListGpuAddress != b.libosListDmaAddress)
         return NV_GSP_PREFIX_ERR_BINDING;
     if (b.wprMetadataMappingBytes < NV_GSP_BOOTER_SEC2_WPR_PAGE_BYTES ||
+        (b.wprMetadataMappingBytes & (NV_GSP_BOOTER_SEC2_WPR_PAGE_BYTES - 1)) ||
         b.libosListMappingBytes < NV_GSP_LIBOS_INIT_LIST_BYTES ||
         (b.wprMetadataDmaAddress & (NV_GSP_WPR_SYSMEM_PAGE_BYTES - 1)) ||
         (b.libosListDmaAddress & (NV_GSP_LIBOS_INIT_LIST_BYTES - 1)) ||
@@ -400,6 +419,17 @@ static inline NVGspBootPrefixStatus nvGspBootPrefixValidate(const NVGspBootPrefi
         for (NVU32 j = 0; j < i; ++j)
             if (spans[j].bytes && nvGspBootPrefixSpansOverlap(spans[i], spans[j])) return NV_GSP_PREFIX_ERR_MAPPING;
     }
+    return NV_GSP_PREFIX_ACTIVE;
+}
+
+static inline NVGspBootPrefixStatus nvGspBootPrefixValidate(const NVGspBootPrefixInput &in,
+                                                           const NVGspBootPrefixBudget &budget)
+{
+    if (nvFwsecFrtsExecValidate(&in.fwsec) != NV_FWSEC_EXEC_OK) return NV_GSP_PREFIX_ERR_FWSEC_PLAN;
+    if (nvGspValidateBootPrepare(&in.gsp) != NV_GSP_PREP_OK) return NV_GSP_PREFIX_ERR_GSP_PLAN;
+    if (nvGspBooterSec2Validate(&in.sec2) != NV_GSP_BOOTER_SEC2_OK) return NV_GSP_PREFIX_ERR_SEC2_PLAN;
+    const auto bindings = nvGspBootPrefixValidateBindings(in);
+    if (bindings != NV_GSP_PREFIX_ACTIVE) return bindings;
     const NVU32 fwWait = in.fwsec.runtime.waitTimeoutUs > NV_FWSEC_EXEC_RESET_READY_US ?
         in.fwsec.runtime.waitTimeoutUs : NV_FWSEC_EXEC_RESET_READY_US;
     if (!budget.maxElapsedUs || !nvFwsecFrtsRunBudgetValid(budget.fwsec, in.fwsec.stepCount, fwWait) ||
@@ -436,7 +466,6 @@ static inline void nvGspBootPrefixFinish(NVGspBootPrefixResult &r, const NVGspBo
 static inline bool nvGspBootPrefixDescribeFirstWrite(const NVFwsecFrtsExecPlan &plan,
                                                      NVGspBootPrefixResult &result)
 {
-    result.firstPlannedFwsecWriteIndex = NV_GSP_PREFIX_NO_PLANNED_WRITE;
     for (NVU32 index = 0; index < plan.stepCount; ++index) {
         NVFwsecFrtsExecStep step = {};
         if (nvFwsecFrtsExecutionStep(&plan, index, nullptr, &step) != NV_FWSEC_EXEC_OK)
@@ -469,6 +498,7 @@ static inline NVGspBootPrefixStatus nvGspRunNormalBootPrefix(const NVGspBootPref
     if (!io.read32 || !io.write32 || !timing.nowUs || !timing.delayUs) return NV_GSP_PREFIX_ERR_IO;
     NVGspBootPrefixResult r = {};
     r.status = NV_GSP_PREFIX_ACTIVE;
+    r.firstPlannedFwsecWriteIndex = NV_GSP_PREFIX_NO_PLANNED_WRITE;
     NVGspBootPrefixClock clock = {}; clock.source = timing; clock.maxElapsedUs = budget.maxElapsedUs;
     const NVGspRunTiming checked = {nvGspBootPrefixNow, nvGspBootPrefixDelay, &clock};
     NVGspWprU64 boundary = 0;

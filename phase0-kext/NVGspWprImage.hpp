@@ -52,6 +52,10 @@ struct NVGspWprImageInput {
     NVGspWprU8  vfPartitionCount;
     NVGspWprU8  flags;
     NVGspWprU16 pagingConfig;
+
+    // Boundary observations used by the GA107 prefix placement check.
+    bool mmuLockValid;
+    NVGspWprU64 mmuLockLo;
 };
 
 static inline bool nvGspWprImageSucceeded(NVGspWprU32 verdict)

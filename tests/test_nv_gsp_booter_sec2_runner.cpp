@@ -41,7 +41,7 @@ struct Fixture {
     NVGspBooterSec2Plan plan = {};
 };
 
-static Fixture fixture()
+static Fixture fixture(NVGspBooterHsU64 wprAddress = 0x234567000ull)
 {
     Fixture f;
     std::ifstream file(NV_FIRMWARE_DIR "/booter_load-570.144.bin", std::ios::binary);
@@ -65,7 +65,7 @@ static Fixture fixture()
     in.imemCapacityBytes = in.dmemCapacityBytes = 0x10000;
     in.bareMetalSilicon = in.firmwareCoherentSysmem = in.firmwareGpuContiguous = in.wprMetaGpuContiguous = true;
     checkBool("production SEC2 plan constructed", nvGspPlanGa107BooterSec2(f.blob.data(), f.blob.size(),
-        &obs, f.image.data(), f.image.size(), 0x234567000ull, &in, &f.plan) == 0);
+        &obs, f.image.data(), f.image.size(), wprAddress, &in, &f.plan) == 0);
     return f;
 }
 
@@ -84,6 +84,7 @@ struct Sim {
     bool releaseSeen = false, coreSwitchIssued = false, coreSwitchCompletes = true;
     bool scrubStuck = false, fullInitially = false, fullAfterFirst = false, dmaStuck = false;
     bool started = false, haltStuck = false, dropStart = false;
+    bool initiallyHalted = false, sampleRunningBeforeHalt = false;
     bool freezeClock = false, freezeAfterDma = false, freezeAfterStart = false;
     bool clockAvailable = true, clockBackwardsAfterDma = false, failClockAfterHaltRead = false;
     bool lateHaltSample = false, haltReadSeen = false;
@@ -108,10 +109,10 @@ struct Sim {
         if (reg == 0x840100) {
             value = s.aliasEnabled ? 0x40u : 0u;
             if (s.started) {
-                if (!s.haltStuck) value |= 0x10u;
+                if (!s.haltStuck && (!s.sampleRunningBeforeHalt || s.haltReadSeen)) value |= 0x10u;
                 s.haltReadSeen = true;
                 if (s.lateHaltSample) s.now += 2000001;
-            }
+            } else if (s.initiallyHalted) value |= 0x10u;
         }
         if (reg == s.unavailableReg && (s.unavailableWhen == ALWAYS ||
             (s.unavailableWhen == AFTER_DMA && s.commandWrites) ||
@@ -318,6 +319,17 @@ static void testHaltAndReadback(const Fixture &f)
     const auto over = run(f, late, NV_GSP_SEC2_RUN_ERR_HALT_LIMIT);
     checkBool("late readable halt is recorded separately from within-budget proof", over.haltObserved && !over.haltWithinBudget && over.lastWaitElapsedUs == 2000001);
     checkBool("late halt cannot release WPR despite zero mailbox", over.mailbox0Value == 0 && over.retainWprMeta);
+
+    const auto zeroLowWord = fixture(0x200000000ull);
+    Sim stale; stale.initiallyHalted = stale.dropStart = true;
+    const auto ambiguous = run(zeroLowWord, stale, NV_GSP_SEC2_RUN_ERR_EVIDENCE);
+    checkBool("unchanged HALTED and zero mailbox cannot retire WPR after a dropped start",
+              ambiguous.haltWithinBudget && ambiguous.mailbox0Value == 0 && !stale.started &&
+              !ambiguous.successAvailable && ambiguous.retainWprMeta && ambiguous.quarantineWprMeta);
+    Sim running; running.initiallyHalted = running.sampleRunningBeforeHalt = true;
+    const auto completed = run(zeroLowWord, running, NV_GSP_SEC2_RUN_OBSERVED_COMPLETE);
+    checkBool("a running sample followed by halt and success can retire WPR",
+              completed.runningObservedAfterStart && completed.successAvailable && !completed.retainWprMeta);
 }
 
 static void testUnavailable(const Fixture &f)

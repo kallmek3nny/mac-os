@@ -114,6 +114,7 @@ struct NVGspBooterSec2RunResult {
     bool firmwareLoadComplete;
     NVU32 wprMailboxIssuedMask;
     bool startIssued;
+    bool runningObservedAfterStart;
     bool haltAttempted;
     bool haltObserved;            // readable HALTED, even if too late
     bool haltWithinBudget;
@@ -319,10 +320,13 @@ static inline NVGspBooterSec2PollResult nvGspBooterSec2RunPoll(
             return NV_GSP_SEC2_POLL_UNREADABLE;
         }
         r.lastWaitPredicateObserved = (value & step.mask) == step.value;
-        if (step.onTimeout == NV_GSP_SEC2_READBACK_THEN_ABORT && r.lastWaitPredicateObserved)
-            r.haltObserved = true;
+        const bool waitingForHalt = step.onTimeout == NV_GSP_SEC2_READBACK_THEN_ABORT;
+        if (waitingForHalt && r.lastWaitPredicateObserved) r.haltObserved = true;
         if (!nvGspBooterSec2RunTime(timing, clock, &now, r)) return NV_GSP_SEC2_POLL_INVALID;
         r.lastWaitElapsedUs = now - start;
+        if (waitingForHalt && r.startIssued && !r.lastWaitPredicateObserved &&
+            r.lastWaitElapsedUs <= step.timeoutUs)
+            r.runningObservedAfterStart = true;
         const NVGspBooterSec2PollResult verdict =
             nvGspBooterSec2JudgePoll(step, value, r.lastWaitElapsedUs);
         if (verdict == NV_GSP_SEC2_POLL_SATISFIED) {
@@ -596,6 +600,11 @@ static inline NVGspBooterSec2RunStatus nvGspRunBooterSec2(
                 else if (completion == NV_GSP_SEC2_COMPLETION_MAILBOX_FAILURE)
                     nvGspBooterSec2RunFault(r, NV_GSP_SEC2_RUN_ERR_MAILBOX);
                 else if (completion != NV_GSP_SEC2_COMPLETION_OK)
+                    nvGspBooterSec2RunFault(r, NV_GSP_SEC2_RUN_ERR_EVIDENCE);
+                // With a pre-existing halt and a zero mailbox argument, the
+                // final reads could be identical even if STARTCPU was dropped.
+                else if (plan.sequence.mailbox0Input == 0 && !r.runningObservedAfterStart &&
+                         nvFalconIsHalted(r.lateFacts.beforeStartCpuctl))
                     nvGspBooterSec2RunFault(r, NV_GSP_SEC2_RUN_ERR_EVIDENCE);
                 else r.status = NV_GSP_SEC2_RUN_OBSERVED_COMPLETE;
             }

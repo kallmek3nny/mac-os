@@ -92,7 +92,7 @@ static inline bool nvGspBooterFuseObservationIsCanonical(
     if (!observation || !observation->valid ||
         observation->ucodeId < NV_GSP_GA107_SEC2_UCODE_FIRST_ID ||
         observation->ucodeId > NV_GSP_GA107_SEC2_UCODE_LAST_ID ||
-        observation->rawFuse == 0xffffffffu)
+        !nvGspBooterFuseWordReadable(observation->rawFuse))
         return false;
 
     const NVGspBooterHsU32 expectedRegister =

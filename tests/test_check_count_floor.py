@@ -1560,7 +1560,9 @@ MEASURED = {
     "test_nv_ampere_rm_plan": 67,
     "test_nv_ampere_submit": 85,
     "test_nv_gsp_bootargs_rehearsal": 28,
-    "test_nv_gsp_booter_fuse": 62,
+    # Re-measured 2026-12-07 with MSVC after rejecting dead-read words.
+    #   test_nv_gsp_booter_fuse 70 checks, 0 failures
+    "test_nv_gsp_booter_fuse": 70,
     "test_nv_gsp_cached_args": 77,
     # Re-measured 2026-11-15, t-24dd4f, g++ -std=c++17 -Wall -Wextra
     # -Werror -Wpedantic: ELF32/64 metadata selection, release mismatch,
@@ -1674,7 +1676,9 @@ MEASURED = {
     # atomic refusals and retention checks; exit 0.
     #   test_nv_gsp_booter_exec_sequence_plan 1560 checks, 0 failures
     # Reproduced by the integrated MSVC build and direct run on 2026-11-15.
-    "test_nv_gsp_booter_exec_sequence_plan": 1560,
+    # Re-measured 2026-12-07 with MSVC after pinning WPR mapping alignment and overflow.
+    #   test_nv_gsp_booter_exec_sequence_plan 1563 checks, 0 failures
+    "test_nv_gsp_booter_exec_sequence_plan": 1563,
     "test_nv_gsp_booter_recovery_plan": 141,
     # Measured 2026-11-01, after the six above: first readings of the GSP
     # booter transaction-lifetime and transaction recovery-contract suites and
@@ -1752,7 +1756,9 @@ MEASURED = {
     "test_intel_gt_surface_handles": 314,
     "test_intel_gt_surface_txn": 44,
     "test_intel_plane_live_observe": 70,
-    "test_nv_gsp_booter_fuse_patch_policy": 61,
+    # Re-measured 2026-12-07 with MSVC after rejecting forged dead-read observations.
+    #   test_nv_gsp_booter_fuse_patch_policy 63 checks, 0 failures
+    "test_nv_gsp_booter_fuse_patch_policy": 63,
     "test_nv_gsp_booter_hs": 60,
     "test_nv_gsp_booter_patch": 77,
     "test_nv_gsp_booter_run_plan": 95,
@@ -1797,13 +1803,17 @@ MEASURED = {
     # Re-measured 2026-11-15 (t-f1d3e4), same warning-clean g++ C++17 flags:
     # V3 GSP-Falcon execution/image validation and result-observation tests.
     #   test_nv_gsp_fwsec_frts 932 checks, 0 failures
-    "test_nv_gsp_fwsec_frts": 932,
+    # Re-measured 2026-12-07 with MSVC at the WPR2 FRTS end-address limit.
+    #   test_nv_gsp_fwsec_frts 941 checks, 0 failures
+    "test_nv_gsp_fwsec_frts": 941,
     # Measured 2026-11-15 (t-a18bdb), g++ 16.1.0, -std=c++17 -Wall -Wextra
     # -Werror -Wpedantic; explicit NV_FIRMWARE_DIR reads main firmware only.
     # Production runner over synthetic journalled I/O/time; exit 0.
     #   test_nv_gsp_booter_sec2_runner 1543 checks, 0 failures
     # Reproduced by the integrated MSVC build and direct run on 2026-11-15.
-    "test_nv_gsp_booter_sec2_runner": 1543,
+    # Re-measured 2026-12-07 with MSVC after requiring fresh halt evidence.
+    #   test_nv_gsp_booter_sec2_runner 1561 checks, 0 failures
+    "test_nv_gsp_booter_sec2_runner": 1561,
     # Measured 2026-11-15 (t-ac0e59), g++ 16.1.0 with -std=c++17 -Wall
     # -Wextra -Werror -Wpedantic: production FWSEC runner, fully synthetic
     # firmware/register/time fixture, exit 0. No hardware execution evidence.
@@ -1813,8 +1823,13 @@ MEASURED = {
     # -Wpedantic, read-only real Booter plus synthetic FWSEC/register/mapping.
     # Re-measured 2026-12-07 with the first-write dry rehearsal report and its
     # executed-RMW correspondence check.
-    #   test_nv_gsp_boot_prefix 206 checks, 0 failures
-    "test_nv_gsp_boot_prefix": 206,
+    # Re-measured 2026-12-07: composed normal-boot prefix input, separate FWSEC
+    # and Booter mappings, cross-stage joins and atomic refusal cases.
+    #   test_nv_gsp_boot_prefix 219 checks, 0 failures
+    "test_nv_gsp_boot_prefix": 219,
+    # Measured 2026-12-07 with strict GCC and MSVC: owner report capture and stale output handling.
+    #   test_nv_gsp_boot_prefix_owner_result 89 checks, 0 failures
+    "test_nv_gsp_boot_prefix_owner_result": 89,
     # Measured 2026-11-15: g++ C++17 -Wall -Wextra -Werror -Wpedantic.
     # Callback-driven 610 wire/queue execution and init-done fault injection.
     #   test_nv_gsp_boot_completion 1016 checks, 0 failures
@@ -1835,8 +1850,23 @@ MEASURED = {
     # Measured 2026-12-07 with g++ C++17 -Wall -Wextra -Wpedantic -Werror.
     # Synthetic GA107 facts, VBIOS outcome, fuse and mapping admission joins,
     # including atomic refusal controls for every input family.
-    #   test_nv_ga107_boot_inputs 26 checks, 0 failures
-    "test_nv_ga107_boot_inputs": 26,
+    # Re-measured 2026-12-07: separate private-image IOVAs, WPR mapping,
+    # disjoint bounded spans and captured-image alias refusal.
+    # Re-measured on 2026-12-07 with descriptor, fuse, exact chip ID and capacity checks.
+    #   test_nv_ga107_boot_inputs 54 checks, 0 failures
+    "test_nv_ga107_boot_inputs": 54,
+    # Measured 2026-12-07 with the synthetic PCI ROM, real Booter and simulated callbacks.
+    #   test_nv_ga107_normal_boot_owner 30 checks, 0 failures
+    "test_nv_ga107_normal_boot_owner": 30,
+    # Measured 2026-12-07 using the two production plan builders and a simulated transport.
+    #   test_nv_ga107_prefix_contract 46 checks, 0 failures
+    "test_nv_ga107_prefix_contract": 46,
+    # Full-VBIOS acquisition and GA107 boot facts from simulated BAR0 and PCI reads.
+    # Measured 2026-12-06 with GCC and MSVC C++17 and warnings as errors,
+    # with NV_FIRMWARE_DIR pointing to the real 65,024-byte dump.
+    # Re-measured 2026-12-07 with MSVC after adding PROM revalidation and alias checks.
+    #   test_nv_vbios_acquire 824 checks, 0 failures
+    "test_nv_vbios_acquire": 824,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

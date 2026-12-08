@@ -776,7 +776,13 @@ add_kext_test(test_nv_gsp_fwsec_frts_runner test_nv_gsp_fwsec_frts_runner.cpp)
 
 # Normal-boot prefix through observed SEC2 completion (t-579d56).
 add_kext_test(test_nv_gsp_boot_prefix test_nv_gsp_boot_prefix.cpp)
+add_kext_test(test_nv_gsp_boot_prefix_owner_result test_nv_gsp_boot_prefix_owner_result.cpp)
+add_kext_test(test_nv_ga107_normal_boot_owner test_nv_ga107_normal_boot_owner.cpp)
+add_kext_test(test_nv_ga107_prefix_contract test_nv_ga107_prefix_contract.cpp)
 
 # Scoped Intel connection lifetime and the source-backed NVIDIA bootstrap tail.
 add_kext_test(test_intel_gt_client_surfaces test_intel_gt_client_surfaces.cpp)
 add_kext_test(test_nv_gsp_boot_completion test_nv_gsp_boot_completion.cpp)
+
+# Full-VBIOS acquisition (ACPI _ROM / PROM), chain walk and FWSEC presence.
+add_kext_test(test_nv_vbios_acquire test_nv_vbios_acquire.cpp)

@@ -153,9 +153,14 @@ static inline NVU32 nvGspBooterFuseVersionFromMask(NVU32 rawFuse)
     return version;
 }
 
-// Decode one already-read fuse word. 0xffffffff is this driver's BAR refusal
-// sentinel and must not become the very plausible-looking version 32. Zero is
-// different: NVIDIA explicitly maps a zero fuse bitmask to version zero.
+// Both the BAR refusal and the 0xbadfxxxx privilege-error family have bit 31
+// set. Reject them before a fuse observation can report version 32.
+static inline bool nvGspBooterFuseWordReadable(NVU32 rawFuse)
+{
+    return rawFuse != 0xffffffffu && (rawFuse & 0xffff0000u) != 0xbadf0000u;
+}
+
+// Decode one already-read fuse word. A zero fuse bitmask is version zero.
 // Refusals are atomic: *out is touched only on success.
 static inline NVU32 nvGspDecodeGa107BooterFuse(
     const NVGspBooterFuseReadPlan *plan,
@@ -166,7 +171,7 @@ static inline NVU32 nvGspDecodeGa107BooterFuse(
         return NV_GSP_BOOTER_FUSE_NULL_OUTPUT;
     if (!nvGspBooterFusePlanIsCanonical(plan))
         return NV_GSP_BOOTER_FUSE_BAD_PLAN;
-    if (rawFuse == 0xffffffffu)
+    if (!nvGspBooterFuseWordReadable(rawFuse))
         return NV_GSP_BOOTER_FUSE_DEAD_READ;
 
     NVGspBooterFuseObservation staged = {};

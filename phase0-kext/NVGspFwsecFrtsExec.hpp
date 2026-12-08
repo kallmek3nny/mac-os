@@ -228,8 +228,10 @@ static inline NVFwsecFrtsExecVerdict nvFwsecFrtsExecValidate(const NVFwsecFrtsEx
         r.imageDmaAddress > limit || r.imageDmaBytes - 1 > limit - r.imageDmaAddress ||
         r.imageDmaAddress < p->imemVa)
         return NV_FWSEC_EXEC_ERR_DMA;
+    const NVGspWprU64 wpr2Limit = ((NVGspWprU64)NV_PFB_PRI_MMU_WPR2_ADDR_LO_VAL_MASK + 1u)
+        << NV_PFB_PRI_MMU_WPR2_ALIGNMENT_SHIFT;
     if (!p->frtsOffset || (p->frtsOffset & (NV_GSP_WPR_ALIGNMENT_BYTES - 1)) ||
-        (p->frtsOffset >> NV_PFB_PRI_MMU_WPR2_ALIGNMENT_SHIFT) > NV_PFB_PRI_MMU_WPR2_ADDR_LO_VAL_MASK ||
+        p->frtsOffset > wpr2Limit - NV_GSP_GA107_FRTS_BYTES ||
         (p->frtsOffset >> 12) != nvFwsecRead32(p->prepared.command, 32) ||
         nvFwsecRead32(p->prepared.command, 36) != (NV_GSP_GA107_FRTS_BYTES >> 12))
         return NV_FWSEC_EXEC_ERR_WPR_OFFSET;
@@ -258,7 +260,7 @@ static inline NVFwsecFrtsExecVerdict nvFwsecFrtsPlanExecution(
     p.imemVa = nvFwsecRead32(in->vbios, desc + 24);
     p.dmemPa = nvFwsecRead32(in->vbios, desc + 28);
     p.engineIdMask = nvFwsecRead16(in->vbios, desc + 36);
-    p.ucodeId = nvFwsecRead8(in->vbios, desc + 38);
+    p.ucodeId = nvFwsecRead8(in->vbios, desc + NV_FWSEC_DESC_V3_UCODE_ID_OFFSET);
     p.frtsOffset = in->wprMeta->frtsOffset;
     p.runtime = *runtime;
     p.stepCount = nvFwsecFrtsExecCount(p);
