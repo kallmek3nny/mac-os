@@ -1603,7 +1603,9 @@ MEASURED = {
     #   test_nv_gsp_wpr_candidate 45 checks, 0 failures
     #   test_nv_gsp_wpr_ga107_facts 38 checks, 0 failures
     #   test_nv_gsp_wpr_sysmem 35 checks, 0 failures
-    "test_nv_gsp_wpr_candidate": 45,
+    # Re-measured 2026-12-08 with strict GCC after retaining the exact image inputs.
+    #   test_nv_gsp_wpr_candidate 50 checks, 0 failures
+    "test_nv_gsp_wpr_candidate": 50,
     "test_nv_gsp_wpr_ga107_facts": 38,
     "test_nv_gsp_wpr_sysmem": 35,
     # Measured 2026-11-01, later again: first readings of the three Ampere

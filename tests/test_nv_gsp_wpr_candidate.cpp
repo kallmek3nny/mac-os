@@ -140,6 +140,8 @@ int main(void)
     in.crashQueueBytes=0x2000ull;
     in.flags=NV_GSP_WPR_FLAG_CLOCK_BOOST;
     in.pagingConfig=0x1234u;
+    in.facts.mmuLockValid=true;
+    in.facts.mmuLockLo=in.facts.vgaWorkspacePolicyOffset-0x20000ull;
     out={};
     checkU32("optional fields accepted",nvGspPlanGa107WprCandidate(&in,&out),
              NV_GSP_WPR_CANDIDATE_OK);
@@ -151,6 +153,13 @@ int main(void)
     checkU32("crash bytes",out.metadata.sizeOfCrashReportQueue,
              (unsigned int)in.crashQueueBytes);
     checkU32("paging config",out.metadata.pagingConfig,in.pagingConfig);
+    checkBool("projected image preserves MMU-lock validity",out.imageInput.mmuLockValid,true);
+    checkU64("projected image preserves MMU-lock address",out.imageInput.mmuLockLo,in.facts.mmuLockLo);
+    checkU64("the lower boundary governs placement",out.metadata.gspFwWprEnd,in.facts.mmuLockLo);
+    NVGspWprMetaV1 rebuilt={};
+    checkU32("retained image input can reproduce the metadata",
+             nvGspBuildColdBootWprMeta(&out.imageInput,&rebuilt),NV_GSP_WPR_IMAGE_OK);
+    checkBool("rebuilt metadata matches exactly",std::memcmp(&rebuilt,&out.metadata,sizeof(rebuilt))==0,true);
 
     // Every refusal below must be atomic.
     NVGspWprCandidatePlan poison=poisonPlan();

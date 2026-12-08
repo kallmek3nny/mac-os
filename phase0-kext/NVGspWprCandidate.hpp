@@ -44,6 +44,7 @@ struct NVGspWprCandidatePlan {
     NVGspGa107WprPlan ga107;
     NVGspWprMetaV1 metadata;
     bool valid;
+    NVGspWprImageInput imageInput; // Exact placement and source facts used for metadata.
 };
 
 static inline bool nvGspWprCandidateSucceeded(NVGspWprU32 verdict)
@@ -117,7 +118,7 @@ static inline NVGspWprU32 nvGspPlanGa107WprCandidate(
     if (!nvGspGa107WprPolicySucceeded(policyVerdict))
         return NV_GSP_WPR_CANDIDATE_POLICY_REFUSED;
 
-    NVGspWprImageInput image = {};
+    auto &image = staged.imageInput;
     image.layout = staged.ga107.layout;
     image.framebufferBytes = facts.fbSizeBytes;
     image.radix3ElfGpuAddress = sysmem.radix3RootGpuAddress;
@@ -136,6 +137,8 @@ static inline NVGspWprU32 nvGspPlanGa107WprCandidate(
     image.vfPartitionCount = in->vfPartitionCount;
     image.flags = in->flags;
     image.pagingConfig = in->pagingConfig;
+    image.mmuLockValid = facts.mmuLockValid;
+    image.mmuLockLo = facts.mmuLockLo;
 
     const NVGspWprU32 imageVerdict =
         nvGspBuildColdBootWprMeta(&image, &staged.metadata);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "NVGa107NormalBootOwner.hpp"
-#include "NVGa107BootInputs.hpp"
+#include "NVGspWprCandidate.hpp"
 #include "nv_fwsec_test_fixture.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -84,27 +84,27 @@ static bool composePrefix(NVGspBootPrefixInput &prefix)
     checkBool("descriptor offers the observed fuse version", fwsecFuse.readable && fwsecFuse.raw == 0 &&
               fwsecFuse.version == 0 && fwsecFuse.signatureVersions == 1 && nvGa107FwsecSignatureVersionPresent(fwsecFuse));
     NVGa107NormalBootPrefixSources sources = {};
-    NVGspGa107WprInput wpr = {};
-    wpr.fbSize = fw.meta.fbSize;
-    wpr.vgaWorkspaceOffset = fw.meta.gspFwWprEnd;
-    wpr.bootloaderSize = 0x1000;
-    wpr.radix3ElfSize = 0x400000;
-    NVGspGa107WprPlan layout = {};
-    if (!checkBool("WPR layout", nvGspPlanGa107ColdBootWpr(&wpr, &layout) == NV_GSP_GA107_WPR_POLICY_OK))
+    NVGspWprCandidateInput wpr = {};
+    wpr.factsPrepared = wpr.sysmemPrepared = true;
+    wpr.facts.fbSizeBytes = fw.meta.fbSize;
+    wpr.facts.vgaWorkspacePolicyOffset = fw.meta.gspFwWprEnd + NV_GSP_WPR_ALIGNMENT_BYTES;
+    wpr.facts.mmuLockValid = true;
+    wpr.facts.mmuLockLo = fw.meta.gspFwWprEnd;
+    wpr.sysmem.radix3RootGpuAddress = 0x40000000;
+    wpr.sysmem.radix3ImageBytes = 0x400000;
+    wpr.sysmem.bootGpuAddress = 0x30000000;
+    wpr.sysmem.bootImageBytes = 0x1000;
+    wpr.sysmem.bootCodeOffset = 0x100;
+    wpr.sysmem.bootDataOffset = 0x200;
+    wpr.sysmem.valid = true;
+    NVGspWprCandidatePlan candidate = {};
+    if (!checkBool("WPR candidate provides layout and metadata",
+            nvGspPlanGa107WprCandidate(&wpr, &candidate) == NV_GSP_WPR_CANDIDATE_OK))
         return false;
-    auto &image = sources.wprImageInput;
-    image.layout = layout.layout;
-    image.framebufferBytes = wpr.fbSize;
-    image.radix3ElfGpuAddress = 0x40000000;
-    image.radix3ElfBytes = wpr.radix3ElfSize;
-    image.bootloaderGpuAddress = 0x30000000;
-    image.bootloaderBytes = wpr.bootloaderSize;
-    image.bootloaderCodeOffset = 0x100;
-    image.bootloaderDataOffset = 0x200;
-    image.vgaWorkspaceOffset = wpr.vgaWorkspaceOffset;
-    image.vgaWorkspaceBytes = wpr.fbSize - wpr.vgaWorkspaceOffset;
-    if (!checkBool("cold metadata", nvGspBuildColdBootWprMeta(&image, &sources.wprMetadata) == NV_GSP_WPR_IMAGE_OK))
-        return false;
+    sources.wprImageInput = candidate.imageInput;
+    sources.wprMetadata = candidate.metadata;
+    checkBool("MMU-lock placement preserves the FWSEC command's FRTS offset",
+              sources.wprImageInput.mmuLockValid && sources.wprMetadata.frtsOffset == fw.meta.frtsOffset);
     sources.wprMetadataDmaAddress = 0x234560000ull;
     sources.wprMetadataMappingBytes = NV_GSP_BOOTER_SEC2_WPR_PAGE_BYTES;
     sources.libosListDmaAddress = 0x345670000ull;
