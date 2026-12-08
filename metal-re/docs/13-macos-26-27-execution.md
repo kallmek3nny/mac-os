@@ -238,8 +238,8 @@ and adds machine passes on success. The compile helper can run the secondary man
 a cloned module before the primary manager. The runner reads the populated manager
 implementation at `+0x58` and calls `legacy::PassManagerImpl::run`. Golden Gate Rosetta
 independently shows `AGXInstCombine` scheduling and a separate `run(Module&)` call.
-These are static scheduling and dispatch facts. The selected AIR kernel's pass execution
-and target-specific machine-pass order remain open.
+These are static scheduling and dispatch facts. The selected AIR kernel's executed pass
+sequence remains open.
 [Target-code generation](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:1660282>) ·
 [Compile helper](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/llvm-compile-phases/2224f4f3c.asm:106>) ·
 [Runner](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/llvm-compile-phases/2224fa958.asm:372>) ·
@@ -248,6 +248,41 @@ and target-specific machine-pass order remain open.
 The direct pass-construction reports each contain 57 recovered function entries at 52
 distinct entry addresses, including the compute initialization constructors, pass-manager
 insertion helpers and surrounding AGX module-object routines.
+
+### Golden Gate AGX3 machine passes
+
+The AGX3 target-machine vtable at `0x26bb2b688` supplies the pass-config factory at
+`+0x98`. It constructs the pass config with address point `0x26bb2b778`.
+`addISelPasses` calls AGX3's IR hook, an empty `addCodeGenPrepare` override, common
+exception handling, then AGX3's `addISelPrepare`, which adds `CodeGenPrepare` itself.
+The IR hook includes `Expand Fence And Barrier`. Later, the shared `addMachinePasses`
+driver runs through AGX3's machine hooks.
+[AGX3 constructor](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:6749901>) ·
+[Emission dispatch](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:7028363>) ·
+[IR hook](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:6750991>)
+
+| Stage | Static insertion order in the AGX3 hooks |
+|---|---|
+| GlobalISel | `IRTranslator` → AGX3 ldacc inserter → `AGX3PreLegalizerCombiner` → `Legalizer` → `AGX3PostLegalizerCombiner` → `AGX3InstructionExpansion` → `AGX3ISelPrepare` → `SingleRegBankSelect` → `Localizer` → `InstructionSelect` |
+| Machine SSA | Write Uniform Folding → machine DCE → optional Early Machine LICM → Common Store Backfiller → Machine CSE → Machine Region Info → Machine Sinking → optional flag-def hoisting → Interpolation Predication → Peephole Optimizer → constant merger → nopifier → EarlyBlockPlacement → conditional CMW preprocessing and Row-Coord Tagging |
+| Optimized scheduling | Before coalescing, machine DCE → GPU Sample Sink → Redundant PHI Copy Elim. Before scheduling, AGX3 IR canonicalizer → GPU Sample Sink. After scheduling, optional experimental copy LICM → rematerialization → pseudo wait placement → optional accumulator rewrite → SCS LU placement → interface register allocation → optional AGX Pre-RA Analysis |
+| Register assignment and late optimization | Filtered Greedy Register Allocator → `VirtRegRewriter` → AGX3 FlagR-to-GPR Spiller → conditional managed WRB Allocator → base register assignment and rewrite. The post-RA hook adds an AGX3 peephole pass and Redundant PHI Elim CLR. |
+| Pre-emission | Optional Slipstreaming Placement → GPU CFG Lowering → nopifier → pseudo expansion → optional Dis2x2 → Frag Sync → optional RLD Promotion → Drop Initializations of Zero → GIN-782-Extended SWWA → Fence Placement → optional register-usage collection → starvation-free execution → LUPlacement → ROC/WB Cache Control → optional Slipstreaming Footprint. A separate final machine hook can insert scheduling hints and Late Pipeline SWWA. |
+
+The common driver adds `ResetMachineFunction` after `InstructionSelect`. The AGX3
+fallback slot `+0xb8` returns a construction failure without adding a selector.
+Successful construction reaches `FinalizeISel`. GlobalISel and abort-on-failure are
+constructor defaults, and the compile-plan builder can override both fields.
+`InstructionSelect` dispatches per instruction at `0x222bf0f48`. The selector comes
+from the AGX3 subtarget at `+0x1a8`, with vptr `0x26bb772b0` and slot `+0x10`
+resolving to `0x22216896c`.
+[GlobalISel hooks](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:6749731>) ·
+[Reset and fallback](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:7145275>) ·
+[Selector dispatch](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:3520632>) ·
+[Machine SSA hook](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:6750381>) ·
+[Scheduling hooks](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:6750572>) ·
+[Register assignment](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:6751614>) ·
+[Pre-emission hooks](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:6750756>)
 
 ### Workgroup barrier lowering
 
@@ -422,10 +457,33 @@ at index 0 emitted `07 04 54 00 00 00`.
 All four distinct sequences had zero matches at any byte offset across the 132 raw
 G17P exports. The probe used private copies of the compiler code, substituted PAC
 instructions and resolved the operand-table pointer from the cache. It exercised the
-translator and encoding helper separately with synthetic inputs. The selected AIR
-kernel's machine opcode and the G17P compiler request's index remain open.
+translator and encoding helper separately with synthetic inputs.
 [Paired probe](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/compare-agx3-barrier-probes.py>) ·
 [Archived records and output](<F:/metalre-26-27-archive/compiler-decompilation/26B131-arm64e/lowering/AGX3-barrier-mcinst-probe.txt>)
+
+The registered emitter slot `0x26bb2dcc8` resolves to `0x222398534`. A separate
+probe ran through this emitter using the cache's actual opcode descriptor. It reproduced
+the table's results through the output stream and checked the byte count and untouched
+suffix on every run. The feature-driven fixture supplies the subtarget feature words,
+runs the real index search and feature predicate, returns success from the validation
+helper, and substitutes PAC and memory routines in private emulator memory.
+[Emitter factory](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:6759754>) ·
+[Registered emitter probe](<F:/metalre-26-27-archive/compiler-decompilation/26B131-arm64e/lowering/AGX3-mc-emitter-feature-probe.txt>)
+
+G17P's default compiler encoding index is `0`. The Mach-O subtype `0x143` resolves to
+`applegpu_g17p` and CPU `g17p-a0`. The AGXCompilerCore G17P configuration independently
+passes the same CPU to the `agx3-apple-ios` compiler. Its default feature set has bit
+`45` (`g15g-b0-encodings`) among the five selector bits `45`, `47`, `49`, `51` and `53`.
+The predicate at `0x22239c8c8` checks the feature words at `MCSubtargetInfo+0xc0`, and
+the ordered search in `0x22370a230` selects index `0`. The emitter probe replayed that
+selection using the five feature words from the `g17p-a0` record and emitted
+`07 04 54 01 00 00` for the synthetic operands. Per-function CPU or feature overrides
+can affect the effective subtarget. The selected AIR kernel's machine opcode and
+effective compiler settings remain open.
+[Mach-O G17P arm](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:4792478>) ·
+[Compiler CPU selection](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/AGXCompilerCore-C0B5DAB1-5876-36F9-813C-C514BE1F19A3.asm:599225>) ·
+[Subtarget tables](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:6748958>) ·
+[Feature predicate](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:1301040>)
 
 ### Barrier encoding in the Golden Gate G17P host binary
 
@@ -443,9 +501,8 @@ instruction enum `4` at indices `0` through `4`. The same probe produced ten byt
 for a synthetic branch at index `0`, which verifies that the fixture can reach the
 byte-writing path. The probe resolves the authenticated dispatch pointer in emulator
 memory and substitutes local allocation and memory routines. These results cover the
-host encoder with synthetic records. The path
-that emits the kernel's workgroup barrier and the boundaries of any corresponding
-instruction in the shipped archive remain unverified.
+host encoder with synthetic records. The selected AIR kernel's exact barrier emission
+remains unverified. The archive contains independently decoded barriers in other shaders.
 [Encoder probe](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/probe-g17p-barrier-encoder.py>) ·
 [Probe output](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/AGXMetalG17P-barrier-encoder-probe.txt>)
 
@@ -480,7 +537,7 @@ architectures or execution modes, not runtime validation for the M1.
 | Golden Gate `26B131` Rosetta x86_64 | AGX emission plans | [`AGX-plan-focused.md`](<D:/metalre-scratch/macos-26-27/26B131-rosetta/lowering/AGX-plan-focused.md>) | 4 / 4 | Compile dispatch, fallback and assembler bodies in `libLLVM` |
 | Golden Gate `26B131` Rosetta x86_64 | AIR lowering/runtime linker | [`libGPUCompilerImpl-32023-device-lower-focused.md`](<D:/metalre-scratch/macos-26-27/26B131-rosetta/lowering/libGPUCompilerImpl-32023-device-lower-focused.md>) | 1 / 1 | `DeviceLowering::lower` order and branch predicates checked against arm64e using the focused body and resolved survey calls |
 | Golden Gate `26B131` Rosetta x86_64 | Metal binary archive | [`Metal-archive-focused.md`](<D:/metalre-scratch/macos-26-27/26B131-rosetta/lowering/Metal-archive-focused.md>) | 6 / 6 | AIRNT materialization and archive recompilation calls |
-| Golden Gate `26B131` AGX G17P archive | Native object output | [`agx-g17p-native-validated/inventory.json`](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/agx-g17p-native-validated/inventory.json>) | 132 objects; 5,339,034 code bytes | Byte-verified against the archive; many decoder boundaries remain tentative |
+| Golden Gate `26B131` AGX G17P archive | Native object output | [`agx-g17p-native-validated/inventory.json`](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/agx-g17p-native-validated/inventory.json>) | 132 objects; 5,339,034 code bytes | Raw bytes verified against the archive. Shipping decoder walked all objects and selected barrier boundaries were round-tripped. |
 
 The native Intel survey inputs are under
 [`25G342-x86_64h/userspace-survey/`](<D:/metalre-scratch/macos-26-27/25G342-x86_64h/userspace-survey/>).
@@ -534,17 +591,50 @@ A wider source search parsed 3,985 wrapped LLVM modules across the distinct file
 130 extracted metallib paths. None matched the native archive's names or module digests.
 The Golden Gate Rosetta cryptex's G17P MTLB lists the same 132 name/digest pairs and also
 has an empty AIR section. The search covers the preserved extracts and readable
-cryptexes. The partial restore IPSWs lack readable ZIP central directories.
+cryptexes. Both preserved restore ZIPs end inside their main OS images and lack ZIP
+central directories. The Tahoe `094-96884-092.dmg.aea` member is short by
+4,120,047,292 bytes and Golden Gate's `141-12228-174.dmg.aea` member by 2,938,411,271.
+CRC-verified APFS walks of Tahoe's App Cryptex and Golden Gate's upgrade ramdisk
+found zero metallibs.
+[Tahoe manifest](<D:/metalre-scratch/macos-26-27/25G83-BuildManifest.plist:12157>) ·
+[Golden Gate manifest](<D:/metalre-scratch/macos-26-27/26B131-BuildManifest.plist:13213>)
 
 The legacy decoder labels 807 offsets `threadgroup_barrier` and 797 `memory_barrier`.
-Every label follows an unresolved word since the preceding symbol. For example,
-`genericBVHNodesPrefixSum` contains `68 00` at `__text+0x176`, which matches the
-two-byte AGX2 emitter probe for opcode `0x1ea`. The archive metadata supplies no
-instruction boundary there. Across all 132 raw exports, the four probe byte pairs
+Every label follows an unresolved word since the preceding symbol. Across all 132 raw
+exports, the four AGX2 probe byte pairs
 occur at 1,146 (`0d 00`), 464 (`68 00`), 41 (`b5 01`), and 45 (`f5 03`)
-even offsets, with zero hits at any `__text` symbol start. The bytes remain in the
-raw exports.
-[Prefix-sum listing](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/agx-g17p-native-validated/143-0004b460.asm:146>)
+even offsets, with zero hits at any `__text` symbol start.
+
+Golden Gate's shipping AGX3 disassembler registers `getInstruction` at `0x2224d8118`,
+which reaches the low-level decoder at `0x2223d4b04` through `0x2223d5260`. A replay
+of the low-level decoder used G17P's index `0`, the shipped code and tables, and
+private emulator substitutions for pointer authentication and scratch-memory helpers.
+Starting at the preserved symbols, the decoder reported positive instruction widths
+to the next symbol or section end across all 132 objects and 5,339,034 code bytes.
+The walks from `_agc.main` report 1,160 USC enum `4` barriers across six byte forms.
+[Decoder registration](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:1626210>) ·
+[Decode call path](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:1626709>)
+
+The `genericBVHNodesPrefixSum` walk starts at `_agc.main` (`__text+0x80`) and reaches
+the section end (`+0x2f4`) in 80 instructions. Its 12-byte enum `81` instruction at
+`+0x170` contains the legacy decoder's `68 00` label at `+0x176`. Two six-byte
+barriers at `+0x19e` and `+0x212` contain `07 04 54 61 09 00`. Both fail the
+five-byte truncation controls and re-encode byte-for-byte. In two other shaders,
+the shipping decoder and PC-relative fixup independently reproduce branches directly
+to barrier instructions. The fixup uses `target − instruction start`.
+
+| Archived shader | Branch offset in `__text` | Barrier offset in `__text` | Archive offset | Barrier bytes |
+|---|---|---|---|---|
+| `genericBVHNodesPrefixSum` | — | `0x19e` and `0x212` | `0x4b8ae` and `0x4b922` | `07 04 54 61 09 00` |
+| `plocCountLeafHandles` | `0xc976` | `0xc830` | `0x16b680` | `07 04 24 61 09 00` |
+| `plocExpandSplitLeaves` | `0xc412` | `0xc2c2` | `0x43e9e2` | `07 04 24 85 08 00` |
+
+These are shipping archive boundaries and instruction identities. The AIR that produced
+the archived shaders remains unidentified, and the raw exports and tentative legacy
+listings are preserved.
+[Prefix-sum raw export](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/agx-g17p-native-validated/143-0004b460.bin>) ·
+[Legacy listing](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/agx-g17p-native-validated/143-0004b460.asm:146>) ·
+[Branch fixup](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:1360221>)
 
 ### Recompilation boundary
 
@@ -606,10 +696,34 @@ overload with an empty dependency vector.
 Rosetta's framework passes `object_prefix_sum_kernel` from `MTLMeshShaderEmulator.metallib`
 to `newComputePipelineStateWithFunction:error:`. The preserved library supplies the
 primary `bitCodeHash`, `80ce46fd285072f3f51d0cc029f0d706f6581a3cca26b7f1de01a45bedb4cc36`,
-which is SHA-256 of the 5,184-byte AIR wrapper. The serialized request script and
-device-derived ID for that kernel remain unverified.
+which is SHA-256 of the 5,184-byte AIR wrapper. The framework convenience method
+creates a default compute descriptor and sets only `computeFunction`.
 [Rosetta key caller](<F:/metalre-26-27-archive/26B131-rosetta-survey/Metal-48F171CD-FACE-36BC-B493-35D09729952E.asm:457878>) ·
 [Framework pipeline creation](<F:/metalre-26-27-archive/26B131-rosetta-survey/Metal-48F171CD-FACE-36BC-B493-35D09729952E.asm:341127>)
+
+The reconstructed default descriptor produces a 416-byte `AIRP` script with SHA-256
+`b3058adb95d5624a2de6667732c99ddeca7924bf5f5520e91155f5b594244848`. The FlatBuffers
+rebuild matches the Rosetta serializer replay with stubbed Objective-C getters. The
+cached GPUCompilerUtils hash routine returns 32 zero bytes for `0x402` on this input
+and a nonzero digest when required threads change to `[32, 1, 1]`. The ordinary
+framework compute arm supplies 32 zero bytes for `0x408`. The fast-math replacement
+branch can alter that component. The raw `AIRP` SHA-256 verifies the rebuilt bytes.
+Rosetta's outer request holds `airScript` at `+0x128` and writes its offset and size
+at wire-header `+0xc4` and `+0xc8`.
+[FlatBuffers rebuild](<F:/metalre-26-27-archive/compiler-decompilation/26B131-rosetta/lowering/rebuild-prefix-sum-airp.py>) ·
+[Reconstructed script](<F:/metalre-26-27-archive/compiler-decompilation/26B131-rosetta/lowering/object_prefix_sum_kernel-default.airp>) ·
+[Hash dispatch](<F:/metalre-26-27-archive/26B131-rosetta-survey/Metal-48F171CD-FACE-36BC-B493-35D09729952E.asm:429988>) ·
+[Wire fields](<F:/metalre-26-27-archive/26B131-rosetta-survey/Metal-48F171CD-FACE-36BC-B493-35D09729952E.asm:43887>)
+
+G17P sets `0x403` from `ProgramKey<6,0>::getFunctionId` at `0x25136d760`. The call
+uses the root of the AGX pipeline script, with `ComputeProgramKey::addToDigest` at
+`0x2518f211c` hashing tagged differences from `defaultComputeDescriptor()`. The
+wrapper can also hash serialized vertex-format data. G13G has the same request shape
+with its own ID helper. The actual device-populated program key and complete request
+digest remain unverified.
+[G17P request](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/AGXMetalG17P-476834F4-98A2-3A52-B16C-2FFEA467AB9B.asm:736426>) ·
+[G17P digest fields](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/AGXMetalG17P-476834F4-98A2-3A52-B16C-2FFEA467AB9B.asm:2196753>) ·
+[G13G request](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/AGXMetal13_3-0A57038E-467A-3697-94C2-0220A1C4AE8D.asm:447538>)
 
 The shipped G17P `AIR_HASHES` table provides a complete stored example. The row for
 `bitonicSortPairs16` carries tags `0`, `0x402` and `0x403`, with the primary module
@@ -637,11 +751,17 @@ The original Tahoe `MTLECBE.metallib` supplies a small offline probe. Its entry
 `progressTrackKernel` performs one aligned 32-bit store and returns. The probe bundle
 contains the original library beside a `.mtlp-json` that names that entry as its only
 compute pipeline. Both files match across the scratch and archive copies. Apple
-documents `applegpu_g13g` as an archive target. The preserved compiler images contain
-`applegpu_g17p`, but support for that target in the public translator is unverified.
+documents `applegpu_g13g` as an archive target. The Golden Gate bundle also stages
+the original `MTLECBE.metallib` and `MTLMeshShaderEmulator.metallib`, with one
+compute pipeline description each for `progressTrackKernel` and
+`object_prefix_sum_kernel`. The libraries and both descriptions match across the two
+volumes. Xcode 27.2 plus Metal Toolchain `27B47` is the version-aligned candidate
+for the Golden Gate AIR. Both builds' probe inputs still await execution.
 [Tahoe probe AIR](<D:/metalre-scratch/macos-26-27/25G83-arm64e/lowering/air-ir/MTLECBE.metallib/000-progressTrackKernel.ll>) ·
-[Archived probe bundle](<F:/metalre-26-27-archive/compiler-decompilation/25G83-arm64e/lowering/metal-tt-probe/>) ·
-[Apple archive targets](https://developer.apple.com/documentation/metal/creating-binary-archives-from-device-built-pipeline-state-objects)
+[Tahoe probe bundle](<F:/metalre-26-27-archive/compiler-decompilation/25G83-arm64e/lowering/metal-tt-probe/>) ·
+[Golden Gate probe bundle](<F:/metalre-26-27-archive/compiler-decompilation/26B131-arm64e/lowering/metal-tt-probe/>) ·
+[Apple archive targets](https://developer.apple.com/documentation/metal/creating-binary-archives-from-device-built-pipeline-state-objects) ·
+[Apple's toolchain component index](https://devimages-cdn.apple.com/downloads/xcode/simulators/index2.dvtdownloadableindex)
 
 The relevant retained Metal symbol survey is in
 [the baseline Metal symbols](<D:/metalre-scratch/macos-26-27/baseline-smoke/Metal-AD660F07-B96D-3C9A-80CE-097A5D91A474.symbols.json>).
