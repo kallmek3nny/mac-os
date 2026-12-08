@@ -409,6 +409,8 @@ REM NVIDIA GSP family (26), dependency-free, added under t-1b120d.
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspCachedArgs.hpp) else (echo   ok   NVGspCachedArgs.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspFwContainer.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspFwContainer.hpp) else (echo   ok   NVGspFwContainer.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVSha256.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVSha256.hpp) else (echo   ok   NVSha256.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspFwsecVbios.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspFwsecVbios.hpp) else (echo   ok   NVGspFwsecVbios.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspFwsecFrts.hpp

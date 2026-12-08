@@ -4,6 +4,7 @@
 // exercise byte ownership/dispatch, NOT GspSystemInfo's device-specific ABI.
 #include "NVGspBootCompletionRunner.hpp"
 #include "nv_fwsec_test_fixture.hpp"
+#include "nv_libos_test_fixture.hpp"
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -173,6 +174,11 @@ struct Event {
 struct Model {
     NVGspQueuePlan layout = {};
     std::vector<unsigned char> shared, tx, rx, info, registry;
+    NVGspLibosMemoryRegion list[NV_GSP_LIBOS_INIT_MAX_REGIONS] = {};
+    unsigned char rmArgs[NV_GSP_CACHED_ARGS_PAGE_BYTES] = {};
+    std::vector<NVGspLibosU64> queuePages;
+    NVGspLibos610Backing backing = {};
+    NVLibosTestLogs logs;
     std::vector<std::vector<unsigned char>> records;
     std::vector<Event> journal;
     std::vector<unsigned char> dispatchedPayload;
@@ -200,8 +206,19 @@ struct Model {
         info.resize(37); for (unsigned i = 0; i < info.size(); ++i) info[i] = static_cast<unsigned char>(0x90u + i);
         registry.assign(8, 0); put(registry.data(), 8);
         now = b.prefix.lastClockSample + 10;
-        const unsigned command[] = {0,0x40000,4096,63,0,1,32,4096};
-        for (unsigned i = 0; i != 8; ++i) put(shared.data() + layout.commandQueueOffset + 4 * i, command[i]);
+        queuePages.resize(layout.pageTableEntryCount);
+        for (std::size_t i = 0; i < queuePages.size(); ++i)
+            queuePages[i] = 0x678900000ull + i * 0x3000ull;
+        const auto listAddress = b.input.bindings.libosListDmaAddress;
+        backing = {list, sizeof(list), listAddress, rmArgs, sizeof(rmArgs), listAddress + 4096,
+            shared.data(), layout.sharedBytes, queuePages.data(), layout.pageTableEntryCount, {}};
+        logs.bind(backing);
+        NVGspCachedArgs610Input args = {};
+        args.queue = layout;
+        args.queueTableAddress = queuePages.front();
+        NVGspLibosMailboxPlan listMailbox = {};
+        if (nvGspStageLibos610(args, backing, &listMailbox) != NV_GSP_LIBOS_610_OK)
+            checkBool("completion fixture cold backing staged", false);
         producerCount = layout.statusQueueBytes / 4096 - 1;
         const unsigned status[] = {0,layout.statusQueueBytes,4096,producerCount,0,1,32,4096};
         for (unsigned i = 0; i != 8; ++i) put(shared.data() + layout.statusQueueOffset + 4 * i, status[i]);
@@ -217,6 +234,7 @@ struct Model {
         p.layout = layout; p.shared = shared.data(); p.sharedCapacity = static_cast<NVU32>(shared.size());
         p.txScratch = tx.data(); p.txCapacity = static_cast<NVU32>(tx.size());
         p.rxScratch = rx.data(); p.rxCapacity = static_cast<NVU32>(rx.size()); p.attempt = &attempt;
+        p.backing = &backing;
         return p;
     }
     static NVGspBootCompletionBudget budget() { return {100,10,100,200,10000000}; }
@@ -332,9 +350,11 @@ struct Model {
     }
 };
 static NVGspBootCompletionResult run(const Baseline &b, Model &m, NVGspBootCompletionStatus expected,
-                                   const NVGspBootCompletionBudget *overrideBudget = nullptr)
+                                    const NVGspBootCompletionBudget *overrideBudget = nullptr,
+                                    const NVGspBootPrefixResult *freshPrefix = nullptr)
 {
     auto p = m.input(b); auto io = m.io(); auto timing = m.timing();
+    if (freshPrefix) p.prefix = freshPrefix;
     const auto limits = overrideBudget ? *overrideBudget : Model::budget();
     NVGspBootCompletionResult result = {};
     result.status = NV_GSP_COMPLETION_OBSERVED_INIT_DONE; result.initDoneObserved = result.initDoneConsumed = true;
@@ -345,7 +365,11 @@ static NVGspBootCompletionResult run(const Baseline &b, Model &m, NVGspBootCompl
 
 static void testNormal(const Baseline &b)
 {
-    Model m(b); const auto r = run(b,m,NV_GSP_COMPLETION_OBSERVED_INIT_DONE);
+    Model m(b);
+    const auto prefix = runPrefix(b);
+    checkBool("prefix published the prepared LibOS list", prefix.gsp.libosMailboxIssuedMask == 3 &&
+              prefix.gsp.libosListAddressIssued == m.backing.listAddress);
+    const auto r = run(b,m,NV_GSP_COMPLETION_OBSERVED_INIT_DONE,nullptr,&prefix);
     const unsigned appVersion = get(b.bootloader.data() + get(b.bootloader.data() + 12) + 28);
     const unsigned cmd = m.layout.commandQueueOffset, status = m.layout.statusQueueOffset;
     const std::vector<Event> expected = {
@@ -385,7 +409,7 @@ static void testNormal(const Baseline &b)
     checkBool("active startup short-circuits mailbox read", r.riscvSampled && !r.mailboxSampled && m.find('r',0x110040) == m.journal.size());
     checkBool("success retains exposed backing and all prefix evidence", r.retainQueueBacking && r.retainPayloadResources &&
         r.prefix.retainLibosList && r.prefix.retainWprReferencedBacking && !r.quarantineQueue && !r.quarantinePayloadResources &&
-        !std::memcmp(&r.prefix,&b.prefix,sizeof(b.prefix)));
+        !std::memcmp(&r.prefix,&prefix,sizeof(prefix)));
     checkBool("one-shot consumed and actual clock accounting", m.attempt.used && r.clockCalls == m.timeCalls &&
         r.clockIssue == NV_GSP_PREFIX_CLOCK_NONE && r.elapsedUs == 0);
 }
@@ -535,9 +559,25 @@ static void testPreflight(const Baseline &b)
     Model prep(b); auto p = prep.input(b); auto badPrep = b.input.gsp;
     badPrep.chipId0 = 0; p.preparation = &badPrep;
     refuse(prep,p,NV_GSP_COMPLETION_ERR_PREPARATION);
+    checkBool("replacement preparation differs only in low address word",
+        nvGspPlanGa107BootPrepare(b.input.gsp.chipId0, b.input.bindings.libosListDmaAddress + 4096,
+                                 1000, &badPrep) == NV_GSP_PREP_OK);
+    refuse(prep,p,NV_GSP_COMPLETION_ERR_PREPARATION);
     Model desc(b); p = desc.input(b); auto badLoader = b.bootloader;
     put(badLoader.data() + get(badLoader.data()+12),6); p.bootloader = badLoader.data();
     refuse(desc,p,NV_GSP_COMPLETION_ERR_BOOTLOADER);
+    for (unsigned i = 0; i < 7; ++i) {
+        Model m(b); p = m.input(b);
+        auto otherShared = m.shared;
+        if (i == 0) p.backing = nullptr;
+        if (i == 1) m.list[NV_GSP_LIBOS_610_LOG_COUNT].pa += 4096;
+        if (i == 2) ++m.rmArgs[8];
+        if (i == 3) std::swap(m.queuePages[1], m.queuePages[2]);
+        if (i == 4) p.shared = otherShared.data();
+        if (i == 5) m.backing.listAddress += 4096;
+        if (i == 6) std::swap(m.list[0], m.list[1]);
+        refuse(m,p,NV_GSP_COMPLETION_ERR_BACKING);
+    }
     for (unsigned i = 0; i < 4; ++i) {
         Model m(b); p = m.input(b);
         if (i == 0) p.rxScratch = p.txScratch;
@@ -585,7 +625,8 @@ static void testPrefixAndOwnership(const Baseline &b)
     r.initDoneObserved = r.initDoneConsumed = true;
     checkStatus("disabled entire tail", nvGspRunBootCompletion(&p,&io,&timing,&limits,&r), NV_GSP_COMPLETION_DISABLED);
     checkBool("disabled tail never calls anything or trusts stale success", disabled.ioCalls == 0 && disabled.timeCalls == 0 &&
-        !r.initDoneObserved && !r.initDoneConsumed && !disabled.attempt.used && r.retainQueueBacking && r.prefix.retainLibosList);
+        !r.initDoneObserved && !r.initDoneConsumed && !disabled.attempt.used && r.retainQueueBacking &&
+        r.prefix.retainLibosList && !r.quarantineQueue);
     Model reused(b); run(b,reused,NV_GSP_COMPLETION_OBSERVED_INIT_DONE);
     const auto ioBefore = reused.ioCalls, timeBefore = reused.timeCalls;
     p = reused.input(b); io = reused.io(); timing = reused.timing();

@@ -2,6 +2,7 @@
 #include "NVGa107NormalBootOwner.hpp"
 #include "NVGspWprCandidate.hpp"
 #include "nv_fwsec_test_fixture.hpp"
+#include "nv_libos_test_fixture.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
@@ -162,7 +163,22 @@ static bool composePrefix(NVGspBootPrefixInput &prefix)
               inputs.fwsec.vbiosBytes == capture.imageBytes && inputs.fwsec.wprMeta == &sources.wprMetadata);
     checkBool("admission binds independently observed capacities", inputs.fwsecRuntime.dmemCapacityBytes == facts.gsp.dmemBytes &&
                inputs.sec2Runtime.dmemCapacityBytes == facts.sec2.dmemBytes);
-    testAttempt({&facts, &fwsecFuse, &capture, &mapping, &sources}, prefix);
+    NVGspCachedArgs610Input args = {};
+    checkBool("owner queue layout", nvGspBuildQueuePlan610(0, &args.queue) == NV_GSP_QUEUE_PLAN_OK);
+    std::vector<NVGspLibosU64> pages(args.queue.pageTableEntryCount);
+    for (std::size_t i = 0; i < pages.size(); ++i)
+        pages[i] = 0x456780000ull + i * 0x3000ull;
+    args.queueTableAddress = pages.front();
+    std::vector<unsigned char> shared(args.queue.sharedBytes), rmArgs(NV_GSP_CACHED_ARGS_PAGE_BYTES);
+    NVGspLibosMemoryRegion list[NV_GSP_LIBOS_INIT_MAX_REGIONS] = {};
+    NVGspLibos610Backing libos = {list, sizeof(list), sources.libosListDmaAddress,
+        rmArgs.data(), NV_GSP_CACHED_ARGS_PAGE_BYTES, sources.libosListDmaAddress + 4096,
+        shared.data(), args.queue.sharedBytes, pages.data(), args.queue.pageTableEntryCount, {}};
+    NVLibosTestLogs logs;
+    logs.bind(libos);
+    NVGspLibosMailboxPlan listMailbox = {};
+    checkBool("owner LibOS backing staged", nvGspStageLibos610(args, libos, &listMailbox) == NV_GSP_LIBOS_610_OK);
+    testAttempt({&facts, &fwsecFuse, &capture, &mapping, &sources, &args.queue, &libos}, prefix);
     return checkBool("composed GA107 prefix", nvGa107BuildNormalBootPrefixInput(&inputs, &sources, &prefix) ==
                                                 NV_GA107_NORMAL_BOOT_PREFIX_OK);
 }
@@ -235,6 +251,23 @@ static void testAttempt(const NVGa107NormalBootAttemptInput &input, NVGspBootPre
     checkBool("early refusals preserve the old plan and make no callbacks",
               workspace.fwsec.valid && workspace.sec2.valid && workspace.fwsec.stepCount == before.fwsec.stepCount &&
               workspace.bindings.wprMetadataDmaAddress == before.bindings.wprMetadataDmaAddress &&
+               !calls.reads && !calls.writes && !calls.clocks && !calls.delays);
+
+    auto detached = *input.libos;
+    detached.listAddress += 4096;
+    refusal = input;
+    refusal.libos = &detached;
+    const auto failedLibos = nvGa107AttemptNormalBoot(refusal, &io, &timing, &budget, &workspace);
+    checkBool("detached LibOS list refuses before any callback", failedLibos.stage == NV_GA107_NORMAL_BOOT_ATTEMPT_LIBOS &&
+              failedLibos.owner.returnedStatus == NV_GSP_PREFIX_NOT_ATTEMPTED &&
+              !calls.reads && !calls.writes && !calls.clocks && !calls.delays);
+
+    detached = *input.libos;
+    const auto savedLog = detached.list[0];
+    detached.list[0].pa = detached.logs[0].address = input.mapping->wprMetaDmaAddress;
+    const auto aliasedLog = nvGa107AttemptNormalBoot(refusal, &io, &timing, &budget, &workspace);
+    detached.list[0] = savedLog;
+    checkBool("log IOVA cannot overlap live WPR metadata", aliasedLog.stage == NV_GA107_NORMAL_BOOT_ATTEMPT_LIBOS &&
               !calls.reads && !calls.writes && !calls.clocks && !calls.delays);
 }
 

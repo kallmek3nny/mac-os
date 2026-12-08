@@ -57,6 +57,7 @@ struct NVGspPrepareRunResult {
     bool waitIterationLimit;
     bool scrubObserved, bcrIssued, softwareRiscvMode;
     NVU32 libosMailboxIssuedMask;
+    NVGspWprU64 libosListAddressIssued; // Full address when both mask bits are set.
 };
 
 static inline void nvGspPrepareRunFault(NVGspPrepareRunResult &r, NVGspPrepareRunStatus status)
@@ -112,8 +113,14 @@ static inline bool nvGspPrepareRunStore(const NVGspBootIo &io,
     if (r.status != NV_GSP_PREP_RUN_ACTIVE && r.status != NV_GSP_PREP_RUN_NOT_ATTEMPTED) return false;
     // Earliest possible publication, before a void callback can return.
     if (op.name == NV_GSP_PREP_BCR) r.bcrIssued = true;
-    if (op.name == NV_GSP_PREP_MAILBOX0) r.libosMailboxIssuedMask |= 1u;
-    if (op.name == NV_GSP_PREP_MAILBOX1) r.libosMailboxIssuedMask |= 2u;
+    if (op.name == NV_GSP_PREP_MAILBOX0) {
+        r.libosMailboxIssuedMask |= 1u;
+        r.libosListAddressIssued = value;
+    }
+    if (op.name == NV_GSP_PREP_MAILBOX1) {
+        r.libosMailboxIssuedMask |= 2u;
+        r.libosListAddressIssued |= (NVGspWprU64)value << 32;
+    }
     ++r.writeCalls;
     io.write32(io.ctx, absolute, value);
     return true;
@@ -217,6 +224,7 @@ static inline NVGspPrepareRunStatus nvGspRunBootPrepare(const NVGspBootPreparePl
         case NV_GSP_PREP_READ: ok = nvGspPrepareRunRead(io, op.reg, &value, r); break;
         case NV_GSP_PREP_RMW:
             ok = nvGspPrepareRunRead(io, op.reg, &value, r);
+            if (ok) ok = nvGspPrepareRunTime(timing, clock, &operationTime, r);
             if (ok) ok = nvGspPrepareRunStore(io, op, (value & ~op.mask) | op.value, r);
             break;
         case NV_GSP_PREP_WRITE: ok = nvGspPrepareRunStore(io, op, op.value, r); break;

@@ -28,9 +28,9 @@
 // Owner contract: serialize this one-shot attempt with the successful prefix
 // and all queue users, on the same monotonic clock. The prepared command queue
 // must be cold, with no earlier sends; its backing must have been zeroed before
-// the prefix exposed the LibOS list. Prefix types contain no generation or IOVA
-// authentication: this code cannot prove these bytes belong to that boot. The
-// owner must bind the bootloader, queues, coherent mappings and firmware release.
+// the prefix exposed the LibOS list. Preflight checks the issued list address,
+// RMARGS and queue table against the held backing. The owner provides allocation
+// identity, a single boot generation, coherent mappings and the firmware release.
 // Callbacks return normally and report complete ordered IO; they cannot be
 // preempted here. Input/payload bytes remain immutable through return.
 //
@@ -82,7 +82,7 @@ enum NVGspBootCompletionStatus {
     NV_GSP_COMPLETION_ERR_CHECKSUM, NV_GSP_COMPLETION_ERR_TRANSPORT_SEQUENCE,
     NV_GSP_COMPLETION_ERR_RPC_SEQUENCE, NV_GSP_COMPLETION_ERR_EVENT,
     NV_GSP_COMPLETION_ERR_DISPATCH, NV_GSP_COMPLETION_ERR_INIT_STATUS,
-    NV_GSP_COMPLETION_ERR_INIT_PAYLOAD
+    NV_GSP_COMPLETION_ERR_INIT_PAYLOAD, NV_GSP_COMPLETION_ERR_BACKING
 };
 enum NVGspBootCompletionStage {
     NV_GSP_COMPLETION_PREFLIGHT, NV_GSP_COMPLETION_VALIDATE_PAYLOADS,
@@ -120,6 +120,7 @@ struct NVGspBootCompletionInput {
     unsigned char *txScratch; NVU32 txCapacity;
     unsigned char *rxScratch; NVU32 rxCapacity;
     NVGspBootCompletionAttempt *attempt;
+    const NVGspLibos610Backing *backing; // Kept by the owner from prefix through completion.
 };
 struct NVGspBootCompletionBudget {
     NVU32 pollIntervalUs, maxStatusAttempts, maxReceiveAttempts;
@@ -261,6 +262,7 @@ static inline const char *nvGspBootCompletionStatusName(NVGspBootCompletionStatu
     case NV_GSP_COMPLETION_ERR_DISPATCH: return "event-handler";
     case NV_GSP_COMPLETION_ERR_INIT_STATUS: return "gsp-init-error";
     case NV_GSP_COMPLETION_ERR_INIT_PAYLOAD: return "init-done-payload";
+    case NV_GSP_COMPLETION_ERR_BACKING: return "libos-queue-backing";
     default: return "unknown";
     }
 }
@@ -274,7 +276,9 @@ static inline NVGspBootCompletionStatus nvGspBootCompletionPreflight(
     if (!p.prefix || !p.preparation || !p.attempt) return NV_GSP_COMPLETION_ERR_INPUT;
     if (p.attempt->used) return NV_GSP_COMPLETION_ERR_REUSED;
     if (!nvGspBootCompletionPrefixValid(*p.prefix)) return NV_GSP_COMPLETION_ERR_PREFIX;
-    if (nvGspValidateBootPrepare(p.preparation) != NV_GSP_PREP_OK) return NV_GSP_COMPLETION_ERR_PREPARATION;
+    if (nvGspValidateBootPrepare(p.preparation) != NV_GSP_PREP_OK ||
+        p.preparation->writes.libosListGpuAddress != p.prefix->gsp.libosListAddressIssued)
+        return NV_GSP_COMPLETION_ERR_PREPARATION;
     if (!p.bootloader || !p.bootloaderBytes || p.bootloaderBytes > p.bootloaderCapacity)
         return NV_GSP_COMPLETION_ERR_BOOTLOADER;
     if (nvGspPlanGa107BootFalconOsTail(&p.preparation->writes, p.bootloader, p.bootloaderBytes, &tail) !=
@@ -303,6 +307,10 @@ static inline NVGspBootCompletionStatus nvGspBootCompletionPreflight(
     if (totalElements >= tx.messageCount || !p.shared || p.sharedCapacity < p.layout.sharedBytes ||
         !p.txScratch || p.txCapacity < maxCopy || !p.rxScratch || p.rxCapacity < NV_GSP_QUEUE_ELEMENT_MAX_BYTES)
         return NV_GSP_COMPLETION_ERR_CAPACITY;
+    if (!p.backing || p.backing->listAddress != p.prefix->gsp.libosListAddressIssued ||
+        p.backing->shared != p.shared || p.backing->sharedBytes != p.sharedCapacity ||
+        !nvGspLibos610BackingMatches(p.layout, *p.backing))
+        return NV_GSP_COMPLETION_ERR_BACKING;
     const NVGspWprU64 rpcTimeout = (NVGspWprU64)b.defaultRpcTimeoutUs + b.defaultRpcTimeoutUs / 2u;
     if (!b.defaultRpcTimeoutUs || rpcTimeout > 0xffffffffull || !b.maxElapsedUs ||
         !b.pollIntervalUs || b.pollIntervalUs > rpcTimeout || b.pollIntervalUs > NV_GSP_STATUS_QUEUE_INIT_TIMEOUT_US ||
@@ -658,13 +666,20 @@ static inline NVGspBootCompletionStatus nvGspRunBootCompletion(
         !io.validatePayload || !io.dispatchEvent || !io.service || !timing.nowUs || !timing.delayUs)
         return NV_GSP_COMPLETION_ERR_CALLBACK;
     struct Span { const void *address; NVGspWprU64 bytes; };
+    if (!p.backing) return NV_GSP_COMPLETION_ERR_BACKING;
+    const auto &backing = *p.backing;
     const Span immutable[] = {{input, sizeof(*input)}, {inputIo, sizeof(*inputIo)},
         {inputTiming, sizeof(*inputTiming)}, {inputBudget, sizeof(*inputBudget)},
         {p.prefix, p.prefix ? sizeof(*p.prefix) : 0}, {p.preparation, p.preparation ? sizeof(*p.preparation) : 0},
+        {p.backing, sizeof(backing)}, {backing.list, backing.listBytes},
+        {backing.rmArgs, backing.rmArgsBytes}, {backing.queuePages, (NVGspWprU64)backing.queuePageCount * sizeof(*backing.queuePages)},
         {p.bootloader, p.bootloaderCapacity}, {p.systemInfo.data, p.systemInfo.capacity}, {p.registry.data, p.registry.capacity}};
     const Span writable[] = {{out, sizeof(*out)}, {p.attempt, p.attempt ? sizeof(*p.attempt) : 0},
         {p.shared, p.sharedCapacity}, {p.txScratch, p.txCapacity}, {p.rxScratch, p.rxCapacity}};
     for (NVU32 i = 0; i < sizeof(writable) / sizeof(writable[0]); ++i) {
+        for (const auto &log : backing.logs)
+            if (nvFwsecFrtsAliases(writable[i].address, writable[i].bytes, log.cpu, log.bytes))
+                return NV_GSP_COMPLETION_ERR_ALIAS;
         for (NVU32 j = 0; j < sizeof(immutable) / sizeof(immutable[0]); ++j)
             if (nvFwsecFrtsAliases(writable[i].address, writable[i].bytes, immutable[j].address, immutable[j].bytes))
                 return NV_GSP_COMPLETION_ERR_ALIAS;
@@ -726,7 +741,8 @@ static inline NVGspBootCompletionStatus nvGspRunBootCompletion(
     }
     r.clockCalls = c.clock.samples; r.clockIssue = c.clock.issue; r.lastClockSample = c.clock.last;
     if (c.clock.started && c.clock.last >= c.clock.first) r.elapsedUs = c.clock.last - c.clock.first;
-    const bool failed = r.status != NV_GSP_COMPLETION_OBSERVED_INIT_DONE;
+    const bool failed = r.status != NV_GSP_COMPLETION_OBSERVED_INIT_DONE &&
+                        r.status != NV_GSP_COMPLETION_DISABLED;
     r.quarantineQueue = failed && r.retainQueueBacking;
     r.quarantinePayloadResources = failed && r.retainPayloadResources;
     *out = r;

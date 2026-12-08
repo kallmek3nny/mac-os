@@ -102,6 +102,8 @@ struct Sim {
     bool fwDmaBusy = false, fwHaltStuck = false, gspScrubStuck = false, gspReadUnavailable = false;
     bool secDmaBusy = false, secHaltStuck = false, freezeGspClock = false, addEngineBit = false;
     bool gspReadyMissing = false, clockUnavailable = false;
+    NVU32 slowReadRegister = 0;
+    bool slowGspPrepare = false;
     NVU32 fwError = 0, secError = 0;
     NVU32 initialWprHigh = 0, initialWprLow = 0;
     enum Jump { NONE, AFTER_FW, AFTER_BCR, AFTER_MB0, AFTER_MB1, AFTER_SEC2 } jump = NONE;
@@ -112,6 +114,7 @@ struct Sim {
     static NVU32 read(void *ctx, NVU32 reg)
     {
         auto &s = *static_cast<Sim *>(ctx); NVU32 value = s.regs[reg];
+        if (reg == s.slowReadRegister || (s.slowGspPrepare && s.fwResultsDone && reg == 0x1103c0)) s.now += 101;
         if (reg == 0x1100f4) value = (s.fwResultsDone && s.gspReadyMissing ? 0u : 0x80000000u) | 0x400u |
             (s.fwResultsDone && s.gspAsserts >= 2 && s.gspScrubStuck ? 0x1000u : 0u);
         if (reg == 0x8400f4) value = 0x80000400;
@@ -286,6 +289,20 @@ static void testGlobalClock(const Fixture &f)
     Sim absent; absent.clockUnavailable = true;
     r = run(f,absent,NV_GSP_PREFIX_ERR_CLOCK);
     checkBool("missing initial clock has no device effects", absent.journal.empty() && !r.fwsecAttempted);
+    budget.maxElapsedUs = 100;
+    for (const NVU32 reset : {0x1103c0u, 0x8403c0u}) {
+        Sim slow;
+        slow.slowReadRegister = reset;
+        r = run(f,slow,NV_GSP_PREFIX_ERR_CLOCK,&budget);
+        checkBool("read crossing the deadline blocks its reset write",
+                  r.clockIssue == NV_GSP_PREFIX_CLOCK_DEADLINE && slow.count('r',reset) == 1 &&
+                  !slow.count('w',reset));
+    }
+    Sim slowPrepare;
+    slowPrepare.slowGspPrepare = true;
+    r = run(f,slowPrepare,NV_GSP_PREFIX_ERR_CLOCK,&budget);
+    checkBool("late GSP preparation read blocks the next reset",
+              r.gspAttempted && !r.gsp.writeCalls && !r.sec2Attempted && slowPrepare.gspAsserts == 1);
 }
 
 static void checkPreflight(const Fixture &f, const NVGspBootPrefixInput &input,

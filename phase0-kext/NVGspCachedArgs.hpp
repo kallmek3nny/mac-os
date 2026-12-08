@@ -130,6 +130,11 @@ static inline NVGspArgsU32 nvGspReadLe32(const NVGspArgsU8 *p)
            ((NVGspArgsU32)p[3] << 24);
 }
 
+static inline NVGspArgsU64 nvGspReadLe64(const NVGspArgsU8 *p)
+{
+    return nvGspReadLe32(p) | ((NVGspArgsU64)nvGspReadLe32(p + 4) << 32);
+}
+
 // Validate an existing RMARGS page before allowing a queue-only overlay.
 // GSP_ARGUMENTS_CACHED is ABI-stable and may grow by appending fields, so the
 // validator accepts a size >= the queue field's end and <= the 4 KiB page

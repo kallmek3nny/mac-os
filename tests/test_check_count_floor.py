@@ -1571,7 +1571,9 @@ MEASURED = {
     # critical-span overlap, output aliases and atomic refusals.
     #   test_nv_gsp_fw_container 297 checks, 0 failures
     "test_nv_gsp_fw_container": 297,
-    "test_nv_gsp_libos_init": 79,
+    # Re-measured 2026-12-08 with MSVC after staging the 610 LibOS lookup chain and cold queue.
+    #   test_nv_gsp_libos_init 112 checks, 0 failures
+    "test_nv_gsp_libos_init": 112,
     "test_nv_gsp_queue_dma": 207,
     "test_nv_gsp_queue_init": 84,
     "test_nv_gsp_queue_memory": 217,
@@ -1838,7 +1840,9 @@ MEASURED = {
     #   test_nv_gsp_boot_prefix 219 checks, 0 failures
     # Re-measured 2026-12-08 with MSVC after checking WPR2 before the initial reset.
     #   test_nv_gsp_boot_prefix 228 checks, 0 failures
-    "test_nv_gsp_boot_prefix": 228,
+    # Re-measured 2026-12-08 with MSVC after blocking stores after a late MMIO read.
+    #   test_nv_gsp_boot_prefix 237 checks, 0 failures
+    "test_nv_gsp_boot_prefix": 237,
     # Measured 2026-12-07 with strict GCC and MSVC: owner report capture and stale output handling.
     #   test_nv_gsp_boot_prefix_owner_result 89 checks, 0 failures
     # Re-measured 2026-12-08 with MSVC after classifying initial WPR2 refusals.
@@ -1847,7 +1851,9 @@ MEASURED = {
     # Measured 2026-11-15: g++ C++17 -Wall -Wextra -Werror -Wpedantic.
     # Callback-driven 610 wire/queue execution and init-done fault injection.
     #   test_nv_gsp_boot_completion 1016 checks, 0 failures
-    "test_nv_gsp_boot_completion": 1016,
+    # Re-measured 2026-12-08 with MSVC after binding completion to the staged LibOS lookup chain.
+    #   test_nv_gsp_boot_completion 1042 checks, 0 failures
+    "test_nv_gsp_boot_completion": 1042,
     # NV-GSP-INIT-RPCS-GAP (t-ee79e7, gap row 13): host suite for
     # phase0-kext/NVGspInitRpcPlan.hpp (init-RPC send order and count).
     # Measured 2026-11-03 with MSVC: after tests\build-msvc.bat (104/104 ctest
@@ -1873,10 +1879,14 @@ MEASURED = {
     #   test_nv_ga107_normal_boot_owner 30 checks, 0 failures
     # Re-measured 2026-12-08 with strict GCC after adding the repeated-attempt regression.
     #   test_nv_ga107_normal_boot_owner 34 checks, 0 failures
-    "test_nv_ga107_normal_boot_owner": 34,
+    # Re-measured 2026-12-08 with MSVC after requiring prepared LibOS backing at admission.
+    #   test_nv_ga107_normal_boot_owner 38 checks, 0 failures
+    "test_nv_ga107_normal_boot_owner": 38,
     # Measured 2026-12-07 using the two production plan builders and a simulated transport.
     #   test_nv_ga107_prefix_contract 46 checks, 0 failures
-    "test_nv_ga107_prefix_contract": 46,
+    # Re-measured 2026-12-08 with MSVC after checking exact Booter Load bytes and rejecting Unload.
+    #   test_nv_ga107_prefix_contract 76 checks, 0 failures
+    "test_nv_ga107_prefix_contract": 76,
     # Full-VBIOS acquisition and GA107 boot facts from simulated BAR0 and PCI reads.
     # Measured 2026-12-06 with GCC and MSVC C++17 and warnings as errors,
     # with NV_FIRMWARE_DIR pointing to the real 65,024-byte dump.

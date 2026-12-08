@@ -27,6 +27,61 @@ static void checkBool(const char *what, bool value)
     }
 }
 
+static bool sha256Matches(const unsigned char *bytes, unsigned long long size,
+                          const char *expectedHex)
+{
+    unsigned char digest[NV_SHA256_DIGEST_BYTES];
+    if (!nvSha256(bytes, size, digest))
+        return false;
+    static constexpr char digits[] = "0123456789abcdef";
+    char hex[2u * NV_SHA256_DIGEST_BYTES + 1u] = {};
+    for (unsigned int i = 0; i < NV_SHA256_DIGEST_BYTES; ++i) {
+        hex[2u * i] = digits[digest[i] >> 4u];
+        hex[2u * i + 1u] = digits[digest[i] & 0xfu];
+    }
+    return std::strcmp(hex, expectedHex) == 0;
+}
+
+static void testSha256()
+{
+    checkBool("SHA-256 of the empty message matches the known digest",
+        sha256Matches(nullptr, 0u,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+    const unsigned char abc[] = "abc";
+    checkBool("SHA-256 of abc matches the known digest",
+        sha256Matches(abc, sizeof(abc) - 1u,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    // The 55-byte tail fits one padded block. The 56-byte NIST example
+    // needs two, and a full 64-byte input still needs a padding block.
+    unsigned char block[64];
+    std::memset(block, 'a', sizeof(block));
+    checkBool("SHA-256 padding fits at 55 bytes",
+        sha256Matches(block, 55u,
+            "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318"));
+    const unsigned char nist[] =
+        "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+    checkBool("SHA-256 handles two padding blocks at 56 bytes",
+        sha256Matches(nist, sizeof(nist) - 1u,
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"));
+    checkBool("SHA-256 handles an exact input block",
+        sha256Matches(block, sizeof(block),
+            "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb"));
+    const std::vector<unsigned char> full(65536u, 0u);
+    checkBool("SHA-256 accepts the maximum input length",
+        sha256Matches(full.data(), full.size(),
+            "de2f256064a0af797747c2b97505dc0b9f3df0de4f489eac731c23ae9ca9cc31"));
+
+    unsigned char digest[NV_SHA256_DIGEST_BYTES];
+    unsigned char before[sizeof(digest)];
+    std::memset(digest, 0xa5, sizeof(digest));
+    std::memcpy(before, digest, sizeof(digest));
+    checkBool("SHA-256 refuses a null nonempty span without changing the digest",
+        !nvSha256(nullptr, 1u, digest) && std::memcmp(before, digest, sizeof(digest)) == 0);
+    checkBool("SHA-256 refuses a length above the bound before reading input",
+        !nvSha256(full.data(), full.size() + 1u, digest) &&
+        std::memcmp(before, digest, sizeof(digest)) == 0);
+}
+
 struct Fixture {
     fwsec_test::Fixture fw;
     std::vector<unsigned char> booter;
@@ -152,6 +207,96 @@ static void checkRefusal(const char *what,
         nvGa107BuildNormalBootPrefixInput(&inputs, &sources, &out);
     const bool unchanged = std::memcmp(before, &out, sizeof(out)) == 0;
     checkBool(what, got == expected && unchanged);
+}
+
+static void checkBooterSourceRefusal(const char *what, const Fixture &f,
+                                     const NVGa107NormalBootPrefixSources &sources)
+{
+    NVGa107NormalBootPlans plans;
+    std::memset(&plans, 0xa5, sizeof(plans));
+    unsigned char before[sizeof(plans)];
+    std::memcpy(before, &plans, sizeof(plans));
+    checkBool(what,
+        nvGa107PlanNormalBoot(&f.inputs, &sources.planSources, &plans) ==
+            NV_GA107_NORMAL_BOOT_PLANS_ERR_SOURCE &&
+        std::memcmp(before, &plans, sizeof(plans)) == 0);
+    checkRefusal("Booter source refusal propagates to the prefix atomically",
+        f.inputs, sources, NV_GA107_NORMAL_BOOT_PREFIX_ERR_PLANS);
+}
+
+static void checkGenericBooterThenRefuseNormal(const char *what, const Fixture &f,
+                                               const std::vector<unsigned char> &container)
+{
+    NVGspBooterHsPlan parsed = {};
+    const bool parsedOk = nvGspPlanBooterHs(container.data(), container.size(), &parsed) ==
+        NV_GSP_BOOTER_HS_OK;
+    checkBool("alternate Booter container is structurally valid", parsedOk);
+    if (!parsedOk)
+        return;
+
+    std::vector<unsigned char> privateImage(parsed.firmwareBytes);
+    NVGspBooterFusePatchPlan patched = {};
+    const bool patchedOk = nvGspBuildObservedBooterPrivateImage(
+        container.data(), container.size(), &f.booterFuse,
+        privateImage.data(), privateImage.size(), &patched) == NV_GSP_BOOTER_FUSE_PATCH_OK;
+    checkBool("alternate Booter can be patched into a matching private image", patchedOk);
+    if (!patchedOk)
+        return;
+
+    NVGspBooterSec2Plan sec2 = {};
+    checkBool("generic SEC2 planning accepts the alternate Booter",
+        nvGspPlanGa107BooterSec2(container.data(), container.size(), &f.booterFuse,
+            privateImage.data(), privateImage.size(), f.sources.wprMetadataDmaAddress,
+            &f.inputs.sec2Runtime, &sec2) == NV_GSP_BOOTER_SEC2_OK && sec2.valid);
+
+    auto changed = f.sources;
+    changed.planSources.booterContainer = container.data();
+    changed.planSources.booterContainerBytes = container.size();
+    changed.planSources.booterPrivateImage = privateImage.data();
+    changed.planSources.booterPrivateImageBytes = privateImage.size();
+    checkBooterSourceRefusal(what, f, changed);
+}
+
+static void testBooterLoadSelection(const Fixture &f)
+{
+    // The 610.57.04 reference report proves this production fixture has
+    // the exact same bytes. The normal planner accepts those bytes directly.
+    NVGa107NormalBootPlans plans = {};
+    checkBool("normal planning accepts the source-verified Booter Load",
+        nvGa107PlanNormalBoot(&f.inputs, &f.sources.planSources, &plans) ==
+            NV_GA107_NORMAL_BOOT_PLANS_OK && plans.valid);
+
+    std::ifstream unloadFile(NV_FIRMWARE_DIR "/booter_unload-570.144.bin", std::ios::binary);
+    const std::vector<unsigned char> unload(std::istreambuf_iterator<char>(unloadFile), {});
+    checkGenericBooterThenRefuseNormal("normal planning refuses real Booter Unload", f, unload);
+
+    // Keep the container geometry and regenerate the matching private copy.
+    // A bare private-image comparison would accept this changed payload.
+    auto changedBytes = f.booter;
+    changedBytes.back() ^= 1u;
+    checkGenericBooterThenRefuseNormal("normal planning refuses a same-length payload edit",
+        f, changedBytes);
+
+    // Byte selection also covers the signature table before the DMA payload.
+    changedBytes = f.booter;
+    changedBytes[NV_GSP_BOOTER_NVFW_HEADER_BYTES + NV_GSP_BOOTER_HS_HEADER_BYTES] ^= 1u;
+    checkGenericBooterThenRefuseNormal("normal planning refuses a same-length signature edit",
+        f, changedBytes);
+
+    auto changed = f.sources;
+    --changed.planSources.booterContainerBytes;
+    checkBooterSourceRefusal("normal planning refuses truncated Booter Load", f, changed);
+
+    changedBytes = f.booter;
+    changedBytes.push_back(0u);
+    changed = f.sources;
+    changed.planSources.booterContainer = changedBytes.data();
+    changed.planSources.booterContainerBytes = changedBytes.size();
+    checkBooterSourceRefusal("normal planning refuses a byte appended to Booter Load", f, changed);
+
+    changed = f.sources;
+    changed.planSources.booterContainer = nullptr;
+    checkBooterSourceRefusal("normal planning refuses a missing Booter Load span", f, changed);
 }
 
 static NVGspBootPrefixBudget budgetFor(const NVGspBootPrefixInput &prefix)
@@ -376,9 +521,11 @@ static void testWriteGatePreservation(const Fixture &f)
 
 int main()
 {
+    testSha256();
     Fixture f;
     initialize(f);
     if (!gFailures) {
+        testBooterLoadSelection(f);
         testAcceptedAndPlanRegeneration(f);
         testMetadataDrift(f);
         testMappingOverlap(f);

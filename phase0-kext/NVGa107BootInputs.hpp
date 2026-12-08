@@ -9,6 +9,7 @@
 #include "NVGspFwsecFrtsExec.hpp"
 #include "NVGspBooterExecSequencePlan.hpp"
 #include "NVGspBootPrefixRunner.hpp"
+#include "NVSha256.hpp"
 
 enum NVGa107BootInputsVerdict {
     NV_GA107_BOOT_INPUTS_OK,
@@ -49,8 +50,8 @@ struct NVGa107NormalBootInputs {
 struct NVGa107NormalBootSources {
     const unsigned char *fwsecPrivateImage;
     NVU32 fwsecPrivateImageBytes;
-    // The firmware package owner must select Booter Load. The generic SEC2
-    // parser and fuse patch do not distinguish Load from Unload.
+    // Normal planning checks the complete, unpatched Booter Load container.
+    // These borrowed bytes must remain stable throughout planning.
     const unsigned char *booterContainer;
     NVGspBooterHsU64 booterContainerBytes;
     const unsigned char *booterPrivateImage;
@@ -328,6 +329,29 @@ static inline bool nvGa107AliasesBootSource(const void *output, NVGspWprU64 outp
         nvFwsecFrtsAliases(output, outputBytes, sources.booterPrivateImage, sources.booterPrivateImageBytes);
 }
 
+// Production GA107 (GA102-shared) Booter Load extracted from 610.57.04.
+// See reference/recon-reports/gsp-61057-reference-set.md for provenance and
+// the byte-identical 570.144 fixture. This pins byte identity only.
+static inline bool nvGa107Is610BooterLoad(const unsigned char *container,
+                                        NVGspBooterHsU64 bytes)
+{
+    static constexpr NVGspBooterHsU64 containerBytes = 61304u;
+    static_assert(containerBytes <= NV_SHA256_MAX_BYTES, "Booter must fit SHA-256 bound");
+    static constexpr unsigned char expected[NV_SHA256_DIGEST_BYTES] = {
+        0x44, 0x97, 0xe3, 0xef, 0xf7, 0xe9, 0x5c, 0x77,
+        0x4b, 0x8a, 0x56, 0x9d, 0x17, 0xb2, 0x7c, 0x08,
+        0xc9, 0x65, 0x01, 0x58, 0xd1, 0x0b, 0x22, 0x9d,
+        0x2b, 0xe8, 0x1c, 0xdc, 0xad, 0x9a, 0x08, 0x5b,
+    };
+    unsigned char digest[NV_SHA256_DIGEST_BYTES];
+    if (bytes != containerBytes || !nvSha256(container, bytes, digest))
+        return false;
+    for (unsigned int i = 0; i < NV_SHA256_DIGEST_BYTES; ++i)
+        if (digest[i] != expected[i])
+            return false;
+    return true;
+}
+
 // Run the two existing immutable plan builders over the admitted records and
 // their separately staged private images. The source bytes are never copied or
 // modified here. This function only produces plans for a later coordinator.
@@ -345,7 +369,6 @@ static inline NVGa107NormalBootPlanVerdict nvGa107PlanNormalBoot(
     if (!inputs->valid)
         return NV_GA107_NORMAL_BOOT_PLANS_ERR_ADMISSION;
     if (!sources->fwsecPrivateImage || !sources->fwsecPrivateImageBytes ||
-        !sources->booterContainer || !sources->booterContainerBytes ||
         !sources->booterPrivateImage || !sources->booterPrivateImageBytes ||
         !sources->wprMetaDmaAddress || !sources->booterFuse.valid)
         return NV_GA107_NORMAL_BOOT_PLANS_ERR_SOURCE;
@@ -353,7 +376,9 @@ static inline NVGa107NormalBootPlanVerdict nvGa107PlanNormalBoot(
         !nvGa107NormalBootMappingsValid(
             {inputs->fwsecRuntime.imageDmaAddress, inputs->fwsecRuntime.imageDmaBytes},
             {inputs->sec2Runtime.firmwareDmaAddress, inputs->sec2Runtime.firmwareDmaBytes},
-            {inputs->wprMetaDmaAddress, inputs->sec2Runtime.wprMetaDmaBytes}))
+             {inputs->wprMetaDmaAddress, inputs->sec2Runtime.wprMetaDmaBytes}))
+        return NV_GA107_NORMAL_BOOT_PLANS_ERR_SOURCE;
+    if (!nvGa107Is610BooterLoad(sources->booterContainer, sources->booterContainerBytes))
         return NV_GA107_NORMAL_BOOT_PLANS_ERR_SOURCE;
 
     NVGa107NormalBootPlans staged = {};

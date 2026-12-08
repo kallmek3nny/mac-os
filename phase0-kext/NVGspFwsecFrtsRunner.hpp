@@ -351,6 +351,7 @@ static inline NVFwsecFrtsRunStatus nvFwsecFrtsRun(
         }
         r.lastStep = step;
         NVU32 value = 0;
+        NVGspWprU64 writeTime = 0;
         bool advance = true;
         switch (step.kind) {
         case NV_FWSEC_OP_READ:
@@ -364,10 +365,12 @@ static inline NVFwsecFrtsRunStatus nvFwsecFrtsRun(
             break;
         case NV_FWSEC_OP_RMW:
             advance = nvFwsecFrtsRunRead(io, step, &value, r);
-            if (advance) advance = nvFwsecFrtsRunStore(io, step.reg, (value & ~step.mask) | step.value, r);
+            if (advance) advance = nvFwsecFrtsRunTime(timing, clock, &writeTime, r) &&
+                nvFwsecFrtsRunStore(io, step.reg, (value & ~step.mask) | step.value, r);
             break;
         case NV_FWSEC_OP_WRITE:
-            advance = nvFwsecFrtsRunStore(io, step.reg, step.value, r);
+            advance = nvFwsecFrtsRunTime(timing, clock, &writeTime, r) &&
+                nvFwsecFrtsRunStore(io, step.reg, step.value, r);
             break;
         case NV_FWSEC_OP_POLL_EQUAL: {
             const bool halt = step.name == NV_FWSEC_STEP_HALT;

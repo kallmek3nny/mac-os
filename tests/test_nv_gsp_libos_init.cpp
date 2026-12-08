@@ -2,7 +2,9 @@
 #include <cstdio>
 #include <cstring>
 #include <cstddef>
+#include <vector>
 #include "NVGspLibosInit.hpp"
+#include "nv_libos_test_fixture.hpp"
 
 static int gChecks=0, gFailures=0;
 static void check(const char *label, bool ok) {
@@ -145,6 +147,88 @@ static void testVerdicts(void) {
     }
 }
 
+static void testColdBoot610Backing(void) {
+    constexpr unsigned pageBytes = 4096;
+    NVGspCachedArgs610Input args = {};
+    checkU32("cold queue layout", nvGspBuildQueuePlan610(0, &args.queue), NV_GSP_QUEUE_PLAN_OK);
+    std::vector<NVGspLibosU64> pages(args.queue.pageTableEntryCount);
+    for (std::size_t i = 0; i < pages.size(); ++i)
+        pages[i] = 0x123456780000ull + 0x3000ull * i;
+    args.queueTableAddress = pages.front();
+
+    NVGspLibosMemoryRegion list[NV_GSP_LIBOS_INIT_MAX_REGIONS] = {};
+    std::vector<unsigned char> rmArgs(pageBytes + 1, 0xa5);
+    std::vector<unsigned char> shared(args.queue.sharedBytes + 1, 0xa5);
+    NVGspLibos610Backing backing = {list, sizeof(list), 0x135002000ull,
+        rmArgs.data(), pageBytes, 0x246001000ull, shared.data(), args.queue.sharedBytes,
+        pages.data(), args.queue.pageTableEntryCount, {}};
+    NVLibosTestLogs logs;
+    logs.bind(backing);
+    NVGspLibosMailboxPlan mailbox = {};
+    const auto untouchedRmArgs = rmArgs;
+    const auto untouchedShared = shared;
+    NVGspLibosMemoryRegion untouchedList[NV_GSP_LIBOS_INIT_MAX_REGIONS];
+    std::memcpy(untouchedList, list, sizeof(list));
+    const auto refuses = [&](const char *label, const NVGspCachedArgs610Input &requested,
+                             const NVGspLibos610Backing &memory, NVGspLibos610Status expected) {
+        checkU32(label, nvGspStageLibos610(requested, memory, &mailbox), expected);
+        check("refusal preserves all backing and mailbox", rmArgs == untouchedRmArgs && shared == untouchedShared &&
+              !mailbox.listGpuAddress && std::memcmp(list, untouchedList, sizeof(list)) == 0 &&
+              logs.buffers[0].front() == 0xa5 && logs.buffers[NV_GSP_LIBOS_610_LOG_COUNT - 1].back() == 0xa5);
+    };
+    auto wrongArgs = args;
+    wrongArgs.queueTableAddress = pages[1];
+    refuses("RMARGS cannot name a different queue table", wrongArgs, backing, NV_GSP_LIBOS_610_ERR_QUEUE);
+    wrongArgs = args;
+    wrongArgs.profiler = {0x1000, 0};
+    refuses("invalid optional pair leaves all destinations untouched", wrongArgs, backing, NV_GSP_LIBOS_610_ERR_RMARGS);
+    auto wrongBacking = backing;
+    wrongBacking.rmArgs = shared.data() + pageBytes;
+    refuses("aliased CPU pages refused", args, wrongBacking, NV_GSP_LIBOS_610_ERR_ALIAS);
+    wrongBacking = backing;
+    wrongBacking.rmArgsAddress = pages.back();
+    refuses("queue page cannot alias RMARGS in the device domain", args, wrongBacking, NV_GSP_LIBOS_610_ERR_QUEUE);
+    wrongBacking = backing;
+    wrongBacking.sharedBytes--;
+    refuses("truncated queue backing refused", args, wrongBacking, NV_GSP_LIBOS_610_ERR_QUEUE);
+    wrongBacking = backing;
+    wrongBacking.logs[0].address = pages[1];
+    refuses("log extent cannot overlap the queue", args, wrongBacking, NV_GSP_LIBOS_610_ERR_LOG);
+    wrongBacking = backing;
+    wrongBacking.logs[7].cpu = logs.buffers[0].data();
+    refuses("last log cannot alias earlier storage", args, wrongBacking, NV_GSP_LIBOS_610_ERR_LOG);
+
+    checkU32("cold backing staged", nvGspStageLibos610(args, backing, &mailbox), NV_GSP_LIBOS_610_OK);
+    checkU64("mailboxes name the staged list", ((NVGspLibosU64)mailbox.writes[1].value << 32) |
+             mailbox.writes[0].value, backing.listAddress);
+    const char *const names[] = {"LOGINIT", "LOGINTR", "LOGRM", "LOGMNOC", "LOGDBG", "LOGROOT", "LOGRMON", "LOGKRNL"};
+    for (unsigned i = 0; i < sizeof(names) / sizeof(*names); ++i) {
+        const auto &log = backing.logs[i];
+        const unsigned bytes = i == 5 || i == 6 ? 0x1000u : 0x10000u;
+        check("GA107 log order, extent and ring initialization", list[i].id8 == nvGspGenerateInitArgId(names[i]) &&
+              list[i].pa == log.address && list[i].size == bytes && nvGspReadLe64(log.cpu) == 0 &&
+              nvGspReadLe64(log.cpu + 8) == log.address && log.cpu[bytes - 1] == 0);
+    }
+    checkU64("RMARGS entry names its mapped page", list[8].pa, backing.rmArgsAddress);
+    checkU64("RMARGS entry covers full page", list[8].size, pageBytes);
+    check("RMARGS identity and terminator", list[8].id8 == nvGspGenerateInitArgId("RMARGS") && nvGspLibosRegionEmpty(list[9]));
+    const auto readAddress = [](const unsigned char *bytes) {
+        return ((NVGspLibosU64)nvGspReadLe32(bytes + 4) << 32) | nvGspReadLe32(bytes);
+    };
+    checkU64("RMARGS points at table entry zero", readAddress(rmArgs.data()), readAddress(shared.data()));
+    bool tableMatches = true;
+    for (std::size_t i = 0; i < pages.size(); ++i)
+        tableMatches &= readAddress(shared.data() + i * 8) == pages[i];
+    check("all queue IOVAs serialized in mapping order", tableMatches);
+    const auto *command = shared.data() + args.queue.commandQueueOffset;
+    check("cold command header ready for completion", nvGspReadLe32(command + 4) == 0x40000 &&
+          nvGspReadLe32(command + 12) == 63 && nvGspReadLe32(command + 16) == 0 &&
+          nvGspReadLe32(command + 28) == pageBytes);
+    check("padding and status queue start cleared", rmArgs[pageBytes - 1] == 0 &&
+          shared[pageBytes - 1] == 0 && shared[args.queue.statusQueueOffset] == 0 && shared[shared.size() - 2] == 0);
+    check("bytes past mapped spans preserved", rmArgs.back() == 0xa5 && shared.back() == 0xa5);
+}
+
 int main(void) {
     std::printf("NVGspLibosInit.hpp -- LibOS region list + mailbox handoff\n");
     testAbi();
@@ -153,6 +237,7 @@ int main(void) {
     testRefusalsAtomic();
     testMailboxPlan();
     testVerdicts();
+    testColdBoot610Backing();
     std::printf("\n%d checks, %d failures\n",gChecks,gFailures);
     return gFailures?1:0;
 }

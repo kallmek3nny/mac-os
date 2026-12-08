@@ -520,6 +520,7 @@ static inline NVGspBooterSec2RunStatus nvGspRunBooterSec2(
         }
         bool advance = true;
         NVU32 value = 0;
+        NVGspBooterHsU64 writeTime = 0;
         switch (step.kind) {
         case NV_GSP_SEC2_READ32: {
             const bool read = nvGspBooterSec2RunRead(io, step.reg, &value, r);
@@ -570,11 +571,13 @@ static inline NVGspBooterSec2RunStatus nvGspRunBooterSec2(
             break;
         }
         case NV_GSP_SEC2_RMW32:
-            if (!nvGspBooterSec2RunRead(io, step.reg, &value, r)) advance = false;
-            else advance = nvGspBooterSec2RunStore(io, step.reg, (value & ~step.mask) | step.value, r);
+            advance = nvGspBooterSec2RunRead(io, step.reg, &value, r) &&
+                nvGspBooterSec2RunTime(timing, clock, &writeTime, r) &&
+                nvGspBooterSec2RunStore(io, step.reg, (value & ~step.mask) | step.value, r);
             break;
         case NV_GSP_SEC2_WRITE32:
-            advance = nvGspBooterSec2RunStore(io, step.reg, step.value, r);
+            advance = nvGspBooterSec2RunTime(timing, clock, &writeTime, r) &&
+                nvGspBooterSec2RunStore(io, step.reg, step.value, r);
             break;
         case NV_GSP_SEC2_POLL32: {
             const bool halt = step.onTimeout == NV_GSP_SEC2_READBACK_THEN_ABORT;

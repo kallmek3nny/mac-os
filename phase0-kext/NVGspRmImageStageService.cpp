@@ -15,6 +15,9 @@ OSDefineMetaClassAndStructors(NVGspRmImageStageService, IOService);
 namespace {
 static const UInt64 kContainerPolicyMaxBytes = 128ull * 1024ull * 1024ull;
 static const UInt64 kStagePolicyMaxBytes = 129ull * 1024ull * 1024ull;
+static constexpr char kColdBootRelease[] = "610.57.04";
+static constexpr UInt32 kColdBootSignatureBytes = 4096u;
+static constexpr UInt32 kSignatureAlignment = 256u;
 }
 
 bool NVGspRmImageStageService::init(OSDictionary *dict)
@@ -49,6 +52,9 @@ OSData *NVGspRmImageStageService::copyRmFirmwareBlob(void)
 
 void NVGspRmImageStageService::releaseResources(void)
 {
+    removeProperty("NVGspRmImageStageSignatureGpuAddress");
+    removeProperty("NVGspRmImageStageSignatureBytes");
+    fSignature.release();
     // Clear the flag BEFORE the release so a re-entrant teardown is a no-op.
     // fDMABound implies fDMA: it is set only after a successful bind and
     // cleared here before fDMA is dropped.
@@ -141,6 +147,16 @@ bool NVGspRmImageStageService::start(IOService *provider)
         registerService();
         return true;
     }
+
+    // An image-only diagnostic remains available for older fixtures. A
+    // signature candidate is staged only from the same release-checked ELF.
+    NVGspFwMetadata release = {};
+    const auto releaseVerdict = nvGspPlanGa10xFwForRelease(container, containerBytes,
+        kColdBootRelease, sizeof(kColdBootRelease), &release);
+    setProperty("NVGspRmImageStageColdReleaseVerdict", (UInt64)releaseVerdict, 32);
+    const bool stageSignature = releaseVerdict == NV_GSP_FW_META_OK &&
+        release.signatureSection.elfClass == NV_GSP_FW_ELFCLASS64 &&
+        release.signatureSection.fileBytes == kColdBootSignatureBytes;
 
     setProperty("NVGspRmImageStageElfClass",(UInt64)plan.imageSection.elfClass,32);
     setProperty("NVGspRmImageStageSectionIndex",(UInt64)plan.imageSection.sectionIndex,32);
@@ -247,7 +263,7 @@ bool NVGspRmImageStageService::start(IOService *provider)
         for (UInt32 i=0u;i<segmentCount && segmentShapeOk;++i) {
             const UInt64 address=ioSeg[i].fIOVMAddr;
             const UInt64 length=ioSeg[i].fLength;
-            if (!address || !length ||
+            if (!address || !length || length - 1 > ~0ull - address ||
                 (address & (NV_GSP_RM_STAGE_PAGE_BYTES-1u))!=0ull ||
                 (length & (NV_GSP_RM_STAGE_PAGE_BYTES-1u))!=0ull) {
                 segmentShapeOk=false;
@@ -307,6 +323,34 @@ bool NVGspRmImageStageService::start(IOService *provider)
     }
 
     const UInt64 rootIova=pageAddress[0];
+    if (stageSignature) {
+        auto status = fSignature.allocate(kColdBootSignatureBytes, kSignatureAlignment);
+        if (status == kIOReturnSuccess) {
+            bcopy(container + release.signatureSection.fileOffset, fSignature.cpuBytes(), kColdBootSignatureBytes);
+            status = fSignature.map(fPCI);
+        }
+        if (status == kIOReturnSuccess) {
+            const UInt64 signature = fSignature.iovmAddress();
+            for (UInt32 i = 0; i < pageCapacity; ++i) {
+                const UInt64 page = pageAddress[i];
+                const bool overlaps = signature <= page ? page - signature < kColdBootSignatureBytes :
+                    signature - page < NV_GSP_RM_STAGE_PAGE_BYTES;
+                if (overlaps) {
+                    status = kIOReturnIOError;
+                    break;
+                }
+            }
+        }
+        if (status == kIOReturnSuccess)
+            status = fSignature.synchronize(kIODirectionOut);
+        setProperty("NVGspRmImageStageSignatureIOReturn", (UInt64)(UInt32)status, 32);
+        if (status == kIOReturnSuccess) {
+            setProperty("NVGspRmImageStageSignatureGpuAddress", fSignature.iovmAddress(), 64);
+            setProperty("NVGspRmImageStageSignatureBytes", (UInt64)fSignature.allocationBytes(), 64);
+        } else {
+            fSignature.release();
+        }
+    }
     setProperty("NVGspRmImageStageRootGpuAddress",rootIova,64);
     setProperty("NVGspRmImageStageAddressKind","ga107-device-iovm-radix3-root-not-installed");
     setProperty("NVGspRmImageStagePrepared",true);

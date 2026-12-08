@@ -8,6 +8,7 @@
 #include <IOKit/IODMACommand.h>
 #include <libkern/c++/OSData.h>
 
+#include "NVGa107MappedDma.hpp"
 #include "NVGspRmImage.hpp"
 
 class NVGspRmImageStageService : public IOService
@@ -27,6 +28,7 @@ private:
     IOBufferMemoryDescriptor *fBacking;
     IODMACommand *fDMA;
     bool fDMABound;
+    NVGa107MappedDma fSignature;
 
     OSData *copyRmFirmwareBlob(void);
     void releaseResources(void);
