@@ -373,6 +373,35 @@ The descriptor sequence selected for the kernel and its emitted bytes remain unv
 [Machine-instruction dispatch](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:298803>) ·
 [Machine-instruction creation](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:6437613>)
 
+### Tahoe G13 barrier expansion
+
+For Tahoe's scoped intrinsic `0xa74`, the G13 default feature state selects central
+opcode `0x1ea`, tier `7`, cache policy `0` and persistence `0`. If the saved scan's
+`(2, 1)` barrier survives the earlier workgroup-to-SIMD rewrite and reaches this
+path with those settings, the machine pass calls the fence helper with mask `7`,
+inserts the central opcode with immediate `0`, then calls the helper with mask `6`.
+The result below is the static insertion order for one barrier. The effective request
+and final scheduled stream for the selected kernel remain unobserved.
+
+| Opcode and immediate operands | AGX2 bytes |
+|---|---|
+| `0x204b(2, 1)` | `f5 a9` |
+| `0x204b(3, 1)` | `f5 ad` |
+| `0x1ea(0)` | `68 00` |
+| `0x204b(2, 2)` | `f5 aa` |
+| `0x204b(3, 2)` | `f5 ae` |
+
+The Tahoe AGX2 emitter at `0x24463b164` uses the same descriptor table as its machine
+instructions, at `0x2906df2b0`. Its `0x204b` template begins `f5 a0`. The operand
+handler inserts the first immediate into bits `11:10` and the second into bits `9:8`.
+For `0x1e9`, `0x1ea`, `0x1fd` and `0x1fe`, Tahoe and Golden Gate agree on all 16
+template bytes and the first 24 descriptor bytes. Those four Tahoe encoding paths
+return directly after seeding the byte buffer.
+[Tahoe machine insertion](<D:/metalre-scratch/macos-26-27/25G83-arm64e/userspace-survey/libLLVM.dylib-E1488B3D-7D0B-3D47-8224-A69B937C9B95.asm:301828>) ·
+[Pre-barrier operands](<D:/metalre-scratch/macos-26-27/25G83-arm64e/userspace-survey/libLLVM.dylib-E1488B3D-7D0B-3D47-8224-A69B937C9B95.asm:309905>) ·
+[Post-barrier operands](<D:/metalre-scratch/macos-26-27/25G83-arm64e/userspace-survey/libLLVM.dylib-E1488B3D-7D0B-3D47-8224-A69B937C9B95.asm:310213>) ·
+[Tahoe emitter](<D:/metalre-scratch/macos-26-27/25G83-arm64e/userspace-survey/libLLVM.dylib-E1488B3D-7D0B-3D47-8224-A69B937C9B95.asm:1017645>)
+
 ### Scoped barrier candidates in the Golden Gate AGX2 emitter
 
 The scoped-barrier machine path selects descriptor `0x1e9` or `0x1ea` at
@@ -610,10 +639,22 @@ which reaches the low-level decoder at `0x2223d4b04` through `0x2223d5260`. A re
 of the low-level decoder used G17P's index `0`, the shipped code and tables, and
 private emulator substitutions for pointer authentication and scratch-memory helpers.
 Starting at the preserved symbols, the decoder reported positive instruction widths
-to the next symbol or section end across all 132 objects and 5,339,034 code bytes.
-The walks from `_agc.main` report 1,160 USC enum `4` barriers across six byte forms.
+to the next symbol or section end across all 132 objects, 324 symbol-delimited spans
+and 5,339,034 code bytes. The walks from `_agc.main` report 1,160 USC enum `4` barriers.
+One representative of each of the six byte forms re-encoded exactly.
 [Decoder registration](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:1626210>) ·
-[Decode call path](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:1626709>)
+[Decode call path](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:1626709>) ·
+[Archived decoder replay](<F:/metalre-26-27-archive/compiler-decompilation/26B131-arm64e/lowering/AGX3-G17P-native-decoder-replay.txt>) ·
+[Replay source](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/probe-agx3-g17p-native-decoder.py>)
+
+| USC enum `4` bytes | Decoded count |
+|---|---:|
+| `07 04 24 61 09 00` | 1 |
+| `07 04 24 85 08 00` | 1 |
+| `07 04 54 61 09 00` | 789 |
+| `07 04 54 84 0a 00` | 2 |
+| `07 04 54 85 08 00` | 314 |
+| `07 04 64 85 08 00` | 53 |
 
 The `genericBVHNodesPrefixSum` walk starts at `_agc.main` (`__text+0x80`) and reaches
 the section end (`+0x2f4`) in 80 instructions. Its 12-byte enum `81` instruction at
