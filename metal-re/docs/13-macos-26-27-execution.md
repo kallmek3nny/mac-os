@@ -432,8 +432,7 @@ authentication instructions in private emulator memory. It exercises the AGX2
 compiler emitter from `libLLVM`. `LLVMInitializeAGX3TargetMC` registers a separate
 compiler emitter at `0x222398534`. Its route calls `0x222399ed8` to translate the
 `MCInst` and `0x2223d4274` to select encoding rows. The latter uses a different
-index table and row base than the G17P host encoder below. The join from the
-selected kernel's scoped barriers to AGX3 descriptors and final bytes remains open.
+index table and row base than the G17P host encoder below.
 [MC registration](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:6759109>) ·
 [Emitter](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:1047946>) ·
 [AGX3 MC registration](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:6760171>) ·
@@ -513,6 +512,33 @@ effective compiler settings remain open.
 [Compiler CPU selection](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/AGXCompilerCore-C0B5DAB1-5876-36F9-813C-C514BE1F19A3.asm:599225>) ·
 [Subtarget tables](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:6748958>) ·
 [Feature predicate](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:1301040>)
+
+### Golden Gate scoped barrier selection and emission
+
+The AGX3 selector at `0x22216896c` sends machine opcode `0x75` to the intrinsic
+handler at `0x222190f4c`. Its scoped arm accepts both `0xa78` and `0xa79`, unless
+the target byte at `+0x679` selects immediate erasure. The default `g17p-a0` state
+clears that byte. The two-operand `0xa78` arm supplies order `4`. The `0xa79` arm
+reads its explicit order and both arms call `0x223700394`. The helper's first
+constructor at `0x223700668` selects descriptor `0x1d2`. The second constructor at
+`0x2237006e4` is available on a split branch that requires order `3`, mask bit 2 and
+the corresponding subtarget state.
+[Selector dispatch](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:723474>) ·
+[Scoped IDs and erase gate](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:761815>) ·
+[Helper call](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:764289>) ·
+[Instruction construction](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:6454833>)
+
+If the saved scan barrier reaches that helper with mask `2`, scope `1`, order `5`
+and the traced caller flag, the static route constructs one `0x1d2`. A helper replay
+using those values intercepted the instruction-construction and operand calls and
+captured `(0, 0x1114, 0)`. Passing those immediates to the registered emitter with the
+`g17p-a0` feature words selected index `0` and wrote `07 04 54 61 09 00`. This is
+the 789-occurrence barrier form in the independently decoded archive. The samples
+are from different shaders and establish that the conditional scan route's encoding
+exists in shipped native code. A matched compile still needs to establish the scan
+kernel's effective inputs, whether its barriers reach this route, and the final stream.
+[Machine helper replay](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/probe-agx3-scoped-barrier-helper.py>) ·
+[Archived helper and emitter output](<F:/metalre-26-27-archive/compiler-decompilation/26B131-arm64e/lowering/AGX3-scoped-barrier-helper-probe.txt>)
 
 ### Barrier encoding in the Golden Gate G17P host binary
 
@@ -625,6 +651,10 @@ central directories. The Tahoe `094-96884-092.dmg.aea` member is short by
 4,120,047,292 bytes and Golden Gate's `141-12228-174.dmg.aea` member by 2,938,411,271.
 CRC-verified APFS walks of Tahoe's App Cryptex and Golden Gate's upgrade ramdisk
 found zero metallibs.
+Apple's CDN returned readable ZIP central directories through HTTP ranges. They
+identify stored main OS members of 10,334,765,056 bytes for Tahoe and 11,274,289,152
+bytes for Golden Gate. The targeted `ipsw extract --ranged` filesystem scans timed
+out without yielding either shader file.
 [Tahoe manifest](<D:/metalre-scratch/macos-26-27/25G83-BuildManifest.plist:12157>) ·
 [Golden Gate manifest](<D:/metalre-scratch/macos-26-27/26B131-BuildManifest.plist:13213>)
 
