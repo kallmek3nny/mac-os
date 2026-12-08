@@ -177,6 +177,7 @@ struct Callbacks {
         auto &s = *static_cast<Callbacks *>(ctx);
         ++s.reads;
         if (s.writes) return ~0u; // Refuse the first propagation read after reset.
+        if (address == NV_PFB_PRI_MMU_WPR2_ADDR_HI || address == NV_PFB_PRI_MMU_WPR2_ADDR_LO) return 0;
         if (address == NV_PGSP_FALCON_ENGINE) return engineBeforeReset;
         if (address == nvGspFalconReg(NV_PFALCON_FALCON_HWCFG2))
             return NVU32(NV_PFALCON_FALCON_HWCFG2_RESET_READY_MASK) << NV_PFALCON_FALCON_HWCFG2_RESET_READY_SHIFT;

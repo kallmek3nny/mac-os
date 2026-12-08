@@ -48,6 +48,8 @@ static inline NVGspBootPrefixOwnerResult nvGspCaptureBootPrefixResult(
     case NV_GSP_PREFIX_ERR_BUDGET:
     case NV_GSP_PREFIX_ERR_IO:
     case NV_GSP_PREFIX_ERR_ALIAS:
+    case NV_GSP_PREFIX_ERR_WPR2_READ:
+    case NV_GSP_PREFIX_ERR_WPR2_UP:
         break;
     }
     if (kind == NV_GSP_PREFIX_OWNER_STATUS_ONLY || output.status != returnedStatus)

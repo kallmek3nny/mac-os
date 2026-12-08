@@ -61,7 +61,7 @@
 #include "NVGspStatusQueueInit.hpp"
 
 // message_queue_priv.h:52-67; g_rpc-message-header.h:41-52.
-#define NV_GSP_COMPLETION_OUTER_BYTES 16u
+#define NV_GSP_COMPLETION_OUTER_BYTES NV_GSP_QUEUE_ELEMENT_HEADER_610_BYTES
 #define NV_GSP_COMPLETION_PREFIX_BYTES (NV_GSP_COMPLETION_OUTER_BYTES + NV_GSP_RPC_HEADER_BYTES)
 
 enum NVGspBootCompletionStatus {
@@ -187,26 +187,11 @@ static inline NVU32 nvGspBootCompletionChecksum(const unsigned char *p, NVU32 by
 }
 static inline NVU32 nvGspBootCompletionQueueLayout(NVU32 statusBytes, NVGspQueuePlan *out)
 {
-    if (!out) return NV_GSP_QUEUE_PLAN_NULL_OUTPUT;
-    NVGspQueuePlan p = {};
-    const NVU32 verdict = nvGspBuildQueuePlan(true, false, statusBytes, &p);
-    if (verdict != NV_GSP_QUEUE_PLAN_OK) return verdict;
-    p.queueElementHeaderBytes = NV_GSP_COMPLETION_OUTER_BYTES;
-    p.maxRpcBytes = p.queueElementMaxBytes - p.queueElementHeaderBytes;
-    *out = p;
-    return verdict;
+    return nvGspBuildQueuePlan610(statusBytes, out);
 }
 static inline bool nvGspBootCompletionLayoutValid(const NVGspQueuePlan &p)
 {
-    NVGspQueuePlan e = {};
-    if (nvGspBootCompletionQueueLayout(p.statusQueueBytes, &e) != NV_GSP_QUEUE_PLAN_OK) return false;
-    return p.commandQueueBytes == e.commandQueueBytes && p.statusQueueBytes == e.statusQueueBytes &&
-        p.queueElementHeaderBytes == e.queueElementHeaderBytes && p.queueElementMinBytes == e.queueElementMinBytes &&
-        p.queueElementMaxBytes == e.queueElementMaxBytes && p.queueHeaderAlignBytes == e.queueHeaderAlignBytes &&
-        p.queueElementAlignShift == e.queueElementAlignShift && p.queuePageCount == e.queuePageCount &&
-        p.pageTableEntryCount == e.pageTableEntryCount && p.pageTableBytes == e.pageTableBytes &&
-        p.commandQueueOffset == e.commandQueueOffset && p.statusQueueOffset == e.statusQueueOffset &&
-        p.sharedBytes == e.sharedBytes && p.maxRpcBytes == e.maxRpcBytes;
+    return nvGspQueuePlan610Valid(p);
 }
 static inline bool nvGspBootCompletionPrefixValid(const NVGspBootPrefixResult &p)
 {

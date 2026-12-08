@@ -83,8 +83,8 @@ struct PrefixModel {
         if (reg == 0x110100) return 0x40u | (s.fwStarted ? 0x10u : 0u);
         if (reg == 0x840100) return 0x40u | (s.secStarted ? 0x10u : 0u);
         if (reg == 0x1438) return s.fwError << 16;
-        if (reg == 0x1fa828) return 0x10;
-        if (reg == 0x1fa824) return 0x0123400f;
+        if (reg == 0x1fa828) return s.fwStarted ? 0x10 : 0;
+        if (reg == 0x1fa824) return s.fwStarted ? 0x0123400f : 0;
         return s.regs[reg];
     }
     static void write(void *ctx, NVU32 reg, NVU32 value)

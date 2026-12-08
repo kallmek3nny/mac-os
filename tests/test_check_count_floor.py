@@ -1563,7 +1563,9 @@ MEASURED = {
     # Re-measured 2026-12-07 with MSVC after rejecting dead-read words.
     #   test_nv_gsp_booter_fuse 70 checks, 0 failures
     "test_nv_gsp_booter_fuse": 70,
-    "test_nv_gsp_cached_args": 77,
+    # Re-measured 2026-12-08 with MSVC after adding the 610 cold-boot RMARGS encoder.
+    #   test_nv_gsp_cached_args 92 checks, 0 failures
+    "test_nv_gsp_cached_args": 92,
     # Re-measured 2026-11-15, t-24dd4f, g++ -std=c++17 -Wall -Wextra
     # -Werror -Wpedantic: ELF32/64 metadata selection, release mismatch,
     # critical-span overlap, output aliases and atomic refusals.
@@ -1680,7 +1682,9 @@ MEASURED = {
     # Reproduced by the integrated MSVC build and direct run on 2026-11-15.
     # Re-measured 2026-12-07 with MSVC after pinning WPR mapping alignment and overflow.
     #   test_nv_gsp_booter_exec_sequence_plan 1563 checks, 0 failures
-    "test_nv_gsp_booter_exec_sequence_plan": 1563,
+    # Re-measured 2026-12-08 with MSVC after rejecting ambiguous mailbox readback addresses.
+    #   test_nv_gsp_booter_exec_sequence_plan 1570 checks, 0 failures
+    "test_nv_gsp_booter_exec_sequence_plan": 1570,
     "test_nv_gsp_booter_recovery_plan": 141,
     # Measured 2026-11-01, after the six above: first readings of the GSP
     # booter transaction-lifetime and transaction recovery-contract suites and
@@ -1832,10 +1836,14 @@ MEASURED = {
     # Re-measured 2026-12-07: composed normal-boot prefix input, separate FWSEC
     # and Booter mappings, cross-stage joins and atomic refusal cases.
     #   test_nv_gsp_boot_prefix 219 checks, 0 failures
-    "test_nv_gsp_boot_prefix": 219,
+    # Re-measured 2026-12-08 with MSVC after checking WPR2 before the initial reset.
+    #   test_nv_gsp_boot_prefix 228 checks, 0 failures
+    "test_nv_gsp_boot_prefix": 228,
     # Measured 2026-12-07 with strict GCC and MSVC: owner report capture and stale output handling.
     #   test_nv_gsp_boot_prefix_owner_result 89 checks, 0 failures
-    "test_nv_gsp_boot_prefix_owner_result": 89,
+    # Re-measured 2026-12-08 with MSVC after classifying initial WPR2 refusals.
+    #   test_nv_gsp_boot_prefix_owner_result 91 checks, 0 failures
+    "test_nv_gsp_boot_prefix_owner_result": 91,
     # Measured 2026-11-15: g++ C++17 -Wall -Wextra -Werror -Wpedantic.
     # Callback-driven 610 wire/queue execution and init-done fault injection.
     #   test_nv_gsp_boot_completion 1016 checks, 0 failures

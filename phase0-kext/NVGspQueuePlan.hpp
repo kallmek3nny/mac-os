@@ -23,6 +23,7 @@ using NVGspQueueU64 = unsigned long long;
 // Confidential-compute framing inserts one 16-byte authentication tag.
 #define NV_GSP_QUEUE_ELEMENT_HEADER_NO_CC_BYTES     24u
 #define NV_GSP_QUEUE_ELEMENT_HEADER_CC_BYTES        40u
+#define NV_GSP_QUEUE_ELEMENT_HEADER_610_BYTES       16u
 
 #define NV_GSP_QUEUE_PLAN_NOT_ATTEMPTED             0u
 #define NV_GSP_QUEUE_PLAN_OK                        1u
@@ -151,6 +152,30 @@ static inline NVGspQueueU32 nvGspBuildQueuePlan(bool silicon,
     staged.maxRpcBytes=NV_GSP_QUEUE_ELEMENT_MAX_BYTES-headerBytes;
     *out=staged;
     return NV_GSP_QUEUE_PLAN_OK;
+}
+
+// OpenRM 610.57.04 bare-metal, non-CC framing. Share geometry with the
+// completion transport and keep the earlier framing for rehearsal callers.
+static inline NVGspQueueU32 nvGspBuildQueuePlan610(NVGspQueueU32 statusBytes, NVGspQueuePlan *out)
+{
+    const auto verdict = nvGspBuildQueuePlan(true, false, statusBytes, out);
+    if (verdict != NV_GSP_QUEUE_PLAN_OK) return verdict;
+    out->queueElementHeaderBytes = NV_GSP_QUEUE_ELEMENT_HEADER_610_BYTES;
+    out->maxRpcBytes = out->queueElementMaxBytes - out->queueElementHeaderBytes;
+    return verdict;
+}
+
+static inline bool nvGspQueuePlan610Valid(const NVGspQueuePlan &p)
+{
+    NVGspQueuePlan expected = {};
+    if (nvGspBuildQueuePlan610(p.statusQueueBytes, &expected) != NV_GSP_QUEUE_PLAN_OK) return false;
+    return p.commandQueueBytes == expected.commandQueueBytes && p.statusQueueBytes == expected.statusQueueBytes &&
+        p.queueElementHeaderBytes == expected.queueElementHeaderBytes && p.queueElementMinBytes == expected.queueElementMinBytes &&
+        p.queueElementMaxBytes == expected.queueElementMaxBytes && p.queueHeaderAlignBytes == expected.queueHeaderAlignBytes &&
+        p.queueElementAlignShift == expected.queueElementAlignShift && p.queuePageCount == expected.queuePageCount &&
+        p.pageTableEntryCount == expected.pageTableEntryCount && p.pageTableBytes == expected.pageTableBytes &&
+        p.commandQueueOffset == expected.commandQueueOffset && p.statusQueueOffset == expected.statusQueueOffset &&
+        p.sharedBytes == expected.sharedBytes && p.maxRpcBytes == expected.maxRpcBytes;
 }
 
 #endif // NV_GSP_QUEUE_PLAN_HPP

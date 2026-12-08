@@ -265,7 +265,8 @@ enum NVGspBootPrefixStatus {
     NV_GSP_PREFIX_ERR_GSP_PLAN, NV_GSP_PREFIX_ERR_SEC2_PLAN, NV_GSP_PREFIX_ERR_METADATA,
     NV_GSP_PREFIX_ERR_BINDING, NV_GSP_PREFIX_ERR_MAPPING, NV_GSP_PREFIX_ERR_BUDGET,
     NV_GSP_PREFIX_ERR_IO, NV_GSP_PREFIX_ERR_ALIAS, NV_GSP_PREFIX_ERR_CLOCK,
-    NV_GSP_PREFIX_ERR_FWSEC, NV_GSP_PREFIX_ERR_GSP, NV_GSP_PREFIX_ERR_SEC2
+    NV_GSP_PREFIX_ERR_FWSEC, NV_GSP_PREFIX_ERR_GSP, NV_GSP_PREFIX_ERR_SEC2,
+    NV_GSP_PREFIX_ERR_WPR2_READ, NV_GSP_PREFIX_ERR_WPR2_UP
 };
 enum NVGspBootPrefixClockIssue {
     NV_GSP_PREFIX_CLOCK_NONE, NV_GSP_PREFIX_CLOCK_UNAVAILABLE,
@@ -293,6 +294,8 @@ static inline const char *nvGspBootPrefixStatusName(NVGspBootPrefixStatus status
     case NV_GSP_PREFIX_ERR_FWSEC: return "fwsec-failed";
     case NV_GSP_PREFIX_ERR_GSP: return "gsp-preparation-failed";
     case NV_GSP_PREFIX_ERR_SEC2: return "sec2-failed";
+    case NV_GSP_PREFIX_ERR_WPR2_READ: return "initial-wpr2-unreadable";
+    case NV_GSP_PREFIX_ERR_WPR2_UP: return "initial-wpr2-up";
     default: return "unknown";
     }
 }
@@ -507,8 +510,16 @@ static inline NVGspBootPrefixStatus nvGspRunNormalBootPrefix(const NVGspBootPref
         r.status = NV_GSP_PREFIX_DISABLED;
     }
     else do {
-        r.stage = NV_GSP_PREFIX_FWSEC;
         if (!nvGspBootPrefixNow(&clock, &boundary)) break;
+        // Normal cold boot requires WPR2 down before the FWSEC reset. Read
+        // both halves under the same device ownership as the following writes.
+        const NVU32 wprHigh = io.read32(io.ctx, NV_PFB_PRI_MMU_WPR2_ADDR_HI);
+        const NVU32 wprLow = io.read32(io.ctx, NV_PFB_PRI_MMU_WPR2_ADDR_LO);
+        if (!nvFwsecFrtsExecReadable(wprHigh) || !nvFwsecFrtsExecReadable(wprLow))
+            return NV_GSP_PREFIX_ERR_WPR2_READ;
+        if (!nvWpr2BootAllowed(wprLow, wprHigh, false))
+            return NV_GSP_PREFIX_ERR_WPR2_UP;
+        r.stage = NV_GSP_PREFIX_FWSEC;
         r.fwsecAttempted = true;
         const NVFwsecFrtsRunStatus fw = nvFwsecFrtsRun(&p.fwsec, &io, &checked, &budget.fwsec, &r.fwsec);
         if (fw != NV_FWSEC_RUN_OBSERVED_COMPLETE || r.fwsec.status != fw || !r.fwsec.haltWithinBudget ||

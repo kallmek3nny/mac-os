@@ -103,6 +103,7 @@ struct Sim {
     bool secDmaBusy = false, secHaltStuck = false, freezeGspClock = false, addEngineBit = false;
     bool gspReadyMissing = false, clockUnavailable = false;
     NVU32 fwError = 0, secError = 0;
+    NVU32 initialWprHigh = 0, initialWprLow = 0;
     enum Jump { NONE, AFTER_FW, AFTER_BCR, AFTER_MB0, AFTER_MB1, AFTER_SEC2 } jump = NONE;
     NVGspBootPrefixInput *mutateInput = nullptr;
     NVGspBootIo *mutateIo = nullptr;
@@ -120,8 +121,14 @@ struct Sim {
         if (reg == 0x110100) value = 0x40u | (s.fwStarted && !s.fwHaltStuck ? 0x10u : 0u);
         if (reg == 0x840100) value = 0x40u | (s.secStarted && !s.secHaltStuck ? 0x10u : 0u);
         if (reg == 0x1438) value = s.fwError << 16;
-        if (reg == 0x1fa828) value = 0x10;
-        if (reg == 0x1fa824) { value = 0x0123400f; s.fwResultsDone = true; if (s.jump == AFTER_FW) s.now = 50; }
+        if (reg == 0x1fa828) value = s.fwStarted ? 0x10 : s.initialWprHigh;
+        if (reg == 0x1fa824) {
+            value = s.fwStarted ? 0x0123400f : s.initialWprLow;
+            if (s.fwStarted) {
+                s.fwResultsDone = true;
+                if (s.jump == AFTER_FW) s.now = 50;
+            }
+        }
         if (reg == 0x1103c0 && s.fwResultsDone && s.gspReadUnavailable) value = 0xffffffff;
         if (reg == 0x840044 && s.secStarted && s.jump == AFTER_SEC2) s.now = 50;
         s.journal.push_back({'r',reg,value}); return value;
@@ -161,9 +168,9 @@ struct Sim {
     {
         unsigned n = 0; for (const auto &e : journal) if (e.kind == kind && e.reg == reg) ++n; return n;
     }
-    std::size_t find(char kind, NVU32 reg) const
+    std::size_t find(char kind, NVU32 reg, std::size_t from = 0) const
     {
-        for (std::size_t i = 0; i < journal.size(); ++i) if (journal[i].kind == kind && journal[i].reg == reg) return i;
+        for (std::size_t i = from; i < journal.size(); ++i) if (journal[i].kind == kind && journal[i].reg == reg) return i;
         return journal.size();
     }
 };
@@ -186,7 +193,7 @@ static void testNormal(const Fixture &f)
         r.sec2.status == NV_GSP_SEC2_RUN_OBSERVED_COMPLETE && r.sec2.haltWithinBudget);
     checkBool("prefix stops at Booter observation", r.stage == NV_GSP_PREFIX_END && r.sec2.mailbox0Value == 0 &&
         s.journal.back().reg == 0x840044 && s.journal.back().kind == 'r');
-    const auto fwEnd = s.find('r',0x1fa824); const auto secBegin = s.find('r',0x8400f4);
+    const auto fwEnd = s.find('r',0x1fa824, 2); const auto secBegin = s.find('r',0x8400f4);
     checkBool("stage boundary ordering", fwEnd < secBegin && secBegin - fwEnd - 1 == 29);
     std::vector<Event> expected = {{'r',0x1100f4,0x80000400},{'r',0x1103c0,0xa5a50020},{'w',0x1103c0,0xa5a50021}};
     for (unsigned i = 0; i < 10; ++i) expected.push_back({'r',0x1103c0,0xa5a50021});
@@ -349,7 +356,7 @@ static void testIsolationAndGuards(const Fixture &f)
     run(f, executed, NV_GSP_PREFIX_OBSERVED_SEC2_COMPLETION);
     const auto firstIssued = executed.find('w', firstWrite.reg);
     checkBool("first planned store agrees with the first simulated RMW",
-        firstIssued == 2 && executed.journal[firstIssued - 1].kind == 'r' &&
+        firstIssued == 4 && executed.journal[firstIssued - 1].kind == 'r' &&
         executed.journal[firstIssued - 1].reg == firstWrite.reg &&
         executed.journal[firstIssued].value ==
             ((executed.journal[firstIssued - 1].value & ~firstWrite.mask) | firstWrite.value));
@@ -524,11 +531,36 @@ static void testAdmittedPlanBuilder(const Fixture &f)
         std::memcmp(prefixBefore, &prefix, sizeof(prefix)) == 0);
 }
 
+static void testInitialWpr2(const Fixture &f)
+{
+    struct Case { NVU32 high, low; NVGspBootPrefixStatus status; };
+    for (const auto &test : {Case{0x10, 0, NV_GSP_PREFIX_ERR_WPR2_UP},
+                            Case{0, ~0u, NV_GSP_PREFIX_ERR_WPR2_READ},
+                            Case{0xbadf0000u, 0, NV_GSP_PREFIX_ERR_WPR2_READ}}) {
+        Sim s;
+        s.initialWprHigh = test.high;
+        s.initialWprLow = test.low;
+        auto io = s.io();
+        const auto timing = s.timing();
+        NVGspBootPrefixResult out = {};
+        out.status = NV_GSP_PREFIX_ERR_FWSEC;
+        out.retainFwsecFirmware = true;
+        checkStatus("initial WPR2 refuses before entering FWSEC",
+                    nvGspRunNormalBootPrefix(&f.input, &io, &timing, &f.budget, &out), test.status);
+        checkBool("only the two initial register reads occur",
+                  s.journal.size() == 2 && s.journal[0].kind == 'r' && s.journal[1].kind == 'r' &&
+                  s.journal[0].reg == NV_PFB_PRI_MMU_WPR2_ADDR_HI && s.journal[1].reg == NV_PFB_PRI_MMU_WPR2_ADDR_LO);
+        checkBool("WPR2 refusal leaves the caller's old output intact",
+                  out.status == NV_GSP_PREFIX_ERR_FWSEC && out.retainFwsecFirmware);
+    }
+}
+
 int main()
 {
     const auto f = fixture();
     if (!f.booter.empty() && f.input.sec2.valid) {
         testNormal(f);
+        testInitialWpr2(f);
         testStageFailures(f);
         testGlobalClock(f);
         testAdmittedPlanBuilder(f);

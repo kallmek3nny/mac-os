@@ -524,9 +524,13 @@ static inline NVGspBooterHsU32 nvGspBooterSec2Validate(const NVGspBooterSec2Plan
         s.secureImemBytes > in.imemCapacityBytes || s.dmemBytes > in.dmemCapacityBytes)
         return NV_GSP_BOOTER_SEC2_ERR_CAPACITY;
     const NVGspBooterHsU64 wpr = ((NVGspBooterHsU64)s.mailbox1Input << 32) | s.mailbox0Input;
+    // A halted-core start can require both arguments to be read back. The
+    // callback ABI cannot distinguish an echo of a refused-read word from a
+    // dead register read. Require a different mapping before any stores.
     if (!in.wprMetaGpuContiguous || in.wprMetaDmaBytes < NV_GSP_BOOTER_SEC2_WPR_PAGE_BYTES ||
         (in.wprMetaDmaBytes & (NV_GSP_BOOTER_SEC2_WPR_PAGE_BYTES - 1u)) ||
         (wpr & (NV_GSP_BOOTER_SEC2_WPR_PAGE_BYTES - 1)) ||
+        !nvGspBooterSec2Readable(s.mailbox0Input) || !nvGspBooterSec2Readable(s.mailbox1Input) ||
         !nvGspBooterSec2AddressRange(wpr, in.wprMetaDmaBytes, ~0ull))
         return NV_GSP_BOOTER_SEC2_ERR_WPR;
     // Disjoint GPU address spans: local policy, neither input may alias the

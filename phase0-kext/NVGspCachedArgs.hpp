@@ -43,10 +43,8 @@ struct NVGspPairArguments {
     NVGspArgsU64 size;
 };
 
-// Mirrors the current ABI-stable GSP_ARGUMENTS_CACHED layout. Runtime code
-// must not synthesize all of this structure: several fields are populated by
-// other RM subsystems. The structure exists here to pin offsets/size and to
-// validate that the queue overlay remains at bytes 16..79.
+// Layout used by the existing rehearsal overlay. The separate 610 cold-boot
+// encoder below follows that release's GSP_ARGUMENTS_CACHED wire layout.
 struct NVGspCachedArguments {
     NVGspArgsU32 magic;
     NVGspArgsU16 size;
@@ -197,6 +195,75 @@ static inline NVGspArgsU32 nvGspApplyCachedArgsQueueOverlay(
         rmArgsPage[NV_GSP_CACHED_ARGS_QUEUE_OFFSET + i] = src[i];
     *outPlan = staged;
     return NV_GSP_CACHED_ARGS_OK;
+}
+
+enum NVGspCachedArgs610Verdict {
+    NV_GSP_CACHED_ARGS_610_OK,
+    NV_GSP_CACHED_ARGS_610_ERR_OUTPUT,
+    NV_GSP_CACHED_ARGS_610_ERR_QUEUE,
+    NV_GSP_CACHED_ARGS_610_ERR_REGION
+};
+
+constexpr NVGspArgsU32 NV_GSP_CACHED_ARGS_610_BYTES = 152u;
+
+struct NVGspCachedArgs610Input {
+    NVGspQueuePlan queue;
+    NVGspArgsU64 queueTableAddress; // From the first mapped page in descriptor order.
+    NVGspArgsU32 gpuInstance;
+    bool useDmemStack;
+    NVGspPairArguments profiler;
+    NVGspPairArguments stateMonitor;
+    NVGspPairArguments bindata; // Address is a Radix3 root, size is its logical payload.
+};
+
+// OpenRM 610.57.04 gsp_init_args.h and kgspPopulateGspRmInitArgs_IMPL.
+// Emit the x86-64 cold-boot record, including zeroed padding and the zero
+// sysmem heap pair on GA107. The owner supplies and retains every mapped
+// region. Bytes after the record are left to the owner that provisions the page.
+static inline NVGspCachedArgs610Verdict nvGspBuildCachedArgs610(
+    const NVGspCachedArgs610Input &input, NVGspArgsU8 *page, NVGspArgsU32 pageBytes)
+{
+    if (!page || pageBytes < NV_GSP_CACHED_ARGS_PAGE_BYTES)
+        return NV_GSP_CACHED_ARGS_610_ERR_OUTPUT;
+    const auto &queue = input.queue;
+    if (!nvGspQueuePlan610Valid(queue) || !nvGspQueueMemoryLayoutValid(&queue) ||
+        !input.queueTableAddress || (input.queueTableAddress & (NV_GSP_QUEUE_PAGE_BYTES - 1u)))
+        return NV_GSP_CACHED_ARGS_610_ERR_QUEUE;
+
+    const NVGspPairArguments regions[] = {input.profiler, input.stateMonitor, input.bindata};
+    for (const auto &region : regions) {
+        if ((region.pa == 0) != (region.size == 0) || (region.pa & (NV_GSP_QUEUE_PAGE_BYTES - 1u)))
+            return NV_GSP_CACHED_ARGS_610_ERR_REGION;
+    }
+    if ((input.profiler.size && input.profiler.size - 1 > ~0ull - input.profiler.pa) ||
+        (input.stateMonitor.size && input.stateMonitor.size != NV_GSP_QUEUE_PAGE_BYTES))
+        return NV_GSP_CACHED_ARGS_610_ERR_REGION;
+
+    NVGspArgsU8 record[NV_GSP_CACHED_ARGS_610_BYTES] = {};
+    const auto put = [&record](NVGspArgsU32 offset, NVGspArgsU64 value, NVGspArgsU32 bytes) {
+        for (NVGspArgsU32 i = 0; i < bytes; ++i)
+            record[offset + i] = (NVGspArgsU8)(value >> (8u * i));
+    };
+    put(0, input.queueTableAddress, 8);
+    put(8, queue.pageTableEntryCount, 4);
+    put(16, queue.commandQueueOffset, 8);
+    put(24, queue.statusQueueOffset, 8);
+    put(32, queue.queueElementHeaderBytes, 8);
+    put(40, queue.queueElementMinBytes, 8);
+    put(48, queue.queueElementMaxBytes, 8);
+    put(56, queue.queueHeaderAlignBytes, 4);
+    put(60, queue.queueElementAlignShift, 4);
+    put(76, input.gpuInstance, 4);
+    record[80] = input.useDmemStack;
+    put(88, input.profiler.pa, 8);
+    put(96, input.profiler.size, 8);
+    put(120, input.stateMonitor.pa, 8);
+    put(128, input.stateMonitor.size, 8);
+    put(136, input.bindata.pa, 8);
+    put(144, input.bindata.size, 8);
+    for (NVGspArgsU32 i = 0; i < sizeof(record); ++i)
+        page[i] = record[i];
+    return NV_GSP_CACHED_ARGS_610_OK;
 }
 
 #endif // NV_GSP_CACHED_ARGS_HPP

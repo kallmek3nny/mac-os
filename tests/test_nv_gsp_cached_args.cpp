@@ -168,6 +168,63 @@ static void testVerdicts(void) {
     }
 }
 
+static void testColdBoot610(void) {
+    NVGspCachedArgs610Input in={};
+    checkU32("610 queue geometry",nvGspBuildQueuePlan610(0,&in.queue),NV_GSP_QUEUE_PLAN_OK);
+    in.queueTableAddress=0x123456789000ull;
+    in.gpuInstance=0x01020304u;
+    in.useDmemStack=true;
+    in.profiler={0x203000ull,0x2000ull};
+    in.stateMonitor={0x405000ull,0x1000ull};
+    in.bindata={0x607000ull,0x4321ull};
+
+    const unsigned char expected[152]={
+        0x00,0x90,0x78,0x56,0x34,0x12,0,0, 0x81,0,0,0,0,0,0,0,
+        0,0x10,0,0,0,0,0,0, 0,0x10,0x04,0,0,0,0,0,
+        0x10,0,0,0,0,0,0,0, 0,0x10,0,0,0,0,0,0,
+        0,0,0x01,0,0,0,0,0, 4,0,0,0,12,0,0,0,
+        0,0,0,0,0,0,0,0, 0,0,0,0,0x04,0x03,0x02,0x01,
+        1,0,0,0,0,0,0,0, 0,0x30,0x20,0,0,0,0,0,
+        0,0x20,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0, 0,0x50,0x40,0,0,0,0,0,
+        0,0x10,0,0,0,0,0,0, 0,0x70,0x60,0,0,0,0,0,
+        0x21,0x43,0,0,0,0,0,0
+    };
+    unsigned char page[NV_GSP_CACHED_ARGS_PAGE_BYTES];
+    unsigned char before[sizeof(page)];
+    std::memset(page,0xa5,sizeof(page));
+    std::memcpy(before,page,sizeof(page));
+    checkU32("encode cold 610 RMARGS",nvGspBuildCachedArgs610(in,page,sizeof(page)),NV_GSP_CACHED_ARGS_610_OK);
+    check("152-byte 610 record including padding",std::memcmp(page,expected,sizeof(expected))==0);
+    check("page tail preserved",std::memcmp(page+sizeof(expected),before+sizeof(expected),sizeof(page)-sizeof(expected))==0);
+
+    auto smaller=in;
+    checkU32("64 KiB status queue layout",nvGspBuildQueuePlan610(0x10000,&smaller.queue),NV_GSP_QUEUE_PLAN_OK);
+    smaller.useDmemStack=false;
+    smaller.profiler=smaller.stateMonitor=smaller.bindata={};
+    checkU32("optional features can be absent",nvGspBuildCachedArgs610(smaller,page,sizeof(page)),NV_GSP_CACHED_ARGS_610_OK);
+    checkU32("compact table entry count",nvGspReadLe32(page+8),81);
+    checkU32("LibOS stack selection",page[80],0);
+    const unsigned char absent[64]={};
+    check("absent feature pairs are zeroed",std::memcmp(page+88,absent,sizeof(absent))==0);
+
+    std::memcpy(before,page,sizeof(page));
+    checkU32("short page refused",nvGspBuildCachedArgs610(in,page,sizeof(page)-1),NV_GSP_CACHED_ARGS_610_ERR_OUTPUT);
+    auto invalid=in;
+    invalid.queue.queueElementHeaderBytes=24;
+    checkU32("rehearsal element header refused",nvGspBuildCachedArgs610(invalid,page,sizeof(page)),NV_GSP_CACHED_ARGS_610_ERR_QUEUE);
+    invalid=in;
+    invalid.queueTableAddress++;
+    checkU32("misaligned table refused",nvGspBuildCachedArgs610(invalid,page,sizeof(page)),NV_GSP_CACHED_ARGS_610_ERR_QUEUE);
+    invalid=in;
+    invalid.stateMonitor.size=0;
+    checkU32("partial monitor pair refused",nvGspBuildCachedArgs610(invalid,page,sizeof(page)),NV_GSP_CACHED_ARGS_610_ERR_REGION);
+    invalid=in;
+    invalid.profiler.pa=0xfffffffffffff000ull;
+    checkU32("overflowing contiguous region refused",nvGspBuildCachedArgs610(invalid,page,sizeof(page)),NV_GSP_CACHED_ARGS_610_ERR_REGION);
+    check("refusals preserve the page",std::memcmp(page,before,sizeof(page))==0);
+}
+
 int main(void) {
     std::printf("NVGspCachedArgs.hpp -- queue overlay into validated GSP RMARGS\n");
     testAbiLayout();
@@ -177,6 +234,7 @@ int main(void) {
     testAppendCompatibleSize();
     testRefusalsAreAtomic();
     testVerdicts();
+    testColdBoot610();
     std::printf("\n%d checks, %d failures\n",gChecks,gFailures);
     return gFailures?1:0;
 }
