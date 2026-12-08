@@ -1,8 +1,9 @@
 # Metal compiler and AGX execution on macOS 26 and 27
 
-This follows the M1 compute path on Tahoe `25G83` and Golden Gate `26B131`. The
-native Intel Tahoe system `25G342` supplies an independent runtime check of the
-Objective-C layouts. Build and binary provenance are in the [Metal survey](12-macos-26-27-metal.md).
+This follows the M1 compute path in the `Macmini9,1` Tahoe `25G83` and Golden Gate
+`26B131` artifacts. Native Intel Tahoe `25G342` supplies an independent runtime check
+of the Objective-C layouts. The Golden Gate Rosetta comparison uses static cache evidence.
+Build and binary provenance are in the [Metal survey](12-macos-26-27-metal.md).
 
 ## Compiler lowering
 
@@ -45,10 +46,10 @@ stub instructions.
 | `MTLCompilerObject::backendCompileModule` | `0x25843ab50` | `0x221e77850` | Selects the plugin and either passes it the stage script and LLVM module or invokes the legacy build-request entry. |
 | `AIRNTEmitPipelineImageWithModuleRef` | `0x1ad1390c8` | `0x229489098` | Forwards to the internal emitter, which dispatches on the function-script variant. The compute case calls `AGCModule<ComputeProgramKey>::compileLLVMObject`. |
 | `AGCLLVMCtx::compile` | `0x1ad0b3974` | `0x2293e62c4` | Creates a `CompileRequest` from the LLVM module and target options, initializes a plan, executes it, and reads the binary from `CompileReply`. |
-| `llvm::AGX::AGXCompilePlan::execute` | `0x24489da24` | `0x2224fba3c` | Checks `agx.shaderHash` and fills `agxcompiler.config` metadata for `Request.ShaderID` and `Request.ShaderType` as needed. Branches between the compile helper and the request/reply assemble overload. |
+| `llvm::AGX::AGXCompilePlan::execute` | `0x24489da24` | `0x2224fba3c` | Checks `agx.shaderHash` and fills `agxcompiler.config` metadata for `Request.ShaderID` and `Request.ShaderType` as needed. Tries the request/reply assembly plan if present and falls back to the compile helper on a zero return. |
 | Compile helper | `0x244896c2c` | `0x2224f4f3c` | Can clone the input `Module` and serialize a replay request. Calls the routine that runs the LLVM legacy pass manager. |
 | Pass pipeline runner | `0x24489c828` | `0x2224fa958` | Runs `legacy::PassManagerImpl::run(Module&)` at `0x24489ce10` and `0x2224faf30`. |
-| `AGXAssemblePlan::execute(CompileRequest&, CompileReply&)` | `0x245ae1900` | `0x2224fbd94` | Calls `AssemblerImpl::run` and constructs the reply from a byte string and a diagnostic vector. |
+| `AGXAssemblePlan::execute(CompileRequest&, CompileReply&)` | `0x245ae1900` | `0x2224fbd94` | Can call `AssemblerImpl::run` and construct the reply from a byte string and a diagnostic vector. |
 | `AssemblePipeline::AssemblerImpl::run` | `0x245adf5d0` | `0x2224f39b8` | Calls `MCAsmBackend::createObjectWriter` and `createMCAsmParser`. Its streamer factory has a branch to `createMachOStreamer` at `0x245ae0bc8` and `0x2238456ac`, respectively. |
 | `CompileReply::getBinary` | `0x24489f4ec` | `0x2224fdd88` | Supplies the reply's binary to `AGCLLVMCtx::compile`. |
 
@@ -59,10 +60,45 @@ Gate backend, the same request script path reads the offset and size at `0xc4` a
 The backend also has a separate `AIRD` path for dynamic library images and an optional
 output pair controlled by flag `0x200` in the next request word.
 
+The two arm64e `DeviceLowering::lower` bodies check target and AIR version compatibility,
+materialize the module, call `upgradeAIRModule`, verify it and remove stitching information.
+They select the optimized or CRT pre-runtime pipeline, link runtimes and select the
+corresponding post-link pipeline. If no earlier errors occurred, the final AIR verifier
+runs when `AIR_LOADER_ENABLE_VERIFIER` is present in the environment. This is the
+AIR-to-lowered-AIR sequence before `AGCLLVMCtx::compile` hands the module to AGX.
+
+The native Intel Tahoe focused decompilation and Golden Gate Rosetta survey show the
+same stage ordering. On both x86-64 builds, the byte at `DeviceLowering + 0x1f8` must
+equal `1` to select the optimized stages. Every other value selects CRT. The error
+count gates runtime linking and the final verifier. The Rosetta comparison uses a
+focused Hex-Rays body and resolved survey calls.
+
+Golden Gate Rosetta inlines the AIRNT pipeline emitter inside `backendCompileModule`.
+The arm64e report recovers it as a separate helper. In both builds, the backend selects
+a plug-in from the request and tests the request flags, script size and plug-in
+capabilities to choose between AIRNT and the legacy build-request call. `AIRP` inputs
+are converted to stage-specific `AIRF` before passing a module reference or serialized
+module bytes to the pipeline emitter. The `AIRD` branch uses the dynamic-library
+emitter. Both builds pack backend, framework and reflection outputs into typed
+compiler blocks when the backend succeeds and the request takes the packing branch.
+The serializer writes a 64-bit block count, 64-bit type/length pairs and payloads
+padded to eight bytes. Library replies use a separate length-prefixed module format.
+
 The resolved call maps and decompilations are under each build's `lowering` directory.
 The `llvm-compile-phases` inventories record the assembled and pass-manager paths. The
 request/reply assembly call is a branch in `AGXCompilePlan::execute`, so its presence
 alone does not establish which emission branch a given Metal source request takes.
+Arm64e assembly and the native Intel and Rosetta `libLLVM` decompilations establish the
+same dispatch on all four builds. After shader metadata handling, `AGXCompilePlan::execute`
+loads the plan's secondary pointer at `+8`. A null pointer enters the compile helper.
+A non-null pointer calls the request/reply overload of `AGXAssemblePlan::execute`. A zero
+return handles the temporary reply and branches to the same compile helper. A nonzero
+return keeps the assembly reply. The compile helper reaches the legacy pass-manager runner.
+The assembly path can reach `AssemblerImpl::run` to produce object bytes and diagnostics.
+Exact x86-64 entry addresses are in the focused plan reports indexed below. The arm64e
+fallback branches are visible in the saved [Tahoe assembly](<D:/metalre-scratch/macos-26-27/25G83-arm64e/lowering/AGXCompilePlan7executeE.asm>)
+and [Golden Gate assembly](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/AGXCompilePlan7executeE.asm>).
+
 Three Golden Gate `AGXCompilerCore` routines required targeted analysis after the full
 image stalled in IDA. The `AGCLLVMCtx::compile` comparison on that build uses resolved
 assembly.
@@ -78,16 +114,28 @@ the SIMD matrix multiply and load/store passes. The complete retained-name inven
 preserved in [compiler-pass-inventory-arm64e.json](<D:/metalre-scratch/macos-26-27/compiler-pass-inventory-arm64e.json>).
 
 The compute construction path is partly recoverable from direct calls. In both builds,
-the compute-kernel base `addInitCompilePass` constructs a module pass object whose retained
-name is `InitCompileComputeKernelCommonPass`. The legacy compute subclass calls that base
-method and then constructs `InitCompileComputeShaderLegacyCollectIDPass`. The G10 subclass
-calls the same base method and then constructs `InitCompileComputeShaderG10Pass`. The
-common user-object initializer separately inserts `AlwaysInlinerPass`, and its body shows
-the alloca-hoisting transformation in the same initialization path. The AGX module pass
-manager has direct insertion wrappers for `AlwaysInlinerPass`, `ModuleToFunctionPassAdaptor`
-and `ReplaceTensorIntrinsicsPass`. The recovered calls establish these construction and
-nesting relationships. They do not establish the full order of every pass for every
-pipeline variant.
+the legacy compute subclass first inserts `InitCompileComputeShaderLegacyPass`, calls the
+common compute initializer, then inserts `InitCompileComputeShaderLegacyCollectIDPass`.
+The common initializer inserts `ValidateMaxTTPTGKernelPass` followed by
+`InitCompileComputeKernelCommonPass`, then calls the common object initializer. That object
+initializer inserts `AlwaysInlinerPass` and the `InitCompileCommonPass` module pass. Thus
+the observed legacy order is
+`InitCompileComputeShaderLegacyPass` → `ValidateMaxTTPTGKernelPass` →
+`InitCompileComputeKernelCommonPass` → `AlwaysInlinerPass` → `InitCompileCommonPass` →
+`InitCompileComputeShaderLegacyCollectIDPass`. The G10 subclass inserts
+`InitCompileComputeShaderG10Pass` before calling the same shared chain and has no collect-ID
+insertion in its initializer. The appended vtable resolves to a module-pass `PassModel`
+in both arm64e images. The corresponding `run` method calls the alloca-hoisting helper.
+The AGX module pass manager has direct insertion wrappers
+for `AlwaysInlinerPass`, `ModuleToFunctionPassAdaptor` and `ReplaceTensorIntrinsicsPass`.
+These recovered bodies establish the listed order for these initializers, not the complete
+runtime order for every pipeline variant.
+
+Native Intel Tahoe Hex-Rays plus vtable resolution and Golden Gate Rosetta disassembly
+confirm the same legacy and G10 initializer orders. The x86-64 initializers can also
+insert conditional `AGCPrintIRPass` entries. Native Intel's `translatorCompile` inserts
+the distinct `HoistAllocaToEntryPass` through a module-to-function adaptor. See the
+native Intel AGX backend report and the Rosetta AGX survey indexed below.
 
 The pass-order reports recover four proprietary pass classes at the `PassModel` and
 `PassInfoMixin` level on both arm64e builds. They are
@@ -149,47 +197,77 @@ helper reached by `AGXCompilePlan::execute` also calls the legacy
 families without treating the legacy call as the complete AGX lowering sequence.
 
 The direct ordering constraints currently proved are that `AGXCompilePlan::execute`
-dispatches either to the separate assembler plan or to the compile helper, the compute
-subclass extends the common initialization path before its legacy or G10-specific pass
-object is created, and the new pass manager executes after its analysis managers are
-configured. The compile-helper branch reaches the legacy pass-manager runner. The exact
-pass sequence for a selected AIR kernel, the per-operation AGX instruction-selection path
-and the mapping between these pass outputs and freshly compiled native AGX objects remain
-unverified. No supported local route has yet produced a fresh AGX object from the
-extracted AIR that could be compared byte-for-byte with the preserved G17P archive.
+tries the separate assembler plan when present and otherwise runs the compile helper,
+with the same helper available as the zero-return fallback. The compute
+initializer orders its variant-specific pass around the shared validation and initialization
+passes as described above, and the new pass manager executes after its analysis managers
+are configured. The exact pass sequence and native output for a selected AIR kernel
+still require a matching compiler run.
 
-The direct pass-construction reports are preserved separately from the broad compiler
-decompilations. Each pass-order report contains 57 recovered function entries at 52
+The direct pass-construction reports each contain 57 recovered function entries at 52
 distinct entry addresses, including the compute initialization constructors, pass-manager
-insertion helpers and the surrounding AGX module-object routines.
+insertion helpers and surrounding AGX module-object routines.
 
-| Build | Broad compiler report | AGX backend report | Direct pass-order report | AIR lowering and runtime-linker report |
-|---|---|---|---|---|
-| Tahoe `25G83` arm64e | [`MTLCompiler-32024-broad.md`](<D:/metalre-scratch/macos-26-27/25G83-arm64e/lowering/MTLCompiler-32024-broad.md>) — 370 functions | [`AGXCompilerCore-full.md`](<D:/metalre-scratch/macos-26-27/25G83-arm64e/lowering/AGXCompilerCore-full.md>) — 218 functions | [`AGXCompilerCore-pass-order.md`](<D:/metalre-scratch/macos-26-27/25G83-arm64e/lowering/AGXCompilerCore-pass-order.md>) — 57 functions | [`libGPUCompilerImpl-32023-full.md`](<D:/metalre-scratch/macos-26-27/25G83-arm64e/lowering/libGPUCompilerImpl-32023-full.md>) — 74 functions |
-| Golden Gate `26B131` arm64e | [`MTLCompiler-32024-full.md`](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/MTLCompiler-32024-full.md>) — 354 functions | [`AGXCompilerCore-full.md`](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/AGXCompilerCore-full.md>) — 254 functions | [`AGXCompilerCore-pass-order.md`](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/AGXCompilerCore-pass-order.md>) — 57 functions | [`libGPUCompilerImpl-32023-full.md`](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/libGPUCompilerImpl-32023-full.md>) — 74 functions |
+### Workgroup barrier lowering
 
-The arm64e Hex-Rays coverage index is summarized below. The function counts are report
-contents, while the native archive count is an extracted-object count and has a different
-meaning.
+The `default.metallib` entry `object_prefix_sum_kernel` contains five calls to
+`air.wg.barrier`. The calls use `(2, 1)` on Tahoe and `(2, 5, 1)` on Golden Gate.
+The compute-object constructor in each arm64e build looks up the intrinsic by name and
+records the function pointer and a flag that checks whether it has uses.
+[Tahoe AIR](<D:/metalre-scratch/macos-26-27/25G83-arm64e/lowering/air-ir/default.metallib/000-object_prefix_sum_kernel.ll>) ·
+[Golden Gate AIR](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/air-ir/default.metallib/000-object_prefix_sum_kernel.ll>)
 
-| Artifact | Architecture and build | Analysis form | Recovered or surveyed units | Evidence boundary |
+Both arm64e `AGCLLVMAirBuiltinsGen3::buildWGBarrier` bodies remap the first operand
+with `(flags & ~16) | ((flags & 16) >> 4)`. Tahoe builds a two-operand target-side LLVM
+call. Golden Gate selects the three-operand declaration when both additional operand
+pointers are present. It emits the remapped first value followed by casts of the third
+and second values, so the `(2, 5, 1)` input would give `(2, 1, 5)` through that branch.
+Otherwise it uses the two-operand declaration with the available additional value or
+constant `1` as the second argument. This traces the IR builder's behavior. The selected
+declaration, complete pass order and machine instruction for this kernel remain unverified.
+[Tahoe barrier bodies](<D:/metalre-scratch/macos-26-27/25G83-arm64e/lowering/AGX-workgroup-barrier-focused.md>) ·
+[Golden Gate barrier bodies](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/AGX-workgroup-barrier-focused.md>) ·
+[Golden Gate memory-flags remap](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/AGX-workgroup-barrier-dispatch.md>)
+
+## Compiler and archive coverage index
+
+Counts below are recovered report entries and distinct entry addresses, not executed
+functions. Archive-object and native-code counts are identified separately. Intel and
+Rosetta rows are kept separate from the Apple Silicon builds because they are independent
+architectures or execution modes, not runtime validation for the M1.
+
+| Build and architecture | Component | Decompilation or survey | Entries / distinct addresses | Evidence boundary |
 |---|---|---|---:|---|
-| `MTLCompiler-32024-broad.md` | arm64e Tahoe `25G83` | Hex-Rays decompilation | 370 functions | Broad Metal compiler and request orchestration coverage |
-| `AGXCompilerCore-full.md` | arm64e Tahoe `25G83` | Hex-Rays decompilation | 218 functions | AGX backend and compiler-core coverage |
-| `AGXCompilerCore-pass-order.md` | arm64e Tahoe `25G83` | Hex-Rays decompilation | 57 functions | Pass construction and insertion paths |
-| `libGPUCompilerImpl-32023-full.md` | arm64e Tahoe `25G83` | Hex-Rays decompilation | 74 functions | AIR device lowering and runtime-linker coverage |
-| `MTLCompiler-32024-full.md` | arm64e Golden Gate `26B131` | Hex-Rays decompilation | 354 functions | Metal compiler and request orchestration coverage |
-| `AGXCompilerCore-full.md` | arm64e Golden Gate `26B131` | Hex-Rays decompilation | 254 functions | AGX backend and compiler-core coverage |
-| `AGXCompilerCore-pass-order.md` | arm64e Golden Gate `26B131` | Hex-Rays decompilation | 57 functions | Pass construction and insertion paths |
-| `libGPUCompilerImpl-32023-full.md` | arm64e Golden Gate `26B131` | Hex-Rays decompilation | 74 functions | AIR device lowering and runtime-linker coverage |
-| Native Intel Tahoe compiler surveys | x86_64h Tahoe `25G342` | Symbols and disassembly | Survey artifacts | Assembly-level comparison without a matching Mach-O input for Hex-Rays |
-| Rosetta Golden Gate compiler surveys | Translated x86_64 view of `26B131` | Symbols and disassembly | Survey artifacts | Assembly-level comparison without a matching Mach-O input for Hex-Rays |
-| `agx-g17p-native-validated/` | AGX G17P native archive | Extraction and byte verification | 132 objects, 5,339,034 code bytes | Native output sample with tentative decoder boundaries |
+| Tahoe `25G83` arm64e | Metal compiler | [`MTLCompiler-32024-broad.md`](<D:/metalre-scratch/macos-26-27/25G83-arm64e/lowering/MTLCompiler-32024-broad.md>) | 370 / 240 | Compiler request orchestration and serialization |
+| Tahoe `25G83` arm64e | AGX backend | [`AGXCompilerCore-full.md`](<D:/metalre-scratch/macos-26-27/25G83-arm64e/lowering/AGXCompilerCore-full.md>) | 218 / 209 | AGX compiler core and backend paths |
+| Tahoe `25G83` arm64e | Pass construction | [`AGXCompilerCore-pass-order.md`](<D:/metalre-scratch/macos-26-27/25G83-arm64e/lowering/AGXCompilerCore-pass-order.md>) | 57 / 52 | Pass constructors, insertion helpers and module-object routines |
+| Tahoe `25G83` arm64e | Workgroup barrier lowering | [`AGX-workgroup-barrier-focused.md`](<D:/metalre-scratch/macos-26-27/25G83-arm64e/lowering/AGX-workgroup-barrier-focused.md>) | 3 / 3 | Two-operand IR call construction, memory-flag remap and optimizer |
+| Tahoe `25G83` arm64e | AIR lowering/runtime linker | [`libGPUCompilerImpl-32023-full.md`](<D:/metalre-scratch/macos-26-27/25G83-arm64e/lowering/libGPUCompilerImpl-32023-full.md>) | 74 / 47 | Device lowering and runtime linking |
+| Golden Gate `26B131` arm64e | Metal compiler | [`MTLCompiler-32024-full.md`](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/MTLCompiler-32024-full.md>) | 354 / 247 | Compiler request orchestration and serialization |
+| Golden Gate `26B131` arm64e | AGX backend | [`AGXCompilerCore-full.md`](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/AGXCompilerCore-full.md>) | 254 / 245 | AGX compiler core and backend paths |
+| Golden Gate `26B131` arm64e | Pass construction | [`AGXCompilerCore-pass-order.md`](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/AGXCompilerCore-pass-order.md>) | 57 / 52 | Pass constructors, insertion helpers and module-object routines |
+| Golden Gate `26B131` arm64e | Workgroup barrier lowering | [`AGX-workgroup-barrier-focused.md`](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/AGX-workgroup-barrier-focused.md>), [`AGX-workgroup-barrier-dispatch.md`](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/AGX-workgroup-barrier-dispatch.md>) | 6 / 6 builder and optimizer, 2 / 2 remap and builtin map | IR call construction and memory-flag remap |
+| Golden Gate `26B131` arm64e | AIR lowering/runtime linker | [`libGPUCompilerImpl-32023-full.md`](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/libGPUCompilerImpl-32023-full.md>) | 74 / 47 | Device lowering and runtime linking |
+| Tahoe `25G342` native Intel x86_64h | Metal compiler | [`MTLCompiler-32024-focused.md`](<D:/metalre-scratch/macos-26-27/25G342-x86_64h/lowering/MTLCompiler-32024-focused.md>) | 92 / 92 | Focused Hex-Rays recovery from the native Intel cache image |
+| Tahoe `25G342` native Intel x86_64h | AGX backend | [`AGXCompilerCore-focused.md`](<D:/metalre-scratch/macos-26-27/25G342-x86_64h/lowering/AGXCompilerCore-focused.md>) | 60 / 60 | New-pass-manager setup, `compileLLVMObject` paths and compute insertion order |
+| Tahoe `25G342` native Intel x86_64h | AGX emission plans | [`AGX-plan-focused.md`](<D:/metalre-scratch/macos-26-27/25G342-x86_64h/lowering/AGX-plan-focused.md>) | 4 / 4 | Compile dispatch, fallback and assembler bodies in `libLLVM` |
+| Tahoe `25G342` native Intel x86_64h | AIR lowering/runtime linker | [`libGPUCompilerImpl-32023-focused.md`](<D:/metalre-scratch/macos-26-27/25G342-x86_64h/lowering/libGPUCompilerImpl-32023-focused.md>) | 37 / 36 | Device lowering, pre-runtime and CRT/optimized pipeline helpers, runtime linking |
+| Tahoe `25G342` native Intel x86_64h | Metal binary archive | [`Metal-archive-focused.md`](<D:/metalre-scratch/macos-26-27/25G342-x86_64h/lowering/Metal-archive-focused.md>) | 6 / 6 | AIRNT materialization and archive recompilation calls |
+| Tahoe `25G342` native Intel x86_64h | Metal archive key | [`Metal-hash-focused.md`](<D:/metalre-scratch/macos-26-27/25G342-x86_64h/lowering/Metal-hash-focused.md>) | 5 / 5 | Hash constructors, accessor and constructor forwarding entries |
+| Golden Gate `26B131` Rosetta x86_64 | Metal compiler | [`MTLCompiler-32024-focused.md`](<D:/metalre-scratch/macos-26-27/26B131-rosetta/lowering/MTLCompiler-32024-focused.md>) | 93 / 93 | Focused Hex-Rays recovery from the Rosetta cache image |
+| Golden Gate `26B131` Rosetta x86_64 | AGX backend | [`AGXCompilerCore-focused.md`](<D:/metalre-scratch/macos-26-27/26B131-rosetta/lowering/AGXCompilerCore-focused.md>) | 4 / 2 | `AGCLLVMCtx::compile` and `initializePlan`, each with two report entries at the same address. Pass construction and the new-PM runner are covered by survey assembly. |
+| Golden Gate `26B131` Rosetta x86_64 | AGX emission plans | [`AGX-plan-focused.md`](<D:/metalre-scratch/macos-26-27/26B131-rosetta/lowering/AGX-plan-focused.md>) | 4 / 4 | Compile dispatch, fallback and assembler bodies in `libLLVM` |
+| Golden Gate `26B131` Rosetta x86_64 | AIR lowering/runtime linker | [`libGPUCompilerImpl-32023-device-lower-focused.md`](<D:/metalre-scratch/macos-26-27/26B131-rosetta/lowering/libGPUCompilerImpl-32023-device-lower-focused.md>) | 1 / 1 | `DeviceLowering::lower` order and branch predicates checked against arm64e using the focused body and resolved survey calls |
+| Golden Gate `26B131` Rosetta x86_64 | Metal binary archive | [`Metal-archive-focused.md`](<D:/metalre-scratch/macos-26-27/26B131-rosetta/lowering/Metal-archive-focused.md>) | 6 / 6 | AIRNT materialization and archive recompilation calls |
+| Golden Gate `26B131` AGX G17P archive | Native object output | [`agx-g17p-native-validated/inventory.json`](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/agx-g17p-native-validated/inventory.json>) | 132 objects; 5,339,034 code bytes | Byte-verified against the archive; many decoder boundaries remain tentative |
 
-The Intel survey is under
+The native Intel survey inputs are under
 [`25G342-x86_64h/userspace-survey/`](<D:/metalre-scratch/macos-26-27/25G342-x86_64h/userspace-survey/>).
-The Rosetta survey is under
+The Rosetta survey inputs are under
 [`26B131-rosetta-survey/`](<F:/metalre-26-27-archive/26B131-rosetta-survey/>).
+The focused reports and selected Mach-O inputs, both b100 firmware images, and the
+validated G17P exports have SHA-256-verified copies in the
+[compiler decompilation archive](<F:/metalre-26-27-archive/compiler-decompilation/>).
 The arm64e pass inventory is preserved in
 [`compiler-pass-inventory-arm64e.json`](<D:/metalre-scratch/macos-26-27/compiler-pass-inventory-arm64e.json>),
 with 69 retained pass-name symbols for Tahoe and 80 for Golden Gate. The inventory and
@@ -209,15 +287,26 @@ are separate from the code.
 `tools/metallib_native.py` extracted 5,339,034 bytes of native code. All 132 raw exports
 and the byte columns of their assembly listings match the original archive. The vendored
 decoder predates this GPU generation and leaves unrecognized words in every object.
-The scan advances by two bytes at an unrecognized word; subsequent instructions and
-their boundaries are tentative until a known symbol. The G17P archive supplies a
+The scan advances by two bytes at an unrecognized word. Subsequent instructions and their
+boundaries are tentative until a known symbol. The 132 objects provide 324 distinct
+per-object symbol offsets for restarting the scan. The objects have no section or dynamic
+relocations, and the legacy decoder's branch targets add no independently verified
+boundaries. The G17P archive supplies a
 native output sample. The local Golden Gate APFS image contains that archive at the
 same path and its SHA-256 is
 `2c2f260052a026704844cacf1ff8e1d31f2db365b16dfe946c9dc63c9789db3e`. The Tahoe
 System Cryptex listing contains framework metallibs but no `AGXMetal` bundle archive,
 and the Golden Gate listing contains G15–G18 archives but no G13 archive. Neither
-System Cryptex supplied a G13 sample for a matched M1 comparison. The available archive
-entries have yet to be mapped to the framework AIR functions above.
+System Cryptex supplied a G13 sample for a matched M1 comparison.
+
+The G17P archive itself identifies all 132 objects by name. Its `AIR_OBJECT` table links
+native offsets to `AIR_MODULE` hashes. These resolve to the same names in the embedded
+`MTLB` name/hash records, descriptors, reflection and `__GPU_LD_MD`. For example,
+archive offset `0x1a690` resolves to `bitonicSortPairs16`. Only one object matches its
+name by row order, so table order cannot serve as the join. The archive names
+`Shaders_release.metallib` and declares an empty AIR payload section. None of its names
+match the 234 distinct entry names or 251 distinct LLVM definitions in the 239 compared
+Golden Gate framework AIR records. No wrapped-module digest matches were found either.
 [Native archive inventory](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/agx-g17p-native-validated/inventory.json>)
 
 ### Recompilation boundary
@@ -230,18 +319,46 @@ executable for the module target triple, inserts a Metal function and writes a m
 memory buffer. Reaching that path still requires Apple's private compiler libraries and
 their matching runtime environment.
 
-The retained Metal symbols also expose internal binary-archive operations named
-`materializeAIRNTBlockForKey:reflectionType:`,
-`newRecompiledFunctionWithAIRNTObject:destinationArchive:error:` and
-`newRecompiledFunctionWithAIRNTObject:index:destinationArchive:error:`. These names show
-an archive-recompilation path around AIRNT objects. The methods are present in the Tahoe
-arm64e, Golden Gate arm64e, native Intel Tahoe and Golden Gate Rosetta Metal surveys.
-Their presence across those four artifacts confirms a shared archive-side interface
-across the compared compiler environments. They do not define a public API for accepting
-arbitrary extracted LLVM bitcode, and no retained artifact here supplies the AIRNT object
-wrapper or the archive key needed by those methods. The public pipeline archive APIs can
-preserve compiled pipeline outputs when run on a target system, but they do not provide a
-Windows-side AGX assembler.
+The Metal surveys retain the archive selectors in all four environments. Native Intel
+Tahoe and Golden Gate Rosetta additionally have recovered method bodies.
+`materializeAIRNTBlockForKey:reflectionType:` gets the function ID from `MTLBinaryKey`
+and looks it up in `_executableFileIndex` to obtain the executable and driver-reflection
+offsets and lengths. It slices the archive's backing dispatch data. On success it caches
+an `MTLBinaryEntry` and removes the executable-index row. `materializeAllAIRNTLegacy`
+copies a stored `MTLHashKey` and
+constructs an `MTLBinaryKey` wrapper before requesting materialization.
+
+`recompilePipelinesToArchive:error:` walks `_airntPipelineList`, selects from
+`_airntObjectList`, and rebuilds descriptors from the stored AIR scripts. The cases
+are render (`0`), compute (`1`), tile (`2`) and mesh render (`3`). Optional function
+indices use `0xffffffff` for absence. Each recognized case hands the rebuilt descriptor
+to the corresponding destination archive method. The bodies distinguish invalid-file
+and compilation-failure errors. The no-index `newRecompiledFunctionWithAIRNTObject:`
+wrapper supplies index zero. The indexed worker uses `newFunctionWithHash:` on native
+Intel Tahoe and `newFunctionWithHash:linkResolver:` on Golden Gate Rosetta. The
+corresponding arm64e surveys retain the same build-specific selectors.
+
+For a nonzero reflection request, the x86-64 materializer can add the archive's
+default driver-reflection bit. Mask `0x2` selects the driver slice and `0x4` selects
+the reflection-index lookup. That index uses a hash of the 32-byte function digest
+followed by the 8-byte binary position. The recovered ivar offsets differ between
+Tahoe and Golden Gate, so the matching control flow leaves archive interchange and
+the full AIRNT schema unverified.
+
+The native Intel `MTLHashKey` array constructor takes 256-bit component hashes and
+32-bit tool tags. It keeps the first hash first, sorts the following untagged hashes
+by byte order, and appends the tagged hashes in input order. Tag values `0x402`,
+`0x403` and `0x408` set mask bits `0x2`, `0x4` and `0x8`. SHA-256 over the concatenated
+component hashes produces the 32-byte digest at `+0x18`. Equality compares the packed
+mask and that full digest. The digest-only constructor copies a supplied digest.
+
+In the native Intel Metal disassembly, `MTLCompiler`'s
+`getFunctionId:airScript:vendorPluginFunctionId:bitcodeHashList:` supplies the function's
+`bitCodeHash`, dependency hashes, GPU compiler script hash (`0x402`), vendor plug-in
+function ID (`0x403`) and framework AIR script hash (`0x408`). The legacy archive loader
+can also rebuild keys from stored hash/tag arrays. A complete input tuple for a selected
+framework function and its association with a G17P archive record remain unverified.
+[Native Intel Metal disassembly](<D:/metalre-scratch/macos-26-27/25G342-x86_64h/core-userspace-survey/Metal-6F93BBF4-F2EA-3F4B-904D-1E907FAF705A.asm>)
 
 Consequently, this workspace can reproduce AIR extraction, LLVM-IR comparison, compiler
 call-graph evidence and byte-verified native-object extraction. It cannot currently
@@ -249,7 +366,13 @@ recompile a representative AIR payload into a fresh G13 or G17P object. A meanin
 byte comparison would require a matching Apple compiler/plugin execution, the target
 architecture selection and a way to associate the resulting object with the source AIR
 function. The available G17P archive remains an independent native sample until those
-three inputs exist. The relevant retained Metal symbol survey is in
+three inputs exist. Apple's documented `metal-tt` workflow can take a compatible original
+Metal IR metallib and a pipeline description for offline cross-compilation. The translator
+is unavailable in the checked environment. Acceptance of the preserved framework libraries
+and emission for G13 or G17P have not been tested.
+[Apple's Metal translator documentation](https://developer.apple.com/documentation/metal/compiling-binary-archives-from-a-custom-configuration-script)
+
+The relevant retained Metal symbol survey is in
 [the baseline Metal symbols](<D:/metalre-scratch/macos-26-27/baseline-smoke/Metal-AD660F07-B96D-3C9A-80CE-097A5D91A474.symbols.json>).
 
 ## M1 firmware queue and scheduler
@@ -306,12 +429,11 @@ switches contain these command types.
 | `8` | yes | yes | Accepts the record only when its 64-bit field at `+0x18` matches a shared control-block value. A nonzero `+0x04` value dispatches the selected engine's command-transfer helper and stores status `2`; zero stores status `3`. When the runtime stop flag is clear, both accepted arms set a shared event bit and pass that event word to the common event-processing helper. |
 | `9` | yes | yes | Decrements a context or queue reference count, updates the global in-flight count and raises the next state event when the count reaches zero. |
 | `0xa`–`0xe` | yes | yes | Updates control flags, per-data-master state, and completion masks. Type `0xe` also writes a per-engine value and invalidates the associated state when its pair does not match. |
-| `0x10`, `0x11` | yes | no | Enable and disable a firmware control mode, followed by the mode-update helper. |
-| `0xf`, `0x13` | no | yes | Golden Gate counterparts for control-mode enable and an engine-state update. |
-| `0x14`, `0x15` | yes | yes | Retires or reinitializes per-engine state and publishes the supplied state pointer. Golden Gate also accepts `0x30` as an alias for the type-`0x15` recovery action. |
-| `0x16`, `0x2f` | yes | no | Requests the firmware recovery helper. |
-| `0x21`, `0x30` | no | yes | Golden Gate recovery aliases. Type `0x30` calls the same recovery helper used by Tahoe type `0x16`. |
-| `0x17`, `0x18` | yes | yes | Stores firmware control addresses and mode values. |
+| Control-mode enable / disable | `0x10` / `0x11` | `0xf` / `0x10` | Sets or clears the mode flag and calls the mode-update helper. |
+| Indexed state retirement | `0x14` | `0x13` | Checks the stored value for the supplied index, clears the matching entry and updates reference state. |
+| Engine-state reset | `0x15` | `0x14` | Clears per-engine state and publishes the supplied state value through the record's pointer. |
+| Recovery request | `0x16`, `0x2f` | `0x15`, `0x30` | Sets a recovery flag and calls the build's shared request helper. |
+| Control values | `0x17`, `0x18` | `0x16`, `0x17` | Stores two firmware control values in separate cases. |
 | `0x1a`, `0x1b` | no / yes | yes / yes | Updates per-engine flags. Tahoe names the flag command `0x1b`, while Golden Gate uses `0x1a` for the corresponding state write and keeps `0x1b` for shared timing values. |
 | `0x1d`, `0x1e` | yes | yes | Publishes one control value or a masked control-value array. |
 | `0x1f` | yes | yes | Validates a sequence and engine identifier pair, adjusts a global count on success, and records an error state on mismatch. |
@@ -388,8 +510,9 @@ The matched decompilation exhibits are preserved in each build's
 `host-device-control.md`, `host-control-ring-accessors.md`, `rtkit-control-helpers.md`,
 `rtkit-engine-transport.md` and `rtkit-notify-helpers.md` under `firmware-execution/`.
 
-The recovery command calls `0xffffff8000026b00` on Tahoe and `0xffffff8000027ae4` on
-Golden Gate. It refreshes the timebase, rebuilds the callback tables when requested,
+On both builds, command type `0xa` calls the state reset helper when the record's
+second word is zero. The helper is `0xffffff8000026b00` on Tahoe and
+`0xffffff8000027ae4` on Golden Gate. It refreshes the timebase, rebuilds the callback tables when requested,
 sets recovery bits and resets firmware state. Tahoe command types `0x10` and `0x11`
 call `0xffffff800001fa78`, while Golden Gate types `0xf` and `0x10` call
 `0xffffff800002082c` for the corresponding control-mode update. These versioned command
