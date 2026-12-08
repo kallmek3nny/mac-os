@@ -43,6 +43,8 @@ static NVU32 readBootRegister(void *, NVU32 reg)
     }
 }
 
+static void testAttempt(const NVGa107NormalBootAttemptInput &input, NVGspBootPrefixInput &workspace);
+
 static bool composePrefix(NVGspBootPrefixInput &prefix)
 {
     auto fw = fwsec_test::make(checkBool);
@@ -159,7 +161,8 @@ static bool composePrefix(NVGspBootPrefixInput &prefix)
     checkBool("admission binds selected ROM and metadata", inputs.fwsec.vbios == capture.image &&
               inputs.fwsec.vbiosBytes == capture.imageBytes && inputs.fwsec.wprMeta == &sources.wprMetadata);
     checkBool("admission binds independently observed capacities", inputs.fwsecRuntime.dmemCapacityBytes == facts.gsp.dmemBytes &&
-              inputs.sec2Runtime.dmemCapacityBytes == facts.sec2.dmemBytes);
+               inputs.sec2Runtime.dmemCapacityBytes == facts.sec2.dmemBytes);
+    testAttempt({&facts, &fwsecFuse, &capture, &mapping, &sources}, prefix);
     return checkBool("composed GA107 prefix", nvGa107BuildNormalBootPrefixInput(&inputs, &sources, &prefix) ==
                                                 NV_GA107_NORMAL_BOOT_PREFIX_OK);
 }
@@ -194,6 +197,45 @@ struct Callbacks {
     }
     static void delay(void *ctx, NVU32) { ++static_cast<Callbacks *>(ctx)->delays; }
 };
+
+static void testAttempt(const NVGa107NormalBootAttemptInput &input, NVGspBootPrefixInput &workspace)
+{
+    Callbacks calls;
+    NVGspBootIo io = {Callbacks::read, Callbacks::write, &calls, false};
+    const NVGspRunTiming timing = {Callbacks::now, Callbacks::delay, &calls};
+    const NVGspBootPrefixBudget budget = {{500, 8, NV_GSP_RUN_MAX_STEPS},
+        {500, 8, NV_GSP_RUN_MAX_STEPS}, {1000000, 8, NV_GSP_RUN_MAX_STEPS}, 10000000};
+    const auto admitted = nvGa107AttemptNormalBoot(input, &io, &timing, &budget, &workspace);
+    checkBool("complete attempt reaches the owner with the write gate closed",
+              admitted.stage == NV_GA107_NORMAL_BOOT_ATTEMPT_RUNNER &&
+              admitted.owner.returnedStatus == NV_GSP_PREFIX_DISABLED && admitted.owner.kind == NV_GSP_PREFIX_OWNER_READ_ONLY);
+    const auto before = workspace;
+    io.allowWrites = true;
+
+    auto refusal = input;
+    auto incompatible = *input.mapping;
+    incompatible.booterDmaAddress = incompatible.fwsecDmaAddress;
+    refusal.mapping = &incompatible;
+    const auto failedAdmission = nvGa107AttemptNormalBoot(refusal, &io, &timing, &budget, &workspace);
+    checkBool("second admission refusal cannot execute the previous prefix",
+              failedAdmission.stage == NV_GA107_NORMAL_BOOT_ATTEMPT_ADMISSION &&
+              failedAdmission.admission == NV_GA107_BOOT_INPUTS_ERR_MAPPING &&
+              failedAdmission.owner.returnedStatus == NV_GSP_PREFIX_NOT_ATTEMPTED);
+
+    auto wrongSources = *input.sources;
+    wrongSources.planSources.wprMetaDmaAddress += NV_GSP_BOOTER_SEC2_WPR_PAGE_BYTES;
+    refusal = input;
+    refusal.sources = &wrongSources;
+    const auto failedComposition = nvGa107AttemptNormalBoot(refusal, &io, &timing, &budget, &workspace);
+    checkBool("composition refusal cannot execute the previous prefix",
+              failedComposition.stage == NV_GA107_NORMAL_BOOT_ATTEMPT_COMPOSITION &&
+              failedComposition.composition == NV_GA107_NORMAL_BOOT_PREFIX_ERR_BINDING &&
+              failedComposition.owner.returnedStatus == NV_GSP_PREFIX_NOT_ATTEMPTED);
+    checkBool("early refusals preserve the old plan and make no callbacks",
+              workspace.fwsec.valid && workspace.sec2.valid && workspace.fwsec.stepCount == before.fwsec.stepCount &&
+              workspace.bindings.wprMetadataDmaAddress == before.bindings.wprMetadataDmaAddress &&
+              !calls.reads && !calls.writes && !calls.clocks && !calls.delays);
+}
 
 static void testOwner(const NVGspBootPrefixInput &prefix)
 {

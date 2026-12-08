@@ -1805,7 +1805,9 @@ MEASURED = {
     #   test_nv_gsp_fwsec_frts 932 checks, 0 failures
     # Re-measured 2026-12-07 with MSVC at the WPR2 FRTS end-address limit.
     #   test_nv_gsp_fwsec_frts 941 checks, 0 failures
-    "test_nv_gsp_fwsec_frts": 941,
+    # Re-measured 2026-12-08 with strict GCC after adding the full V3 private image builder.
+    #   test_nv_gsp_fwsec_frts 955 checks, 0 failures
+    "test_nv_gsp_fwsec_frts": 955,
     # Measured 2026-11-15 (t-a18bdb), g++ 16.1.0, -std=c++17 -Wall -Wextra
     # -Werror -Wpedantic; explicit NV_FIRMWARE_DIR reads main firmware only.
     # Production runner over synthetic journalled I/O/time; exit 0.
@@ -1813,7 +1815,9 @@ MEASURED = {
     # Reproduced by the integrated MSVC build and direct run on 2026-11-15.
     # Re-measured 2026-12-07 with MSVC after requiring fresh halt evidence.
     #   test_nv_gsp_booter_sec2_runner 1561 checks, 0 failures
-    "test_nv_gsp_booter_sec2_runner": 1561,
+    # Re-measured 2026-12-08 with strict GCC after checking halted-core mailbox arguments.
+    #   test_nv_gsp_booter_sec2_runner 1589 checks, 0 failures
+    "test_nv_gsp_booter_sec2_runner": 1589,
     # Measured 2026-11-15 (t-ac0e59), g++ 16.1.0 with -std=c++17 -Wall
     # -Wextra -Werror -Wpedantic: production FWSEC runner, fully synthetic
     # firmware/register/time fixture, exit 0. No hardware execution evidence.
@@ -1857,7 +1861,9 @@ MEASURED = {
     "test_nv_ga107_boot_inputs": 54,
     # Measured 2026-12-07 with the synthetic PCI ROM, real Booter and simulated callbacks.
     #   test_nv_ga107_normal_boot_owner 30 checks, 0 failures
-    "test_nv_ga107_normal_boot_owner": 30,
+    # Re-measured 2026-12-08 with strict GCC after adding the repeated-attempt regression.
+    #   test_nv_ga107_normal_boot_owner 34 checks, 0 failures
+    "test_nv_ga107_normal_boot_owner": 34,
     # Measured 2026-12-07 using the two production plan builders and a simulated transport.
     #   test_nv_ga107_prefix_contract 46 checks, 0 failures
     "test_nv_ga107_prefix_contract": 46,

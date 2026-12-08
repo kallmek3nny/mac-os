@@ -543,7 +543,28 @@ static inline NVGspBooterSec2RunStatus nvGspRunBooterSec2(
                 r.lateFacts.afterResetBcrRead = true; break;
             case NV_GSP_SEC2_BEFORE_START_CPUCTL:
                 r.lateFacts.beforeStartCpuctl = value;
-                r.lateFacts.beforeStartCpuctlRead = true; break;
+                r.lateFacts.beforeStartCpuctlRead = true;
+                if (nvFalconIsHalted(value)) {
+                    // A fast run can leave HALTED set throughout sampling.
+                    // Establish the pre-start argument before using a changed
+                    // status as evidence that this start actually ran.
+                    const NVU32 offsets[] = {NV_PFALCON_FALCON_MAILBOX0, NV_PFALCON_FALCON_MAILBOX1};
+                    const NVU32 arguments[] = {plan.sequence.mailbox0Input, plan.sequence.mailbox1Input};
+                    for (NVU32 word = 0; word < 2; ++word) {
+                        r.lastStep.reg = nvSecFalconReg(offsets[word]);
+                        r.lastStep.value = arguments[word];
+                        if (!nvGspBooterSec2RunRead(io, r.lastStep.reg, &value, r)) {
+                            advance = false;
+                            break;
+                        }
+                        if (value != arguments[word]) {
+                            nvGspBooterSec2RunFault(r, NV_GSP_SEC2_RUN_ERR_EVIDENCE);
+                            advance = false;
+                            break;
+                        }
+                    }
+                }
+                break;
             default: break; // diagnostic reads do not seed completion facts
             }
             break;
@@ -597,14 +618,12 @@ static inline NVGspBooterSec2RunStatus nvGspRunBooterSec2(
                     r.haltVerdict, r.mailbox0Available, r.mailbox0Value, r.mailbox1Available, r.mailbox1Value);
                 if (!r.firmwareLoadComplete || r.wprMailboxIssuedMask != 3 || !r.startIssued || !r.haltAttempted)
                     nvGspBooterSec2RunFault(r, NV_GSP_SEC2_RUN_ERR_EVIDENCE);
+                else if (nvFalconIsHalted(r.lateFacts.beforeStartCpuctl) &&
+                         !r.runningObservedAfterStart && r.mailbox0Value == plan.sequence.mailbox0Input)
+                    nvGspBooterSec2RunFault(r, NV_GSP_SEC2_RUN_ERR_EVIDENCE);
                 else if (completion == NV_GSP_SEC2_COMPLETION_MAILBOX_FAILURE)
                     nvGspBooterSec2RunFault(r, NV_GSP_SEC2_RUN_ERR_MAILBOX);
                 else if (completion != NV_GSP_SEC2_COMPLETION_OK)
-                    nvGspBooterSec2RunFault(r, NV_GSP_SEC2_RUN_ERR_EVIDENCE);
-                // With a pre-existing halt and a zero mailbox argument, the
-                // final reads could be identical even if STARTCPU was dropped.
-                else if (plan.sequence.mailbox0Input == 0 && !r.runningObservedAfterStart &&
-                         nvFalconIsHalted(r.lateFacts.beforeStartCpuctl))
                     nvGspBooterSec2RunFault(r, NV_GSP_SEC2_RUN_ERR_EVIDENCE);
                 else r.status = NV_GSP_SEC2_RUN_OBSERVED_COMPLETE;
             }

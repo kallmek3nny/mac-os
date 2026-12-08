@@ -78,9 +78,9 @@ template <typename Check> static Fixture make(Check check)
     f.meta.frtsOffset = 0x123400000ull; f.meta.frtsSize = 0x100000;
     f.meta.gspFwWprStart = 0x20000; f.meta.gspFwWprEnd = 0x123500000ull; f.meta.fbSize = 0x124000000ull;
     NVFwsecFrtsInput in = {b, static_cast<NVU32>(f.rom.size()), 0x40, false, 0, &f.meta};
-    NVFwsecFrtsPlan prepared = {};
-    f.image.assign(b + 0x3ac, b + 0xbac);
-    check("production FWSEC command preparation", nvFwsecFrtsBuildDmem(&in, f.image.data() + 0x200, 0x600, &prepared) == NV_FWSEC_FRTS_OK);
+    f.image.resize(0x800);
+    check("production FWSEC image preparation", nvFwsecFrtsBuildV3Image(&in, f.image.data(),
+        static_cast<NVU32>(f.image.size())) == NV_FWSEC_EXEC_OK);
     NVFwsecFrtsExecInput runtime = {};
     runtime.normalBoot = runtime.bareMetalSilicon = runtime.gspClient = runtime.riscvEnabledBeforePrepare = true;
     runtime.coherentSysmem = runtime.contiguousGpuMapping = true;

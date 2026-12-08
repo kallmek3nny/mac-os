@@ -238,9 +238,62 @@ static inline NVFwsecFrtsExecVerdict nvFwsecFrtsExecValidate(const NVFwsecFrtsEx
     return NV_FWSEC_EXEC_OK;
 }
 
-// Validate a full private V3 image, not merely a caller-asserted "prepared"
-// flag. Code/padding must equal ROM and the DMEM slice must equal the existing
-// command builder's byte projection. All refusal paths leave *out untouched.
+// Internal geometry shared by private image construction and validation.
+static inline NVFwsecFrtsExecVerdict nvFwsecFrtsDescribeV3Image(
+    const NVFwsecFrtsInput *in, NVFwsecFrtsPlan &prepared, NVU32 &offset, NVU32 &bytes)
+{
+    if (nvFwsecFrtsPlan(in, &prepared) != NV_FWSEC_FRTS_OK)
+        return NV_FWSEC_EXEC_ERR_PREPARATION;
+    if (prepared.descriptor.descVersion != NV_FWSEC_DESC_VERSION_V3)
+        return NV_FWSEC_EXEC_ERR_V2_LOADER;
+    const NVU32 desc = prepared.descriptor.descOffset;
+    // The preparation plan bounds this complete aligned V3 span in the ROM.
+    offset = desc + prepared.descriptor.descSize;
+    bytes = (NVU32)nvGspWprAlignUp(nvFwsecRead32(in->vbios, desc + 4), NV_FWSEC_EXEC_BLOCK_BYTES);
+    return NV_FWSEC_EXEC_OK;
+}
+
+static inline unsigned char nvFwsecFrtsV3ImageByte(const NVFwsecFrtsInput &in,
+    const NVFwsecFrtsPlan &prepared, NVU32 sourceOffset)
+{
+    if (sourceOffset >= prepared.dmemSourceOffset &&
+        sourceOffset - prepared.dmemSourceOffset < prepared.dmemBytes)
+        return nvFwsecFrtsPreparedDmemByte(in, prepared, sourceOffset - prepared.dmemSourceOffset);
+    return in.vbios[sourceOffset];
+}
+
+// Size the private image before allocation. Zero means preparation refused.
+static inline NVU32 nvFwsecFrtsV3ImageBytes(const NVFwsecFrtsInput *in)
+{
+    NVFwsecFrtsPlan prepared = {};
+    NVU32 offset = 0, bytes = 0;
+    return nvFwsecFrtsDescribeV3Image(in, prepared, offset, bytes) == NV_FWSEC_EXEC_OK ? bytes : 0;
+}
+
+// Populate the caller's private DMA buffer. The caller owns the mapping and
+// keeps the VBIOS and metadata stable until both preparation and planning finish.
+// Refusals leave the destination untouched, as does capacity beyond the image.
+static inline NVFwsecFrtsExecVerdict nvFwsecFrtsBuildV3Image(
+    const NVFwsecFrtsInput *in, unsigned char *image, NVU32 capacity)
+{
+    if (!in) return NV_FWSEC_EXEC_ERR_INPUT;
+    if (!image) return NV_FWSEC_EXEC_ERR_OUTPUT;
+    NVFwsecFrtsPlan prepared = {};
+    NVU32 offset = 0, bytes = 0;
+    const auto verdict = nvFwsecFrtsDescribeV3Image(in, prepared, offset, bytes);
+    if (verdict != NV_FWSEC_EXEC_OK) return verdict;
+    if (capacity < bytes) return NV_FWSEC_EXEC_ERR_PRIVATE_IMAGE;
+    if (nvFwsecFrtsAliases(image, bytes, in, sizeof(*in)) ||
+        nvFwsecFrtsAliases(image, bytes, in->vbios, in->vbiosBytes) ||
+        nvFwsecFrtsAliases(image, bytes, in->wprMeta, sizeof(*in->wprMeta)))
+        return NV_FWSEC_EXEC_ERR_ALIAS;
+    for (NVU32 i = 0; i < bytes; ++i)
+        image[i] = nvFwsecFrtsV3ImageByte(*in, prepared, offset + i);
+    return NV_FWSEC_EXEC_OK;
+}
+
+// Check the whole private image, including ROM padding, against preparation.
+// All refusal paths leave *out untouched.
 static inline NVFwsecFrtsExecVerdict nvFwsecFrtsPlanExecution(
     const NVFwsecFrtsInput *in, const unsigned char *privateImage, NVU32 privateBytes,
     const NVFwsecFrtsExecInput *runtime, NVFwsecFrtsExecPlan *out)
@@ -248,13 +301,9 @@ static inline NVFwsecFrtsExecVerdict nvFwsecFrtsPlanExecution(
     if (!in || !runtime || !privateImage) return NV_FWSEC_EXEC_ERR_INPUT;
     if (!out) return NV_FWSEC_EXEC_ERR_OUTPUT;
     NVFwsecFrtsExecPlan p = {};
-    if (nvFwsecFrtsPlan(in, &p.prepared) != NV_FWSEC_FRTS_OK)
-        return NV_FWSEC_EXEC_ERR_PREPARATION;
-    if (p.prepared.descriptor.descVersion == NV_FWSEC_DESC_VERSION_V2)
-        return NV_FWSEC_EXEC_ERR_V2_LOADER;
+    const auto preparation = nvFwsecFrtsDescribeV3Image(in, p.prepared, p.imageFileOffset, p.imageBytes);
+    if (preparation != NV_FWSEC_EXEC_OK) return preparation;
     const NVU32 desc = p.prepared.descriptor.descOffset;
-    p.imageFileOffset = desc + p.prepared.descriptor.descSize; // bounded by preparation
-    p.imageBytes = (NVU32)nvGspWprAlignUp(nvFwsecRead32(in->vbios, desc + 4), NV_FWSEC_EXEC_BLOCK_BYTES);
     p.imemBytes = p.prepared.dmemSourceOffset - p.imageFileOffset;
     p.imemPa = nvFwsecRead32(in->vbios, desc + 16);
     p.imemVa = nvFwsecRead32(in->vbios, desc + 24);
@@ -276,9 +325,7 @@ static inline NVFwsecFrtsExecVerdict nvFwsecFrtsPlanExecution(
         nvFwsecFrtsAliases(out, sizeof(*out), privateImage, privateBytes))
         return NV_FWSEC_EXEC_ERR_ALIAS;
     for (NVU32 i = 0; i < p.imageBytes; ++i) {
-        const unsigned char expected = i >= p.imemBytes && i - p.imemBytes < p.prepared.dmemBytes
-            ? nvFwsecFrtsPreparedDmemByte(*in, p.prepared, i - p.imemBytes)
-            : in->vbios[p.imageFileOffset + i];
+        const unsigned char expected = nvFwsecFrtsV3ImageByte(*in, p.prepared, p.imageFileOffset + i);
         if (privateImage[i] != expected) return NV_FWSEC_EXEC_ERR_PRIVATE_IMAGE;
     }
     *out = p;

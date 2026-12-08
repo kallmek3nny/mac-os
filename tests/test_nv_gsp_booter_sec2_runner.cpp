@@ -85,6 +85,7 @@ struct Sim {
     bool scrubStuck = false, fullInitially = false, fullAfterFirst = false, dmaStuck = false;
     bool started = false, haltStuck = false, dropStart = false;
     bool initiallyHalted = false, sampleRunningBeforeHalt = false;
+    NVU32 droppedWriteReg = ~0u;
     bool freezeClock = false, freezeAfterDma = false, freezeAfterStart = false;
     bool clockAvailable = true, clockBackwardsAfterDma = false, failClockAfterHaltRead = false;
     bool lateHaltSample = false, haltReadSeen = false;
@@ -125,6 +126,7 @@ struct Sim {
     {
         Sim &s = *static_cast<Sim *>(ctx);
         s.journal.push_back({'w', reg, value});
+        if (reg == s.droppedWriteReg) return;
         s.regs[reg] = value;
         if (reg == 0x8403c0) {
             if (!(value & 1)) s.releaseSeen = true;
@@ -330,6 +332,26 @@ static void testHaltAndReadback(const Fixture &f)
     const auto completed = run(zeroLowWord, running, NV_GSP_SEC2_RUN_OBSERVED_COMPLETE);
     checkBool("a running sample followed by halt and success can retire WPR",
               completed.runningObservedAfterStart && completed.successAvailable && !completed.retainWprMeta);
+
+    Sim fast; fast.initiallyHalted = true;
+    const auto fastCompleted = run(f, fast, NV_GSP_SEC2_RUN_OBSERVED_COMPLETE);
+    checkBool("verified nonzero argument permits completion before the first poll",
+              !fastCompleted.runningObservedAfterStart && fastCompleted.successAvailable && !fastCompleted.retainWprMeta);
+    Sim noStart; noStart.initiallyHalted = noStart.dropStart = true;
+    const auto unchanged = run(f, noStart, NV_GSP_SEC2_RUN_ERR_EVIDENCE);
+    checkBool("unchanged nonzero mailbox remains an argument rather than a firmware status",
+              unchanged.haltWithinBudget && unchanged.mailbox0Value == f.plan.sequence.mailbox0Input &&
+              unchanged.quarantineWprMeta && !unchanged.recoveryAvailable);
+    for (NVU32 reg : {0x840040u, 0x840044u}) {
+        Sim droppedMailbox;
+        droppedMailbox.initiallyHalted = droppedMailbox.dropStart = true;
+        droppedMailbox.regs[reg] = 0;
+        droppedMailbox.droppedWriteReg = reg;
+        const auto rejected = run(f, droppedMailbox, NV_GSP_SEC2_RUN_ERR_EVIDENCE);
+        checkBool("an unverified argument refuses before STARTCPU and retains WPR",
+                  rejected.faultStep.reg == reg && rejected.faultReadAvailable && rejected.faultValue == 0 &&
+                  !rejected.startIssued && !droppedMailbox.startWrites && rejected.quarantineWprMeta);
+    }
 }
 
 static void testUnavailable(const Fixture &f)

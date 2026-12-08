@@ -626,6 +626,43 @@ static NVFwsecFrtsExecInput execRuntime(NVU32 imageBytes)
     return r;
 }
 
+static void testPrivateV3ImageBuilder()
+{
+    auto f = execFixture();
+    put32(f.rom.data(), f.desc + 4, 0x801);
+    const auto in = f.input();
+    const auto expected = preparedExecImage(f);
+    const auto originalRom = f.rom;
+    const NVU32 imageBytes = nvFwsecFrtsV3ImageBytes(&in);
+    checkValue("V3 allocation includes rounded ROM padding", imageBytes, 0x900);
+    std::vector<unsigned char> privateImage(expected.size() + 16, 0x6d);
+    const auto untouched = privateImage;
+    checkValue("short private mapping refuses before writing",
+               nvFwsecFrtsBuildV3Image(&in, privateImage.data(), imageBytes - 1), NV_FWSEC_EXEC_ERR_PRIVATE_IMAGE);
+    checkBool("short mapping leaves the entire destination intact", privateImage == untouched);
+    checkValue("private image cannot overwrite the captured ROM",
+               nvFwsecFrtsBuildV3Image(&in, f.rom.data(), imageBytes), NV_FWSEC_EXEC_ERR_ALIAS);
+    checkBool("alias refusal preserves the ROM", f.rom == originalRom);
+    checkValue("production builder fills a caller-owned mapping",
+               nvFwsecFrtsBuildV3Image(&in, privateImage.data(), static_cast<NVU32>(privateImage.size())), NV_FWSEC_EXEC_OK);
+    checkBytes("full image agrees with the original ROM copy and DMEM builder",
+               privateImage.data(), expected.data(), expected.size());
+    checkBytes("extra mapping capacity stays untouched", privateImage.data() + expected.size(),
+               untouched.data() + expected.size(), untouched.size() - expected.size());
+    NVFwsecFrtsExecPlan plan = {};
+    const auto runtime = execRuntime(imageBytes);
+    checkValue("built bytes pass production execution planning",
+               nvFwsecFrtsPlanExecution(&in, privateImage.data(), imageBytes, &runtime, &plan), NV_FWSEC_EXEC_OK);
+
+    const auto legacy = v2();
+    const auto legacyInput = legacy.input();
+    const auto beforeRefusal = privateImage;
+    checkValue("V2 is refused by the V3 image sizer", nvFwsecFrtsV3ImageBytes(&legacyInput), 0);
+    checkValue("V2 cannot be materialized as V3",
+               nvFwsecFrtsBuildV3Image(&legacyInput, privateImage.data(), imageBytes), NV_FWSEC_EXEC_ERR_V2_LOADER);
+    checkBool("V2 refusal preserves the destination", privateImage == beforeRefusal);
+}
+
 static NVFwsecFrtsExecFacts execFacts()
 {
     return {true, 0x400, true, 0x111, true, 0x40};
@@ -941,6 +978,7 @@ int main()
     testOutputContract();
     testVerdictNames();
     testExecutionTrace();
+    testPrivateV3ImageBuilder();
     testExecutionRefusals();
     testExecutionBoundariesAndFacts();
     testExecutionCompletion();
