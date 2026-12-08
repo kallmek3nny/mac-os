@@ -140,11 +140,21 @@ native Intel AGX backend report and the Rosetta AGX survey indexed below.
 In Golden Gate arm64e, G17P's configuration vtable at `0x26bc14330` resolves compute
 factory slot `+0x30` to `AGCLLVMGen6TargetConfig::createMetalComputeShader`. That factory
 calls `AGCLLVMUserComputeKernelG10`'s constructor at `0x2292e8610`. The kernel's primary
-vtable then has `AGCLLVMUserComputeKernelG10::addInitCompilePass` at `+0x30`. This joins
-the G17P target configuration to the G10 compute initializer at the object level.
+vtable then has `AGCLLVMUserComputeKernelG10::addInitCompilePass` at `+0x30`.
+`AGCComputeFunction::createLLVMObject` dispatches the factory slot. Later,
+`AGCLLVMUserObject::translatorCompile` calls the kernel's initializer slot at
+`0x229349730` with the authentication discriminator `0x0b05`, which matches the
+slide-v5 vtable entry. Tahoe arm64e makes the same slot call at `0x1ad023618`.
+Native Intel Tahoe and Golden Gate Rosetta show the same adjacent `+0x28` then
+`+0x30` calls in `translatorCompile`.
+[Compute factory caller](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/AGXCompilerCore-C0B5DAB1-5876-36F9-813C-C514BE1F19A3.asm:597692>) ·
 [G17P vtable installation](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/AGXCompilerCore-C0B5DAB1-5876-36F9-813C-C514BE1F19A3.asm:454789>) ·
 [Gen6 compute factory](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/AGXCompilerCore-C0B5DAB1-5876-36F9-813C-C514BE1F19A3.asm:502351>) ·
-[G10 vtable installation](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/AGXCompilerCore-C0B5DAB1-5876-36F9-813C-C514BE1F19A3.asm:147941>)
+[G10 vtable installation](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/AGXCompilerCore-C0B5DAB1-5876-36F9-813C-C514BE1F19A3.asm:147941>) ·
+[Golden Gate initializer call](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/AGXCompilerCore-C0B5DAB1-5876-36F9-813C-C514BE1F19A3.asm:250058>) ·
+[Tahoe arm64e caller](<D:/metalre-scratch/macos-26-27/25G83-arm64e/userspace-survey/AGXCompilerCore-48B7C651-945A-31AD-AAC2-D9AAF6E86904.asm:234622>) ·
+[Native Intel caller](<D:/metalre-scratch/macos-26-27/25G342-x86_64h/userspace-survey/AGXCompilerCore-BA6A8037-C119-33CD-B122-84CDE0A40AF3.asm:235303>) ·
+[Rosetta caller](<F:/metalre-26-27-archive/26B131-rosetta-survey/AGXCompilerCore-CFC10B1C-DFD9-33AB-AF89-1BA1C7B4A08B.asm:231676>)
 
 The pass-order reports recover four proprietary pass classes at the `PassModel` and
 `PassInfoMixin` level on both arm64e builds. They are
@@ -596,11 +606,13 @@ and emission for G13 or G17P have not been tested.
 [Apple's Metal translator documentation](https://developer.apple.com/documentation/metal/compiling-binary-archives-from-a-custom-configuration-script)
 
 The original Tahoe `MTLECBE.metallib` supplies a small offline probe. Its entry
-`progressTrackKernel` performs one aligned 32-bit store and returns. A compute pipeline
-description can name that entry directly. Apple documents `applegpu_g13g` as an archive
-target. The preserved compiler images contain `applegpu_g17p`, but support for that target
-in the public translator is unverified.
+`progressTrackKernel` performs one aligned 32-bit store and returns. The probe bundle
+contains the original library beside a `.mtlp-json` that names that entry as its only
+compute pipeline. Both files match across the scratch and archive copies. Apple
+documents `applegpu_g13g` as an archive target. The preserved compiler images contain
+`applegpu_g17p`, but support for that target in the public translator is unverified.
 [Tahoe probe AIR](<D:/metalre-scratch/macos-26-27/25G83-arm64e/lowering/air-ir/MTLECBE.metallib/000-progressTrackKernel.ll>) ·
+[Archived probe bundle](<F:/metalre-26-27-archive/compiler-decompilation/25G83-arm64e/lowering/metal-tt-probe/>) ·
 [Apple archive targets](https://developer.apple.com/documentation/metal/creating-binary-archives-from-device-built-pipeline-state-objects)
 
 The relevant retained Metal symbol survey is in
