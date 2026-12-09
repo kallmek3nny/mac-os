@@ -298,9 +298,15 @@ metadata references and function attribute-group IDs, the Golden Gate definition
 at the five barrier calls. All three variants use a read/write threadgroup buffer at
 slot `0` and a read/write device buffer at slot `30`. The scan indexes 1,024 32-bit
 scratch elements, implying at least 4 KiB when `tid == 0` participates. The AIR supplies
-no fixed workgroup size or scratch allocation length. The actual dispatch geometry
-and compiler request are still unknown.
+no fixed workgroup size or scratch allocation length. Static Tahoe `25G342` ICL, KBL,
+AMD X5000 and AMD X6000 driver call sites bind `emulationObjectPrefixSumPSO` for one
+threadgroup of `(512, 1, 1)` and request 8,192 dynamic threadgroup bytes at slot `0`.
+The corresponding AGX dispatch dimensions and scratch request remain unverified.
 [Intel AIR](<D:/metalre-scratch/macos-26-27/25G342-x86_64h/runtime/air-ir/default.metallib/000-object_prefix_sum_kernel.ll>)
+[ICL dispatch](<D:/metalre-scratch/macos-26-27/25G342-x86_64h/core-userspace-survey/AppleIntelICLGraphicsMTLDriver-298157D9-63D0-37A4-8ED0-985F44C0B242.asm:74432>) ·
+[KBL dispatch](<D:/metalre-scratch/macos-26-27/25G342-x86_64h/userspace-survey/AppleIntelKBLGraphicsMTLDriver-C3E90EC8-4EA0-3D6F-A7AE-CB87D5AE2BFC.asm:75611>) ·
+[X5000 dispatch](<D:/metalre-scratch/macos-26-27/25G342-x86_64h/userspace-survey/AMDRadeonX5000MTLDriver-83B518DD-1953-3182-B556-B3744790E600.asm:367746>) ·
+[X6000 dispatch](<D:/metalre-scratch/macos-26-27/25G342-x86_64h/userspace-survey/AMDRadeonX6000MTLDriver-F89F483D-39AC-368D-B9D9-FB689179EFD2.asm:370294>)
 
 Both arm64e `AGCLLVMAirBuiltinsGen3::buildWGBarrier` bodies remap the first operand
 with `(flags & ~16) | ((flags & 16) >> 4)`. Tahoe builds a two-operand target-side LLVM
@@ -380,8 +386,10 @@ opcode `0x1ea`, tier `7`, cache policy `0` and persistence `0`. If the saved sca
 `(2, 1)` barrier survives the earlier workgroup-to-SIMD rewrite and reaches this
 path with those settings, the machine pass calls the fence helper with mask `7`,
 inserts the central opcode with immediate `0`, then calls the helper with mask `6`.
-The result below is the static insertion order for one barrier. The effective request
-and final scheduled stream for the selected kernel remain unobserved.
+The result below is the static insertion order for one barrier. The registered Tahoe
+emitter reproduced all five byte pairs in emulation with the supplied G13 feature bit,
+decoded opcode descriptors and immediate operands. The effective request and final
+scheduled stream for the selected kernel remain unobserved.
 
 | Opcode and immediate operands | AGX2 bytes |
 |---|---|
@@ -400,7 +408,8 @@ return directly after seeding the byte buffer.
 [Tahoe machine insertion](<D:/metalre-scratch/macos-26-27/25G83-arm64e/userspace-survey/libLLVM.dylib-E1488B3D-7D0B-3D47-8224-A69B937C9B95.asm:301828>) ·
 [Pre-barrier operands](<D:/metalre-scratch/macos-26-27/25G83-arm64e/userspace-survey/libLLVM.dylib-E1488B3D-7D0B-3D47-8224-A69B937C9B95.asm:309905>) ·
 [Post-barrier operands](<D:/metalre-scratch/macos-26-27/25G83-arm64e/userspace-survey/libLLVM.dylib-E1488B3D-7D0B-3D47-8224-A69B937C9B95.asm:310213>) ·
-[Tahoe emitter](<D:/metalre-scratch/macos-26-27/25G83-arm64e/userspace-survey/libLLVM.dylib-E1488B3D-7D0B-3D47-8224-A69B937C9B95.asm:1017645>)
+[Tahoe emitter](<D:/metalre-scratch/macos-26-27/25G83-arm64e/userspace-survey/libLLVM.dylib-E1488B3D-7D0B-3D47-8224-A69B937C9B95.asm:1017645>) ·
+[Archived Tahoe emitter replay](<F:/metalre-26-27-archive/compiler-decompilation/25G83-arm64e/lowering/Tahoe-AGX2-mc-emitter-probe.txt>)
 
 ### Scoped barrier candidates in the Golden Gate AGX2 emitter
 
@@ -653,10 +662,24 @@ CRC-verified APFS walks of Tahoe's App Cryptex and Golden Gate's upgrade ramdisk
 found zero metallibs.
 Apple's CDN returned readable ZIP central directories through HTTP ranges. They
 identify stored main OS members of 10,334,765,056 bytes for Tahoe and 11,274,289,152
-bytes for Golden Gate. The targeted `ipsw extract --ranged` filesystem scans timed
-out without yielding either shader file.
+bytes for Golden Gate. Initial filesystem range scans timed out. Anchoring the scan
+at the driver bundle paths recovered 16 Tahoe and 25 Golden Gate metallibs in about
+9.2 MB and 22.0 MB of HTTP range payload, respectively. The 23 SHA-256-distinct runtime
+AIR files contain 3,690 wrapped modules, with zero G17P name or digest matches. The
+newly read Golden Gate `Archive_release.metallib` matches the original 132-object
+sample byte-for-byte. `Archive_release_gen2.metallib` adds an independent subtype
+`0x143` archive with 40 compute objects and an empty embedded AIR section. Its 40 names
+and 40 module hashes are disjoint from the original archive's. None match the 3,690
+runtime modules by name or hash. Its names also miss the preserved Golden Gate framework
+AIR definitions, and the two offline probe libraries match by neither name nor hash.
+The targeted driver resources yielded neither `Shaders_release.metallib` nor a G13
+native archive.
 [Tahoe manifest](<D:/metalre-scratch/macos-26-27/25G83-BuildManifest.plist:12157>) ·
-[Golden Gate manifest](<D:/metalre-scratch/macos-26-27/26B131-BuildManifest.plist:13213>)
+[Golden Gate manifest](<D:/metalre-scratch/macos-26-27/26B131-BuildManifest.plist:13213>) ·
+[Main OS inventory](<F:/metalre-26-27-archive/compiler-decompilation/main-os-metallib-inventory.json>) ·
+[Tahoe extracted resources](<F:/metalre-26-27-archive/compiler-decompilation/25G83-arm64e/lowering/main-os-shader-anchored/>) ·
+[Golden Gate extracted resources](<F:/metalre-26-27-archive/compiler-decompilation/26B131-arm64e/lowering/main-os-shader-anchored/>) ·
+[Gen2 name and hash comparison](<F:/metalre-26-27-archive/compiler-decompilation/g17p-gen2-air-comparison.json>)
 
 The legacy decoder labels 807 offsets `threadgroup_barrier` and 797 `memory_barrier`.
 Every label follows an unresolved word since the preceding symbol. Across all 132 raw
@@ -676,6 +699,14 @@ One representative of each of the six byte forms re-encoded exactly.
 [Decode call path](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/libLLVM.dylib-BF7E705C-2FE2-3C0C-AAA8-D67D03B9D9E0.asm:1626709>) ·
 [Archived decoder replay](<F:/metalre-26-27-archive/compiler-decompilation/26B131-arm64e/lowering/AGX3-G17P-native-decoder-replay.txt>) ·
 [Replay source](<D:/metalre-scratch/macos-26-27/26B131-arm64e/lowering/probe-agx3-g17p-native-decoder.py>)
+
+The same decoder walked all 126 symbol-delimited spans and 4,224,908 code bytes in
+the 40 Gen2 objects. It decoded 193 enum `4` barriers, all from `_agc.main`. Counts
+were 142 for `07 04 54 61 09 00`, 40 for `07 04 54 85 08 00` and 11 for
+`07 04 64 85 08 00`. A representative of each form re-encoded exactly. The first
+form matches the conditional scan replay in both independent archives.
+[Gen2 decoder replay](<F:/metalre-26-27-archive/compiler-decompilation/26B131-arm64e/lowering/AGX3-G17P-gen2-native-decoder-replay.txt>) ·
+[Gen2 raw code and tentative legacy listings](<F:/metalre-26-27-archive/compiler-decompilation/26B131-arm64e/lowering/agx-g17p-gen2-native-validated/>)
 
 | USC enum `4` bytes | Decoded count |
 |---|---:|
@@ -796,6 +827,17 @@ digest remain unverified.
 [G17P digest fields](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/AGXMetalG17P-476834F4-98A2-3A52-B16C-2FFEA467AB9B.asm:2196753>) ·
 [G13G request](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/AGXMetal13_3-0A57038E-467A-3697-94C2-0220A1C4AE8D.asm:447538>)
 
+The default framework descriptor supplies `maxTotalThreadsPerThreadgroup = 0` and
+required threads `(0, 0, 0)`. G13G copies that maximum into its compute key at `+0x38`.
+`ValidateMaxTTPTGKernelPass` then reconciles the AIR metadata and the request's maximum
+before the barrier optimizer. The saved AIR lacks a maximum, so both zero inputs leave
+the effective maximum at zero and skip the `1..32` rewrite gate for that reconstructed
+request. The G13G driver can calculate a public pipeline maximum after a zero compiler
+reply. The AGX request and public pipeline value for this kernel remain unobserved.
+[G13G descriptor maximum](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/AGXMetal13_3-0A57038E-467A-3697-94C2-0220A1C4AE8D.asm:446959>) ·
+[Validation pass](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/AGXCompilerCore-C0B5DAB1-5876-36F9-813C-C514BE1F19A3.asm:159972>) ·
+[Driver reply fallback](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/AGXMetal13_3-0A57038E-467A-3697-94C2-0220A1C4AE8D.asm:671883>)
+
 The shipped G17P `AIR_HASHES` table provides a complete stored example. The row for
 `bitonicSortPairs16` carries tags `0`, `0x402` and `0x403`, with the primary module
 digest, 32 zero bytes and SHA-256 of the empty string. Applying the recovered key
@@ -847,12 +889,25 @@ The hardware stepping that loads this payload still needs a live observation.
 ### Host to firmware
 
 `AGXCLWorkQueue::submitCommand` prepares the compute command through its channel and
-enqueues an `AGXWorkQueue::submitCommandToFirmware` block. The block loads the producer
+enqueues an `AGXWorkQueue::submitCommandToFirmware` block with the work queue, channel
+and descriptor. The block loads the producer
 index from channel `+0xf4`, uses capacity at `+0x58`, and writes one eight-byte entry at
 `ring_base[producer % capacity]`, with the base pointer at `+0xe8`. The worker increments
 the producer index. The sequence occurs at `0xfffffe0008959774` on Tahoe and
 `0xfffffe0008b3f100` on Golden Gate. This is the work queue ring. The control ring below
 uses a different record format.
+[Tahoe work queue](<D:/metalre-scratch/macos-26-27/25G83-arm64e/firmware-execution/AGXG13G.md:101>) ·
+[Golden Gate work queue](<D:/metalre-scratch/macos-26-27/26B131-arm64e/firmware-execution/AGXG13G.md:101>)
+
+In Golden Gate, `AGXFirmware::submitCLChannel` reserves an
+`AGFIAcceleratorDataMasterEntry`, passes data-master value `2` and the channel to the
+entry writer, issues `dmb ish`, and advances the ring producer index modulo 256.
+`AGXArmFirmware::submitCLChannel` can then send the compute mailbox word
+`0x83000000000002 | ((index & 7) << 2)`. Tahoe has the same wrapper and handoff to the
+base compute submitter. Submission of the selected AIR kernel remains unobserved.
+[Golden Gate data-master ring](<D:/metalre-scratch/macos-26-27/26B131-arm64e/kernel-survey/com.apple.AGXG13G-0F32D385-4EE0-3F1D-9F0A-7AEBDD39E4CF.asm:73740>) ·
+[Golden Gate mailbox word](<D:/metalre-scratch/macos-26-27/26B131-arm64e/kernel-survey/com.apple.AGXG13G-0F32D385-4EE0-3F1D-9F0A-7AEBDD39E4CF.asm:111997>) ·
+[Tahoe wrapper](<D:/metalre-scratch/macos-26-27/25G83-arm64e/kernel-survey/com.apple.AGXG13G-9590C128-01B2-3A95-8BD4-132CC8984315.asm:109356>)
 
 `AGXArmFirmware::notifyFirmwareStarted` sends `0x81` in bits 48–55 and copies the low
 44 bits of the initialization address into the message on both builds. The Tahoe kick
@@ -1008,11 +1063,49 @@ post-processing groups:
 `rtkit-data-master-registration.md` shows their use by the scheduler. The compute
 callback updates its channel in-flight count at `+0x9c` on Tahoe and `+0x70` on Golden
 Gate. After writing the consumer index, it can call the RTKit cache clean/invalidate
-helper. The ordinary stamp-retirement path can publish a buffered successor at the
-current stamp plus 256 and set event bit `0x8` for firmware waiters. On the host,
-`drainFirmwareRings` reads 72-byte statistics records through the firmware ring validator.
-The recovered paths have yet to connect the firmware event or consumer index to a host
-routine that retires the same compute command. Live completion remains unverified.
+helper. In both builds `AGXCLChannelSKU::submitBuffer` writes a type-3 stamp record
+with two addresses at `+0x298` and `+0x2a0`, a value at `+0x2a8` and an event stamp
+index at `+0x2ac`. The firmware post-processing callback uses command `+0x2b0` to
+choose a slot in the array at stamp-state `+0x74`, stores `command + 0x298` in that
+slot, and sets the corresponding pending bit at stamp-state `+0x70`. The ordinary
+stamp-retirement path can publish a buffered successor at the current stamp plus
+256 and set event bit `0x8` for firmware waiters.
+[Tahoe stamp fields](<D:/metalre-scratch/macos-26-27/25G83-arm64e/kernel-survey/com.apple.AGXG13G-9590C128-01B2-3A95-8BD4-132CC8984315.asm:37889>) ·
+[Golden Gate stamp fields](<D:/metalre-scratch/macos-26-27/26B131-arm64e/kernel-survey/com.apple.AGXG13G-0F32D385-4EE0-3F1D-9F0A-7AEBDD39E4CF.asm:38503>) ·
+[Tahoe firmware type-3 path](<D:/metalre-scratch/macos-26-27/25G83-arm64e/firmware-execution/rtkit-compute-post.asm:267>) ·
+[Golden Gate firmware type-3 path](<D:/metalre-scratch/macos-26-27/26B131-arm64e/firmware-execution/rtkit-compute-post.asm:268>)
+
+### Firmware stamp publication and host event consumption
+
+The b100 producer snapshots the stamp state, collects the pending bit and entry from
+`+0x70` and `+0x74`, and clears the live copies. At `0xffffff800001acb0` on Tahoe and
+`0xffffff800001b754` on Golden Gate, it loads the saved record pointer. It reads the
+address pair and the value/index pair from the record, stores the value through the
+first address, and sets the event's bit for that index. The publish path writes type `1`
+at record `+0x0`, two 64-bit stamp masks at `+0x4` and `+0xc`, and a 16-bit count at
+`+0x14`. It copies 72 bytes into a 256-entry firmware event ring, advances the producer
+at ring state `+0x20` between barriers, and sends payload `0x42000000000000` on endpoint
+`0x20`. The send call sites are `0xffffff800001adfc` and `0xffffff800001b8a4`.
+[Tahoe saved-record consumer](<F:/metalre-26-27-archive/compiler-decompilation/25G83-arm64e/firmware-execution/rtkit-stamp-event-producer-full.asm:300>) ·
+[Tahoe event publication](<F:/metalre-26-27-archive/compiler-decompilation/25G83-arm64e/firmware-execution/rtkit-stamp-event-producer-full.asm:326>) ·
+[Golden Gate saved-record consumer](<F:/metalre-26-27-archive/compiler-decompilation/26B131-arm64e/firmware-execution/rtkit-stamp-event-producer-full.asm:294>) ·
+[Golden Gate event publication](<F:/metalre-26-27-archive/compiler-decompilation/26B131-arm64e/firmware-execution/rtkit-stamp-event-producer-full.asm:320>)
+
+The firmware's type-4 producer uses the same event-ring pointer pair and notification.
+On the host, `AGXFirmware::drainFirmwareEventRing` uses a validator at `+0x7d8` on
+Tahoe and `+0x7b0` on Golden Gate. The type-1 branch reads exactly those two stamp masks,
+iterates their set bits as stamp indices `0..127`, calls the event machine with
+`(index, 0)`, and can take the stamps-updated path after the drain. The statistics
+validator used by `drainFirmwareRings` lives at `+0x7a8` and `+0x780`. The matched
+record fields join the firmware producer to the host event consumer statically. The
+shared allocation's host-to-firmware pointer mapping, mailbox receiver dispatch and
+the association from the signalled stamp to a particular host descriptor event and
+submission fence remain unverified. No matched live M1 trace correlates those steps.
+[Tahoe type-1 host consumer](<D:/metalre-scratch/macos-26-27/25G83-arm64e/kernel-survey/com.apple.AGXG13G-9590C128-01B2-3A95-8BD4-132CC8984315.asm:67971>) ·
+[Golden Gate type-1 host consumer](<D:/metalre-scratch/macos-26-27/26B131-arm64e/kernel-survey/com.apple.AGXG13G-0F32D385-4EE0-3F1D-9F0A-7AEBDD39E4CF.asm:69520>) ·
+[Golden Gate post-drain calls](<D:/metalre-scratch/macos-26-27/26B131-arm64e/kernel-survey/com.apple.AGXG13G-0F32D385-4EE0-3F1D-9F0A-7AEBDD39E4CF.asm:70215>) ·
+[Golden Gate type-4 ring write](<D:/metalre-scratch/macos-26-27/26B131-arm64e/firmware-execution/rtkit-data-master-registration.md:1192>)
+
 [Tahoe firmware evidence](<D:/metalre-scratch/macos-26-27/25G83-arm64e/firmware-execution/>)
 [Golden Gate firmware evidence](<D:/metalre-scratch/macos-26-27/26B131-arm64e/firmware-execution/>)
 
