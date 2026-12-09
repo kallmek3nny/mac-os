@@ -821,11 +821,31 @@ G17P sets `0x403` from `ProgramKey<6,0>::getFunctionId` at `0x25136d760`. The ca
 uses the root of the AGX pipeline script, with `ComputeProgramKey::addToDigest` at
 `0x2518f211c` hashing tagged differences from `defaultComputeDescriptor()`. The
 wrapper can also hash serialized vertex-format data. G13G has the same request shape
-with its own ID helper. The actual device-populated program key and complete request
-digest remain unverified.
+with its own ID helper.
 [G17P request](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/AGXMetalG17P-476834F4-98A2-3A52-B16C-2FFEA467AB9B.asm:736426>) ·
 [G17P digest fields](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/AGXMetalG17P-476834F4-98A2-3A52-B16C-2FFEA467AB9B.asm:2196753>) ·
 [G13G request](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/AGXMetal13_3-0A57038E-467A-3697-94C2-0220A1C4AE8D.asm:447538>)
+
+For the reconstructed default request, the G17P compute key factory reads a zero
+buffer mutability bitmap and zero values in the descriptor fields used by the digest.
+The cached key's vtable slot `0x26de36890` resolves to `0x2518f211c`. Emulation of the
+factory and ID wrapper supplied the saved `AIRP`, empty dependency vectors, an
+omitted-field default descriptor and host SHA-256 hooks. The real key digest and
+vertex-format helper ran without supplying hash bytes. Changing the key maximum to
+32 added the two-byte tag `06 00` and four-byte value `20 00 00 00`. The default
+`0x403` candidate is SHA-256 of the empty stream,
+`e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
+[Factory call](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/AGXMetalG17P-476834F4-98A2-3A52-B16C-2FFEA467AB9B.asm:735725>) ·
+[Default descriptor initializer](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/AGXMetalG17P-476834F4-98A2-3A52-B16C-2FFEA467AB9B.asm:2199266>) ·
+[Default vendor ID replay](<F:/metalre-26-27-archive/compiler-decompilation/26B131-arm64e/lowering/G17P-default-vendor-id-probe.txt>)
+
+Combining that G17P candidate with the preserved AIR hash and Rosetta's default
+`0x402` and `0x408` values gives a reconstructed zero-dependency mask `0xf` and
+digest `fd3dcbeae3a77b52653bdef01e5e74a5cf16f4af92f55b24a7c8b9181327eb0a`.
+This calculation assumes the ordinary framework defaults and the replayed G17P
+key state; it is a static G17P candidate for the reconstructed Rosetta default
+script, not a captured device-populated G13G key. A live emitted ID on either AGX
+family remains unverified.
 
 The default framework descriptor supplies `maxTotalThreadsPerThreadgroup = 0` and
 required threads `(0, 0, 0)`. G13G copies that maximum into its compute key at `+0x38`.
@@ -1093,18 +1113,38 @@ at ring state `+0x20` between barriers, and sends payload `0x42000000000000` on 
 
 The firmware's type-4 producer uses the same event-ring pointer pair and notification.
 On the host, `AGXFirmware::drainFirmwareEventRing` uses a validator at `+0x7d8` on
-Tahoe and `+0x7b0` on Golden Gate. The type-1 branch reads exactly those two stamp masks,
-iterates their set bits as stamp indices `0..127`, calls the event machine with
-`(index, 0)`, and can take the stamps-updated path after the drain. The statistics
-validator used by `drainFirmwareRings` lives at `+0x7a8` and `+0x780`. The matched
-record fields join the firmware producer to the host event consumer statically. The
-shared allocation's host-to-firmware pointer mapping, mailbox receiver dispatch and
-the association from the signalled stamp to a particular host descriptor event and
-submission fence remain unverified. No matched live M1 trace correlates those steps.
+Tahoe and `+0x7b0` on Golden Gate. The type-1 branch reads the two stamp masks,
+iterates their set bits as stamp indices `0..127`, and calls the event machine with
+`(index, 0)`; the drain can then take its stamps-updated path. The statistics
+validator used by `drainFirmwareRings` lives at `+0x7a8` and `+0x780`. Golden Gate's
+host initializer loads fields `+0x870` and `+0x890` into the event validator state
+at `+0x7b8` and `+0x7c0`. Separately, mapping handles at `+0x8b0` and `+0x8d0` are
+passed through mapping calls and stored in a host structure. The b100 producer reads
+a ring pointer pair at `+0x1c0` from firmware state reached through its saved
+startup-state pointer. The available static evidence does not prove that these
+host and firmware pointer pairs resolve to the same shared allocation.
+
+The notification payload's upper type bits identify it as type `2` to
+`AGXArmFirmware::receivedMessageFromAKF`; that receiver selects a role object and
+calls its indirect slot `+0x258`. The exact slot target has not been resolved to the
+event-ring drain. The host's separate `handleEvent` path maps interrupt index `4`
+to `drainFirmwareRings(true)`, which invokes the event-ring drain. On command
+submission, the host also updates event barriers and calls
+`generateMTLFenceBarrier` for an `IOGPUEvent`. The inspected code does not join that
+fence event identity to the firmware stamp index or the saved type-3 record.
+Consequently the static producer, type-1 consumer and host fence builder are now
+individually traced, but their cross-address-space allocation, mailbox callback,
+descriptor-to-stamp identity and fence-retirement correlation remain open. No
+matched live M1 trace correlates those steps.
 [Tahoe type-1 host consumer](<D:/metalre-scratch/macos-26-27/25G83-arm64e/kernel-survey/com.apple.AGXG13G-9590C128-01B2-3A95-8BD4-132CC8984315.asm:67971>) ·
 [Golden Gate type-1 host consumer](<D:/metalre-scratch/macos-26-27/26B131-arm64e/kernel-survey/com.apple.AGXG13G-0F32D385-4EE0-3F1D-9F0A-7AEBDD39E4CF.asm:69520>) ·
 [Golden Gate post-drain calls](<D:/metalre-scratch/macos-26-27/26B131-arm64e/kernel-survey/com.apple.AGXG13G-0F32D385-4EE0-3F1D-9F0A-7AEBDD39E4CF.asm:70215>) ·
-[Golden Gate type-4 ring write](<D:/metalre-scratch/macos-26-27/26B131-arm64e/firmware-execution/rtkit-data-master-registration.md:1192>)
+[Golden Gate type-4 ring write](<D:/metalre-scratch/macos-26-27/26B131-arm64e/firmware-execution/rtkit-data-master-registration.md:1192>) ·
+[Golden Gate host validator setup](<D:/metalre-scratch/macos-26-27/26B131-arm64e/kernel-survey/com.apple.AGXG13G-0F32D385-4EE0-3F1D-9F0A-7AEBDD39E4CF.asm:79324>) ·
+[Golden Gate shared ring pointer writes](<D:/metalre-scratch/macos-26-27/26B131-arm64e/kernel-survey/com.apple.AGXG13G-0F32D385-4EE0-3F1D-9F0A-7AEBDD39E4CF.asm:76074>) ·
+[Golden Gate mailbox receiver](<D:/metalre-scratch/macos-26-27/26B131-arm64e/kernel-survey/com.apple.AGXG13G-0F32D385-4EE0-3F1D-9F0A-7AEBDD39E4CF.asm:92481>) ·
+[Golden Gate host interrupt dispatch](<D:/metalre-scratch/macos-26-27/26B131-arm64e/firmware-execution/host-event-handler.md:6>) ·
+[Golden Gate submission fence barrier](<D:/metalre-scratch/macos-26-27/26B131-arm64e/kernel-survey/com.apple.AGXG13G-0F32D385-4EE0-3F1D-9F0A-7AEBDD39E4CF.asm:42610>)
 
 [Tahoe firmware evidence](<D:/metalre-scratch/macos-26-27/25G83-arm64e/firmware-execution/>)
 [Golden Gate firmware evidence](<D:/metalre-scratch/macos-26-27/26B131-arm64e/firmware-execution/>)
