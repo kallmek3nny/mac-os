@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Drive the actual link callbacks against a small simulated registry, without loading a kext."""
+from pathlib import Path
+import subprocess
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parent
+FIXTURE = r'''
+#include <cassert>
+#include <cstring>
+#include <cstdint>
+#include <cstdio>
+#include <map>
+#include <string>
+#define OSDeclareDefaultStructors(x)
+#define OSDefineMetaClassAndStructors(x,y)
+#define OSDynamicCast(t,p) dynamic_cast<t *>(p)
+#define OSSafeReleaseNULL(p) do { if(p) (p)->release(); (p)=nullptr; } while (0)
+using IOReturn = int;
+enum { kIOReturnSuccess, kIOReturnError, kIOReturnExclusiveAccess };
+struct OSObject {
+    int refs = 1;
+    virtual ~OSObject() = default;
+    void retain() { ++refs; }
+    void release() { assert(refs > 0); if (!--refs) delete this; }
+};
+OSObject truth;
+OSObject *kOSBooleanTrue = &truth;
+struct OSString : OSObject {
+    std::string value;
+    static OSString *withCString(const char *s) { auto *o = new OSString; o->value = s; return o; }
+};
+struct OSNumber : OSObject {
+    uint64_t value;
+    static OSNumber *withNumber(uint64_t n, int bits) {
+        assert(bits==32); auto *o = new OSNumber; o->value = n; return o;
+    }
+    uint64_t unsigned64BitValue() { return value; }
+};
+struct IOLock { bool held = false; };
+IOLock *IOLockAlloc() { return new IOLock; }
+void IOLockFree(IOLock *l) { assert(!l->held); delete l; }
+void IOLockLock(IOLock *l) { assert(!l->held); l->held = true; }
+void IOLockUnlock(IOLock *l) { assert(l->held); l->held = false; }
+using OSDictionary = OSObject;
+struct IONotifier;
+struct IOService;
+using Handler = bool(*)(void *,void *,IOService *,IONotifier *);
+const char *kIOAccelTypesKey = "IOAccelTypes", *kIOAccelIndexKey = "IOAccelIndex";
+enum { gIOPublishNotification, gIOTerminatedNotification };
+IONotifier *callbacks[2] = {};
+struct IONotifier {
+    int kind;
+    Handler handler;
+    void *target;
+    void send(IOService *s) { assert(handler(target,nullptr,s,this)); }
+    void remove() { callbacks[kind]=nullptr; delete this; }
+};
+void *gIOServicePlane = &truth;
+IOService *resolved = nullptr, *existing = nullptr;
+bool failPublish = false;
+struct IOService : OSObject {
+    std::string kind, name, failKey;
+    IOService *parent;
+    bool inactive = false;
+    std::map<std::string, OSObject *> props;
+    IOService(const char *k="", IOService *p=nullptr, const char *n="") : kind(k), name(n), parent(p) {}
+    ~IOService() override { for (auto &pair : props) pair.second->release(); }
+    virtual bool start(IOService *p) { parent=p; return true; }
+    virtual void stop(IOService *) {}
+    void registerService() {}
+    bool metaCast(const char *k) { return kind==k; }
+    bool isInactive() { return inactive; }
+    IOService *getProvider() { return parent; }
+    const char *getName() { return name.c_str(); }
+    bool getPath(char *b, int *n, void *plane) {
+        assert(plane==gIOServicePlane && *n>30); strcpy(b,"IOService:/IGPU/GT/bridge"); return true;
+    }
+    static IOService *fromPath(const char *p, void *plane) {
+        if (plane || strcmp(p,"IOService:/IGPU/GT/bridge") || !resolved) return nullptr;
+        resolved->retain(); return resolved;
+    }
+    OSObject *getProperty(const char *k) { return props.count(k) ? props.at(k) : nullptr; }
+    OSObject *copyProperty(const char *k) { auto *v=getProperty(k); if (v) v->retain(); return v; }
+    void removeProperty(const char *k) { if (auto *v=getProperty(k)) { v->release(); props.erase(k); } }
+    bool setProperty(const char *k, OSObject *v) {
+        if (failKey==k) return false;
+        v->retain(); removeProperty(k); props[k]=v; return true;
+    }
+    void setProperty(const char *k,const char *s) { auto *v=OSString::withCString(s); setProperty(k,v); v->release(); }
+    void number(const char *k, int n) { auto *v=OSNumber::withNumber(n,32); setProperty(k,v); v->release(); }
+    IOReturn runPropertyAction(IOReturn (*f)(OSObject *,void *,void *,void *,void *),OSObject *t,void *a) {
+        return f(t,a,nullptr,nullptr,nullptr);
+    }
+    static OSDictionary *serviceMatching(const char *s) { assert(!strcmp(s,"IONDRVFramebuffer")); return new OSDictionary; }
+    static IONotifier *addMatchingNotification(int kind,OSDictionary *,Handler fn,void *t) {
+        if (kind==gIOPublishNotification && failPublish) return nullptr;
+        assert(!callbacks[kind]); auto *n=callbacks[kind]=new IONotifier{kind,fn,t};
+        if (existing && kind==gIOPublishNotification) n->send(existing);
+        return n;
+    }
+};
+using IORegistryEntry=IOService;
+#include "IntelGtDisplayLink.cpp"
+
+int main() {
+    IOService pci("IOPCIDevice"), other("IOPCIDevice"), gt("IntelGtBringup",&pci);
+    IOService bridge("IntelGtAcceleratorBridge",&gt), fb("IONDRVFramebuffer",&pci,".Display_boot");
+    IOService foreign("IONDRVFramebuffer",&other,".Display_boot"), second("IONDRVFramebuffer",&pci,"external");
+    bridge.number("IntelGtBridgeABI",1);
+    gt.number("GTBringupStage",1); gt.number("GTBringupMcrDeviceId",0x9a68); gt.number("GTBringupMcrVendorId",0x8086);
+    for (auto key : {"GTRcsFullMetalMultiClient","GTRcsFullMetalSupported","GTExperimentalRuntimePersistent"})
+        gt.setProperty(key,&truth);
+    resolved=&bridge;
+    { IntelGtDisplayLink link; assert(!link.start(&bridge)); }
+    gt.number("GTBringupStage",4);
+    gt.setProperty("GTBringupError","failed");
+    { IntelGtDisplayLink link; assert(!link.start(&bridge)); }
+    gt.removeProperty("GTBringupError");
+    resolved=&foreign;
+    { IntelGtDisplayLink link; assert(!link.start(&bridge)); }
+    resolved=&bridge;
+    failPublish=true;
+    { IntelGtDisplayLink link; assert(!link.start(&bridge)); assert(!callbacks[1]); }
+    failPublish=false;
+    assert(pci.refs==1 && bridge.refs==1 && foreign.refs==1);
+    IntelGtDisplayLink link;
+    assert(link.start(&bridge));
+    auto publish=[](auto &f){ callbacks[gIOPublishNotification]->send(&f); };
+    publish(foreign); publish(second);
+    assert(foreign.props.empty() && second.props.empty());
+    for (auto key : {kIOAccelIndexKey,kIOAccelTypesKey}) {
+        fb.failKey=key; publish(fb); assert(fb.props.empty() && fb.refs==1);
+        fb.failKey=""; fb.setProperty(key,"existing"); auto *old=fb.getProperty(key);
+        publish(fb); assert(fb.props.size()==1 && fb.getProperty(key)==old);
+        fb.removeProperty(key);
+    }
+    publish(fb); publish(fb);
+    assert(fb.refs==2 && fb.props.size()==2);
+    assert(dynamic_cast<OSNumber *>(fb.getProperty(kIOAccelIndexKey))->value==0);
+    assert(dynamic_cast<OSString *>(fb.getProperty(kIOAccelTypesKey))->value=="IOService:/IGPU/GT/bridge");
+    callbacks[gIOTerminatedNotification]->send(&fb);
+    assert(fb.props.empty() && fb.refs==1);
+    link.stop(&bridge);
+    existing=&fb;
+    IntelGtDisplayLink early;
+    assert(early.start(&bridge) && fb.props.size()==2);
+    fb.setProperty(kIOAccelTypesKey,"other-owner");
+    early.stop(&bridge);
+    assert(fb.props.size()==1 && dynamic_cast<OSString *>(fb.getProperty(kIOAccelTypesKey))->value=="other-owner");
+    assert(!callbacks[0] && !callbacks[1] && pci.refs==1 && fb.refs==1 && bridge.refs==1);
+    puts("PASS simulated registration order, admission, conflicts, partial writes, termination and detach");
+}
+'''
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as directory:
+        work = Path(directory)
+        for header in ('IOKit/IOService.h', 'IOKit/IOLocks.h', 'IOKit/graphics/IOGraphicsInterfaceTypes.h',
+                       'libkern/c++/OSNumber.h', 'libkern/c++/OSString.h'):
+            (work / header).parent.mkdir(parents=True, exist_ok=True)
+            (work / header).touch()
+        subprocess.run(['clang++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
+                        '-I', str(work), '-I', str(ROOT), '-x', 'c++', '-', '-o', str(work / 'test-link')],
+                       input=FIXTURE, text=True, check=True, cwd=work)
+        subprocess.run([work / 'test-link'], check=True)
