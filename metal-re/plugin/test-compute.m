@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import "IntelGtMetalCompute.h"
 #import "IntelGtMetalClear.h"
+#import "IntelGtRenderBox.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -1154,6 +1155,36 @@ static int testImageCommands(void) {
     }
 }
 
+static int testGlyphMasks(void) {
+    @autoreleasepool {
+        id<MTLDevice> device=(id<MTLDevice>)[NSObject new];
+        const uint32_t record[]={0x3f800000,0,0,0xbf800000,0,0,0,0x3c003c00,0x3c003c00};
+        uint32_t glyphs[]={0,0x00020002,1,4, 0x00010002,0x00010001,5,1};
+        const uint8_t bytes[]={99,10,20,30,40,50};
+        IGGTRenderVertex3D v[12]={};
+        float params[12]={};
+        id<MTLTexture> atlas=IGGTPlanRenderBoxGlyphs(device,record,sizeof(record),glyphs,sizeof(glyphs),2,
+                                                     bytes,sizeof(bytes),v,params);
+        if (atlas.width!=3 || atlas.height!=2 || v[6].position[0]!=3 || v[6].position[1]!=-1) return 1;
+        const uint8_t expected[]={10,20,50,30,40,0};
+        uint8_t pixels[6]={};
+        [atlas getBytes:pixels bytesPerRow:3 fromRegion:MTLRegionMake2D(0,0,3,2) mipmapLevel:0];
+        if (memcmp(expected,pixels,sizeof(expected))) return 2;
+        if (IGGTPlanRenderBoxGlyphs(device,record,sizeof(record),glyphs,sizeof(glyphs)-1,2,
+                                    bytes,sizeof(bytes),v,params)) return 3;
+        if (IGGTPlanRenderBoxGlyphs(device,record,sizeof(record),glyphs,sizeof(glyphs),2,
+                                    bytes,sizeof(bytes)-1,v,params)) return 4;
+        glyphs[6]=UINT32_MAX;
+        if (IGGTPlanRenderBoxGlyphs(device,record,sizeof(record),glyphs,sizeof(glyphs),2,
+                                    bytes,sizeof(bytes),v,params)) return 5;
+        glyphs[6]=0;
+        glyphs[7]=2;
+        if (IGGTPlanRenderBoxGlyphs(device,record,sizeof(record),glyphs,sizeof(glyphs),2,
+                                    bytes,sizeof(bytes),v,params)) return 6;
+        return 0;
+    }
+}
+
 int main(void) {
     int result=testDispatch(IGGT_COMPUTE_SQUARE_SELECTOR,0);
     if (result) return result;
@@ -1186,6 +1217,9 @@ int main(void) {
     result=testImageCommands();
     if (result) return result+150;
     puts("PASS: per-command MPS cache, rejected dispatch callbacks and image parameter checks");
+    result=testGlyphMasks();
+    if (result) return result+160;
+    puts("PASS: RenderBox glyph atlas, offset, size and instance bounds");
     if (mockFullArena) { free(mockFullArena); mockFullArena=NULL; }
     return 0;
 }

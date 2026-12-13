@@ -1,4 +1,5 @@
 #import <Metal/Metal.h>
+#import "IntelGtImageKernels.h"
 #include <IOKit/IOKitLib.h>
 #include <IOSurface/IOSurface.h>
 #include "IntelGtBlitABI.h"
@@ -70,6 +71,9 @@ typedef struct {
     unsigned int psMode;
     BOOL expectsDepth;
     BOOL expectsStencil;
+    BOOL discardRG16;
+    IGGTRenderBoxKernel renderBox;
+    BOOL continuousCorners;
     BOOL blendEnable;
     unsigned int colorWriteDisableMask;
     unsigned int srcColorFactor;

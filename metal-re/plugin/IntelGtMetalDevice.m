@@ -56,6 +56,10 @@ static void setPipelineError(NSError **error, NSString *reason) {
     // the dispatch objects initialized by its superclass initializer.
     self=[super init];
     if (!self) return nil;
+#ifdef IGGT_TEST_NO_METAL
+    // The separate SwiftUI reference process must render through software.
+    return nil;
+#endif
     if (!port) return nil;
     // Tahoe 25G342 RenderBox assumes a usable stencil encoder and the icon
     // service also uses unsupported MPSImage operations. Allow CPU fallback

@@ -7,9 +7,9 @@ NAME := IntelGtMetalDevice
 CONTENTS := build/$(NAME).bundle/Contents
 FLAGS := -fobjc-arc -Wall -Wextra -Werror -I"$(ABI_HEADERS)" -I"$(RCS_ABI_HEADERS)"
 FRAMEWORKS := -framework Foundation -framework IOKit -framework Metal -framework IOSurface
-ENCODER_SOURCES := IntelGtMetalCompute.m IntelGtMetalClear.m IntelGtImageKernels.m
+ENCODER_SOURCES := IntelGtMetalCompute.m IntelGtMetalClear.m IntelGtImageKernels.m IntelGtRenderBox.m
 DEVICE_SOURCES := IntelGtMetalDevice.m $(ENCODER_SOURCES)
-DEVICE_HEADERS := IntelGtMetalCompute.h IntelGtMetalClear.h IntelGtImageKernels.h IntelGtShaderCompiler.h IntelGtAirCompiler.h $(ABI_HEADERS)/IntelGtBlitABI.h $(RCS_ABI_HEADERS)/IntelGtRcsTriangleABI.h $(RCS_ABI_HEADERS)/IntelGtRcs3dRenderABI.h $(RCS_ABI_HEADERS)/IntelGtRcs3dHighResABI.h $(RCS_ABI_HEADERS)/IntelGtRcsFullMetalABI.h
+DEVICE_HEADERS := IntelGtMetalCompute.h IntelGtMetalClear.h IntelGtImageKernels.h IntelGtRenderBox.h IntelGtShaderCompiler.h IntelGtAirCompiler.h $(ABI_HEADERS)/IntelGtBlitABI.h $(RCS_ABI_HEADERS)/IntelGtRcsTriangleABI.h $(RCS_ABI_HEADERS)/IntelGtRcs3dRenderABI.h $(RCS_ABI_HEADERS)/IntelGtRcs3dHighResABI.h $(RCS_ABI_HEADERS)/IntelGtRcsFullMetalABI.h
 
 .PHONY: all test test-live
 all: $(CONTENTS)/MacOS/$(NAME) $(CONTENTS)/Info.plist build/probe build/compute build/clear build/triangle build/rcs-triangle build/rcs-3d-suite build/live-cube build/full-metal-demo build/system-metal-suite build/metal-window-app build/probe-metallib-air build/probe-quartzcore-metal build/trace.dylib
@@ -19,12 +19,22 @@ test: all build/test-device build/test-compute
 	./build/test-compute
 
 # Requires the Stage 4 multi-client bridge. Exercise the local bundle explicitly.
-test-live: test build/test-device-admission build/probe-surface build/probe-stencil build/probe-queues build/probe-filter
+test-live: test build/test-device-admission build/probe-surface build/probe-stencil build/probe-queues build/probe-filter build/probe-renderbox build/probe-swiftui build/no-metal.bundle
 	./build/test-device-admission "$(CURDIR)/build/$(NAME).bundle"
 	./build/probe-surface "$(CURDIR)/$(CONTENTS)/MacOS/$(NAME)"
 	./build/probe-stencil "$(CURDIR)/$(CONTENTS)/MacOS/$(NAME)"
 	./build/probe-queues "$(CURDIR)/$(CONTENTS)/MacOS/$(NAME)"
 	./build/probe-filter "$(CURDIR)/$(CONTENTS)/MacOS/$(NAME)"
+	./build/probe-renderbox "$(CURDIR)/$(CONTENTS)/MacOS/$(NAME)"
+	./build/probe-swiftui "$(CURDIR)/$(CONTENTS)/MacOS/$(NAME)"
+
+build/no-metal.bundle: $(DEVICE_SOURCES) $(DEVICE_HEADERS) build/IntelGtShaderCompiler.o build/IntelGtAirCompiler.o
+	mkdir -p build
+	xcrun clang $(FLAGS) -DIGGT_TEST_NO_METAL -bundle $(DEVICE_SOURCES) build/IntelGtShaderCompiler.o build/IntelGtAirCompiler.o "$(IGA_LIB)" -lc++ $(FRAMEWORKS) -o $@
+
+build/probe-swiftui: probe-swiftui.swift
+	mkdir -p build
+	xcrun swiftc -swift-version 6 -warnings-as-errors $< -o $@
 
 build/probe-queues: probe-queues.m $(DEVICE_HEADERS)
 	mkdir -p build
@@ -33,6 +43,10 @@ build/probe-queues: probe-queues.m $(DEVICE_HEADERS)
 build/probe-filter: probe-filter.m
 	mkdir -p build
 	xcrun clang $(FLAGS) $< $(FRAMEWORKS) -framework CoreImage -framework CoreGraphics -o $@
+
+build/probe-renderbox: probe-renderbox.m
+	mkdir -p build
+	xcrun clang $(FLAGS) $< $(FRAMEWORKS) -o $@
 
 build/probe-window-pixels: probe-window-pixels.m $(DEVICE_HEADERS)
 	mkdir -p build

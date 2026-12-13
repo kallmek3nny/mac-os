@@ -1771,15 +1771,35 @@ id<MTLRenderPipelineState> IGGTNewTrianglePipeline(id<MTLDevice> device,
         if (error) *error=iggtError(5,@"Only bounded BGRA8/RGBA8 render pipelines are supported");
         return nil;
     }
-    for (NSUInteger index=1; index<8; ++index)
+    // RenderBox carries an RG16Float attachment even for pipelines that
+    // disable all its writes. The encoder also checks both discard actions.
+    MTLRenderPipelineColorAttachmentDescriptor *aux=descriptor.colorAttachments[1];
+    const BOOL discardRG16=aux.pixelFormat==MTLPixelFormatRG16Float && aux.writeMask==MTLColorWriteMaskNone &&
+        !aux.blendingEnabled && descriptor.stencilAttachmentPixelFormat==MTLPixelFormatStencil8;
+    for (NSUInteger index=discardRG16 ? 2 : 1; index<8; ++index)
         if (descriptor.colorAttachments[index].pixelFormat!=MTLPixelFormatInvalid) {
             if (error) *error=iggtError(5,@"Only one color attachment is supported");
             return nil;
         }
 
-    if (![vertex ensureCompiledWithError:error] || ![fragment ensureCompiledWithError:error])
-        return nil;
     IGGTRenderPipelineConfig config={};
+    config.discardRG16=discardRG16;
+    if (discardRG16) {
+        MTLRenderPipelineColorAttachmentDescriptor *color=descriptor.colorAttachments[0];
+        config.renderBox=IGGTRenderBoxShader(vertex.name,vertex.airBitcode,fragment.name,fragment.airBitcode,
+                                               fragment.functionConstantsDesc,color.blendingEnabled,&config.continuousCorners);
+        if (!config.renderBox || (colorFmt!=MTLPixelFormatBGRA8Unorm && colorFmt!=MTLPixelFormatRGBA8Unorm) ||
+            color.writeMask!=MTLColorWriteMaskAll ||
+            (color.blendingEnabled && (color.sourceRGBBlendFactor!=MTLBlendFactorOne ||
+             color.sourceAlphaBlendFactor!=MTLBlendFactorOne || color.destinationRGBBlendFactor!=MTLBlendFactorOneMinusSourceAlpha ||
+             color.destinationAlphaBlendFactor!=MTLBlendFactorOneMinusSourceAlpha ||
+             color.rgbBlendOperation!=MTLBlendOperationAdd || color.alphaBlendOperation!=MTLBlendOperationAdd))) {
+            if (error) *error=iggtError(5,@"Unsupported RenderBox specialization or blend state");
+            return nil;
+        }
+    }
+    if (!config.renderBox && (![vertex ensureCompiledWithError:error] || ![fragment ensureCompiledWithError:error]))
+        return nil;
     config.expectsStencil=descriptor.stencilAttachmentPixelFormat==MTLPixelFormatStencil8;
     const BOOL isLegacy2D=!vertex.gen12Binary && !fragment.gen12Binary &&
                           [vertex.name isEqualToString:@"iggt_triangle_vertex_main"] &&
@@ -1792,8 +1812,8 @@ id<MTLRenderPipelineState> IGGTNewTrianglePipeline(id<MTLDevice> device,
                        (fragment.isQuartzCoreBuiltin && fragment.qcPsMode==IGGT_PS_MODE_TEXTURE_2D);
     const BOOL is3DLitTex=(!fragment.gen12Binary && [fragment.name isEqualToString:@"iggt_render3d_lit_texture_fragment_main"]) ||
                           (fragment.isQuartzCoreBuiltin && fragment.qcPsMode==IGGT_PS_MODE_LIT_TEXTURE_2D);
-    const BOOL validVs=isBuiltinVs || (vertex.gen12Binary!=nil);
-    const BOOL validPs=is3DColor || is3DTex || is3DLitTex || (fragment.gen12Binary!=nil);
+    const BOOL validVs=config.renderBox || isBuiltinVs || (vertex.gen12Binary!=nil);
+    const BOOL validPs=config.renderBox || is3DColor || is3DTex || is3DLitTex || (fragment.gen12Binary!=nil);
     if (!isLegacy2D && !(validVs && validPs)) {
         if (error) *error=iggtError(5,@"Unsupported vertex/fragment function pair");
         return nil;
@@ -1817,13 +1837,25 @@ id<MTLRenderPipelineState> IGGTNewTrianglePipeline(id<MTLDevice> device,
         config.is3D=YES;
         config.psMode=is3DLitTex ? IGGT_PS_MODE_LIT_TEXTURE_2D :
                       (is3DTex ? IGGT_PS_MODE_TEXTURE_2D : IGGT_PS_MODE_VERTEX_COLOR);
-        if (vertex.gen12Binary) {
+        if (vertex.gen12Binary && !config.renderBox) {
             config.hasCustomVs=YES;
             config.vsUsesPushConstants=vertex.usesPushConstants;
             config.vsBinaryBytes=vertex.gen12Binary.bytes;
             config.vsBinaryLength=(unsigned int)vertex.gen12Binary.length;
         }
-        if (fragment.gen12Binary) {
+        if (config.renderBox && config.renderBox!=IGGTRBPlane) {
+            NSData *binary=IGGTRenderBoxFragment(config.renderBox);
+            if (!binary.length || binary.length>IGGT_FULL_MAX_SHADER_BYTES) {
+                if (error) *error=iggtError(5,@"RenderBox fragment compilation failed");
+                return nil;
+            }
+            // The four shader variants are retained by the process-wide cache.
+            config.hasCustomPs=YES;
+            config.psUsesPushConstants=YES;
+            config.psUsesTexture=config.renderBox==IGGTRBMask;
+            config.psBinaryBytes=binary.bytes;
+            config.psBinaryLength=(unsigned)binary.length;
+        } else if (fragment.gen12Binary && !config.renderBox) {
             config.hasCustomPs=YES;
             config.psUsesPushConstants=fragment.usesPushConstants;
             config.psUsesTexture=fragment.usesTexture;
@@ -1831,7 +1863,7 @@ id<MTLRenderPipelineState> IGGTNewTrianglePipeline(id<MTLDevice> device,
             config.psBinaryLength=(unsigned int)fragment.gen12Binary.length;
         }
         config.expectsDepth=descriptor.depthAttachmentPixelFormat==MTLPixelFormatDepth32Float;
-        if (!parseVertexDescriptor(descriptor.vertexDescriptor,&config)) {
+        if (!parseVertexDescriptor(descriptor.vertexDescriptor,&config) || (config.renderBox && config.hasVertexDesc)) {
             if (error) *error=iggtError(5,@"Unsupported MTLVertexDescriptor layout or format");
             return nil;
         }

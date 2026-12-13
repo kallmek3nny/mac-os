@@ -16,6 +16,51 @@ static BOOL matchesAir(NSData *air, const char *expected) {
     return YES;
 }
 
+// Tahoe 25G342. Only the observed fragment specializations use the layouts
+// decoded in IntelGtRenderBox.m. 5190 is ImageRenderer, 5200 is the window.
+IGGTRenderBoxKernel IGGTRenderBoxShader(NSString *vs, NSData *vertex, NSString *ps, NSData *fragment,
+                                        NSString *constants, BOOL blend, BOOL *continuous) {
+    static const struct {
+        IGGTRenderBoxKernel kernel;
+        NSString *vs, *ps;
+        char vsHash[65], psHash[65];
+        unsigned opaque, edge, alternateEdge, continuousEdge;
+    } variants[]={
+        {IGGTRBPlane,@"plane__vertex",@"plane_color_fragment",
+         "4f66fd3676b8be19afd711d1a050818c43a2ba2dd9c64d40dea37bd791ef9a1e",
+         "ea16c9dde978939943bd16d767982ce5f033a199b539cf9e8d7ef45b9af8e8a2",66,66,0,0},
+        {IGGTRBSolid,@"primitive__vertex",@"primitive_color_fragment",
+         "8e49dcfe2fb40255fc8e8a347a7b0905a4840468d7d5761788844ce4ad27dc28",
+         "1d37ea02bd407e007633592310e191039071ea0ded8ac2121404822b8ca35566",69,325,197,261},
+        {IGGTRBGradient,@"primitive_gradient_vertex",@"primitive_gradient_fragment",
+         "22a2854fd3b180d3735d42ffb7809e9f3e8edb46a55e356c9e43069c14afb802",
+         "1100029840c51a15604519dece79bac9ee8c8de3bd77b79eb237bbab0f9aee9a",1835078,0,1835206,1835270},
+        {IGGTRBMask,@"mask__vertex",@"mask_color_fragment",
+         "79ffcbb5bfbe047507e98a269dbcc9bb7cbbadb3dd7467452328e9f756e4f85e",
+         "147acf17dcca2267441d8237a8f133a43d4cda98a46f39c97c5f318fb182e1bf",0,11,0,0}
+    };
+    if (!constants || [constants componentsSeparatedByString:@"type: MTLDataType"].count!=2) return IGGTRBNone;
+    for (unsigned i=0;i<sizeof(variants)/sizeof(variants[0]);++i) {
+        if (![vs isEqualToString:variants[i].vs] || ![ps isEqualToString:variants[i].ps] ||
+            !matchesAir(vertex,variants[i].vsHash) || !matchesAir(fragment,variants[i].psHash)) continue;
+        const unsigned flags=(blend ? 12u : 4u) + (variants[i].kernel==IGGTRBGradient ? 64u : 0u);
+        const unsigned modes[]={blend ? variants[i].edge : variants[i].opaque,
+                                blend ? variants[i].alternateEdge : 0,blend ? variants[i].continuousEdge : 0};
+        for (unsigned j=0;j<3;++j) {
+            if (!modes[j]) continue;
+            for (NSNumber *space in @[@5190,@5200]) {
+                NSString *key=[NSString stringWithFormat:@"index: 0; type: MTLDataTypeUInt4; value: (%u, %u, %@, %u)",
+                                modes[j],blend ? 2u : 0u,space,flags];
+                if ([constants containsString:key]) {
+                    *continuous=modes[j]==variants[i].continuousEdge;
+                    return variants[i].kernel;
+                }
+            }
+        }
+    }
+    return IGGTRBNone;
+}
+
 BOOL IGGTIsCoreImageFunction(NSString *name, NSData *air) {
     static const struct { NSString *name; char hash[65]; } entries[]={
         {@"_ci_early_out",      "6f7eef3f0d9981d8438d860e6bdaa3e92e5294f31e627c6112929c714ea90852"},
@@ -88,7 +133,7 @@ BOOL IGGTPlanBlur(IGGTImageKernel kernel, const void *bytes, NSUInteger length,
 
 // Horizontal and vertical passes use the same SIMD8 fragment shader. Carry
 // the sample spacing and coefficients in two float4 push constants.
-static NSData *compileFilter(const char *body) {
+static NSData *compileFragment(const char *body, BOOL textured, BOOL uniforms) {
     NSString *source=[NSString stringWithFormat:
         @"#include <metal_stdlib>\nusing namespace metal;\n"
         "struct VOut { float4 position [[position]]; float4 uv; };\n"
@@ -100,45 +145,92 @@ static NSData *compileFilter(const char *body) {
     char error[256]={};
     if (!IGGTCompileMSLLibrary(source.UTF8String,&fn,&count,error,sizeof(error))) return nil;
     NSData *data=nil;
-    if (count==1 && fn->stage==IGGT_SHADER_STAGE_FRAGMENT && fn->usesTexture && fn->binaryBytes)
+    if (count==1 && fn->stage==IGGT_SHADER_STAGE_FRAGMENT && !!fn->usesTexture==textured &&
+        !!fn->usesPushConstants==uniforms && fn->binaryBytes)
         data=[NSData dataWithBytes:fn->binary length:fn->binaryBytes];
     IGGTFreeCompiledFunctions(fn,count);
     return data;
+}
+
+NSData *IGGTRenderBoxFragment(IGGTRenderBoxKernel kernel) {
+    static dispatch_once_t onceMask,onceSolid,onceGradient;
+    static NSData *mask,*solid,*gradient;
+    if (kernel==IGGTRBMask) {
+        dispatch_once(&onceMask,^{ mask=compileFragment("return t.sample(s,p).x*u[0];",YES,YES); });
+        return mask;
+    }
+    // Pixel-space distance with one pixel of AA. For continuous corners the
+    // radial correction depends on sin²(2*angle), symmetric about the diagonal.
+    // Approximation measured against the software renderer at 12, 30 and 50 pt.
+    static const char coverage[]=
+        "float4 shape=u[0]; float2 q=abs(p)-shape.xy+shape.z;"
+        "float2 outer=max(q,0.0); float inner=min(max(q.x,q.y),0.0);"
+        "float distance=length(outer);"
+        "float sine=2.0*outer.x*outer.y/max(distance*distance,0.00001);"
+        "float v0=sine*sine;"
+        "float correction=v0*(0.086+v0*(0.029-0.033*v0))*shape.w;"
+        "float coverage=saturate(shape.z+0.5-inner-distance*(1.0-correction));";
+    if (kernel==IGGTRBSolid) {
+        dispatch_once(&onceSolid,^{
+            NSString *body=[NSString stringWithFormat:@"%s return u[1]*coverage;",coverage];
+            solid=compileFragment(body.UTF8String,NO,YES);
+        });
+        return solid;
+    }
+    if (kernel==IGGTRBGradient) {
+        // The two opaque stops contain cube roots of LMS. Interpolate in that
+        // space, invert the Oklab transform and encode the SDR result as sRGB.
+        dispatch_once(&onceGradient,^{
+            NSString *body=[NSString stringWithFormat:@"%s"
+                "float t0=saturate(in.uv.z); float3 lms=mix(u[1].xyz,u[2].xyz,t0);"
+                "float3 v=lms*lms*lms;"
+                "float r=dot(v,float3(4.07674166,-3.30771159,0.23096993));"
+                "float g=dot(v,float3(-1.268438,2.6097574,-0.3413194));"
+                "float b=dot(v,float3(-0.00419609,-0.70341861,1.7076147));"
+                "float3 c=saturate(float3(r,g,b));"
+                "float3 hi=1.055*pow(c,0.41666667)-0.055;"
+                "float3 rgb=mix(12.92*c,hi,step(0.0031308,c));"
+                "return float4(rgb,1.0)*coverage;",coverage];
+            gradient=compileFragment(body.UTF8String,NO,YES);
+        });
+        return gradient;
+    }
+    return nil;
 }
 
 NSData *IGGTImageFragment(IGGTImageKernel kernel) {
     static NSData *alpha,*down,*filter,*up;
     static dispatch_once_t onceAlpha,onceDown,onceFilter,onceUp;
     if (kernel==IGGTImageClampAlpha) {
-        dispatch_once(&onceAlpha,^{ alpha=compileFilter(
-            "float4 c=t.sample(s,p); return min(c,c.w);"); });
+        dispatch_once(&onceAlpha,^{ alpha=compileFragment(
+            "float4 c=t.sample(s,p); return min(c,c.w);",YES,NO); });
         return alpha;
     }
     if (kernel==IGGTImageDownX || kernel==IGGTImageDownY) {
-        dispatch_once(&onceDown,^{ down=compileFilter(
+        dispatch_once(&onceDown,^{ down=compileFragment(
             "float2 d=u[0].xy; float4 a=u[0];"
             "float4 r=(t.sample(s,p-d*0.5)+t.sample(s,p+d*0.5))*a.z;"
             "r+=(t.sample(s,p-d*1.5)+t.sample(s,p+d*1.5))*a.w;"
-            "r+=(t.sample(s,p-d*2.5)+t.sample(s,p+d*2.5))*u[1].x; return r;"); });
+            "r+=(t.sample(s,p-d*2.5)+t.sample(s,p+d*2.5))*u[1].x; return r;",YES,YES); });
         return down;
     }
     if (kernel==IGGTImageFilterX || kernel==IGGTImageFilterY) {
-        dispatch_once(&onceFilter,^{ filter=compileFilter(
+        dispatch_once(&onceFilter,^{ filter=compileFragment(
             "float2 d=u[0].xy; float4 a=u[0]; float4 b=u[1];"
             "float4 r=t.sample(s,p)*a.z;"
             "r+=(t.sample(s,p-d)+t.sample(s,p+d))*a.w;"
             "r+=(t.sample(s,p-d*2.0)+t.sample(s,p+d*2.0))*b.x;"
             "r+=(t.sample(s,p-d*3.0)+t.sample(s,p+d*3.0))*b.y;"
             "r+=(t.sample(s,p-d*4.0)+t.sample(s,p+d*4.0))*b.z;"
-            "r+=(t.sample(s,p-d*5.0)+t.sample(s,p+d*5.0))*b.w; return r;"); });
+            "r+=(t.sample(s,p-d*5.0)+t.sample(s,p+d*5.0))*b.w; return r;",YES,YES); });
         return filter;
     }
     if (kernel==IGGTImageUpX || kernel==IGGTImageUpY) {
         // At quarter-texel centers one of the two neighbors is the center.
-        dispatch_once(&onceUp,^{ up=compileFilter(
+        dispatch_once(&onceUp,^{ up=compileFragment(
             "float2 d=u[0].xy*0.5; float w=u[0].z;"
             "float4 r=t.sample(s,p)*(2.0*w-1.0);"
-            "r+=(t.sample(s,p-d)+t.sample(s,p+d))*(1.0-w); return r;"); });
+            "r+=(t.sample(s,p-d)+t.sample(s,p+d))*(1.0-w); return r;",YES,YES); });
         return up;
     }
     return nil;

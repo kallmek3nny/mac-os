@@ -14,6 +14,12 @@ typedef struct {
 } IGGTImagePass;
 
 BOOL IGGTIsCoreImageFunction(NSString *name, NSData *air);
+typedef NS_ENUM(unsigned, IGGTRenderBoxKernel) {
+    IGGTRBNone, IGGTRBPlane, IGGTRBSolid, IGGTRBGradient, IGGTRBMask
+};
+IGGTRenderBoxKernel IGGTRenderBoxShader(NSString *vs, NSData *vertex, NSString *ps, NSData *fragment,
+                                        NSString *constants, BOOL blend, BOOL *continuous);
+NSData *IGGTRenderBoxFragment(IGGTRenderBoxKernel kernel);
 IGGTImageKernel IGGTBlurKernel(NSString *name, NSData *air, NSString *constants);
 NSData *IGGTImageFragment(IGGTImageKernel kernel);
 BOOL IGGTPlanBlur(IGGTImageKernel kernel, const void *bytes, NSUInteger length,

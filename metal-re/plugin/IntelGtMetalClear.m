@@ -2,6 +2,7 @@
 // Offscreen Metal render textures, depth/stencil & sampler states, render
 // command encoder, and Tiger Lake BCS/RCS 3D render-pass submission.
 #import "IntelGtMetalClear.h"
+#import "IntelGtRenderBox.h"
 #import "IntelGtMetalCompute.h"
 #include "IntelGtBlitABI.h"
 #include "IntelGtRcs3dRenderABI.h"
@@ -445,6 +446,13 @@ id<MTLSamplerState> IGGTNewSamplerState(id<MTLDevice> device, MTLSamplerDescript
 @property (nonatomic, strong) IGGTClearTexture *target;
 @property (nonatomic, strong) IGGTClearTexture *depthTarget;
 @property (nonatomic, strong) IGGTClearTexture *stencilTarget;
+@property (nonatomic, strong) IGGTClearTexture *discardRG16;
+@property (nonatomic, strong) id<MTLBuffer> maskBuffer;
+@property (nonatomic) NSUInteger maskOffset;
+@property (nonatomic, strong) id<MTLBuffer> fragmentBuffer;
+@property (nonatomic) NSUInteger fragmentOffset;
+@property (nonatomic) IGGTRenderBoxKernel pendingInterior;
+@property (nonatomic, strong) NSData *pendingShape;
 @property (nonatomic, strong) IGGTClearTexture *sampledTexture;
 @property (nonatomic, strong) IGGTClearTexture *boundFragmentTexture;
 @property (nonatomic, strong) IGGTClearTexture *boundFragmentTexture3;
@@ -488,6 +496,7 @@ id<MTLSamplerState> IGGTNewSamplerState(id<MTLDevice> device, MTLSamplerDescript
 }
 - (id<MTLDevice>)device { return self.target.device; }
 - (void)endEncoding {
+    if (self.pendingInterior) self.reject(@"Incomplete RenderBox edge and interior pair");
     if (self.ended) self.reject(@"Encoder already ended");
     else {
         self.ended=YES;
@@ -510,6 +519,10 @@ id<MTLSamplerState> IGGTNewSamplerState(id<MTLDevice> device, MTLSamplerDescript
     }
     if (cfg.expectsStencil!=(self.stencilTarget!=nil)) {
         self.reject(@"Pipeline and render pass disagree on Stencil8");
+        return;
+    }
+    if (cfg.discardRG16!=(self.discardRG16!=nil)) {
+        self.reject(@"Pipeline and pass disagree on discarded RG16Float attachment");
         return;
     }
     if (cfg.is3D) _uses3DFeatures=YES;
@@ -662,6 +675,7 @@ id<MTLSamplerState> IGGTNewSamplerState(id<MTLDevice> device, MTLSamplerDescript
         self.vertexBuffer1=buffer;
         self.vertexOffset1=offset;
         self.inlineVertexData1=nil;
+        if (self.discardRG16) return; // RenderBox instance records, not an MVP
         IGGTRenderPipelineConfig curCfg={};
         const BOOL isSlot1Verts=(self.vertexBuffer2!=nil) ||
             (self.pipeline && IGGTGetRenderPipelineConfig(self.pipeline,self.target.device,&curCfg) &&
@@ -787,6 +801,11 @@ id<MTLSamplerState> IGGTNewSamplerState(id<MTLDevice> device, MTLSamplerDescript
         self.reject(@"Invalid fragment uniform buffer binding");
         return;
     }
+    if (self.discardRG16) {
+        if (index==2) { self.maskBuffer=buffer; self.maskOffset=offset; }
+        if (index==0) { self.fragmentBuffer=buffer; self.fragmentOffset=offset; }
+        return;
+    }
     if (index>0) return; // Auxiliary framework fragment buffers accepted cleanly
     const NSUInteger avail=buffer.length-offset;
     const NSUInteger copyLen=avail>64u ? 64u : (avail & ~3u);
@@ -847,11 +866,14 @@ id<MTLSamplerState> IGGTNewSamplerState(id<MTLDevice> device, MTLSamplerDescript
                vertexStart:(NSUInteger)start
                indexBuffer:(id<MTLBuffer>)indexBuffer
          indexBufferOffset:(NSUInteger)indexOffset
-                 indexType:(MTLIndexType)indexType {
+                 indexType:(MTLIndexType)indexType instances:(NSUInteger)instances {
     IGGTRenderPipelineConfig cfg={};
     if (self.ended || !self.pipeline || !IGGTGetRenderPipelineConfig(self.pipeline,self.target.device,&cfg)) {
         self.reject(@"Draw requires an active render pipeline");
         return;
+    }
+    if (cfg.renderBox!=IGGTRBMask && instances!=1) {
+        self.reject(@"Only instanceCount == 1 is supported"); return;
     }
     const BOOL useSlot1=(cfg.hasVertexDesc && cfg.vertexBufferIndex==1u);
     const void *srcBytes=useSlot1
@@ -859,7 +881,7 @@ id<MTLSamplerState> IGGTNewSamplerState(id<MTLDevice> device, MTLSamplerDescript
            : (self.vertexBuffer1 ? ((const uint8_t *)self.vertexBuffer1.contents+self.vertexOffset1) : NULL))
         : (self.inlineVertexData ? self.inlineVertexData.bytes
            : (self.vertexBuffer ? ((const uint8_t *)self.vertexBuffer.contents+self.vertexOffset) : NULL));
-    const NSUInteger srcLen=useSlot1
+    NSUInteger srcLen=useSlot1
         ? (self.inlineVertexData1 ? self.inlineVertexData1.length
            : (self.vertexBuffer1 ? (self.vertexBuffer1.length-self.vertexOffset1) : 0))
         : (self.inlineVertexData ? self.inlineVertexData.length
@@ -936,9 +958,6 @@ id<MTLSamplerState> IGGTNewSamplerState(id<MTLDevice> device, MTLSamplerDescript
         self.reject(@"Transient Stencil8 requires a common reference, affine MVP and unbiased depth range");
         return;
     }
-    const NSUInteger stride=(cfg.is3D && cfg.hasVertexDesc) ? cfg.vertexStride :
-        (cfg.is3D ? sizeof(IGGTRenderVertex3D) : sizeof(IGGTTriangleVertex));
-    const NSUInteger availVerts=srcLen/stride;
     const void *idxBytes=NULL;
     NSUInteger idxStride=0;
     if (indexed) {
@@ -956,7 +975,68 @@ id<MTLSamplerState> IGGTNewSamplerState(id<MTLDevice> device, MTLSamplerDescript
         }
         idxBytes=(const uint8_t *)indexBuffer.contents+indexOffset;
         _uses3DFeatures=YES;
-    } else if (start>availVerts || count>availVerts-start) {
+    }
+    IGGTRenderBoxDraw rb={};
+    __attribute__((objc_precise_lifetime)) NSMutableData *glyphs=nil;
+    IGGTClearTexture *maskTexture=nil;
+    static const uint16_t quad[]={1,0,2,3}, edge[]={4,0,5,1,6,2,7,3,4,0}, interior[]={5,4,6,7};
+    if (cfg.renderBox) {
+        const BOOL shape=cfg.renderBox==IGGTRBSolid || cfg.renderBox==IGGTRBGradient;
+        const BOOL outline=shape && cfg.blendEnable;
+        const uint16_t *expected=outline ? edge : shape ? interior : quad;
+        if (!indexed || indexType!=MTLIndexTypeUInt16 || type!=MTLPrimitiveTypeTriangleStrip ||
+            count!=(outline ? 10u : 4u) || memcmp(idxBytes,expected,count*sizeof(uint16_t)) ||
+            self.fragmentBuffer!=self.vertexBuffer || !self.vertexBuffer || self.fragmentOffset!=self.vertexOffset ||
+            _stencilEnabled || _hasCustomMvp || _customViewport || _cullMode!=IGGT_CULL_NONE) {
+            self.reject(@"Unsupported RenderBox buffers, indices or render state"); return;
+        }
+        // Combine the antialiased ring and its opaque interior into one analytic
+        // draw. A missing or mismatched second draw rejects the entire command.
+        if (self.pendingInterior) {
+            if (self.pendingInterior!=cfg.renderBox || outline || self.pendingShape.length>srcLen ||
+                memcmp(self.pendingShape.bytes,srcBytes,self.pendingShape.length)) {
+                self.reject(@"RenderBox interior does not match preceding edge"); return;
+            }
+            self.pendingInterior=IGGTRBNone;
+            self.pendingShape=nil;
+            return;
+        }
+        if (cfg.renderBox==IGGTRBMask) {
+            if (!instances || instances>(IGGT_FULL_MAX_VERTICES-_vertexCount)/6 || !self.vertexBuffer1.contents ||
+                !self.maskBuffer.contents || self.vertexOffset1>=self.vertexBuffer1.length || self.maskOffset>=self.maskBuffer.length) {
+                self.reject(@"Invalid RenderBox glyph buffers or instance count"); return;
+            }
+            count=instances*6;
+            glyphs=[NSMutableData dataWithLength:count*sizeof(IGGTRenderVertex3D)];
+            maskTexture=(IGGTClearTexture *)IGGTPlanRenderBoxGlyphs(self.device,srcBytes,srcLen,
+                (const uint8_t *)self.vertexBuffer1.contents+self.vertexOffset1,self.vertexBuffer1.length-self.vertexOffset1,
+                instances,(const uint8_t *)self.maskBuffer.contents+self.maskOffset,self.maskBuffer.length-self.maskOffset,
+                glyphs.mutableBytes,rb.params);
+            if (!maskTexture) { self.reject(@"Unsupported RenderBox glyph mask layout"); return; }
+            indexed=NO;
+            topo=IGGT_TOPO_TRILIST;
+            srcBytes=glyphs.bytes;
+            srcLen=glyphs.length;
+        } else {
+            if ((shape && !outline) || !IGGTPlanRenderBoxQuad(cfg.renderBox,srcBytes,srcLen,
+                    self.target.width,self.target.height,&rb)) {
+                self.reject(@"Unsupported RenderBox shape or gradient"); return;
+            }
+            if (outline) {
+                rb.params[3]=cfg.continuousCorners ? 1.0f : 0.0f;
+                self.pendingShape=[NSData dataWithBytes:srcBytes length:cfg.renderBox==IGGTRBSolid ? 92u : 140u];
+                self.pendingInterior=cfg.renderBox;
+            }
+            srcBytes=rb.quad;
+            srcLen=sizeof(rb.quad);
+            idxBytes=quad;
+            count=4;
+        }
+    }
+    const NSUInteger stride=(cfg.is3D && cfg.hasVertexDesc) ? cfg.vertexStride :
+        (cfg.is3D ? sizeof(IGGTRenderVertex3D) : sizeof(IGGTTriangleVertex));
+    const NSUInteger availVerts=srcLen/stride;
+    if (!indexed && (start>availVerts || count>availVerts-start)) {
         self.reject(@"Draw vertex range exceeds bound vertex buffer");
         return;
     }
@@ -964,6 +1044,7 @@ id<MTLSamplerState> IGGTNewSamplerState(id<MTLDevice> device, MTLSamplerDescript
         : (cfg.psMode==IGGT_PS_MODE_TEXTURE_2D || cfg.psMode==IGGT_PS_MODE_LIT_TEXTURE_2D));
     IGGTClearTexture *activeDrawTex=(useSlot1 && self.boundFragmentTexture3)
         ? self.boundFragmentTexture3 : self.boundFragmentTexture;
+    if (maskTexture) activeDrawTex=maskTexture;
     // QuartzCore fc_generic binds a 1x1 zero dummy texture for solid-color tinted glass draws!
     const BOOL isQcDummyTex=useSlot1 && drawNeedsTexRaw && activeDrawTex &&
                             activeDrawTex.width==1 && activeDrawTex.height==1;
@@ -1214,6 +1295,11 @@ id<MTLSamplerState> IGGTNewSamplerState(id<MTLDevice> device, MTLSamplerDescript
     }
     memcpy(fcmd.vsParamsBits,_vsParamsBits,sizeof(fcmd.vsParamsBits));
     memcpy(fcmd.psParamsBits,_psParamsBits,sizeof(fcmd.psParamsBits));
+    if (cfg.renderBox) {
+        memcpy(fcmd.psParamsBits,rb.params,sizeof(rb.params));
+        fcmd.samplerAddrMode=IGGT_ADDR_CLAMP;
+        fcmd.samplerFilter=IGGT_FILTER_NEAREST;
+    }
     _fullDraws[_drawCount]=fcmd;
     [self.drawTextures addObject:(drawNeedsTex && activeDrawTex) ? (id)activeDrawTex : [NSNull null]];
     [self.drawPipelines addObject:self.pipeline];
@@ -1222,7 +1308,7 @@ id<MTLSamplerState> IGGTNewSamplerState(id<MTLDevice> device, MTLSamplerDescript
 }
 - (void)drawPrimitives:(MTLPrimitiveType)type vertexStart:(NSUInteger)start vertexCount:(NSUInteger)count {
     [self encodeDrawWithType:type count:count indexed:NO vertexStart:start
-                 indexBuffer:nil indexBufferOffset:0 indexType:MTLIndexTypeUInt16];
+                 indexBuffer:nil indexBufferOffset:0 indexType:MTLIndexTypeUInt16 instances:1];
 }
 - (void)drawPrimitives:(MTLPrimitiveType)type vertexStart:(NSUInteger)start vertexCount:(NSUInteger)count
          instanceCount:(NSUInteger)instanceCount {
@@ -1235,7 +1321,7 @@ id<MTLSamplerState> IGGTNewSamplerState(id<MTLDevice> device, MTLSamplerDescript
                   indexBuffer:(id<MTLBuffer>)indexBuffer
             indexBufferOffset:(NSUInteger)indexBufferOffset {
     [self encodeDrawWithType:primitiveType count:indexCount indexed:YES vertexStart:0
-                 indexBuffer:indexBuffer indexBufferOffset:indexBufferOffset indexType:indexType];
+                 indexBuffer:indexBuffer indexBufferOffset:indexBufferOffset indexType:indexType instances:1];
 }
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)primitiveType
                    indexCount:(NSUInteger)indexCount
@@ -1243,9 +1329,8 @@ id<MTLSamplerState> IGGTNewSamplerState(id<MTLDevice> device, MTLSamplerDescript
                   indexBuffer:(id<MTLBuffer>)indexBuffer
             indexBufferOffset:(NSUInteger)indexBufferOffset
                 instanceCount:(NSUInteger)instanceCount {
-    if (instanceCount!=1) { self.reject(@"Only instanceCount == 1 is supported"); return; }
-    [self drawIndexedPrimitives:primitiveType indexCount:indexCount indexType:indexType
-                    indexBuffer:indexBuffer indexBufferOffset:indexBufferOffset];
+    [self encodeDrawWithType:primitiveType count:indexCount indexed:YES vertexStart:0
+                 indexBuffer:indexBuffer indexBufferOffset:indexBufferOffset indexType:indexType instances:instanceCount];
 }
 - (void)drawPrimitives:(MTLPrimitiveType)type vertexStart:(NSUInteger)start vertexCount:(NSUInteger)count
          instanceCount:(NSUInteger)instanceCount baseInstance:(NSUInteger)baseInstance {
@@ -1256,7 +1341,7 @@ id<MTLSamplerState> IGGTNewSamplerState(id<MTLDevice> device, MTLSamplerDescript
                     indexType:(MTLIndexType)indexType indexBuffer:(id<MTLBuffer>)indexBuffer
             indexBufferOffset:(NSUInteger)indexBufferOffset instanceCount:(NSUInteger)instanceCount
                    baseVertex:(NSInteger)baseVertex baseInstance:(NSUInteger)baseInstance {
-    (void)baseVertex; (void)baseInstance;
+    if (self.discardRG16 && (baseVertex || baseInstance)) { self.reject(@"Unsupported RenderBox base offsets"); return; }
     [self drawIndexedPrimitives:primitiveType indexCount:indexCount indexType:indexType
                     indexBuffer:indexBuffer indexBufferOffset:indexBufferOffset instanceCount:instanceCount];
 }
@@ -1264,7 +1349,10 @@ id<MTLSamplerState> IGGTNewSamplerState(id<MTLDevice> device, MTLSamplerDescript
     for (NSUInteger i=0; i<range.length; ++i)
         if (buffers && buffers[i]) [self setVertexBuffer:buffers[i] offset:offsets ? offsets[i] : 0 atIndex:range.location+i];
 }
-- (void)setFragmentBufferOffset:(NSUInteger)offset atIndex:(NSUInteger)index { (void)offset; (void)index; }
+- (void)setFragmentBufferOffset:(NSUInteger)offset atIndex:(NSUInteger)index {
+    if (self.discardRG16 && (index==0 || index==2))
+        [self setFragmentBuffer:index==0 ? self.fragmentBuffer : self.maskBuffer offset:offset atIndex:index];
+}
 - (void)setFragmentBuffers:(const id<MTLBuffer> [])buffers offsets:(const NSUInteger [])offsets withRange:(NSRange)range {
     for (NSUInteger i=0; i<range.length; ++i)
         if (buffers && buffers[i]) [self setFragmentBuffer:buffers[i] offset:offsets ? offsets[i] : 0 atIndex:range.location+i];
@@ -1295,8 +1383,12 @@ id<MTLSamplerState> IGGTNewSamplerState(id<MTLDevice> device, MTLSamplerDescript
     _frontReference=(uint8_t)f;
     _backReference=(uint8_t)b;
 }
-- (void)setColorStoreAction:(MTLStoreAction)a atIndex:(NSUInteger)i { (void)a;(void)i; }
-- (void)setColorStoreActionOptions:(MTLStoreActionOptions)o atIndex:(NSUInteger)i { (void)o;(void)i; }
+- (void)setColorStoreAction:(MTLStoreAction)a atIndex:(NSUInteger)i {
+    if (self.discardRG16 && i==1 && a!=MTLStoreActionDontCare) self.reject(@"RG16Float storage is unavailable");
+}
+- (void)setColorStoreActionOptions:(MTLStoreActionOptions)o atIndex:(NSUInteger)i {
+    if (self.discardRG16 && i==1 && o) self.reject(@"RG16Float store options are unavailable");
+}
 - (void)setDepthStoreAction:(MTLStoreAction)a { (void)a; }
 - (void)setDepthStoreActionOptions:(MTLStoreActionOptions)o { (void)o; }
 - (void)setStencilStoreAction:(MTLStoreAction)a {
@@ -1489,7 +1581,15 @@ id<MTLRenderCommandEncoder> IGGTNewClearEncoder(id<MTLDevice> device, MTLRenderP
         descriptor.imageblockSampleLength || descriptor.rasterizationRateMap ||
         (descriptor.renderTargetWidth && descriptor.renderTargetWidth>target.width) ||
         (descriptor.renderTargetHeight && descriptor.renderTargetHeight>target.height)) return nil;
-    for (NSUInteger index=1; index<8; ++index)
+    MTLRenderPassColorAttachmentDescriptor *aux=descriptor.colorAttachments[1];
+    IGGTClearTexture *discard=(IGGTClearTexture *)aux.texture;
+    if (discard && (![discard isKindOfClass:IGGTClearTexture.class] || discard.device!=device ||
+        discard.pixelFormat!=MTLPixelFormatRG16Float || !(discard.usage&MTLTextureUsageRenderTarget) ||
+        discard.textureType!=MTLTextureType2D || discard.width!=target.width || discard.height!=target.height ||
+        !descriptor.stencilAttachment.texture || aux.loadAction!=MTLLoadActionDontCare ||
+        aux.storeAction!=MTLStoreActionDontCare || aux.storeActionOptions || aux.resolveTexture ||
+        aux.level || aux.slice || aux.depthPlane)) return nil;
+    for (NSUInteger index=discard ? 2 : 1; index<8; ++index)
         if (descriptor.colorAttachments[index].texture || descriptor.colorAttachments[index].resolveTexture) return nil;
     for (NSUInteger index=0; index<4; ++index)
         if (descriptor.sampleBufferAttachments[index].sampleBuffer) return nil;
@@ -1532,6 +1632,7 @@ id<MTLRenderCommandEncoder> IGGTNewClearEncoder(id<MTLDevice> device, MTLRenderP
     encoder.target=target;
     encoder.depthTarget=depthTarget;
     encoder.stencilTarget=mask;
+    encoder.discardRG16=discard;
     encoder.loadAction=(attachment.loadAction==MTLLoadActionLoad) ? IGGT_LOAD_ACTION_LOAD : IGGT_LOAD_ACTION_CLEAR;
     encoder.color=(attachment.loadAction==MTLLoadActionDontCare) ? 0xFF000000u :
         (unorm8(color.blue) | unorm8(color.green)<<8 | unorm8(color.red)<<16 | unorm8(color.alpha)<<24);

@@ -14,9 +14,9 @@ job="/Library/LaunchDaemons/$label.plist"
 support='/Library/Application Support/IntelGtMetal'
 bridge=/private/var/tmp/iggt-metal-install.qcl8P5/IntelGtAcceleratorBridge.kext
 old=1ea67aacf1e107661360c8032ac40aae6ed69504b64f8ad44ee59031aa037bb0
-previous=6c9060bb0db713621a9ffa1fa788c687588a8d3df87526f47a8a80608ff6af94
-new=a50d7f6f9465854f876fa5cea1e566b3c70ab0becac3cf257d7567f726631b77
-rollback="$support/queue-stencil"
+previous=a50d7f6f9465854f876fa5cea1e566b3c70ab0becac3cf257d7567f726631b77
+new=d274999a94545090510cc5364897a525f73a025cc96a1c439525dfb65495d97e
+rollback="$support/core-image"
 
 check_file() {
     [ -f "$1" ] && [ ! -L "$1" ] && [ "$(shasum -a 256 "$1" | awk '{print $1}')" = "$2" ] || {
@@ -87,7 +87,7 @@ check_support() {
 check_support
 case "${1:-install}" in
     check|install)
-        candidate=${2:-/Users/kenny/rcs-experiments/iggt-filter-87.aeJayC/plugin/build/IntelGtMetalDevice.bundle}
+        candidate=${2:-/Users/kenny/rcs-experiments/iggt-ui-89.mogJiM/plugin/build/IntelGtMetalDevice.bundle}
         check_file "$target" "$previous"
         if [ -e "$rollback" ] || [ -L "$rollback" ]; then
             check_file "$rollback" "$previous"
@@ -110,7 +110,7 @@ case "${1:-install}" in
         check_file "$rollback" "$previous"
         replace_binary "$candidate/$binary" "$new"
         /bin/sh "$support/start-bridge.sh"
-        echo 'Installed the Core Image affine and Gaussian filter build. Bridge requested for this boot.'
+        echo 'Installed the SwiftUI RenderBox build. Bridge requested for this boot.'
         ;;
     startup)
         [ "$(id -u)" = 0 ] || exit 1
