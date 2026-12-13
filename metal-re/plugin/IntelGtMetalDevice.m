@@ -352,6 +352,20 @@ static void setPipelineError(NSError **error, NSString *reason) {
 - (id<MTLLibrary>)newLibraryWithData:(dispatch_data_t)data error:(NSError **)error {
     return IGGTNewLibraryWithData(self,data,error);
 }
+- (id<MTLLibrary>)newLibraryWithStitchedDescriptor:(MTLStitchedLibraryDescriptor *)descriptor
+                                             error:(NSError **)error {
+    if (!([self renderCapabilities]&IGGT_METAL_RCS_FULL_METAL)) {
+        setPipelineError(error,@"Stitching requires the full render backend");
+        return nil;
+    }
+    return IGGTNewStitchedLibrary(self,descriptor,error);
+}
+- (void)newLibraryWithStitchedDescriptor:(MTLStitchedLibraryDescriptor *)descriptor
+                       completionHandler:(MTLNewLibraryCompletionHandler)completionHandler {
+    NSError *error=nil;
+    id<MTLLibrary> library=[self newLibraryWithStitchedDescriptor:descriptor error:&error];
+    if (completionHandler) completionHandler(library,error);
+}
 - (id<MTLLibrary>)newLibraryWithURL:(NSURL *)url error:(NSError **)error {
     NSData *raw=url ? [NSData dataWithContentsOfURL:url options:0 error:error] : nil;
     if (!raw) return nil;

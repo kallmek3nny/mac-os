@@ -125,6 +125,8 @@ id<MTLEvent> IGGTNewEvent(id<MTLDevice> device);
 id<MTLSharedEvent> IGGTNewSharedEvent(id<MTLDevice> device);
 id<MTLHeap> IGGTNewHeap(id<MTLDevice> device, MTLHeapDescriptor *descriptor);
 id<MTLLibrary> IGGTNewLibraryWithData(id<MTLDevice> device, dispatch_data_t data, NSError **error);
+id<MTLLibrary> IGGTNewStitchedLibrary(id<MTLDevice> device, MTLStitchedLibraryDescriptor *descriptor,
+                                     NSError **error);
 id<MTLLibrary> IGGTNewLibrary(id<MTLDevice> device, NSString *source, MTLCompileOptions *options,
                              unsigned capabilities, NSError **error);
 id<MTLComputePipelineState> IGGTNewPipeline(id<MTLDevice> device, id<MTLFunction> function, NSError **error);

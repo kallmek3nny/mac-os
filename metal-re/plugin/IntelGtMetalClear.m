@@ -296,6 +296,8 @@ static void copyTextureRow(uint8_t *dst, const uint8_t *src, NSUInteger count, M
 @property (atomic, copy) NSString *label;
 @property (nonatomic) unsigned int filterMode;
 @property (nonatomic) unsigned int addrMode;
+@property (nonatomic) BOOL pixelCoordinates;
+@property (nonatomic) BOOL clampToZero;
 @end
 @implementation IGGTSamplerState
 @end
@@ -378,19 +380,23 @@ static BOOL translateSamplerAddr(MTLSamplerAddressMode m, unsigned int *outM) {
 
 id<MTLSamplerState> IGGTNewSamplerState(id<MTLDevice> device, MTLSamplerDescriptor *descriptor) {
     if (!device || !descriptor) return nil;
+    const BOOL zero=!descriptor.normalizedCoordinates && descriptor.sAddressMode==MTLSamplerAddressModeClampToZero;
     if (descriptor.mipFilter!=MTLSamplerMipFilterNotMipmapped ||
         descriptor.minFilter!=descriptor.magFilter ||
         descriptor.sAddressMode!=descriptor.tAddressMode ||
-        descriptor.maxAnisotropy>1 || !descriptor.normalizedCoordinates ||
+        descriptor.maxAnisotropy>1 ||
+        (!descriptor.normalizedCoordinates && !zero && descriptor.sAddressMode!=MTLSamplerAddressModeClampToEdge) ||
         descriptor.compareFunction!=MTLCompareFunctionNever) return nil;
     unsigned int filter=0u, addr=0u;
     if (!translateSamplerFilter(descriptor.minFilter,&filter) ||
-        !translateSamplerAddr(descriptor.sAddressMode,&addr)) return nil;
+        !translateSamplerAddr(zero ? MTLSamplerAddressModeClampToEdge : descriptor.sAddressMode,&addr)) return nil;
     IGGTSamplerState *state=[IGGTSamplerState new];
     state.device=device;
     state.label=descriptor.label;
     state.filterMode=filter;
     state.addrMode=addr;
+    state.pixelCoordinates=!descriptor.normalizedCoordinates;
+    state.clampToZero=zero;
     return (id<MTLSamplerState>)state;
 }
 
@@ -826,7 +832,8 @@ id<MTLSamplerState> IGGTNewSamplerState(id<MTLDevice> device, MTLSamplerDescript
         return;
     }
     IGGTSamplerState *known=(IGGTSamplerState *)sampler;
-    if (![known isKindOfClass:[IGGTSamplerState class]] || known.device!=self.target.device) {
+    if (![known isKindOfClass:[IGGTSamplerState class]] || known.device!=self.target.device ||
+        known.pixelCoordinates) {
         self.reject(@"Unsupported or foreign fragment sampler state");
         return;
     }
@@ -1535,6 +1542,77 @@ id<MTLRenderCommandEncoder> IGGTNewClearEncoder(id<MTLDevice> device, MTLRenderP
     encoder.end=end;
     encoder.reject=reject;
     return (id<MTLRenderCommandEncoder>)encoder;
+}
+
+// The full-frame clamp graph clamps coordinates to texel centers before
+// sampling. Only in that case is hardware clamp-to-edge equivalent.
+BOOL IGGTPlanAffine(IGGTImageKernel kernel, const void *bytes, NSUInteger length,
+    id<MTLTexture> input, id<MTLTexture> output, IGGTImagePass *pass) {
+    const BOOL rect=kernel==IGGTImageClampRect;
+    const unsigned count=rect ? 36 : 32;
+    float p[36];
+    if (!bytes || !input || !output || length<count*sizeof(float) || !pass) return NO;
+    memcpy(p,bytes,count*sizeof(float));
+    for (unsigned i=0;i<count;++i) if (!isfinite(p[i])) return NO;
+    if (p[0] || p[1] || p[2]!=output.width || fabsf(p[3])!=output.height ||
+        fabsf(p[4])!=1 || p[5] || p[7] || p[8] || fabsf(p[9])!=1 || p[11] ||
+        p[12] || p[13] || p[14]!=1 || p[15] || p[16]!=1 || p[17]!=1 ||
+        p[18]!=p[2] || p[19]!=fabsf(p[3]) || truncf(p[6])!=p[6] || truncf(p[10])!=p[10]) return NO;
+    if (rect && (p[20]!=0.5f || p[21]!=0.5f || p[22]!=input.width-0.5f || p[23]!=input.height-0.5f)) return NO;
+    const float *src=p+count-12;
+    if (src[0]!=1 || src[1] || src[2] || src[3] || src[4] || fabsf(src[5])!=1 ||
+        src[6]!=(src[5]<0 ? (float)input.height : 0) || src[7] || src[8] || src[9] || src[10]!=1 || src[11]) return NO;
+    *pass=(IGGTImagePass){.sx=p[4], .sy=p[9]*src[5], .tx=p[6], .ty=p[10]*src[5]+src[6]};
+    // A negative destination extent requests inverted rows on the intermediate
+    // IOSurface. Reflect about the height before applying the two transforms.
+    if (p[3]<0) {
+        pass->ty+=pass->sy*output.height;
+        pass->sy=-pass->sy;
+    }
+    return fabsf(pass->tx)<=IGGT_FULL_MAX_WIDTH && fabsf(pass->ty)<=IGGT_FULL_MAX_HEIGHT;
+}
+
+id<MTLRenderCommandEncoder> IGGTEncodeImagePass(id<MTLDevice> device, id<MTLTexture> input,
+    id<MTLTexture> output, id<MTLSamplerState> sampler, id<MTLRenderPipelineState> pipeline,
+    IGGTImageKernel kernel, IGGTImagePass pass) {
+    IGGTSamplerState *s=(IGGTSamplerState *)sampler;
+    if (![(id)input isKindOfClass:IGGTClearTexture.class] || ![(id)output isKindOfClass:IGGTClearTexture.class] ||
+        ![s isKindOfClass:IGGTSamplerState.class] || input==output || input.device!=device ||
+        output.device!=device || s.device!=device || !s.pixelCoordinates || s.addrMode!=IGGT_ADDR_CLAMP ||
+        (s.clampToZero && kernel!=IGGTImageClampRect) ||
+        (input.iosurface && input.iosurface==output.iosurface) ||
+        input.textureType!=MTLTextureType2D || output.textureType!=MTLTextureType2D ||
+        !(input.usage&MTLTextureUsageShaderRead) || !(output.usage&MTLTextureUsageShaderWrite) ||
+        input.pixelFormat!=MTLPixelFormatRGBA8Unorm || output.pixelFormat!=input.pixelFormat ||
+        output.width>IGGT_FULL_MAX_WIDTH || output.height>IGGT_FULL_MAX_HEIGHT) return nil;
+    IGGTRenderVertex3D vertices[4]={};
+    for (unsigned i=0;i<4;++i) {
+        const float x=(i&1) ? output.width : 0, y=(i&2) ? 0 : output.height;
+        const float u=(x*pass.sx+pass.tx)/input.width, v=(y*pass.sy+pass.ty)/input.height;
+        if ((kernel==IGGTImageCopy || kernel==IGGTImageClampAlpha) && (u<0 || u>1 || v<0 || v>1)) return nil;
+        vertices[i]=(IGGTRenderVertex3D){{(i&1)?1:-1,(i&2)?1:-1,0,1},{u,v,0,1}};
+    }
+    IGGTClearEncoder *encoder=[IGGTClearEncoder new];
+    encoder.target=(IGGTClearTexture *)output;
+    encoder.loadAction=IGGT_LOAD_ACTION_CLEAR;
+    encoder.clearDepthBits=floatBits(1.0f);
+    // Convolution explicitly samples every contributing texel.
+    encoder->_samplerFilter=IGGT_FILTER_NEAREST;
+    encoder->_samplerAddrMode=IGGT_ADDR_CLAMP;
+    __block BOOL failed=NO;
+    encoder.reject=^(NSString *reason){ (void)reason; failed=YES; };
+    encoder.end=^{};
+    [encoder setRenderPipelineState:pipeline];
+    [encoder setVertexBytes:vertices length:sizeof(vertices) atIndex:0];
+    if (kernel>=IGGTImageDownY) {
+        pass.uniforms[0]/=input.width;
+        pass.uniforms[1]/=input.height;
+        [encoder setFragmentBytes:pass.uniforms length:sizeof(pass.uniforms) atIndex:0];
+    }
+    [encoder setFragmentTexture:input atIndex:0];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+    [encoder endEncoding];
+    return failed || encoder->_drawCount!=1 ? nil : (id<MTLRenderCommandEncoder>)encoder;
 }
 
 kern_return_t IGGTSubmitClear(id<MTLRenderCommandEncoder> encoder, io_connect_t connection) {

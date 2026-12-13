@@ -2,6 +2,7 @@
 #include <IOKit/IOKitLib.h>
 #include <IOSurface/IOSurface.h>
 #import "IntelGtMetalCompute.h"
+#import "IntelGtImageKernels.h"
 
 typedef struct {
     float position[2];
@@ -26,6 +27,11 @@ id<MTLDepthStencilState> IGGTNewDepthStencilState(id<MTLDevice> device,
     MTLDepthStencilDescriptor *descriptor);
 id<MTLSamplerState> IGGTNewSamplerState(id<MTLDevice> device,
     MTLSamplerDescriptor *descriptor);
+BOOL IGGTPlanAffine(IGGTImageKernel kernel, const void *bytes, NSUInteger length,
+    id<MTLTexture> input, id<MTLTexture> output, IGGTImagePass *pass);
+id<MTLRenderCommandEncoder> IGGTEncodeImagePass(id<MTLDevice> device, id<MTLTexture> input,
+    id<MTLTexture> output, id<MTLSamplerState> sampler, id<MTLRenderPipelineState> pipeline,
+    IGGTImageKernel kernel, IGGTImagePass pass);
 id<MTLRenderCommandEncoder> IGGTNewClearEncoder(id<MTLDevice> device, MTLRenderPassDescriptor *descriptor,
     void (^end)(void), void (^reject)(NSString *));
 BOOL IGGTIsTrianglePipeline(id pipeline, id<MTLDevice> device);

@@ -1105,6 +1105,55 @@ static int testFullMetalAndCustomShaders(void) {
     return 0;
 }
 
+@protocol IGGTCacheOwner
+- (NSMutableDictionary *)userDictionary;
+@end
+
+static int testImageCommands(void) {
+    @autoreleasepool {
+        id<MTLDevice> device=(id<MTLDevice>)[NSObject new];
+        id<MTLCommandQueue> q=IGGTNewQueue(device,1,IGGT_METAL_RCS_FULL_COMPUTE);
+        id<MTLCommandBuffer> cmd=[q commandBuffer];
+        if (![cmd conformsToProtocol:@protocol(MTLCommandBuffer)]) return 1;
+        id<IGGTCacheOwner> cache=(id)cmd;
+        cache.userDictionary[@"test"]=@42;
+        if (![cache.userDictionary[@"test"] isEqual:@42] ||
+            [(id<IGGTCacheOwner>)[q commandBuffer] userDictionary][@"test"]) return 2;
+        const unsigned before=requests;
+        __block unsigned callbacks=0;
+        [cmd addScheduledHandler:^(id<MTLCommandBuffer> c) {
+            if (c.error && !callbacks) callbacks=1;
+        }];
+        [cmd addCompletedHandler:^(id<MTLCommandBuffer> c) {
+            if (c.status==MTLCommandBufferStatusError && callbacks==1) callbacks=2;
+        }];
+        id<MTLComputeCommandEncoder> enc=[cmd computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent];
+        if (!enc) return 3;
+        [enc setTexture:nil atIndex:2];
+        [enc endEncoding];
+        [cmd commit];
+        [cmd waitUntilCompleted];
+        if (requests!=before || callbacks!=2 || !cmd.error) return 4;
+
+        // The 25G342 D2F6V tile width and height are packed in the first word.
+        float p[32]={[3]=-3,[4]=1,[9]=1,[12]=0.25f,[13]=0.1875f,[14]=0.0625f};
+        const uint16_t size[]={120,50};
+        memcpy(p,size,sizeof(size));
+        IGGTImagePass pass;
+        if (!IGGTPlanBlur(IGGTImageDownY,p,sizeof(p),120,50,&pass) ||
+            IGGTPlanBlur(IGGTImageDownY,p,sizeof(p)-1,120,50,&pass) ||
+            IGGTPlanBlur(IGGTImageDownX,p,sizeof(p),120,50,&pass) ||
+            IGGTPlanBlur(IGGTImageDownY,p,sizeof(p),121,50,&pass)) return 5;
+        p[12]=NAN;
+        if (IGGTPlanBlur(IGGTImageDownY,p,sizeof(p),120,50,&pass)) return 6;
+        p[12]=0.375f;
+        if (IGGTPlanBlur(IGGTImageDownY,p,sizeof(p),120,50,&pass)) return 7;
+        NSError *error=nil;
+        if (IGGTNewStitchedLibrary(device,[MTLStitchedLibraryDescriptor new],&error) || !error) return 8;
+        return 0;
+    }
+}
+
 int main(void) {
     int result=testDispatch(IGGT_COMPUTE_SQUARE_SELECTOR,0);
     if (result) return result;
@@ -1134,6 +1183,9 @@ int main(void) {
     result=testFullMetalAndCustomShaders();
     if (result) return result+130;
     puts("PASS: Full Metal 1280x720 custom MSL render + IOSurface (Selector 20) and unified custom MSL compute (Selector 21)");
+    result=testImageCommands();
+    if (result) return result+150;
+    puts("PASS: per-command MPS cache, rejected dispatch callbacks and image parameter checks");
     if (mockFullArena) { free(mockFullArena); mockFullArena=NULL; }
     return 0;
 }
