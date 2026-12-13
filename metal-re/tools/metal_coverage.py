@@ -11,7 +11,7 @@ import re
 import sqlite3
 import struct
 
-from instruction_map import database, export, instruction_effects, sections, verify
+from instruction_map import database, export, instruction_effects, kc, sections, verify
 from metal_recovery import ARM, SURVEY, switch
 
 
@@ -55,7 +55,6 @@ def call_sites(data, start, limit):
 
 def landing_pads(data, text):
     """Follow the first-level compact unwind LSDA indexes to __gcc_except_tab."""
-    from metal_survey import kc
     image = kc.parse_image(data, 0)
     segment = next(s for s in image['segments'] if s['name'] == '__TEXT')
     base = segment['vmaddr']

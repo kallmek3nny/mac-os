@@ -11,13 +11,19 @@ import gzip
 import json
 import re
 import shutil
+import sys
 import tempfile
+
+sys.path.append(str(Path(__file__).resolve().parents[2] / 'tools'))
+import kc_symbols as kc
+
+
+PROCESSOR = {0x01000007: 'x86_64', 0x0100000c: 'arm64'}
+INSTRUCTION_FLAGS = 0x80000400
 
 
 def sections(data):
     """Cross-check both file mappings, including splices with detached headers."""
-    from metal_survey import kc, INSTRUCTION_FLAGS, PROCESSOR
-
     image = kc.parse_image(data, 0)
     result = []
     pos = kc.HEADER_64.size
@@ -83,8 +89,11 @@ def decode_item(decoder, address, raw, arm64):
 @contextmanager
 def database(path, data, regions):
     """Use an isolated copy. Verify even the bytes IDA left outside functions."""
-    from decompile import _setup
-    _setup()
+    # Use the workspace's IDA launcher when present. A clean checkout can
+    # instead use the Python environment configured by IDA's idalib install.
+    if Path(__file__).with_name('decompile.py').is_file():
+        from decompile import _setup
+        _setup()
     import idapro
     import ida_auto
     import ida_bytes
@@ -92,7 +101,8 @@ def database(path, data, regions):
     import ida_nalt
 
     db = path.with_suffix(path.suffix + '.i64')
-    with tempfile.TemporaryDirectory(prefix='metal-map-') as tmp:
+    scratch = Path(tempfile.gettempdir()) / 'opencode'
+    with tempfile.TemporaryDirectory(prefix='metal-map-', dir=scratch if scratch.is_dir() else None) as tmp:
         target = Path(tmp) / path.name
         target.write_bytes(data)
         shutil.copyfile(db, target.with_suffix(target.suffix + '.i64'))
@@ -242,7 +252,33 @@ class Coverage:
         return dict(totals), missing
 
 
-def export(path, output, requested=(), recover=None):
+def saved_prefix(path, header, targets):
+    """Read only complete validated JSON lines before an interrupted gzip tail."""
+    with gzip.open(path, 'rt', encoding='utf-8') as stream:
+        try:
+            line = stream.readline()
+            if not line.endswith('\n'):
+                return
+            prior = json.loads(line)
+            for key in ('format', 'sha256', 'arch', 'sections', 'scope', 'selected', 'available',
+                        'ida', 'capstone', 'columns'):
+                if prior[key] != header[key]:
+                    raise ValueError(f'cannot resume, different {key}')
+            for entry in targets:
+                line = stream.readline()
+                if not line.endswith('\n'):
+                    return
+                record = json.loads(line)
+                if record.get('entry') != entry or 'rows' not in record:
+                    raise ValueError(f'different function order at {entry:#x}')
+                yield record
+        except EOFError:
+            # A killed exporter can leave an incomplete deflate block.
+            # The new map must still pass verification against its source.
+            return
+
+
+def export(path, output, requested=(), recover=None, resume=None):
     """Stream per-function evidence. Only a finished stream has a coverage trailer."""
     import capstone as cs
 
@@ -266,7 +302,7 @@ def export(path, output, requested=(), recover=None):
         if absent or not targets:
             raise ValueError(f'no IDA function at {sorted(map(hex, absent)) or path}')
         header = dict(format='metal-map-v1', image=str(path.resolve()), sha256=sha256(data).hexdigest(),
-                      arch=arch, sections=regions, verified=verification, ida=idaapi.get_kernel_version(),
+                      arch=arch, sections=list(map(list, regions)), verified=verification, ida=idaapi.get_kernel_version(),
                       capstone=cs.__version__, available=len(entries), selected=len(targets),
                       scope='selected' if requested else 'all-functions',
                       columns=['address', 'bytes', 'mnemonic', 'operands', 'ida_head', 'lines'])
@@ -275,13 +311,18 @@ def export(path, output, requested=(), recover=None):
                 stream.write(json.dumps(item, separators=(',', ':')) + '\n')
 
             emit(header)
-            for entry in targets:
-                record, mapping = function_listing(entry)
-                rows = list(physical_rows(decoder, arm64, entry, regions, data, mapping, code_items(entry)))
-                record['rows'] = rows
-                correction = lookup_correction(entry, data, regions)
-                if correction:
-                    record['correction'] = correction
+            prior = saved_prefix(resume, header, targets) if resume else iter(())
+            for i, entry in enumerate(targets):
+                record = next(prior, None)
+                if record is None:
+                    record, mapping = function_listing(entry)
+                    rows = list(physical_rows(decoder, arm64, entry, regions, data, mapping, code_items(entry)))
+                    record['rows'] = rows
+                    correction = lookup_correction(entry, data, regions)
+                    if correction:
+                        record['correction'] = correction
+                else:
+                    rows = record['rows']
                 for row in rows:
                     coverage.add(row)
                 coverage.counts['functions'] += 1
@@ -289,6 +330,8 @@ def export(path, output, requested=(), recover=None):
                 coverage.counts['empty_functions'] += not rows
                 coverage.counts['linked_functions'] += any(row[-1] for row in rows)
                 emit(record)
+                if (i + 1) % 32 == 0 or len(rows) >= 10000:
+                    stream.flush()
             totals, missing = coverage.finish()
             emit(dict(totals=totals, unclaimed=missing))
     return dict(header=header, totals=totals)
@@ -469,6 +512,7 @@ def main():
     write.add_argument('image', type=Path)
     write.add_argument('output', type=Path)
     write.add_argument('--ea', type=lambda s: int(s, 0), action='append', default=[])
+    write.add_argument('--resume', type=Path, help='copy the verified prefix of a matching interrupted map')
     find = commands.add_parser('lookup')
     find.add_argument('map', type=Path)
     find.add_argument('address', type=lambda s: int(s, 0))
@@ -483,7 +527,7 @@ def main():
     elif args.command == 'verify':
         print(json.dumps(verify(args.map, args.image, args.lift)))
     else:
-        print(json.dumps(export(args.image, args.output, args.ea)))
+        print(json.dumps(export(args.image, args.output, args.ea, resume=args.resume)))
 
 
 if __name__ == '__main__':

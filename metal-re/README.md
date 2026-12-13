@@ -43,6 +43,7 @@ AGX scheduling and the live layout checks for the newer builds.
 | `tools/metal_recovery.py` | checks 26B131 Metal switch tables and recovers missing function bodies from a temporary IDA database |
 | `tools/metal_coverage.py` | reconciles the Metal instruction maps with compact unwind records, landing pads and switch targets |
 | `tools/compiler_recovery.py` | retries 26B131 GPUCompilerImpl decompilations with corrected callee types, dispatch bounds and function size limits |
+| `tools/compiler_coverage.py` | merges verified GPUCompilerImpl instructions, switch metadata, displaced decodes and padding into a byte coverage report |
 | `tools/kc_datasym.py` | decodes a plain data table of chained function pointers out of a kernel collection entry (stride and pointer offset selectable) and names every target — how AMD's GL token table was recovered |
 | `tools/vtable_slot.py` | resolves a vtable slot in a kernel collection to the function it points at, decoding the chained fixups |
 | `tools/kext_abi.py` | emits the dispatch tables of a kernel entry as Markdown, with unresolved handlers named as counts rather than guesses |
