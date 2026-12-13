@@ -84,6 +84,55 @@ check_support() {
     write_startup | cmp - "$support/start-bridge.sh"
 }
 
+check_startup() {
+    check_file "$target" "$new"
+    check_file "$rollback" "$previous"
+    codesign --verify --deep --strict "$bundle"
+    [ "$(stat -f '%u:%Lp' "${bridge%/*}")" = 0:755 ] || exit 1
+    check_file "$bridge/Contents/MacOS/IntelGtAcceleratorBridge" c500bc4947cf04a662cba13a247c46e4630957feeee16118b321432c49ea0519
+    check_file "$bridge/Contents/Info.plist" d5916ee921e2bc948fa5738afc32f62f312259e0282665d821efbc2a2064d62d
+    for file in "$support/job.plist" "$support/start-bridge.sh"; do
+        [ -f "$file" ] && [ ! -L "$file" ] && [ "$(stat -f '%u:%Lp' "$file")" = 0:644 ] || exit 1
+    done
+    plutil -lint "$support/job.plist"
+    /bin/sh -n "$support/start-bridge.sh"
+    [ ! -e "$job" ] && [ ! -L "$job" ] || { echo "Startup file already exists: $job" >&2; exit 1; }
+    if launchctl print "system/$label" >/dev/null 2>&1; then
+        echo "Startup service already registered: $label" >&2
+        exit 1
+    fi
+}
+
+disable_startup() {
+    [ ! -L "$job" ] || exit 1
+    if [ ! -e "$job" ]; then
+        if launchctl print "system/$label" >/dev/null 2>&1; then
+            echo 'Startup service is registered without its expected file' >&2
+            exit 1
+        fi
+        return 0
+    fi
+    [ -f "$job" ] || exit 1
+    write_job | cmp - "$job"
+    disabled="$support/disabled-$(date +%Y%m%d-%H%M%S).plist"
+    [ ! -e "$disabled" ] && [ ! -L "$disabled" ] || exit 1
+    cp -p "$job" "$disabled"
+    cmp "$job" "$disabled"
+    printf 'backup: %s\n' "$disabled"
+    if launchctl print "system/$label" >/dev/null 2>&1; then launchctl bootout "system/$label"; fi
+    cmp "$job" "$disabled"
+    rm "$job"
+}
+
+if [ "${1:-install}" = manual ]; then
+    # Recovery remains available even when the bridge or plugin is missing.
+    [ "$(id -u)" = 0 ] && [ -d "$support" ] && [ ! -L "$support" ] &&
+        [ "$(stat -f '%u:%Lp' "$support")" = 0:755 ] || exit 1
+    disable_startup
+    echo 'Automatic bridge startup disabled. Use sudo ~/m on a later Stage 4 boot.'
+    exit 0
+fi
+
 check_support
 case "${1:-install}" in
     check|install)
@@ -112,29 +161,26 @@ case "${1:-install}" in
         /bin/sh "$support/start-bridge.sh"
         echo 'Installed the SwiftUI RenderBox build. Bridge requested for this boot.'
         ;;
+    startup-check)
+        check_startup
+        echo 'Verified installed Metal plugin, rollback, bridge and startup files.'
+        ;;
     startup)
         [ "$(id -u)" = 0 ] || exit 1
-        check_file "$target" "$new"
-        check_file "$rollback" "$previous"
-        [ ! -e "$job" ] && [ ! -L "$job" ] || exit 1
+        check_startup
         install -o root -g wheel -m 644 "$support/job.plist" "$job"
-        launchctl bootstrap system "$job"
+        if ! launchctl bootstrap system "$job" || ! launchctl print "system/$label" >/dev/null; then
+            echo 'Startup registration failed. Restoring manual startup.' >&2
+            disable_startup
+            exit 1
+        fi
         echo 'Enabled Stage 4 bridge startup.'
         ;;
     undo)
         [ "$(id -u)" = 0 ] || exit 1
         check_file "$target" "$new"
         check_file "$rollback" "$previous"
-        if [ -e "$job" ]; then
-            write_job | cmp - "$job"
-            disabled="$support/disabled-$(date +%Y%m%d-%H%M%S).plist"
-            [ ! -e "$disabled" ] && [ ! -L "$disabled" ] || exit 1
-            cp -p "$job" "$disabled"
-            cmp "$job" "$disabled"
-            printf 'backup: %s\n' "$disabled"
-            if launchctl print "system/$label" >/dev/null 2>&1; then launchctl bootout "system/$label"; fi
-            rm "$job"
-        fi
+        disable_startup
         backup_binary "$new"
         replace_binary "$rollback" "$previous"
         ;;
