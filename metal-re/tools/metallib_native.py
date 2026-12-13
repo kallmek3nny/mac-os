@@ -12,7 +12,8 @@ import re
 import struct
 import sys
 
-from metal_survey import kc
+sys.path.append(str(Path(__file__).resolve().parents[2] / 'tools'))
+import kc_symbols as kc
 
 
 AGX_CPU = 0x01000013
@@ -20,7 +21,36 @@ AGX_HEADER = re.compile(re.escape(struct.pack('<II', 0xfeedfacf, AGX_CPU)))
 FAT_SLICE = struct.Struct('>5I')
 
 
-def agx_slices(data):
+def load_commands(data):
+    """Walk the commands of a Mach-O already validated by kc.parse_image."""
+    count, size = struct.unpack_from('<II', data, 16)
+    pos = kc.HEADER_64.size
+    for _ in range(count):
+        command, length = kc.LOAD_COMMAND.unpack_from(data, pos)
+        yield command, data[pos:pos + length]
+        pos += length
+    if pos != kc.HEADER_64.size + size:
+        raise ValueError('load commands do not cover sizeofcmds')
+
+
+def object_sections(data):
+    """Relocatable GPU metadata sections can share a VM address but differ on disk."""
+    sections = {}
+    for command, raw in load_commands(data):
+        if command != kc.LC_SEGMENT_64:
+            continue
+        count = kc.SEGMENT_64.unpack_from(raw)[9]
+        for index in range(count):
+            pos = kc.SEGMENT_64.size + index * kc.SECTION_64.size
+            name, segment, _, size, offset = kc.SECTION_64.unpack_from(raw, pos)[:5]
+            key = (segment.rstrip(b'\0') + b',' + name.rstrip(b'\0')).decode('ascii')
+            if key in sections or offset + size > len(data):
+                raise ValueError(f'duplicate or out-of-range {key}')
+            sections[key] = (offset, size)
+    return sections
+
+
+def universal_slices(data):
     if not data.startswith(b'\xca\xfe\xba\xbe') or len(data) < 8:
         raise ValueError('expected a 32-bit universal Metal archive')
     count, = struct.unpack_from('>I', data, 4)
@@ -33,8 +63,13 @@ def agx_slices(data):
         if alignment > 31 or start % (1 << alignment) or start < previous_end or start + size > len(data):
             raise ValueError('invalid universal slice range')
         previous_end = start + size
+        yield cpu, subtype, start, data[start:previous_end]
+
+
+def agx_slices(data):
+    for cpu, subtype, start, image in universal_slices(data):
         if cpu == AGX_CPU:
-            yield subtype, start, data[start:previous_end]
+            yield subtype, start, image
 
 
 def section_range(image, name, limit):
@@ -64,11 +99,15 @@ def compute_objects(data):
         if target['filetype'] != 1:
             raise ValueError(f'expected an AGX compute object at {offset:#x}')
         text_start, text_size = section_range(target, '__TEXT,__text', end - offset)
+        sections = object_sections(memoryview(data)[offset:end])
+        if sections['__TEXT,__text'] != (text_start, text_size):
+            raise ValueError(f'inconsistent text offset at {offset:#x}')
         symtab = target['symtab']
         if symtab is None:
             raise ValueError(f'compute object at {offset:#x} has no symbol table')
         extent = max(symtab['stroff'] + symtab['strsize'],
                      symtab['symoff'] + symtab['nsyms'] * kc.NLIST_64.size,
+                     *(pos + length for pos, length in sections.values()),
                      *(seg['fileoff'] + seg['filesize'] for seg in target['segments']))
         previous_end = offset + extent
         if previous_end > end:

@@ -32,7 +32,8 @@ def function_tags(data, start, end):
     raise ValueError('malformed function tag record')
 
 
-def modules(data):
+def function_records(data):
+    """Read the common function list, including name-only native libraries."""
     if len(data) < HEADER.size:
         raise ValueError('truncated MTLB header')
     magic, declared_size, records, record_size, public, public_size, private, private_size, air, air_size = (
@@ -56,6 +57,14 @@ def modules(data):
         name = tags.get(b'NAME', b'')
         if not name.endswith(b'\0') or len(name) < 2 or b'\0' in name[:-1]:
             raise ValueError('invalid function name')
+        yield name[:-1].decode('utf-8'), tags, air, air_size
+        position += size
+    if position != record_end:
+        raise ValueError('function count does not cover the section')
+
+
+def modules(data):
+    for name, tags, air, air_size in function_records(data):
         if len(tags.get(b'TYPE', b'')) != 1 or len(tags.get(b'OFFT', b'')) != 24 or len(tags.get(b'MDSZ', b'')) != 8:
             raise ValueError('function has no supported AIR record')
         _, _, relative = struct.unpack('<3Q', tags[b'OFFT'])
@@ -70,10 +79,7 @@ def modules(data):
         payload = data[offset:offset + length]
         if not payload.startswith(b'BC\xc0\xde'):
             raise ValueError('AIR payload has no LLVM bitcode magic')
-        yield name[:-1].decode('utf-8'), tags[b'TYPE'][0], offset, payload
-        position += size
-    if position != record_end:
-        raise ValueError('function count does not cover the section')
+        yield name, tags[b'TYPE'][0], offset, payload
 
 
 def capture(path, output, emit_ir):

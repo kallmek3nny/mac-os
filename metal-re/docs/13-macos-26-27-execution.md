@@ -858,13 +858,14 @@ reply. The AGX request and public pipeline value for this kernel remain unobserv
 [Validation pass](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/AGXCompilerCore-C0B5DAB1-5876-36F9-813C-C514BE1F19A3.asm:159972>) ·
 [Driver reply fallback](<D:/metalre-scratch/macos-26-27/26B131-arm64e/userspace-survey/AGXMetal13_3-0A57038E-467A-3697-94C2-0220A1C4AE8D.asm:671883>)
 
-The shipped G17P `AIR_HASHES` table provides a complete stored example. The row for
-`bitonicSortPairs16` carries tags `0`, `0x402` and `0x403`, with the primary module
-digest, 32 zero bytes and SHA-256 of the empty string. Applying the recovered key
-constructor yields mask `0x7` and digest
-`e92700b68dc990f378d6d21618963afc57fc2880f71718772f79d99424ca0ede`. All 132
-G17P rows use those three tags. A broader comparison found zero primary-hash matches
-between the 239 framework AIR records and 2,156 stored `AIR_HASHES` rows.
+**Correction, 2026-12-13.** The earlier `0x7` calculation stopped at the first
+`AIR_HASHES` row. Metal follows its child range and appends `0x408`, including
+the 32 zero bytes in that slot. The complete `bitonicSortPairs16` key has mask
+`0xf` and digest `46a490f00d68da7c8942a7724be88d9ed7e5c3a0de6f524f3576e7ed2d2df360`.
+The Rosetta loader and constructor replay agreed with `tools/metallib_keys.py`
+on all 2,156 entries. G13G and G17P also agreed on the default vendor digest
+for the reconstructed framework script. The [AIRNT handoff](<D:/nerd shit/other projects/vault/codex/Projects/mac-os/Metal-Compiler/2026-12-13 AIRNT compute archive keys.md>)
+links the decompilations, descriptor checks and archive inventory.
 [G17P archive bytes](<F:/metalre-26-27-archive/compiler-decompilation/26B131-arm64e/lowering/apfs-g17p/System/Library/Extensions/AGXMetalG17P.bundle/Contents/Resources/Archive_release.metallib>) ·
 [Archive key loader](<F:/metalre-26-27-archive/26B131-rosetta-survey/Metal-48F171CD-FACE-36BC-B493-35D09729952E.asm:216721>)
 

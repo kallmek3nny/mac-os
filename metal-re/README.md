@@ -23,6 +23,8 @@ AGX scheduling and the live layout checks for the newer builds.
 | `tools/metal_survey.py` | inventories an identified cache or kernel collection, writes symbol-labeled disassembly and Objective-C metadata, and compares captures of the same architecture |
 | `tools/metallib_air.py` | inventories and disassembles wrapped AIR bitcode from source-form Metal libraries |
 | `tools/metallib_native.py` | extracts native AGX compute sections from universal Metal archives and optionally runs the vendored GPU decoder |
+| `tools/metallib_keys.py` | joins AIRNT hash paths with compute scripts, native code and reflection in Golden Gate archives |
+| `tools/replay_metal_keys.py` | checks those paths with Golden Gate's Rosetta Metal reader and key constructor under Unicorn |
 | `tools/metal-runtime-layouts.m` | queries recovered Metal and IOGPU class layouts through the Objective-C runtime |
 | `tools/stub_callers.py` | finds every call site of an imported function in a cache image, by resolving the stub through `LC_DYSYMTAB` and scanning for direct calls |
 | `tools/gen_icl_tokens.py` | generates `abi/include/IntelMTLTokens.h` from the measured Intel token tables, then compiles it |
