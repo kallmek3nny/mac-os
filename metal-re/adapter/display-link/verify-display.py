@@ -1,11 +1,13 @@
 #!/usr/bin/python3
-"""Capture display discovery and observe the live Tiger Lake backend between probes."""
+"""Check display discovery, GPU submissions and client ownership during the glass demo."""
 import argparse
+from collections import Counter
 import hashlib
 from pathlib import Path
 import plistlib
 import subprocess
 import sys
+import time
 
 
 HERE = Path(__file__).resolve().parent
@@ -19,8 +21,8 @@ TESTS = {
 }
 
 
-def registry(name):
-    data = subprocess.check_output(['/usr/sbin/ioreg', '-a', '-l', '-r', '-c', name, '-d', '1'], timeout=10)
+def registry(name, timeout=10):
+    data = subprocess.check_output(['/usr/sbin/ioreg', '-a', '-l', '-r', '-c', name, '-d', '1'], timeout=timeout)
     return plistlib.loads(data) if data else []
 
 
@@ -43,10 +45,44 @@ def snapshot():
     return count
 
 
+def observe_glass(command):
+    # The owner name may be truncated to 16 characters. The PID survives.
+    # Count at most one observation per process per sample, even with N queues.
+    samples = 0
+    owners = Counter()
+    deadline = time.monotonic() + 45
+    with subprocess.Popen(command) as proc:
+        try:
+            while proc.poll() is None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, 45)
+                clients = registry('IntelGtBlitUserClient', timeout=min(10, remaining))
+                if proc.poll() is not None:
+                    break
+                samples += 1
+                owners.update({c.get('IOUserClientCreator', 'unknown') for c in clients})
+                try:
+                    proc.wait(timeout=0.10)
+                except subprocess.TimeoutExpired:
+                    pass
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+        if proc.returncode:
+            raise subprocess.CalledProcessError(proc.returncode, command)
+    demo = sum(n for owner, n in owners.items() if owner.startswith(f'pid {proc.pid}, '))
+    ws = sum(n for owner, n in owners.items() if owner.endswith(', WindowServer'))
+    print(f'IntelGtBlitUserClient samples={samples} demoPid={proc.pid} demo={demo} '
+          f'WindowServer={ws} owners={dict(owners)}', flush=True)
+    if not demo:
+        raise SystemExit('Inconclusive GPU ownership sample, demo client never observed')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--exercise', action='store_true', help='Run non-root Metal and QuartzCore checks')
-    parser.add_argument('--glass', action='store_true', help='Also show the 180-frame demo during exercise')
+    parser.add_argument('--glass', action='store_true', help='Show the 180-frame demo and sample GPU client owners')
     args = parser.parse_args()
     if args.glass and not args.exercise:
         parser.error('--glass requires --exercise')
@@ -68,10 +104,15 @@ def main():
         tests.append(('macbook-glass-demo', '--frames', '180'))
     for name, *arguments in tests:
         print('Running', name, flush=True)
-        subprocess.run([PLUGIN / name, *arguments], check=True, timeout=45)
+        command = [PLUGIN / name, *arguments]
+        if name == 'macbook-glass-demo':
+            observe_glass(command)
+        else:
+            subprocess.run(command, check=True, timeout=45)
         after = snapshot()
         if after is None or after <= before:
             raise SystemExit(f'No healthy, advancing submission counter for {name}')
+        print('Device-wide submission delta', after - before, flush=True)
         before = after
     print('Application exercises passed. Initial display probe exit', status, flush=True)
     return subprocess.run([probe], timeout=20).returncode
