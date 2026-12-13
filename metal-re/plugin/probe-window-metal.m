@@ -96,6 +96,12 @@ static NSString *const kWindowMSL = @
 @property (nonatomic) int maxFrames;
 @property (nonatomic) double tStart;
 @property (nonatomic) double gpuSum;
+@property (nonatomic) int callbacks;
+@property (nonatomic) int presented;
+@property (nonatomic) double firstPresentation;
+@property (nonatomic) double lastPresentation;
+@property (nonatomic) BOOL finishing;
+@property (nonatomic) int result;
 @end
 
 enum { SEG_U = 32, SEG_V = 18, TORUS_VERTS = (SEG_U + 1) * (SEG_V + 1), TORUS_IDX = SEG_U * SEG_V * 6 };
@@ -121,9 +127,34 @@ static float gTorusPos[TORUS_VERTS][3], gTorusNorm[TORUS_VERTS][3], gTorusUv[TOR
     if (event.keyCode == 53 || [event.charactersIgnoringModifiers isEqualToString:@"q"])
         [NSApp terminate:nil];
 }
+- (void)stopMeasurement:(int)result {
+    self.result=result;
+    self.finishing=YES;
+    [NSApp stop:nil];
+    // stop: takes effect when the next event is dispatched. A locked or idle
+    // session can otherwise leave the run loop waiting for a key or mouse event.
+    [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
+        modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:YES];
+}
+- (void)finishMeasurement {
+    const double span=self.lastPresentation-self.firstPresentation;
+    const double hz=span>0 && self.presented>1 ? (self.presented-1)/span : 0;
+    printf("CAMetalLayer 960x540 completed=%d callbacks=%d positiveTimes=%d presentedHz=%.2f "
+           "meanCommandMs=%.2f\n",self.frameCount,self.callbacks,self.presented,hz,
+           self.frameCount ? self.gpuSum*1000.0/self.frameCount : 0.0);
+    fflush(stdout);
+    [self stopMeasurement:self.frameCount==self.maxFrames && self.presented>0 ? 0 : 3];
+}
 - (void)renderFrame {
+    if (self.finishing) return;
     id<CAMetalDrawable> drawable = [self.metalLayer nextDrawable];
-    if (!drawable || !drawable.texture) return;
+    if (!drawable || !drawable.texture) {
+        if (self.maxFrames>0) {
+            fprintf(stderr,"Missing drawable after %d frames\n",self.frameCount);
+            [self stopMeasurement:2];
+        }
+        return;
+    }
 
     const float t = (float)self.frameCount * 0.045f;
     struct { float mvp[16]; float waveParams[4]; float extra[4]; } torusU = {};
@@ -165,6 +196,11 @@ static float gTorusPos[TORUS_VERTS][3], gTorusNorm[TORUS_VERTS][3], gTorusUv[TOR
     const double f0 = nowSec();
     id<MTLCommandBuffer> cmd = [self.queue commandBuffer];
     id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:rp];
+    if (!enc) {
+        fprintf(stderr,"Cannot encode frame %d: %s\n",self.frameCount,cmd.error.localizedDescription.UTF8String ?: "no encoder");
+        [self stopMeasurement:1];
+        return;
+    }
     [enc setRenderPipelineState:self.bgPipe];
     [enc setDepthStencilState:self.dsOff];
     [enc setCullMode:MTLCullModeNone];
@@ -185,19 +221,37 @@ static float gTorusPos[TORUS_VERTS][3], gTorusNorm[TORUS_VERTS][3], gTorusUv[TOR
     [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:TORUS_IDX indexType:MTLIndexTypeUInt16
                    indexBuffer:self.torusIb indexBufferOffset:0 instanceCount:1];
     [enc endEncoding];
+    if (self.maxFrames>0) {
+        __weak MetalDemoView *weakView=self;
+        [drawable addPresentedHandler:^(id<MTLDrawable> frame) {
+            const double timestamp=frame.presentedTime;
+            dispatch_async(dispatch_get_main_queue(),^{
+                MetalDemoView *view=weakView;
+                view.callbacks++;
+                if (timestamp>0 && isfinite(timestamp)) {
+                    if (!view.presented || timestamp<view.firstPresentation) view.firstPresentation=timestamp;
+                    if (timestamp>view.lastPresentation) view.lastPresentation=timestamp;
+                    view.presented++;
+                }
+            });
+        }];
+    }
     [cmd presentDrawable:drawable];
     [cmd commit];
     [cmd waitUntilCompleted];
+    if (cmd.status!=MTLCommandBufferStatusCompleted || cmd.error) {
+        fprintf(stderr,"Frame %d status %lu: %s\n",self.frameCount,(unsigned long)cmd.status,
+                cmd.error.localizedDescription.UTF8String ?: "incomplete");
+        [self stopMeasurement:1];
+        return;
+    }
     self.gpuSum += (nowSec() - f0);
     self.frameCount += 1;
 
     if (self.maxFrames > 0 && self.frameCount >= self.maxFrames) {
-        const double elapsed = nowSec() - self.tStart;
-        const double avgMs = (self.gpuSum / (double)self.frameCount) * 1000.0;
-        printf("PASS NATIVE CAMETALLAYER NSWINDOW: %d frames @ 960x540 in %.2fs (avg GPU+IOSurface=%.2f ms, peak=%.0f FPS)\n",
-               self.frameCount, elapsed, avgMs, avgMs > 0.0 ? 1000.0 / avgMs : 0.0);
-        fflush(stdout);
-        [NSApp terminate:nil];
+        self.finishing=YES;
+        printf("Finished %d submissions in %.2fs\n",self.frameCount,nowSec()-self.tStart);
+        [self performSelector:@selector(finishMeasurement) withObject:nil afterDelay:0.5];
     }
 }
 @end
@@ -303,7 +357,12 @@ int main(int argc, char **argv) {
         view.dsOff = [device newDepthStencilStateWithDescriptor:ds0];
         view.dsLess = [device newDepthStencilStateWithDescriptor:ds1];
         view.torusVb = torusVb; view.torusIb = torusIb;
+        if (!depthTex || !tex256 || !sampler || !bgPipe || !litPipe || !torusIb || !torusVb || !view.dsOff || !view.dsLess) {
+            fprintf(stderr,"Missing window render resource: %s\n",err.localizedDescription.UTF8String ?: "allocation failed");
+            return 1;
+        }
         view.maxFrames = maxFrames; view.tStart = nowSec();
+        view.result = maxFrames>0 ? 3 : 0;
         view.wantsLayer = YES;
         win.contentView = view;
         [win makeKeyAndOrderFront:nil];
@@ -311,6 +370,7 @@ int main(int argc, char **argv) {
 
         [NSTimer scheduledTimerWithTimeInterval:(1.0 / 60.0) target:view selector:@selector(renderFrame) userInfo:nil repeats:YES];
         [NSApp run];
+        return view.result;
     }
     return 0;
 }
