@@ -34,6 +34,10 @@ build/probe-filter: probe-filter.m
 	mkdir -p build
 	xcrun clang $(FLAGS) $< $(FRAMEWORKS) -framework CoreImage -framework CoreGraphics -o $@
 
+build/probe-window-pixels: probe-window-pixels.m $(DEVICE_HEADERS)
+	mkdir -p build
+	xcrun clang $(FLAGS) $< $(FRAMEWORKS) -framework AppKit -framework QuartzCore -framework ScreenCaptureKit -framework CoreGraphics -o $@
+
 build/test-device-admission: test-device-admission.m
 	mkdir -p build
 	xcrun clang $(FLAGS) $< $(FRAMEWORKS) -o $@
