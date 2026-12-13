@@ -106,6 +106,28 @@ def function_key(components):
     return mask, sha256(payload).hexdigest()
 
 
+def rebuild_compute_tables(entries, base):
+    """Rebuild the measured compute-only layout with zero compiler/framework IDs.
+
+    Take the module, derived vendor ID and ranges from AIR_OBJECT's joins.
+    Do not copy the two hash tables or use their row order. The 26B131
+    samples all have distinct primary hashes and one leaf per prefix.
+    """
+    entries = sorted(entries, key=lambda row: row[0])
+    header = struct.pack('<II', len(entries), 0)
+    parents, leaves = bytearray(header), bytearray(header)
+    zero = bytes(32)
+    for i, (primary, vendor, entry) in enumerate(entries):
+        parents.extend(HASH_ROW.pack(primary, zero, vendor, 0, 0x402, 0x403,
+                                     3 << 30, i, i + 1, 0, 0))
+        # buildHashTable selects kind 4 for ordinary compute. emitHashes
+        # puts the number of occupied slots in the high two bits.
+        leaves.extend(HASH_ROW.pack(zero, zero, zero, 0x408, 0, 0, (1 << 30) | 4,
+                                    entry['object_offset'] - base, entry['object_size'],
+                                    entry['reflection_offset'] - base, entry['reflection_size']))
+    return parents + leaves
+
+
 def compute_script(script):
     """Read the AIRP FlatBuffer subset in the shipped compute-only archives."""
     def indirect(pos):
@@ -191,7 +213,7 @@ def compute_script(script):
                 vendor_id=vendor.hexdigest())
 
 
-def slice_keys(data, subtype, base, library, replay=None):
+def slice_keys(data, subtype, base, library, replay=None, verify_writer=False):
     image = kc.parse_image(data, 0)
     if (image['cputype'], image['filetype']) != (AGX_CPU, 13) or struct.unpack_from('<I', data, 8)[0] != subtype:
         raise ValueError('AGX archive type mismatch')
@@ -236,6 +258,7 @@ def slice_keys(data, subtype, base, library, replay=None):
     if replay is not None:
         replay(data, hash_header, paths)
     entries = []
+    writer_inputs = []
     used_desc = set()
     for mod, desc, pos, size, ref, ref_size, ref2, size2, _ in objects:
         if mod >= len(modules) or desc >= len(descriptors) or desc in used_desc:
@@ -276,12 +299,19 @@ def slice_keys(data, subtype, base, library, replay=None):
                             object_offset=base + pos, object_size=size, reflection_offset=base + ref,
                             reflection_size=ref_size, text_offset=base + pos + text, text_size=text_size,
                             text_sha256=sha256(obj[text:text + text_size]).hexdigest()))
+        if verify_writer:
+            writer_inputs.append((digest, bytes.fromhex(decoded['vendor_id']), entries[-1]))
     if paths or len(set(e['function_id'] for e in entries)) != len(entries):
         raise ValueError('unused hash paths or ambiguous function IDs within slice')
+    if verify_writer:
+        start = notes['AIR_HASHES'][0]
+        end = notes.get('AIR_STRTABLE', (0, 0))[0]
+        if rebuild_compute_tables(writer_inputs, base) != checked(data, start, end - start, region, 'AIR_HASHES'):
+            raise ValueError(f'AGX subtype {subtype:#x}: rebuilt hash tables differ from archive')
     return entries
 
 
-def inventory(paths, replay=None):
+def inventory(paths, replay=None, verify_writer=False):
     archives = []
     texts = defaultdict(set)
     maxima = Counter()
@@ -296,7 +326,7 @@ def inventory(paths, replay=None):
         for cpu, subtype, base, image in slices:
             if cpu != AGX_CPU:
                 continue
-            entries = slice_keys(image, subtype, base, library, replay)
+            entries = slice_keys(image, subtype, base, library, replay, verify_writer)
             for entry in entries:
                 texts[entry['function_id']].add(entry['text_sha256'])
                 maxima[entry['maximum']] += 1
@@ -317,10 +347,12 @@ def main():
     parser.add_argument('--airp', type=Path, help='inspect a standalone compute pipeline script')
     parser.add_argument('--out', type=Path, help='write a new JSON inventory with absolute file offsets')
     parser.add_argument('--replay', type=Path, help='verify with the spliced 26B131 Rosetta Metal image and Unicorn')
+    parser.add_argument('--verify-writer', action='store_true',
+                        help='rebuild and compare the 26B131 compute-only AIR_HASHES tables')
     args = parser.parse_args()
     try:
         if args.airp:
-            if args.archives or args.out or args.replay:
+            if args.archives or args.out or args.replay or args.verify_writer:
                 parser.error('--airp takes a standalone script only')
             print(json.dumps(compute_script(args.airp.read_bytes())))
             return
@@ -330,7 +362,9 @@ def main():
         if args.replay:
             from replay_metal_keys import MetalReplay
             replay = MetalReplay(args.replay)
-        result = inventory(args.archives, replay)
+        result = inventory(args.archives, replay, args.verify_writer)
+        if args.verify_writer:
+            result['summary']['verified_writer_slices'] = result['summary']['slices']
         if replay:
             result['summary']['replayed_keys'] = replay.verified
         if args.out:

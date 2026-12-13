@@ -6,13 +6,13 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from metallib_keys import compute_script, function_key, hash_paths
+from metallib_keys import compute_script, function_key, hash_paths, rebuild_compute_tables
 
 
 class ComputeKeyTests(unittest.TestCase):
     def setUp(self):
-        # A prefix and its leaf from G17P bitonicSortPairs16. The other leaf
-        # is a decoy placed first to distinguish child ranges from row order.
+        # A prefix and its leaf from G17P bitonicSortPairs16, plus a second
+        # child to distinguish child ranges from one-to-one row pairing.
         self.data = bytearray(8 + 128 + 8 + 256)
         struct.pack_into('<I', self.data, 0, 1)
         self.data[8:40] = bytes.fromhex('028f531c51bc89a690bcb45e0f153a73e50256050e794989d0b358bf2d60d47f')
@@ -43,6 +43,17 @@ class ComputeKeyTests(unittest.TestCase):
         struct.pack_into('<I', self.data, 120, 1)
         with self.assertRaisesRegex(ValueError, 'unreferenced'):
             self.paths()
+
+    def test_writer_preserves_compute_kind_and_rebases_both_ranges(self):
+        # A single complete G17P path, rebased to child zero. Neither the
+        # mask nor the number of components supplies the terminal kind.
+        expected = self.data[:144] + self.data[272:]
+        struct.pack_into('<I', expected, 124, 1)
+        struct.pack_into('<I', expected, 136, 1)
+        ranges = dict(object_offset=0x1a690, object_size=0xb310,
+                      reflection_offset=0x569690, reflection_size=0x480)
+        rebuilt = rebuild_compute_tables([(bytes(self.data[8:40]), bytes(self.data[72:104]), ranges)], 0x4cc0)
+        self.assertEqual(rebuilt, expected)
 
     def test_descriptor_id_survives_flatbuffer_relocation(self):
         # Repack the root pointer with extra padding before the vtable.
