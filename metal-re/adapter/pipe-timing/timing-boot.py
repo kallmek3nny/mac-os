@@ -132,35 +132,69 @@ def switch(oc, target):
     print('Selected', target, PROFILES[target])
 
 
-def report():
-    raw = subprocess.check_output(['/usr/sbin/ioreg', '-ar', '-c', NAME, '-d', '1'])
+def scanline_rate(entry, frames, elapsed, vblank_start):
+    # Linux v6.12 intel_vblank.c lines 25-42 and 193-229. On TGL DP the
+    # frame counter increments at vblank start, where PIPEDSL reads start-1.
+    # Express both endpoints relative to that boundary before subtracting.
+    check(entry.get('PipeTimingClockVerdict') == 0, 'Unconfirmed DP clock and scanline convention')
+    total = entry.get('PipeTimingVTotal')
+    first, last = entry.get('PipeTimingFirstLine'), entry.get('PipeTimingLastLine')
+    check(type(total) is int and type(vblank_start) is int and 1080 <= vblank_start < total <= 65536,
+          'Invalid vblank start for the 1080-line observer')
+    check(all(type(line) is int and 0 <= line < total for line in (first, last)), 'Missing or invalid scanline')
+    start_phase = (first + 1 - vblank_start) % total
+    end_phase = (last + 1 - vblank_start) % total
+    lines = frames * total + end_phase - start_phase
+    return lines * 10**9 / (elapsed * total)
+
+
+def report(raw, vblank_start=None):
     entries = plistlib.loads(raw) if raw.strip() else []
     check(len(entries) == 1, 'No unique timing observer on this boot')
     entry = entries[0]
     for key in sorted(entry):
         if key.startswith('PipeTiming'):
             print(key, entry[key])
-    if 'PipeTimingModeHz16_16' in entry:
-        print('Calculated mode rate %.3f Hz' % (entry['PipeTimingModeHz16_16'] / 65536))
     check(entry.get('PipeTimingState') == 'sampled' and entry.get('PipeTimingSamples') == 9,
           'No complete advancing frame count')
-    frames = (entry['PipeTimingLastFrame'] - entry['PipeTimingFirstFrame']) & 0xffffffff
-    elapsed = entry['PipeTimingElapsedNS']
-    check(elapsed > 0 and frames > 0, 'Invalid counter interval')
+    first, last = entry.get('PipeTimingFirstFrame'), entry.get('PipeTimingLastFrame')
+    check(all(type(n) is int and -(1 << 31) <= n < (1 << 32) for n in (first, last)),
+          'Missing or invalid frame counter')
+    frames = (last - first) & 0xffffffff
+    elapsed = entry.get('PipeTimingElapsedNS')
+    check(type(elapsed) is int and 400000000 <= elapsed <= 8000000000 and 0 < frames <= 8 * 512,
+          'Invalid counter interval')
     rate = (frames * 10**12 + elapsed // 2) // elapsed
     check(entry.get('PipeTimingCounterMilliHz') == rate, 'Frame count and published rate disagree')
-    print('Measured pipe A frame rate %.3f Hz' % (rate / 1000))
+    print('Whole-frame counter %.3f Hz (one frame spans %.3f Hz)' % (rate / 1000, 10**9 / elapsed))
+    if 'PipeTimingModeHz16_16' in entry:
+        h, v, clock = (entry.get('PipeTiming' + k) for k in ('HTotal', 'VTotal', 'PixelKHz'))
+        check(entry.get('PipeTimingClockVerdict') == 0 and all(type(x) is int and x > 0 for x in (h, v, clock)),
+              'Incomplete mode clock data')
+        mode = (clock * 1000 * 65536 + h * v // 2) // (h * v)
+        check(entry['PipeTimingModeHz16_16'] == mode, 'Mode clock and published rate disagree')
+        print('Calculated mode rate %.3f Hz' % (mode / 65536))
+    if vblank_start is not None:
+        hz = scanline_rate(entry, frames, elapsed, vblank_start)
+        print('Scanline-adjusted estimate %.3f Hz assuming vblank starts at line %d' % (hz, vblank_start))
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('prepare', 'select', 'restore', 'report'))
-    action = parser.parse_args().action
-    if action == 'report':
-        report()
+    actions = parser.add_subparsers(dest='action', required=True)
+    for name in ('prepare', 'select', 'restore'):
+        actions.add_parser(name)
+    reading = actions.add_parser('report')
+    reading.add_argument('--record', type=Path, help='Read a saved ioreg -ar -c IntelGtPipeTiming -d1 plist')
+    reading.add_argument('--vblank-start', type=int, help='Assumed start in lines for optional DP scanline correction')
+    args = parser.parse_args()
+    if args.action == 'report':
+        data = args.record.read_bytes() if args.record else subprocess.check_output(
+            ['/usr/sbin/ioreg', '-ar', '-c', NAME, '-d', '1'])
+        report(data, args.vblank_start)
     else:
         volume()
-        if action == 'prepare':
+        if args.action == 'prepare':
             prepare(OC, HERE / 'build' / BUNDLE)
         else:
-            switch(OC, TRIAL if action == 'select' else BASE)
+            switch(OC, TRIAL if args.action == 'select' else BASE)
