@@ -16,12 +16,14 @@ private:
     IOService *pci = nullptr;
     IOService *framebuffer = nullptr;
     IONotifier *published = nullptr;
+    IONotifier *connected = nullptr;
     IONotifier *terminated = nullptr;
     IOLock *lock = nullptr;
     OSString *path = nullptr;
     OSNumber *index = nullptr;
 
     static bool onPublish(void *, void *, IOService *, IONotifier *);
+    static bool onConnect(void *, void *, IOService *, IONotifier *);
     static bool onTerminate(void *, void *, IOService *, IONotifier *);
     static IOReturn publishPair(OSObject *, void *, void *, void *, void *);
     static IOReturn removePair(OSObject *, void *, void *, void *, void *);
@@ -74,7 +76,16 @@ bool IntelGtDisplayLink::start(IOService *provider) {
             published = addMatchingNotification(gIOPublishNotification, match, onPublish, this);
     }
     OSSafeReleaseNULL(match);
-    if (!published) {
+    // On an early bridge start the framebuffer can still be named
+    // IONDRVFramebuffer. IOBootNDRV assigns .Display_boot during open, then
+    // IODisplayWrangler publishes an IODisplayConnect child. Recheck its
+    // provider, including children already present at registration.
+    if (published) {
+        OSDictionary *child = serviceMatching("IODisplayConnect");
+        if (child) connected = addMatchingNotification(gIOPublishNotification, child, onConnect, this);
+        OSSafeReleaseNULL(child);
+    }
+    if (!connected) {
         detachObservers();
         IOService::stop(provider);
         return false;
@@ -90,6 +101,12 @@ bool IntelGtDisplayLink::onPublish(void *target, void *, IOService *fb, IONotifi
     if (!self->framebuffer && !self->isInactive() && !fb->isInactive()) self->link(fb);
     IOLockUnlock(self->lock);
     return true;
+}
+
+bool IntelGtDisplayLink::onConnect(void *target, void *, IOService *connection, IONotifier *) {
+    if (connection->isInactive()) return true;
+    IOService *fb = connection->getProvider();
+    return !fb || onPublish(target, nullptr, fb, nullptr);
 }
 
 bool IntelGtDisplayLink::onTerminate(void *target, void *, IOService *fb, IONotifier *) {
@@ -126,7 +143,8 @@ IOReturn IntelGtDisplayLink::removePair(OSObject *target, void *arg, void *, voi
 }
 
 void IntelGtDisplayLink::link(IOService *fb) {
-    if (strcmp(fb->getName(), ".Display_boot") != 0) return;
+    const char *name = fb->getName();
+    if (!name || strcmp(name, ".Display_boot") != 0) return;
     IOReturn result = fb->runPropertyAction(publishPair, this, fb);
     if (result != kIOReturnSuccess) {
         setProperty("IGGTDisplayLinkState", result == kIOReturnExclusiveAccess ?
@@ -147,6 +165,7 @@ void IntelGtDisplayLink::unlink() {
 
 void IntelGtDisplayLink::detachObservers() {
     // remove() drains callbacks and consumes the notifier. Never hold their lock here.
+    if (connected) { connected->remove(); connected = nullptr; }
     if (published) { published->remove(); published = nullptr; }
     if (terminated) { terminated->remove(); terminated = nullptr; }
     unlink();

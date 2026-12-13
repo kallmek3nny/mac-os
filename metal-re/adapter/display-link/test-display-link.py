@@ -48,8 +48,8 @@ struct IONotifier;
 struct IOService;
 using Handler = bool(*)(void *,void *,IOService *,IONotifier *);
 const char *kIOAccelTypesKey = "IOAccelTypes", *kIOAccelIndexKey = "IOAccelIndex";
-enum { gIOPublishNotification, gIOTerminatedNotification };
-IONotifier *callbacks[2] = {};
+enum { gIOPublishNotification, gIOTerminatedNotification, connectPublished };
+IONotifier *callbacks[3] = {};
 struct IONotifier {
     int kind;
     Handler handler;
@@ -58,8 +58,9 @@ struct IONotifier {
     void remove() { callbacks[kind]=nullptr; delete this; }
 };
 void *gIOServicePlane = &truth;
-IOService *resolved = nullptr, *existing = nullptr;
-bool failPublish = false;
+IOService *resolved = nullptr, *existing = nullptr, *existingConnect = nullptr;
+bool failPublish = false, failConnect = false;
+struct Match : OSObject { bool child; };
 struct IOService : OSObject {
     std::string kind, name, failKey;
     IOService *parent;
@@ -93,11 +94,22 @@ struct IOService : OSObject {
     IOReturn runPropertyAction(IOReturn (*f)(OSObject *,void *,void *,void *,void *),OSObject *t,void *a) {
         return f(t,a,nullptr,nullptr,nullptr);
     }
-    static OSDictionary *serviceMatching(const char *s) { assert(!strcmp(s,"IONDRVFramebuffer")); return new OSDictionary; }
-    static IONotifier *addMatchingNotification(int kind,OSDictionary *,Handler fn,void *t) {
+    static OSDictionary *serviceMatching(const char *s) {
+        auto *m = new Match;
+        m->child = !strcmp(s,"IODisplayConnect");
+        assert(m->child || !strcmp(s,"IONDRVFramebuffer"));
+        return m;
+    }
+    static IONotifier *addMatchingNotification(int kind,OSDictionary *dict,Handler fn,void *t) {
+        if (static_cast<Match *>(dict)->child) {
+            assert(kind == gIOPublishNotification && callbacks[gIOTerminatedNotification]);
+            if (failConnect) return nullptr;
+            kind = connectPublished;
+        }
         if (kind==gIOPublishNotification && failPublish) return nullptr;
         assert(!callbacks[kind]); auto *n=callbacks[kind]=new IONotifier{kind,fn,t};
         if (existing && kind==gIOPublishNotification) n->send(existing);
+        if (existingConnect && kind==connectPublished) n->send(existingConnect);
         return n;
     }
 };
@@ -149,8 +161,40 @@ int main() {
     fb.setProperty(kIOAccelTypesKey,"other-owner");
     early.stop(&bridge);
     assert(fb.props.size()==1 && dynamic_cast<OSString *>(fb.getProperty(kIOAccelTypesKey))->value=="other-owner");
-    assert(!callbacks[0] && !callbacks[1] && pci.refs==1 && fb.refs==1 && bridge.refs==1);
-    puts("PASS simulated registration order, admission, conflicts, partial writes, termination and detach");
+    assert(!callbacks[0] && !callbacks[1] && !callbacks[2] && pci.refs==1 && fb.refs==1 && bridge.refs==1);
+    fb.removeProperty(kIOAccelTypesKey);
+    // The first notification fires synchronously before IOBootNDRV sets
+    // the name. Only the later child publication can complete the link.
+    fb.name="IONDRVFramebuffer";
+    IOService child("IODisplayConnect",&fb), otherChild("IODisplayConnect",&foreign);
+    IOService orphan("IODisplayConnect"), wrongParent("IODisplayConnect",&gt);
+    IntelGtDisplayLink renamed;
+    assert(renamed.start(&bridge) && fb.props.empty());
+    auto connect=[](IOService &c){ callbacks[connectPublished]->send(&c); };
+    connect(child);
+    assert(fb.props.empty());
+    fb.name=".Display_boot";
+    connect(otherChild); connect(orphan); connect(wrongParent);
+    child.inactive=true; connect(child); child.inactive=false;
+    fb.inactive=true; connect(child); fb.inactive=false;
+    assert(fb.props.empty() && foreign.props.empty() && fb.refs==1);
+    connect(child); connect(child); publish(fb);
+    assert(fb.refs==2 && fb.props.size()==2);
+    assert(dynamic_cast<OSString *>(fb.getProperty(kIOAccelTypesKey))->value=="IOService:/IGPU/GT/bridge");
+    callbacks[gIOTerminatedNotification]->send(&fb);
+    assert(fb.refs==1 && fb.props.empty());
+    renamed.stop(&bridge);
+    // A child can exist before the bridge loads. Both immediate callbacks
+    // must leave just one owned reference. Partial setup must undo the pair.
+    existingConnect=&child;
+    IntelGtDisplayLink already;
+    assert(already.start(&bridge) && fb.refs==2 && fb.props.size()==2);
+    already.stop(&bridge);
+    failConnect=true;
+    IntelGtDisplayLink failed;
+    assert(!failed.start(&bridge) && fb.refs==1 && fb.props.empty());
+    assert(!callbacks[0] && !callbacks[1] && !callbacks[2] && pci.refs==1 && bridge.refs==1);
+    puts("PASS registration order, late boot name, connection ownership, conflicts, partial setup and detach");
 }
 '''
 
