@@ -1,0 +1,1598 @@
+#import "IntelGtMetalCompute.h"
+#import "IntelGtMetalClear.h"
+#import "IntelGtShaderCompiler.h"
+#import "IntelGtAirCompiler.h"
+#include <dispatch/dispatch.h>
+#include <mach/mach.h>
+#include <string.h>
+
+static const NSUInteger laneCount=IGGT_COMPUTE_MAX_LANES;
+static const NSUInteger bufferBytes=sizeof(struct IgGtComputeSquareRequest);
+
+static NSError *iggtError(NSInteger code, NSString *description) {
+    return [NSError errorWithDomain:@"local.nv3050.IntelGtMetal"
+        code:code userInfo:@{NSLocalizedDescriptionKey: description}];
+}
+
+@interface IGGTBuffer : NSObject
+@property (nonatomic, readonly) id<MTLDevice> device;
+@property (atomic, copy) NSString *label;
+@property (nonatomic, readonly) NSUInteger length;
+@property (nonatomic, readonly) void *contents;
+@property (nonatomic) MTLResourceOptions storedOptions;
+- (instancetype)initWithDevice:(id<MTLDevice>)device length:(NSUInteger)length options:(MTLResourceOptions)options;
+- (instancetype)initWithDevice:(id<MTLDevice>)device noCopyBytes:(void *)ptr length:(NSUInteger)length
+                       options:(MTLResourceOptions)options deallocator:(void (^)(void *, NSUInteger))deallocBlock;
+@end
+@implementation IGGTBuffer {
+    NSMutableData *_data;
+    void *_externalPtr;
+    NSUInteger _externalLen;
+    void (^_deallocator)(void *, NSUInteger);
+}
+- (instancetype)initWithDevice:(id<MTLDevice>)device length:(NSUInteger)length {
+    return [self initWithDevice:device length:length options:MTLResourceStorageModeShared];
+}
+- (instancetype)initWithDevice:(id<MTLDevice>)device length:(NSUInteger)length options:(MTLResourceOptions)options {
+    if ((self=[super init])) {
+        _device=device;
+        _storedOptions=options;
+        _data=[NSMutableData dataWithLength:length];
+        if (!_data) return nil;
+    }
+    return self;
+}
+- (instancetype)initWithDevice:(id<MTLDevice>)device noCopyBytes:(void *)ptr length:(NSUInteger)length
+                       options:(MTLResourceOptions)options deallocator:(void (^)(void *, NSUInteger))deallocBlock {
+    if ((self=[super init])) {
+        if (!ptr || !length) return nil;
+        _device=device;
+        _storedOptions=options;
+        _externalPtr=ptr;
+        _externalLen=length;
+        _deallocator=[deallocBlock copy];
+    }
+    return self;
+}
+- (void)dealloc {
+    if (_externalPtr && _deallocator) _deallocator(_externalPtr,_externalLen);
+}
+- (NSUInteger)length { return _externalPtr ? _externalLen : _data.length; }
+- (void *)contents { return _externalPtr ? _externalPtr : _data.mutableBytes; }
+- (MTLStorageMode)storageMode {
+    const MTLResourceOptions sm=_storedOptions & MTLResourceStorageModeMask;
+    if (sm==MTLResourceStorageModePrivate) return MTLStorageModePrivate;
+    if (sm==MTLResourceStorageModeManaged) return MTLStorageModeManaged;
+    return MTLStorageModeShared;
+}
+- (MTLCPUCacheMode)cpuCacheMode {
+    return (_storedOptions & MTLResourceCPUCacheModeWriteCombined) ?
+        MTLCPUCacheModeWriteCombined : MTLCPUCacheModeDefaultCache;
+}
+- (MTLHazardTrackingMode)hazardTrackingMode { return MTLHazardTrackingModeDefault; }
+- (MTLResourceOptions)resourceOptions { return _storedOptions; }
+- (NSUInteger)allocatedSize { return self.length; }
+- (uint64_t)gpuAddress { return (uint64_t)(uintptr_t)self.contents; }
+- (void)didModifyRange:(NSRange)range { (void)range; }
+// MTLBufferSPI
+- (IOSurfaceRef)_aneIOSurface { return NULL; }
+- (IOSurfaceRef)iosurface { return NULL; }
+- (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor offset:(NSUInteger)offset
+                               bytesPerRow:(NSUInteger)bytesPerRow {
+    id<MTLTexture> tex=IGGTNewClearTexture(self.device,descriptor);
+    if (tex && self.contents && offset<self.length && bytesPerRow>0 &&
+        descriptor.height>0 && bytesPerRow<=((self.length-offset)/descriptor.height)) {
+        [tex replaceRegion:MTLRegionMake2D(0,0,descriptor.width,descriptor.height)
+               mipmapLevel:0 withBytes:(const uint8_t *)self.contents+offset bytesPerRow:bytesPerRow];
+    }
+    return tex;
+}
+- (id<MTLTexture>)newLinearTextureWithDescriptor:(MTLTextureDescriptor *)descriptor offset:(NSUInteger)offset
+                                     bytesPerRow:(NSUInteger)bytesPerRow bytesPerImage:(NSUInteger)bytesPerImage {
+    (void)bytesPerImage;
+    return [self newTextureWithDescriptor:descriptor offset:offset bytesPerRow:bytesPerRow];
+}
+- (id<MTLTexture>)newTiledTextureWithDescriptor:(MTLTextureDescriptor *)descriptor offset:(NSUInteger)offset
+                                    bytesPerRow:(NSUInteger)bytesPerRow {
+    return [self newTextureWithDescriptor:descriptor offset:offset bytesPerRow:bytesPerRow];
+}
+- (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)state { (void)state; return MTLPurgeableStateNonVolatile; }
+- (BOOL)isAliasable { return NO; }
+- (void)makeAliasable {}
+// MTLResource + MTLResourceSPI + MTLBuffer completeness
+- (id<MTLHeap>)heap { return nil; }
+- (NSUInteger)heapOffset { return 0; }
+- (int)setOwnerWithIdentity:(uint32_t)identity { (void)identity; return 0; }
+- (uint64_t)allocationID { return (uint64_t)(uintptr_t)self; }
+- (NSUInteger)protectionOptions { return 0; }
+- (BOOL)isComplete { return YES; }
+- (BOOL)isWriteComplete { return YES; }
+- (BOOL)isPurgeable { return NO; }
+- (int)responsibleProcess { return 0; }
+- (void)setResponsibleProcess:(int)pid { (void)pid; }
+- (MTLResourceOptions)unfilteredResourceOptions { return _storedOptions; }
+- (void)waitUntilComplete {}
+- (BOOL)doesAliasResource:(id<MTLResource>)r { return r==(id<MTLResource>)self; }
+- (BOOL)doesAliasAnyResources:(const id<MTLResource> [])r count:(NSUInteger)c { (void)r; (void)c; return NO; }
+- (BOOL)doesAliasAllResources:(const id<MTLResource> [])r count:(NSUInteger)c { (void)r; (void)c; return NO; }
+- (void)addDebugMarker:(NSString *)marker range:(NSRange)range { (void)marker; (void)range; }
+- (void)removeAllDebugMarkers {}
+- (id<MTLBuffer>)remoteStorageBuffer { return nil; }
+- (id<MTLBuffer>)newRemoteBufferViewForDevice:(id<MTLDevice>)d { (void)d; return nil; }
+- (NSInteger)sparseBufferTier { return 0; }
+@end
+
+@interface IGGTFence : NSObject
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (atomic, copy) NSString *label;
+@end
+@implementation IGGTFence
+@end
+
+@interface IGGTEvent : NSObject
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (atomic, copy) NSString *label;
+@end
+@implementation IGGTEvent
+@end
+
+@interface IGGTSharedEvent : NSObject
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (atomic, copy) NSString *label;
+@property (atomic) uint64_t signaledValue;
+@end
+@implementation IGGTSharedEvent
+- (void)notifyListener:(MTLSharedEventListener *)listener atValue:(uint64_t)value
+                 block:(MTLSharedEventNotificationBlock)block {
+    dispatch_queue_t q=listener.dispatchQueue ?: dispatch_get_global_queue(QOS_CLASS_DEFAULT,0);
+    if (block) dispatch_async(q,^{ block((id<MTLSharedEvent>)self,value); });
+}
+- (MTLSharedEventHandle *)newSharedEventHandle { return nil; }
+@end
+
+@interface IGGTHeap : NSObject
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (atomic, copy) NSString *label;
+@property (nonatomic) NSUInteger size;
+@property (nonatomic) MTLStorageMode storageMode;
+@property (nonatomic) MTLCPUCacheMode cpuCacheMode;
+@property (nonatomic) MTLHazardTrackingMode hazardTrackingMode;
+@property (nonatomic) MTLHeapType type;
+@end
+@implementation IGGTHeap
+- (NSUInteger)usedSize { return 0; }
+- (NSUInteger)currentAllocatedSize { return self.size; }
+- (NSUInteger)maxAvailableSizeWithAlignment:(NSUInteger)alignment { (void)alignment; return self.size; }
+- (MTLResourceOptions)resourceOptions { return MTLResourceStorageModeShared; }
+- (id<MTLBuffer>)newBufferWithLength:(NSUInteger)length options:(MTLResourceOptions)options {
+    return IGGTNewBufferWithLimit(self.device,length,self.size ?: IGGT_FULL_DATA_BYTES,options);
+}
+- (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor {
+    return IGGTNewClearTexture(self.device,descriptor);
+}
+- (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)state { (void)state; return MTLPurgeableStateNonVolatile; }
+@end
+
+@interface IGGTFunction : NSObject {
+    uint8_t _bitCodeHash[32];
+}
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (atomic, copy) NSString *label;
+@property (nonatomic, copy) NSString *name;
+@property (nonatomic) BOOL absolute;
+@property (nonatomic) MTLFunctionType functionType;
+@property (nonatomic, strong) NSData *gen12Binary;
+@property (nonatomic, strong) NSData *airBitcode;
+@property (nonatomic) IGGTShaderStage airStage;
+@property (nonatomic) BOOL usesTexture;
+@property (nonatomic) BOOL usesPushConstants;
+@property (nonatomic) BOOL isQuartzCoreBuiltin;
+@property (nonatomic) unsigned int qcPsMode;
+@property (nonatomic, copy) NSString *functionConstantsDesc;
+@property (nonatomic, copy) NSArray *relocations;
+- (BOOL)ensureCompiledWithError:(NSError **)error;
+@end
+@implementation IGGTFunction
+- (NSArray *)vertexAttributes { return @[]; }
+- (NSArray *)stageInputAttributes { return @[]; }
+- (NSDictionary *)functionConstantsDictionary { return @{}; }
+- (MTLFunctionOptions)options { return MTLFunctionOptionNone; }
+- (MTLPatchType)patchType { return MTLPatchTypeNone; }
+- (NSInteger)patchControlPointCount { return -1; }
+// MTLFunctionSPI
+- (NSArray *)arguments { return @[]; }
+- (NSArray *)bindings { return @[]; }
+- (NSArray *)importedSymbols { return @[]; }
+- (NSArray *)importedLibraries { return @[]; }
+- (const void *)bitCodeHash { return _bitCodeHash; }
+- (NSData *)bitcodeData { return self.airBitcode; }
+- (id)debugInstrumentationData { return nil; }
+- (NSString *)filePath { return nil; }
+- (NSString *)unpackedFilePath { return nil; }
+- (NSInteger)lineNumber { return 0; }
+- (id)functionHandle { return nil; }
+- (NSUInteger)renderTargetArrayIndexType { return 0; }
+- (id)returnType { return nil; }
+- (id)newArgumentEncoderWithBufferIndex:(NSUInteger)idx pipelineLibrary:(id)lib { (void)idx; (void)lib; return nil; }
+- (id)newArgumentEncoderWithBufferIndex:(NSUInteger)idx reflection:(id *)r binaryArchives:(NSArray *)a {
+    (void)idx; if (r) *r=nil; (void)a; return nil;
+}
+- (id)newArgumentEncoderWithBufferIndex:(NSUInteger)idx reflection:(id *)r pipelineLibrary:(id)lib {
+    (void)idx; if (r) *r=nil; (void)lib; return nil;
+}
+- (id)newFunctionWithPluginData:(NSData *)data bitcodeType:(uint8_t)bt { (void)data; (void)bt; return self; }
+- (id)reflectionWithOptions:(NSUInteger)opt { (void)opt; return nil; }
+- (id)reflectionWithOptions:(NSUInteger)opt binaryArchives:(NSArray *)a { (void)opt; (void)a; return nil; }
+- (id)reflectionWithOptions:(NSUInteger)opt pipelineLibrary:(id)l { (void)opt; (void)l; return nil; }
+- (void)reflectionWithOptions:(NSUInteger)opt completionHandler:(void (^)(id))h { (void)opt; if (h) h(nil); }
+- (BOOL)ensureCompiledWithError:(NSError **)error {
+    if (self.gen12Binary || self.isQuartzCoreBuiltin || !self.airBitcode) return YES;
+    // Specialize Apple QuartzCore CA::OGL::MetalContext compositor shaders using MTLFunctionConstantValues!
+    if ([self.name hasPrefix:@"fixed_vert_"] || [self.name hasPrefix:@"downsample_blur_vert_"] ||
+        [self.name hasPrefix:@"std_vert"]) {
+        self.isQuartzCoreBuiltin=YES;
+        return YES;
+    }
+    if ([self.name hasPrefix:@"fixed_frag_"]) {
+        NSString *desc=self.functionConstantsDesc ?: @"";
+        const BOOL hasImg0=([desc rangeOfString:@"fc_has_image_0A; type: MTLDataTypeBool; value: (1)"].location!=NSNotFound);
+        const BOOL isRoundRectSdf=!hasImg0 &&
+            ([desc rangeOfString:@"fc_image_function0; type: MTLDataTypeUChar; value: (10)"].location!=NSNotFound ||
+             [desc rangeOfString:@"fc_image_function0; type: MTLDataTypeUChar; value: (11)"].location!=NSNotFound ||
+             [desc rangeOfString:@"fc_image_function0; type: MTLDataTypeUChar; value: (12)"].location!=NSNotFound);
+        if (isRoundRectSdf) {
+            static const char *kRoundRectMsl =
+                "#include <metal_stdlib>\nusing namespace metal;\n"
+                "struct VOut { float4 position [[position]]; float4 uv; };\n"
+                "fragment float4 iggt_qc_round_rect(VOut in [[stage_in]], constant float4 *u [[buffer(0)]]) {\n"
+                "  float d = sqrt(in.uv.x * in.uv.x + in.uv.y * in.uv.y);\n"
+                "  float cov = clamp((1.0 - d) * 24.0 + 0.5, 0.0, 1.0);\n"
+                "  return u[0] * cov;\n"
+                "}\n";
+            IGGTCompiledFunction *funcs=NULL; uint32_t fcnt=0; char rerr[256]={};
+            if (IGGTCompileMSLLibrary(kRoundRectMsl,&funcs,&fcnt,rerr,sizeof(rerr)) && fcnt>=1) {
+                self.gen12Binary=[NSData dataWithBytes:funcs[0].binary length:funcs[0].binaryBytes];
+                self.usesTexture=NO;
+                self.usesPushConstants=YES;
+                IGGTFreeCompiledFunctions(funcs,fcnt);
+                return YES;
+            }
+        }
+        self.isQuartzCoreBuiltin=YES;
+        self.usesTexture=hasImg0;
+        const BOOL isPlainRgbaTex=hasImg0 &&
+            ([desc rangeOfString:@"fc_texture_function; type: MTLDataTypeUChar; value: (1)"].location!=NSNotFound ||
+             [desc rangeOfString:@"fc_texture_function; type: MTLDataTypeUChar; value: (0)"].location!=NSNotFound);
+        self.qcPsMode=isPlainRgbaTex ? IGGT_PS_MODE_TEXTURE_2D
+                     : (hasImg0 ? IGGT_PS_MODE_LIT_TEXTURE_2D : IGGT_PS_MODE_VERTEX_COLOR);
+        return YES;
+    }
+    if ([self.name hasPrefix:@"downsample_"] || [self.name hasPrefix:@"narrow_blur_"] ||
+        [self.name hasPrefix:@"wide_blur_"]) {
+        // Compile a real 5-tap separable Tiger Lake 12p1 Gaussian blur shader via our in-process MSL compiler!
+        static const char *kBlurMsl =
+            "#include <metal_stdlib>\nusing namespace metal;\n"
+            "struct VOut { float4 position [[position]]; float4 uv; };\n"
+            "fragment float4 iggt_qc_blur(VOut in [[stage_in]], texture2d<float> tex [[texture(0)]], sampler s [[sampler(0)]]) {\n"
+            "  float2 p = in.uv.xy;\n"
+            "  float d = 0.012;\n"
+            "  float4 c0 = tex.sample(s, p) * 0.40;\n"
+            "  float4 c1 = tex.sample(s, float2(p.x - d, p.y)) * 0.15;\n"
+            "  float4 c2 = tex.sample(s, float2(p.x + d, p.y)) * 0.15;\n"
+            "  float4 c3 = tex.sample(s, float2(p.x, p.y - d)) * 0.15;\n"
+            "  float4 c4 = tex.sample(s, float2(p.x, p.y + d)) * 0.15;\n"
+            "  return c0 + c1 + c2 + c3 + c4;\n"
+            "}\n";
+        IGGTCompiledFunction *funcs=NULL; uint32_t fcnt=0; char berr[256]={};
+        if (IGGTCompileMSLLibrary(kBlurMsl,&funcs,&fcnt,berr,sizeof(berr)) && fcnt>=1) {
+            self.gen12Binary=[NSData dataWithBytes:funcs[0].binary length:funcs[0].binaryBytes];
+            self.usesTexture=YES;
+            self.usesPushConstants=NO;
+            IGGTFreeCompiledFunctions(funcs,fcnt);
+            return YES;
+        }
+        self.isQuartzCoreBuiltin=YES;
+        self.usesTexture=YES;
+        self.qcPsMode=IGGT_PS_MODE_TEXTURE_2D;
+        return YES;
+    }
+    IGGTCompiledFunction compiled={};
+    char errBuf[512]={};
+    if (!IGGTCompileAirBitcode((const uint8_t *)self.airBitcode.bytes,(uint32_t)self.airBitcode.length,
+                               self.name.UTF8String,self.airStage,&compiled,errBuf,sizeof(errBuf))) {
+        if (error) *error=iggtError(2,[NSString stringWithUTF8String:errBuf[0] ? errBuf : "AIR bitcode compile failed"]);
+        return NO;
+    }
+    self.gen12Binary=[NSData dataWithBytes:compiled.binary length:compiled.binaryBytes];
+    self.usesTexture=compiled.usesTexture!=0;
+    self.usesPushConstants=compiled.usesPushConstants!=0;
+    free(compiled.binary);
+    free(compiled.asmText);
+    return YES;
+}
+@end
+
+@interface IGGTLibrary : NSObject
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (atomic, copy) NSString *label;
+@property (nonatomic, copy) NSString *overrideTriple;
+@property (nonatomic) BOOL shaderValidationEnabled;
+@property (nonatomic) BOOL absolute;
+@property (nonatomic) BOOL triangle;
+@property (nonatomic) BOOL render3D;
+@property (nonatomic, strong) NSDictionary<NSString *, IGGTFunction *> *compiledFunctions;
+- (id<MTLFunction>)newFunctionWithName:(NSString *)name;
+@end
+@implementation IGGTLibrary
+- (MTLLibraryType)type { return MTLLibraryTypeExecutable; }
+- (NSString *)installName { return nil; }
+- (NSArray<NSString *> *)functionNames {
+    if (self.compiledFunctions) return self.compiledFunctions.allKeys;
+    if (self.render3D) {
+        return @[@"iggt_render3d_vertex_main",
+                 @"iggt_render3d_color_fragment_main",
+                 @"iggt_render3d_texture_fragment_main",
+                 @"iggt_render3d_lit_texture_fragment_main"];
+    }
+    if (self.triangle) return @[@"iggt_triangle_vertex_main", @"iggt_triangle_fragment_main"];
+    return @[self.absolute ? @"iggt_abs" : @"iggt_square"];
+}
+// MTLLibrarySPI
+- (NSArray<NSString *> *)externFunctionNames { return self.functionNames; }
+- (NSData *)bitcodeData { return nil; }
+- (NSUUID *)libraryIdentifier { return [NSUUID UUID]; }
+- (id<MTLFunction>)newExternFunctionWithName:(NSString *)name { return [self newFunctionWithName:name]; }
+- (BOOL)serializeToURL:(NSURL *)url error:(NSError **)error {
+    (void)url; if (error) *error=iggtError(2,@"Library serialization unsupported"); return NO;
+}
+- (id<MTLFunction>)newFunctionWithName:(NSString *)name {
+    if (self.compiledFunctions) return (id<MTLFunction>)self.compiledFunctions[name];
+    if (![self.functionNames containsObject:name]) return nil;
+    IGGTFunction *function=[IGGTFunction new];
+    function.device=self.device;
+    function.name=name;
+    function.absolute=self.absolute;
+    if (self.render3D) {
+        function.functionType=[name isEqualToString:@"iggt_render3d_vertex_main"] ?
+            MTLFunctionTypeVertex : MTLFunctionTypeFragment;
+    } else if (self.triangle) {
+        function.functionType=[name hasPrefix:@"iggt_triangle_vertex"] ?
+            MTLFunctionTypeVertex : MTLFunctionTypeFragment;
+    } else {
+        function.functionType=MTLFunctionTypeKernel;
+    }
+    return (id<MTLFunction>)function;
+}
+- (id<MTLFunction>)newFunctionWithName:(NSString *)name constantValues:(MTLFunctionConstantValues *)constantValues
+                                 error:(NSError **)error {
+    IGGTFunction *orig=(IGGTFunction *)[self newFunctionWithName:name];
+    if (!orig) {
+        if (error) *error=iggtError(2,@"Function not found in IntelGt library");
+        return nil;
+    }
+    if (!constantValues) return (id<MTLFunction>)orig;
+    // Clone so independent function-constant specializations do not overwrite each other.
+    IGGTFunction *fn=[IGGTFunction new];
+    fn.device=orig.device;
+    fn.name=orig.name;
+    fn.absolute=orig.absolute;
+    fn.functionType=orig.functionType;
+    fn.gen12Binary=orig.gen12Binary;
+    fn.airBitcode=orig.airBitcode;
+    fn.airStage=orig.airStage;
+    fn.usesTexture=orig.usesTexture;
+    fn.usesPushConstants=orig.usesPushConstants;
+    fn.functionConstantsDesc=[constantValues description];
+    return (id<MTLFunction>)fn;
+}
+- (void)newFunctionWithName:(NSString *)name constantValues:(MTLFunctionConstantValues *)constantValues
+          completionHandler:(void (^)(id<MTLFunction>, NSError *))completionHandler {
+    NSError *err=nil;
+    id<MTLFunction> fn=[self newFunctionWithName:name constantValues:constantValues error:&err];
+    if (completionHandler) completionHandler(fn,err);
+}
+- (id<MTLFunction>)newFunctionWithName:(NSString *)name constantValues:(MTLFunctionConstantValues *)cv
+                       pipelineLibrary:(id)pl error:(NSError **)error {
+    (void)pl; return [self newFunctionWithName:name constantValues:cv error:error];
+}
+- (void)newFunctionWithName:(NSString *)name constantValues:(MTLFunctionConstantValues *)cv
+            pipelineLibrary:(id)pl completionHandler:(void (^)(id<MTLFunction>, NSError *))h {
+    (void)pl; [self newFunctionWithName:name constantValues:cv completionHandler:h];
+}
+- (id<MTLFunction>)newFunctionWithName:(NSString *)name constantValues:(MTLFunctionConstantValues *)cv
+                         functionCache:(id)fc error:(NSError **)error {
+    (void)fc; return [self newFunctionWithName:name constantValues:cv error:error];
+}
+- (id<MTLFunction>)newFunctionWithDescriptor:(MTLFunctionDescriptor *)descriptor error:(NSError **)error {
+    return [self newFunctionWithName:descriptor.name constantValues:descriptor.constantValues error:error];
+}
+- (id<MTLFunction>)newFunctionWithDescriptor:(MTLFunctionDescriptor *)descriptor
+                          destinationArchive:(id)archive error:(NSError **)error {
+    (void)archive; return [self newFunctionWithDescriptor:descriptor error:error];
+}
+- (void)newFunctionWithDescriptor:(MTLFunctionDescriptor *)descriptor
+                completionHandler:(void (^)(id<MTLFunction>, NSError *))completionHandler {
+    NSError *err=nil;
+    id<MTLFunction> fn=[self newFunctionWithDescriptor:descriptor error:&err];
+    if (completionHandler) completionHandler(fn,err);
+}
+@end
+
+@interface IGTTPipeline : NSObject
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (atomic, copy) NSString *label;
+@property (nonatomic) BOOL absolute;
+@property (nonatomic, strong) NSData *gen12Binary;
+@property (nonatomic) NSUInteger globalConstantsBase;
+@property (nonatomic) NSUInteger globalConstantsSize;
+@end
+@implementation IGTTPipeline
+- (NSUInteger)threadExecutionWidth { return self.gen12Binary ? 8 : IGGT_METAL_THREADGROUP_WIDTH; }
+- (NSUInteger)maxTotalThreadsPerThreadgroup { return self.gen12Binary ? 256 : IGGT_METAL_THREADGROUP_WIDTH; }
+- (NSUInteger)staticThreadgroupMemoryLength { return 0; }
+// MTLComputePipelineStateSPI
+- (uint64_t)uniqueIdentifier { return (uint64_t)(uintptr_t)self; }
+- (NSUInteger)allocatedSize { return self.gen12Binary.length; }
+- (uint64_t)gpuHandle { return (uint64_t)(uintptr_t)self; }
+- (uint64_t)gpuAddress { return (uint64_t)(uintptr_t)self; }
+- (NSUInteger)resourceIndex { return 0; }
+- (id)debugInstrumentationData { return nil; }
+- (id)reflection { return nil; }
+- (id)functionHandleWithName:(NSString *)n { (void)n; return nil; }
+- (id)functionHandleWithBinaryFunction:(id)f { (void)f; return nil; }
+- (id)functionReflectionWithFunctionDescriptor:(id)d { (void)d; return nil; }
+- (uint32_t)getComputeKernelTelemetryID { return 0; }
+- (id)newComputePipelineStateWithAdditionalBinaryFunctions:(NSArray *)f resourceIndices:(NSUInteger *)i error:(NSError **)e {
+    (void)f; (void)i; (void)e; return self;
+}
+- (NSInteger)shaderValidationState { return 0; }
+- (NSInteger)textureWriteRoundingMode { return 0; }
+@end
+
+@interface IGGTRenderPipeline : NSObject
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (atomic, copy) NSString *label;
+@property (nonatomic, strong) id<MTLFunction> vertexFunction;
+@property (nonatomic, strong) id<MTLFunction> fragmentFunction;
+@property (nonatomic) IGGTRenderPipelineConfig config;
+@end
+@implementation IGGTRenderPipeline
+- (NSUInteger)maxTotalThreadsPerThreadgroup { return 1; }
+- (uint64_t)uniqueIdentifier { return (uint64_t)(uintptr_t)self; }
+- (NSUInteger)allocatedSize { return 0; }
+- (uint64_t)gpuHandle { return (uint64_t)(uintptr_t)self; }
+- (id)reflection { return nil; }
+- (NSInteger)shaderValidationState { return 0; }
+- (NSInteger)textureWriteRoundingMode { return 0; }
+@end
+
+@class IGGTCommand;
+@interface IGGTQueue : NSObject {
+@public
+    IGGTFullArenaState _arenaState;
+    mach_vm_address_t _mappedAddr;
+}
+@property (nonatomic, readonly) id<MTLDevice> device;
+@property (atomic, copy) NSString *label;
+@property (nonatomic, readonly) io_connect_t connection;
+@property (nonatomic, readonly) unsigned capabilities;
+@property (nonatomic, readonly) dispatch_queue_t submissionQueue;
+- (IGGTFullArenaState *)arenaStatePtr;
+@end
+
+@interface IGGTCommand : NSObject
+- (instancetype)initWithQueue:(IGGTQueue *)queue;
+@property (nonatomic, strong) IGGTQueue *queue;
+@property (atomic, copy) NSString *label;
+@property (nonatomic, strong) IGGTBuffer *input;
+@property (nonatomic, strong) IGGTBuffer *output;
+@property (nonatomic, strong) id<MTLRenderCommandEncoder> clearEncoder;
+@property (nonatomic, strong) NSMutableArray<id<MTLRenderCommandEncoder>> *renderEncoders;
+@property (nonatomic, strong) id<MTLDrawable> pendingDrawable;
+@property (nonatomic, strong) NSMutableArray<void (^)(void)> *blitOps;
+@property (nonatomic) BOOL blitEncoded;
+@property (nonatomic) NSUInteger inputOffset;
+@property (nonatomic) NSUInteger outputOffset;
+@property (nonatomic) NSUInteger dispatchBytes;
+@property (nonatomic) NSUInteger computeGridX;
+@property (nonatomic) NSUInteger computeGridY;
+@property (nonatomic) BOOL absolute;
+@property (nonatomic, strong) NSData *customComputeBinary;
+@property (nonatomic, strong) NSData *computeParamsData;
+@property (atomic, strong) NSError *error;
+@property (atomic) MTLCommandBufferStatus status;
+@property (nonatomic) BOOL encoderCreated;
+@property (nonatomic) BOOL encoderEnded;
+@property (nonatomic) BOOL dispatchEncoded;
+- (void)reject:(NSString *)reason;
+@end
+
+@interface IGGTEncoder : NSObject
+@property (nonatomic, strong) IGGTCommand *command;
+@property (nonatomic, strong) IGTTPipeline *pipeline;
+@property (atomic, copy) NSString *label;
+@end
+
+@implementation IGGTEncoder
+- (id<MTLDevice>)device { return self.command.queue.device; }
+- (void)setComputePipelineState:(id<MTLComputePipelineState>)pipeline {
+    IGTTPipeline *known=(IGTTPipeline *)pipeline;
+    if (self.command.encoderEnded || self.command.dispatchEncoded ||
+        ![known isKindOfClass:[IGTTPipeline class]] || known.device!=self.command.queue.device ||
+        (known.absolute && !(self.command.queue.capabilities&IGGT_METAL_ABSOLUTE))) {
+        [self.command reject:@"Unsupported or foreign compute pipeline"];
+        return;
+    }
+    self.pipeline=known;
+}
+- (void)setBuffers:(const id<MTLBuffer> [])buffers offsets:(const NSUInteger [])offsets withRange:(NSRange)range {
+    const NSUInteger maxIdx=(self.command.queue.capabilities&IGGT_METAL_RCS_FULL_COMPUTE) ? 3u : 2u;
+    if (range.location>maxIdx || range.length>maxIdx-range.location || (range.length && (!buffers || !offsets))) {
+        [self.command reject:@"Unsupported buffer binding range"];
+        return;
+    }
+    for (NSUInteger index=0; index<range.length; ++index)
+        [self setBuffer:buffers[index] offset:offsets[index] atIndex:range.location+index];
+}
+- (void)setBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
+    IGGTBuffer *known=(IGGTBuffer *)buffer;
+    const BOOL allowUniform=(index==2 && (self.command.queue.capabilities&IGGT_METAL_RCS_FULL_COMPUTE));
+    if (self.command.encoderEnded || self.command.dispatchEncoded || (index>1 && !allowUniform) ||
+        ![known isKindOfClass:[IGGTBuffer class]] || known.device!=self.command.queue.device ||
+        offset%sizeof(int) || offset>=known.length) {
+        [self.command reject:@"Unsupported buffer binding"];
+        return;
+    }
+    if (index==2) {
+        const NSUInteger avail=known.length-offset;
+        const NSUInteger take=avail>64u ? 64u : avail;
+        self.command.computeParamsData=[NSData dataWithBytes:(const uint8_t *)known.contents+offset length:take];
+        return;
+    }
+    if (index==0) {
+        self.command.input=known;
+        self.command.inputOffset=offset;
+    } else {
+        self.command.output=known;
+        self.command.outputOffset=offset;
+    }
+}
+- (void)setBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index {
+    if (self.command.encoderEnded || self.command.dispatchEncoded || !bytes || !length) {
+        [self.command reject:@"Unsupported inline compute bytes binding"];
+        return;
+    }
+    if (index==2 && (self.command.queue.capabilities&IGGT_METAL_RCS_FULL_COMPUTE)) {
+        if (length>64u) { [self.command reject:@"Compute uniform params exceed 64 bytes"]; return; }
+        self.command.computeParamsData=[NSData dataWithBytes:bytes length:length];
+        return;
+    }
+    if (index!=0 || length>bufferBytes || (length%sizeof(int))!=0) {
+        [self.command reject:@"Unsupported inline compute bytes binding"];
+        return;
+    }
+    IGGTBuffer *inlineBuf=[[IGGTBuffer alloc] initWithDevice:self.command.queue.device length:length];
+    if (!inlineBuf) { [self.command reject:@"Out of memory staging compute bytes"]; return; }
+    memcpy(inlineBuf.contents,bytes,length);
+    self.command.input=inlineBuf;
+    self.command.inputOffset=0;
+}
+- (void)dispatchThreads:(MTLSize)grid threadsPerThreadgroup:(MTLSize)group {
+    if (self.command.encoderEnded || self.command.dispatchEncoded || !self.pipeline ||
+        !self.command.input || !self.command.output || self.command.input==self.command.output) {
+        [self.command reject:@"Expected a dispatch with valid pipeline and two distinct buffers"];
+        return;
+    }
+    if (self.pipeline.gen12Binary && (self.command.queue.capabilities&IGGT_METAL_RCS_FULL_COMPUTE)) {
+        if (!grid.width || grid.width>32768u || !grid.height || grid.height>256u || grid.depth!=1 ||
+            !group.width || group.width>256u || !group.height || group.height>256u || group.depth!=1) {
+            [self.command reject:@"Custom compute grid out of bounds"];
+            return;
+        }
+        const NSUInteger bytes=grid.width*grid.height*sizeof(float);
+        if (bytes>self.command.input.length-self.command.inputOffset ||
+            bytes>self.command.output.length-self.command.outputOffset ||
+            bytes>IGGT_FULL_DATA_BYTES/2u) {
+            [self.command reject:@"Custom compute dispatch exceeds bound buffer"];
+            return;
+        }
+        self.command.dispatchBytes=bytes;
+        self.command.computeGridX=(grid.width+7u)/8u;
+        self.command.computeGridY=grid.height;
+        self.command.customComputeBinary=self.pipeline.gen12Binary;
+        self.command.dispatchEncoded=YES;
+        return;
+    }
+    if (!grid.width || grid.width>laneCount || grid.height!=1 || grid.depth!=1 ||
+        group.width!=IGGT_METAL_THREADGROUP_WIDTH || group.height!=1 || group.depth!=1) {
+        [self.command reject:@"Expected a one-dimensional dispatch with two distinct buffers"];
+        return;
+    }
+    const NSUInteger bytes=grid.width*sizeof(int);
+    if (bytes>self.command.input.length-self.command.inputOffset ||
+        bytes>self.command.output.length-self.command.outputOffset) {
+        [self.command reject:@"The dispatch exceeds a bound buffer"];
+        return;
+    }
+    self.command.dispatchBytes=bytes;
+    self.command.absolute=self.pipeline.absolute;
+    self.command.dispatchEncoded=YES;
+}
+- (void)dispatchThreadgroups:(MTLSize)grid threadsPerThreadgroup:(MTLSize)group {
+    if (self.pipeline && self.pipeline.gen12Binary &&
+        (self.command.queue.capabilities&IGGT_METAL_RCS_FULL_COMPUTE)) {
+        if (!grid.width || grid.width>4096u || grid.height!=1 || grid.depth!=1 ||
+            !group.width || group.width>256u || group.height!=1 || group.depth!=1) {
+            [self.command reject:@"Custom compute threadgroup grid out of bounds"];
+            return;
+        }
+        [self dispatchThreads:MTLSizeMake(grid.width*group.width,1,1) threadsPerThreadgroup:group];
+        return;
+    }
+    // Check before multiplication so an oversized grid cannot wrap into range.
+    if (!grid.width || grid.width>laneCount/IGGT_METAL_THREADGROUP_WIDTH ||
+        grid.height!=1 || grid.depth!=1) {
+        [self.command reject:@"Expected up to 12 one-dimensional threadgroups"];
+        return;
+    }
+    [self dispatchThreads:MTLSizeMake(grid.width*IGGT_METAL_THREADGROUP_WIDTH,1,1)
+     threadsPerThreadgroup:group];
+}
+- (void)endEncoding {
+    if (self.command.encoderEnded) [self.command reject:@"Encoder already ended"];
+    self.command.encoderEnded=YES;
+}
+@end
+
+@interface IGGTBlitEncoder : NSObject
+@property (nonatomic, strong) IGGTCommand *command;
+@property (atomic, copy) NSString *label;
+@property (nonatomic) BOOL ended;
+@end
+
+@implementation IGGTBlitEncoder
+- (id<MTLDevice>)device { return self.command.queue.device; }
+- (void)copyFromBuffer:(id<MTLBuffer>)sourceBuffer sourceOffset:(NSUInteger)sourceOffset
+              toBuffer:(id<MTLBuffer>)destinationBuffer destinationOffset:(NSUInteger)destinationOffset
+                  size:(NSUInteger)size {
+    IGGTBuffer *src=(IGGTBuffer *)sourceBuffer;
+    IGGTBuffer *dst=(IGGTBuffer *)destinationBuffer;
+    if (self.ended || ![src isKindOfClass:[IGGTBuffer class]] || ![dst isKindOfClass:[IGGTBuffer class]] ||
+        src.device!=self.command.queue.device || dst.device!=self.command.queue.device ||
+        !size || sourceOffset>src.length || size>src.length-sourceOffset ||
+        destinationOffset>dst.length || size>dst.length-destinationOffset) {
+        [self.command reject:@"Invalid blit buffer copy parameters"];
+        return;
+    }
+    [self.command.blitOps addObject:^{
+        memmove((uint8_t *)dst.contents+destinationOffset,(const uint8_t *)src.contents+sourceOffset,size);
+    }];
+    self.command.blitEncoded=YES;
+}
+- (void)fillBuffer:(id<MTLBuffer>)buffer range:(NSRange)range value:(uint8_t)value {
+    IGGTBuffer *dst=(IGGTBuffer *)buffer;
+    if (self.ended || ![dst isKindOfClass:[IGGTBuffer class]] || dst.device!=self.command.queue.device ||
+        !range.length || range.location>dst.length || range.length>dst.length-range.location) {
+        [self.command reject:@"Invalid blit fillBuffer range"];
+        return;
+    }
+    [self.command.blitOps addObject:^{
+        memset((uint8_t *)dst.contents+range.location,value,range.length);
+    }];
+    self.command.blitEncoded=YES;
+}
+- (void)copyFromTexture:(id<MTLTexture>)sourceTexture
+            sourceSlice:(NSUInteger)sourceSlice sourceLevel:(NSUInteger)sourceLevel
+           sourceOrigin:(MTLOrigin)sourceOrigin sourceSize:(MTLSize)sourceSize
+              toTexture:(id<MTLTexture>)destinationTexture
+       destinationSlice:(NSUInteger)destinationSlice destinationLevel:(NSUInteger)destinationLevel
+      destinationOrigin:(MTLOrigin)destinationOrigin {
+    if (self.ended || !sourceTexture || !destinationTexture ||
+        sourceTexture.device!=self.command.queue.device || destinationTexture.device!=self.command.queue.device ||
+        sourceSlice || sourceLevel || destinationSlice || destinationLevel ||
+        sourceOrigin.z || destinationOrigin.z || sourceSize.depth!=1 ||
+        !sourceSize.width || !sourceSize.height ||
+        (sourceTexture.pixelFormat!=MTLPixelFormatBGRA8Unorm && sourceTexture.pixelFormat!=MTLPixelFormatRGBA8Unorm) ||
+        sourceTexture.pixelFormat!=destinationTexture.pixelFormat ||
+        sourceOrigin.x>sourceTexture.width || sourceSize.width>sourceTexture.width-sourceOrigin.x ||
+        sourceOrigin.y>sourceTexture.height || sourceSize.height>sourceTexture.height-sourceOrigin.y ||
+        destinationOrigin.x>destinationTexture.width || sourceSize.width>destinationTexture.width-destinationOrigin.x ||
+        destinationOrigin.y>destinationTexture.height || sourceSize.height>destinationTexture.height-destinationOrigin.y) {
+        [self.command reject:@"Invalid blit texture copy parameters"];
+        return;
+    }
+    [self.command.blitOps addObject:^{
+        const NSUInteger rowBytes=sourceSize.width*4u;
+        NSMutableData *tmp=[NSMutableData dataWithLength:rowBytes*sourceSize.height];
+        if (!tmp) return;
+        [sourceTexture getBytes:tmp.mutableBytes bytesPerRow:rowBytes
+                     fromRegion:MTLRegionMake2D(sourceOrigin.x,sourceOrigin.y,sourceSize.width,sourceSize.height)
+                    mipmapLevel:0];
+        [destinationTexture replaceRegion:MTLRegionMake2D(destinationOrigin.x,destinationOrigin.y,sourceSize.width,sourceSize.height)
+                              mipmapLevel:0 withBytes:tmp.bytes bytesPerRow:rowBytes];
+    }];
+    self.command.blitEncoded=YES;
+}
+- (void)copyFromBuffer:(id<MTLBuffer>)sourceBuffer sourceOffset:(NSUInteger)sourceOffset
+     sourceBytesPerRow:(NSUInteger)sourceBytesPerRow sourceBytesPerImage:(NSUInteger)sourceBytesPerImage
+            sourceSize:(MTLSize)sourceSize toTexture:(id<MTLTexture>)destinationTexture
+      destinationSlice:(NSUInteger)destinationSlice destinationLevel:(NSUInteger)destinationLevel
+     destinationOrigin:(MTLOrigin)destinationOrigin {
+    (void)sourceBytesPerImage;
+    IGGTBuffer *src=(IGGTBuffer *)sourceBuffer;
+    if (self.ended || ![src isKindOfClass:[IGGTBuffer class]] || !destinationTexture ||
+        src.device!=self.command.queue.device || destinationTexture.device!=self.command.queue.device ||
+        destinationSlice || destinationLevel || destinationOrigin.z || sourceSize.depth!=1 ||
+        !sourceSize.width || !sourceSize.height || sourceOffset>src.length) {
+        [self.command reject:@"Invalid blit buffer-to-texture copy"];
+        return;
+    }
+    [self.command.blitOps addObject:^{
+        [destinationTexture replaceRegion:MTLRegionMake2D(destinationOrigin.x,destinationOrigin.y,sourceSize.width,sourceSize.height)
+                              mipmapLevel:0 withBytes:(const uint8_t *)src.contents+sourceOffset bytesPerRow:sourceBytesPerRow];
+    }];
+    self.command.blitEncoded=YES;
+}
+- (void)copyFromBuffer:(id<MTLBuffer>)sourceBuffer sourceOffset:(NSUInteger)sourceOffset
+     sourceBytesPerRow:(NSUInteger)sourceBytesPerRow sourceBytesPerImage:(NSUInteger)sourceBytesPerImage
+            sourceSize:(MTLSize)sourceSize toTexture:(id<MTLTexture>)destinationTexture
+      destinationSlice:(NSUInteger)destinationSlice destinationLevel:(NSUInteger)destinationLevel
+     destinationOrigin:(MTLOrigin)destinationOrigin options:(MTLBlitOption)options {
+    (void)options;
+    [self copyFromBuffer:sourceBuffer sourceOffset:sourceOffset sourceBytesPerRow:sourceBytesPerRow
+     sourceBytesPerImage:sourceBytesPerImage sourceSize:sourceSize toTexture:destinationTexture
+        destinationSlice:destinationSlice destinationLevel:destinationLevel destinationOrigin:destinationOrigin];
+}
+- (void)copyFromTexture:(id<MTLTexture>)sourceTexture sourceSlice:(NSUInteger)sourceSlice
+            sourceLevel:(NSUInteger)sourceLevel sourceOrigin:(MTLOrigin)sourceOrigin
+             sourceSize:(MTLSize)sourceSize toBuffer:(id<MTLBuffer>)destinationBuffer
+      destinationOffset:(NSUInteger)destinationOffset destinationBytesPerRow:(NSUInteger)destinationBytesPerRow
+ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
+    (void)destinationBytesPerImage;
+    IGGTBuffer *dst=(IGGTBuffer *)destinationBuffer;
+    if (self.ended || !sourceTexture || ![dst isKindOfClass:[IGGTBuffer class]] ||
+        sourceTexture.device!=self.command.queue.device || dst.device!=self.command.queue.device ||
+        sourceSlice || sourceLevel || sourceOrigin.z || sourceSize.depth!=1 ||
+        !sourceSize.width || !sourceSize.height || destinationOffset>dst.length) {
+        [self.command reject:@"Invalid blit texture-to-buffer copy"];
+        return;
+    }
+    [self.command.blitOps addObject:^{
+        [sourceTexture getBytes:(uint8_t *)dst.contents+destinationOffset bytesPerRow:destinationBytesPerRow
+                     fromRegion:MTLRegionMake2D(sourceOrigin.x,sourceOrigin.y,sourceSize.width,sourceSize.height)
+                    mipmapLevel:0];
+    }];
+    self.command.blitEncoded=YES;
+}
+- (void)generateMipmapsForTexture:(id<MTLTexture>)texture { (void)texture; }
+- (void)synchronizeResource:(id<MTLResource>)resource {
+    if (self.ended || !resource || resource.device!=self.command.queue.device) {
+        [self.command reject:@"Invalid blit synchronizeResource target"];
+        return;
+    }
+    self.command.blitEncoded=YES;
+}
+- (void)endEncoding {
+    if (self.ended) [self.command reject:@"Blit encoder already ended"];
+    else {
+        self.ended=YES;
+        self.command.encoderEnded=YES;
+    }
+}
+@end
+
+@implementation IGGTCommand {
+    NSLock *_commitLock;
+    dispatch_group_t _scheduled;
+    dispatch_group_t _completed;
+    NSMutableArray<MTLCommandBufferHandler> *_scheduledHandlers;
+    NSMutableArray<MTLCommandBufferHandler> *_completedHandlers;
+}
+- (instancetype)initWithQueue:(IGGTQueue *)queue {
+    if ((self=[super init])) {
+        _queue=queue;
+        _commitLock=[NSLock new];
+        _scheduled=dispatch_group_create();
+        _completed=dispatch_group_create();
+        _scheduledHandlers=[NSMutableArray new];
+        _completedHandlers=[NSMutableArray new];
+        _blitOps=[NSMutableArray new];
+        _renderEncoders=[NSMutableArray new];
+    }
+    return self;
+}
+- (id<MTLDevice>)device { return self.queue.device; }
+- (id<MTLCommandQueue>)commandQueue { return (id<MTLCommandQueue>)self.queue; }
+- (BOOL)retainedReferences { return YES; }
+- (void)addScheduledHandler:(MTLCommandBufferHandler)handler {
+    [_commitLock lock];
+    if (self.status==MTLCommandBufferStatusNotEnqueued && handler)
+        [_scheduledHandlers addObject:[handler copy]];
+    [_commitLock unlock];
+}
+- (void)addCompletedHandler:(MTLCommandBufferHandler)handler {
+    [_commitLock lock];
+    if (self.status==MTLCommandBufferStatusNotEnqueued && handler)
+        [_completedHandlers addObject:[handler copy]];
+    [_commitLock unlock];
+}
+- (void)reject:(NSString *)reason {
+    if (self.status==MTLCommandBufferStatusNotEnqueued && !self.error)
+        self.error=iggtError(1,reason);
+}
+- (void)encodeSignalEvent:(id<MTLEvent>)event value:(uint64_t)value {
+    if ([event isKindOfClass:[IGGTSharedEvent class]])
+        ((IGGTSharedEvent *)event).signaledValue=value;
+}
+- (void)encodeWaitForEvent:(id<MTLEvent>)event value:(uint64_t)value {
+    (void)event; (void)value;
+}
+- (id<MTLComputeCommandEncoder>)computeCommandEncoder {
+    const BOOL canCompute=!(self.queue.capabilities&IGGT_METAL_OFFSCREEN_CLEAR) ||
+                          ((self.queue.capabilities&IGGT_METAL_RCS_FULL_COMPUTE)!=0u);
+    const BOOL activeEnc=self.encoderCreated && !self.encoderEnded;
+    if (!canCompute || activeEnc || self.dispatchEncoded ||
+        self.status!=MTLCommandBufferStatusNotEnqueued) {
+        [self reject:@"Only one active compute encoder is supported"];
+        return nil;
+    }
+    self.encoderCreated=YES;
+    self.encoderEnded=NO;
+    IGGTEncoder *encoder=[IGGTEncoder new];
+    encoder.command=self;
+    return (id<MTLComputeCommandEncoder>)encoder;
+}
+- (id<MTLRenderCommandEncoder>)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)descriptor {
+    const BOOL activeEnc=self.encoderCreated && !self.encoderEnded;
+    const BOOL allowMultiPass=(self.queue.capabilities&IGGT_METAL_RCS_FULL_METAL)!=0u;
+    if (!(self.queue.capabilities&IGGT_METAL_OFFSCREEN_CLEAR) || activeEnc ||
+        (!allowMultiPass && descriptor.stencilAttachment.texture) ||
+        (!allowMultiPass && self.clearEncoder) ||
+        self.status!=MTLCommandBufferStatusNotEnqueued) {
+        [self reject:@"Render pass unavailable for this command buffer"];
+        return nil;
+    }
+    __weak IGGTCommand *command=self;
+    id<MTLRenderCommandEncoder> encoder=IGGTNewClearEncoder(self.device,descriptor,^{
+        IGGTCommand *buffer=command;
+        if (buffer.encoderEnded) [buffer reject:@"Encoder already ended"];
+        buffer.encoderEnded=YES;
+    },^(NSString *reason){ [command reject:reason]; });
+    if (!encoder) [self reject:@"Unsupported offscreen color clear descriptor"];
+    else {
+        self.encoderCreated=YES;
+        self.encoderEnded=NO;
+        self.clearEncoder=encoder;
+        [self.renderEncoders addObject:encoder];
+    }
+    return encoder;
+}
+- (void)presentDrawable:(id<MTLDrawable>)drawable {
+    if (self.status!=MTLCommandBufferStatusNotEnqueued || !drawable || self.pendingDrawable) {
+        [self reject:@"Invalid or duplicate presentDrawable:"];
+        return;
+    }
+    self.pendingDrawable=drawable;
+}
+- (id<MTLBlitCommandEncoder>)blitCommandEncoder {
+    const BOOL activeEnc=self.encoderCreated && !self.encoderEnded;
+    if (activeEnc || self.status!=MTLCommandBufferStatusNotEnqueued) {
+        [self reject:@"An encoder is already active on this command buffer"];
+        return nil;
+    }
+    self.encoderCreated=YES;
+    self.encoderEnded=NO;
+    IGGTBlitEncoder *encoder=[IGGTBlitEncoder new];
+    encoder.command=self;
+    return (id<MTLBlitCommandEncoder>)encoder;
+}
+- (void)commit {
+    [_commitLock lock];
+    if (self.status==MTLCommandBufferStatusNotEnqueued) {
+        if (!self.encoderEnded || (!self.dispatchEncoded && !self.clearEncoder && !self.blitEncoded))
+            [self reject:@"No completed encoder"];
+        dispatch_group_enter(_scheduled);
+        dispatch_group_enter(_completed);
+        self.status=MTLCommandBufferStatusCommitted;
+        dispatch_async(self.queue.submissionQueue,^{ [self run]; });
+    }
+    [_commitLock unlock];
+}
+- (void)run {
+    id<MTLCommandBuffer> command=(id<MTLCommandBuffer>)self;
+    if (self.error) self.status=MTLCommandBufferStatusError;
+    else self.status=MTLCommandBufferStatusScheduled;
+    dispatch_group_leave(_scheduled);
+    if (!self.error) {
+        for (MTLCommandBufferHandler handler in _scheduledHandlers) handler(command);
+        [self submit];
+    }
+    [_scheduledHandlers removeAllObjects];
+    for (MTLCommandBufferHandler handler in _completedHandlers) handler(command);
+    [_completedHandlers removeAllObjects];
+    dispatch_group_leave(_completed);
+}
+- (void)submit {
+    if (self.blitEncoded) {
+        for (void (^op)(void) in self.blitOps) op();
+        [self.blitOps removeAllObjects];
+        if (!self.clearEncoder && !self.dispatchEncoded) {
+            self.status=MTLCommandBufferStatusCompleted;
+            return;
+        }
+    }
+    if (self.renderEncoders.count > 0) {
+        NSString *cmdLabel=self.label;
+        const BOOL cmdRelease=(cmdLabel && [cmdLabel rangeOfString:@"iggt-release"].location!=NSNotFound);
+        const BOOL isNativeLive=self.pendingDrawable &&
+            [NSStringFromClass([self.pendingDrawable class]) isEqualToString:@"IGGTLiveDrawable"];
+        const NSUInteger totalPasses=self.renderEncoders.count;
+        for (NSUInteger p=0; p<totalPasses; ++p) {
+            id<MTLRenderCommandEncoder> enc=self.renderEncoders[p];
+            NSString *encLabel=enc.label;
+            const BOOL isLast=(p+1u==totalPasses);
+            const BOOL releaseAfter=isLast && (cmdRelease ||
+                (encLabel && [encLabel rangeOfString:@"iggt-release"].location!=NSNotFound));
+            const kern_return_t result=IGGTSubmitRenderWithArena(
+                enc,self.queue.connection,self.queue.capabilities,
+                [self.queue arenaStatePtr],(isLast && isNativeLive) ? self.pendingDrawable : nil,releaseAfter);
+            if (result!=KERN_SUCCESS) {
+                self.error=iggtError(result,[NSString stringWithFormat:@"IntelGt offscreen render failed (0x%x)",result]);
+                break;
+            }
+        }
+        if (!self.error && self.pendingDrawable && !isNativeLive)
+            [self.pendingDrawable present];
+        self.status=self.error ? MTLCommandBufferStatusError : MTLCommandBufferStatusCompleted;
+        return;
+    }
+    if (self.customComputeBinary) {
+        IGGTFullArenaState *arena=[self.queue arenaStatePtr];
+        if (!arena || !arena->arena || arena->arenaBytes<IGGT_FULL_ARENA_BYTES) {
+            self.error=iggtError(kIOReturnNotReady,@"16 MiB Full-Metal shared arena is not mapped");
+            self.status=MTLCommandBufferStatusError;
+            return;
+        }
+        BOOL uploaded=NO;
+        const uint32_t csOff=IGGTFullArenaUploadShader(arena,self.customComputeBinary.bytes,
+                                                       (uint32_t)self.customComputeBinary.length,&uploaded);
+        if (!csOff) {
+            self.error=iggtError(kIOReturnNoSpace,@"Shader code heap full");
+            self.status=MTLCommandBufferStatusError;
+            return;
+        }
+        const uint32_t inBytes=(uint32_t)self.dispatchBytes;
+        const uint32_t outOff=((inBytes+63u)&~63u);
+        if (outOff+inBytes>IGGT_FULL_DATA_BYTES) {
+            self.error=iggtError(kIOReturnBadArgument,@"Compute buffers exceed 2 MiB DATA arena");
+            self.status=MTLCommandBufferStatusError;
+            return;
+        }
+        memcpy(arena->arena+IGGT_FULL_DATA_OFFSET,
+               (const uint8_t *)self.input.contents+self.inputOffset,inBytes);
+        memset(arena->arena+IGGT_FULL_DATA_OFFSET+outOff,0,inBytes);
+
+        struct IgGtFullComputeRequest creq={};
+        creq.csCodeOffset=csOff;
+        creq.csCodeBytes=(uint32_t)self.customComputeBinary.length;
+        creq.inBufOffset=0u;
+        creq.inBufBytes=inBytes;
+        creq.outBufOffset=outOff;
+        creq.outBufBytes=inBytes;
+        creq.groupCountX=(uint32_t)self.computeGridX;
+        creq.groupCountY=(uint32_t)(self.computeGridY ?: 1u);
+        creq.threadsPerGroup=1u;
+        NSString *cmdLabel=self.label;
+        const BOOL releaseAfter=(cmdLabel && [cmdLabel rangeOfString:@"iggt-release"].location!=NSNotFound);
+        creq.flags=(releaseAfter ? IGGT_RENDER_FLAG_RELEASE_AFTER : 0u) |
+                   (uploaded ? IGGT_FULL_FLAG_FLUSH_CODE : 0u);
+        if (self.computeParamsData && self.computeParamsData.length<=sizeof(creq.paramsBits))
+            memcpy(creq.paramsBits,self.computeParamsData.bytes,self.computeParamsData.length);
+
+        struct IgGtFullComputeResponse cresp={};
+        size_t outSize=sizeof(cresp);
+        const kern_return_t res=IOConnectCallStructMethod(self.queue.connection,
+            IGGT_FULL_COMPUTE_SELECTOR,&creq,sizeof(creq),&cresp,&outSize);
+        if (res!=KERN_SUCCESS || outSize!=sizeof(cresp)) {
+            self.error=iggtError(res!=KERN_SUCCESS ? res : kIOReturnUnderrun,
+                                 [NSString stringWithFormat:@"IntelGt Full Compute failed (0x%x)",res]);
+            self.status=MTLCommandBufferStatusError;
+            return;
+        }
+        memcpy((uint8_t *)self.output.contents+self.outputOffset,
+               arena->arena+IGGT_FULL_DATA_OFFSET+outOff,inBytes);
+        self.status=MTLCommandBufferStatusCompleted;
+        return;
+    }
+    struct IgGtComputeLanesRequest request={};
+    struct IgGtComputeSquareResponse response={};
+    // Both ABI versions receive a zero-padded payload. Older drivers execute
+    // three jobs, while newer ones only schedule the jobs covering this range.
+    request.laneCount=(unsigned int)(self.dispatchBytes/sizeof(int));
+    const uint8_t *input=(const uint8_t *)self.input.contents+self.inputOffset;
+    memcpy(&request.data,input,self.dispatchBytes);
+    size_t outputBytes=sizeof(response);
+    const BOOL hasCount=self.absolute || (self.queue.capabilities&IGGT_METAL_COUNTED_SQUARE);
+    const uint32_t selector=self.absolute ? IGGT_COMPUTE_ABS_LANES_SELECTOR :
+        (hasCount ? IGGT_COMPUTE_SQUARE_LANES_SELECTOR : IGGT_COMPUTE_SQUARE_SELECTOR);
+    const kern_return_t result=IOConnectCallStructMethod(self.queue.connection,
+        selector,
+        hasCount ? (const void *)&request : (const void *)&request.data,
+        hasCount ? sizeof(request) : sizeof(request.data),&response,&outputBytes);
+    if (result!=KERN_SUCCESS) {
+        self.error=iggtError(result,[NSString stringWithFormat:@"IntelGt compute request failed (0x%x)",result]);
+        self.status=MTLCommandBufferStatusError;
+        return;
+    }
+    if (outputBytes!=sizeof(response)) {
+        self.error=iggtError(kIOReturnUnderrun,@"Unexpected IntelGt compute response size");
+        self.status=MTLCommandBufferStatusError;
+        return;
+    }
+    uint8_t *output=(uint8_t *)self.output.contents+self.outputOffset;
+    memcpy(output,&response,self.dispatchBytes);
+    self.status=MTLCommandBufferStatusCompleted;
+}
+- (void)waitUntilScheduled { dispatch_group_wait(_scheduled,DISPATCH_TIME_FOREVER); }
+- (void)waitUntilCompleted { dispatch_group_wait(_completed,DISPATCH_TIME_FOREVER); }
+// MTLCommandBufferSPI
+- (void)enqueue {}
+- (void)pushDebugGroup:(NSString *)string { (void)string; }
+- (void)popDebugGroup {}
+- (void)presentDrawable:(id<MTLDrawable>)drawable options:(NSDictionary *)options {
+    (void)options; [self presentDrawable:drawable];
+}
+- (void)presentDrawable:(id<MTLDrawable>)drawable atTime:(CFTimeInterval)presentationTime {
+    (void)presentationTime; [self presentDrawable:drawable];
+}
+- (void)presentDrawable:(id<MTLDrawable>)drawable afterMinimumDuration:(CFTimeInterval)duration {
+    (void)duration; [self presentDrawable:drawable];
+}
+- (BOOL)isProfilingEnabled { return NO; }
+- (void)setProfilingEnabled:(BOOL)enabled { (void)enabled; }
+- (NSDictionary *)profilingResults { return @{}; }
+- (NSMutableDictionary *)userDictionary { return [NSMutableDictionary dictionary]; }
+- (id)deadlineProfile { return nil; }
+- (void)__waitUntilCompletedAsync:(void (^)(id<MTLCommandBuffer>))block {
+    [self waitUntilCompleted]; if (block) block((id<MTLCommandBuffer>)self);
+}
+- (void)__waitUntilScheduledAsync:(void (^)(id<MTLCommandBuffer>))block {
+    [self waitUntilScheduled]; if (block) block((id<MTLCommandBuffer>)self);
+}
+- (void)addPurgedHeap:(id<MTLHeap>)heap { (void)heap; }
+- (void)addPurgedResource:(id<MTLResource>)resource { (void)resource; }
+- (BOOL)commitAndWaitUntilSubmitted { [self commit]; [self waitUntilScheduled]; return YES; }
+- (BOOL)commitAndHold { [self commit]; return YES; }
+- (BOOL)commitAndWaitUntilSubmittedWithDeadline:(uint64_t)deadline { (void)deadline; [self commit]; return YES; }
+- (void)commitWithDeadline:(uint64_t)deadline { (void)deadline; [self commit]; }
+- (void)encodeConditionalAbortEvent:(id<MTLEvent>)event { (void)event; }
+- (void)encodeDashboardFinalizeForResourceGroup:(id)g dashboard:(NSUInteger)d value:(uint64_t)v forIndex:(NSUInteger)i {
+    (void)g;(void)d;(void)v;(void)i;
+}
+- (void)encodeDashboardFinalizeForResourceGroup:(id)g dashboard:(NSUInteger)d values:(const uint64_t *)v
+                                        indices:(const NSUInteger *)idx count:(NSUInteger)c {
+    (void)g;(void)d;(void)v;(void)idx;(void)c;
+}
+- (void)encodeDashboardTagForResourceGroup:(id)g { (void)g; }
+- (void)encodeSignalEvent:(id<MTLEvent>)event value:(uint64_t)value agentMask:(uint64_t)mask {
+    (void)mask; [self encodeSignalEvent:event value:value];
+}
+- (void)setLogs:(id)logs { (void)logs; }
+- (id)logs { return nil; }
+- (void)setResponsibleTaskIDs:(const uint32_t *)ids count:(unsigned int)count { (void)ids; (void)count; }
+- (void)setSharedIndirectionTable:(id)t { (void)t; }
+- (id)sharedIndirectionTable { return nil; }
+- (void)setProtectionOptions:(NSUInteger)options { (void)options; }
+- (NSUInteger)protectionOptions { return 0; }
+- (MTLCommandBufferErrorOption)errorOptions { return MTLCommandBufferErrorOptionNone; }
+- (CFTimeInterval)kernelStartTime { return 0.0; }
+- (CFTimeInterval)kernelEndTime { return 0.0; }
+- (CFTimeInterval)GPUStartTime { return 0.0; }
+- (CFTimeInterval)GPUEndTime { return 0.0; }
+- (void)encodeWaitForEvent:(id<MTLEvent>)event value:(uint64_t)value timeout:(unsigned int)timeout {
+    (void)event; (void)value; (void)timeout;
+}
+- (void)encodeDashboardTagForResourceGroup:(id)g dashboard:(NSUInteger)d { (void)g; (void)d; }
+@end
+
+uint32_t IGGTFullArenaUploadShader(IGGTFullArenaState *state, const void *bytes,
+                                   uint32_t length, BOOL *outUploaded) {
+    if (outUploaded) *outUploaded=NO;
+    if (!state || !state->arena || state->arenaBytes<IGGT_FULL_ARENA_BYTES ||
+        !bytes || length<16u || length>IGGT_FULL_MAX_SHADER_BYTES || (length&15u)!=0u)
+        return 0u;
+    // Deduplicate identical already-uploaded binaries inside the 1 MiB code heap.
+    uint32_t scan=IGGT_FULL_CUSTOM_CODE_MIN;
+    while (scan+length<=state->nextCodeOffset) {
+        if (memcmp(state->arena+IGGT_FULL_CODE_OFFSET+scan,bytes,length)==0)
+            return scan;
+        scan+=64u;
+    }
+    const uint32_t alignedLen=(length+63u)&~63u;
+    if (state->nextCodeOffset<IGGT_FULL_CUSTOM_CODE_MIN)
+        state->nextCodeOffset=IGGT_FULL_CUSTOM_CODE_MIN;
+    if (state->nextCodeOffset>IGGT_FULL_CODE_BYTES || alignedLen>IGGT_FULL_CODE_BYTES-state->nextCodeOffset)
+        return 0u;
+    const uint32_t off=state->nextCodeOffset;
+    memcpy(state->arena+IGGT_FULL_CODE_OFFSET+off,bytes,length);
+    if (alignedLen>length)
+        memset(state->arena+IGGT_FULL_CODE_OFFSET+off+length,0,alignedLen-length);
+    state->nextCodeOffset=off+alignedLen;
+    if (outUploaded) *outUploaded=YES;
+    return off;
+}
+
+@implementation IGGTQueue
+- (instancetype)initWithDevice:(id<MTLDevice>)device service:(io_service_t)service capabilities:(unsigned)capabilities {
+    if ((self=[super init])) {
+        const kern_return_t status=IOServiceOpen(service,mach_task_self(),IGGT_CLIENT_TYPE_LEGACY,&_connection);
+        if (status!=KERN_SUCCESS) {
+            if (!(capabilities&IGGT_METAL_RCS_MULTI_CLIENT)) return nil;
+            _connection=IO_OBJECT_NULL;
+        }
+        _device=device;
+        _capabilities=capabilities;
+        _submissionQueue=dispatch_queue_create("local.nv3050.IntelGtMetal.compute",DISPATCH_QUEUE_SERIAL);
+        _arenaState.nextCodeOffset=IGGT_FULL_CUSTOM_CODE_MIN;
+        // In multi-client desktop mode, map the 24 MiB PPGTT arena LAZILY on first
+        // actual GPU submission so idle system daemons consume zero arena slots!
+        if (_connection && (capabilities&IGGT_METAL_RCS_FULL_METAL) && !(capabilities&IGGT_METAL_RCS_MULTI_CLIENT)) {
+            [self mapFullArenaIfNeeded];
+        }
+    }
+    return self;
+}
+- (void)mapFullArenaIfNeeded {
+    if (_arenaState.arena || !_connection || !(_capabilities&IGGT_METAL_RCS_FULL_METAL)) return;
+    mach_vm_address_t addr=0;
+    mach_vm_size_t bytes=0;
+    if (IOConnectMapMemory64(_connection,IGGT_FULL_ARENA_MEMORY_TYPE,
+                             mach_task_self(),&addr,&bytes,kIOMapAnywhere)==KERN_SUCCESS &&
+        addr && bytes>=IGGT_FULL_ARENA_BYTES) {
+        _mappedAddr=addr;
+        _arenaState.arena=(uint8_t *)(uintptr_t)addr;
+        _arenaState.arenaBytes=(size_t)bytes;
+    }
+}
+- (IGGTFullArenaState *)arenaStatePtr {
+    [self mapFullArenaIfNeeded];
+    return _arenaState.arena ? &_arenaState : NULL;
+}
+- (void)dealloc {
+    if (_connection && _mappedAddr) {
+        IOConnectUnmapMemory64(_connection,IGGT_FULL_ARENA_MEMORY_TYPE,mach_task_self(),_mappedAddr);
+        _mappedAddr=0;
+    }
+    if (_connection) IOServiceClose(_connection);
+}
+- (id<MTLCommandBuffer>)commandBuffer {
+    return (id<MTLCommandBuffer>)[[IGGTCommand alloc] initWithQueue:self];
+}
+- (id<MTLCommandBuffer>)commandBufferWithUnretainedReferences { return [self commandBuffer]; }
+- (id<MTLCommandBuffer>)commandBufferWithDescriptor:(MTLCommandBufferDescriptor *)descriptor {
+    (void)descriptor; return [self commandBuffer];
+}
+- (void)insertDebugCaptureBoundary {}
+// MTLCommandQueueSPI
+- (void)finish { dispatch_sync(_submissionQueue,^{}); }
+- (dispatch_queue_t)completionQueue { return _submissionQueue; }
+- (dispatch_queue_t)commitQueue { return _submissionQueue; }
+- (BOOL)commitSynchronously { return NO; }
+- (BOOL)commitsWithQoS { return NO; }
+- (BOOL)disableCrossQueueHazardTracking { return NO; }
+- (BOOL)executionEnabled { return YES; }
+- (void)setExecutionEnabled:(BOOL)enabled { (void)enabled; }
+- (BOOL)skipRender { return NO; }
+- (void)setSkipRender:(BOOL)skip { (void)skip; }
+- (BOOL)isOpenGLQueue { return NO; }
+- (BOOL)isProfilingEnabled { return NO; }
+- (void)setProfilingEnabled:(BOOL)enabled { (void)enabled; }
+- (NSUInteger)maxCommandBufferCount { return 64; }
+- (NSUInteger)qosLevel { return 2; }
+- (int)backgroundTrackingPID { return 0; }
+- (void)setBackgroundTrackingPID:(int)pid { (void)pid; }
+- (NSUInteger)getGPUPriority { return 2; }
+- (NSUInteger)getBackgroundGPUPriority { return 2; }
+- (BOOL)setGPUPriority:(NSUInteger)priority { (void)priority; return YES; }
+- (BOOL)setGPUPriority:(NSUInteger)priority offset:(uint16_t)offset { (void)priority; (void)offset; return YES; }
+- (BOOL)setBackgroundGPUPriority:(NSUInteger)priority { (void)priority; return YES; }
+- (BOOL)setBackgroundGPUPriority:(NSUInteger)priority offset:(uint16_t)offset { (void)priority; (void)offset; return YES; }
+- (void)setCompletionQueue:(dispatch_queue_t)queue { (void)queue; }
+- (void)setSubmissionQueue:(dispatch_queue_t)queue { (void)queue; }
+@end
+
+static BOOL translateBlendFactor(MTLBlendFactor factor, unsigned int *outFactor) {
+    switch (factor) {
+        case MTLBlendFactorZero: *outFactor=IGGT_BLEND_ZERO; return YES;
+        case MTLBlendFactorOne: *outFactor=IGGT_BLEND_ONE; return YES;
+        case MTLBlendFactorSourceColor: *outFactor=IGGT_BLEND_SRC_COLOR; return YES;
+        case MTLBlendFactorOneMinusSourceColor: *outFactor=IGGT_BLEND_INV_SRC_COLOR; return YES;
+        case MTLBlendFactorSourceAlpha: *outFactor=IGGT_BLEND_SRC_ALPHA; return YES;
+        case MTLBlendFactorOneMinusSourceAlpha: *outFactor=IGGT_BLEND_INV_SRC_ALPHA; return YES;
+        case MTLBlendFactorDestinationColor: *outFactor=IGGT_BLEND_DST_COLOR; return YES;
+        case MTLBlendFactorOneMinusDestinationColor: *outFactor=IGGT_BLEND_INV_DST_COLOR; return YES;
+        case MTLBlendFactorDestinationAlpha: *outFactor=IGGT_BLEND_DST_ALPHA; return YES;
+        case MTLBlendFactorOneMinusDestinationAlpha: *outFactor=IGGT_BLEND_INV_DST_ALPHA; return YES;
+        default: return NO;
+    }
+}
+
+static BOOL translateBlendOp(MTLBlendOperation op, unsigned int *outOp) {
+    switch (op) {
+        case MTLBlendOperationAdd: *outOp=IGGT_BLEND_OP_ADD; return YES;
+        case MTLBlendOperationSubtract: *outOp=IGGT_BLEND_OP_SUBTRACT; return YES;
+        case MTLBlendOperationReverseSubtract: *outOp=IGGT_BLEND_OP_REVERSE_SUBTRACT; return YES;
+        case MTLBlendOperationMin: *outOp=IGGT_BLEND_OP_MIN; return YES;
+        case MTLBlendOperationMax: *outOp=IGGT_BLEND_OP_MAX; return YES;
+        default: return NO;
+    }
+}
+
+id<MTLBuffer> IGGTNewBufferWithLimit(id<MTLDevice> device, NSUInteger length,
+                                     NSUInteger maxBytes, MTLResourceOptions options) {
+    const MTLResourceOptions sm=options & MTLResourceStorageModeMask;
+    if (!length || length>maxBytes ||
+        (sm!=MTLResourceStorageModeShared && sm!=MTLResourceStorageModeManaged && sm!=MTLResourceStorageModePrivate))
+        return nil;
+    return (id<MTLBuffer>)[[IGGTBuffer alloc] initWithDevice:device length:length options:options];
+}
+
+id<MTLBuffer> IGGTNewBufferWithBytesNoCopy(id<MTLDevice> device, void *pointer, NSUInteger length,
+                                           NSUInteger maxBytes, MTLResourceOptions options,
+                                           void (^deallocator)(void *, NSUInteger)) {
+    if (!pointer || !length || length>maxBytes) return nil;
+    return (id<MTLBuffer>)[[IGGTBuffer alloc] initWithDevice:device noCopyBytes:pointer length:length
+                                                     options:options deallocator:deallocator];
+}
+
+id<MTLFence> IGGTNewFence(id<MTLDevice> device) {
+    IGGTFence *f=[IGGTFence new]; f.device=device; return (id<MTLFence>)f;
+}
+id<MTLEvent> IGGTNewEvent(id<MTLDevice> device) {
+    IGGTEvent *e=[IGGTEvent new]; e.device=device; return (id<MTLEvent>)e;
+}
+id<MTLSharedEvent> IGGTNewSharedEvent(id<MTLDevice> device) {
+    IGGTSharedEvent *e=[IGGTSharedEvent new]; e.device=device; return (id<MTLSharedEvent>)e;
+}
+id<MTLHeap> IGGTNewHeap(id<MTLDevice> device, MTLHeapDescriptor *descriptor) {
+    if (!descriptor || !descriptor.size) return nil;
+    IGGTHeap *h=[IGGTHeap new];
+    h.device=device; h.size=descriptor.size; h.storageMode=descriptor.storageMode;
+    h.cpuCacheMode=descriptor.cpuCacheMode; h.hazardTrackingMode=descriptor.hazardTrackingMode;
+    h.type=descriptor.type;
+    return (id<MTLHeap>)h;
+}
+
+id<MTLLibrary> IGGTNewLibraryWithData(id<MTLDevice> device, dispatch_data_t data, NSError **error) {
+    if (!data) {
+        if (error) *error=iggtError(2,@"MTLLibrary data is required");
+        return nil;
+    }
+    const void *buf=NULL; size_t len=0;
+    dispatch_data_t contig=dispatch_data_create_map(data,&buf,&len);
+    (void)contig;
+    IGGTMetallibArchive arch={};
+    char errBuf[512]={};
+    if (!IGGTParseMetallib(buf,len,&arch,errBuf,sizeof(errBuf))) {
+        if (error) *error=iggtError(2,[NSString stringWithUTF8String:errBuf[0] ? errBuf : "Invalid metallib archive"]);
+        return nil;
+    }
+    NSMutableDictionary<NSString *, IGGTFunction *> *dict=[NSMutableDictionary dictionaryWithCapacity:arch.functionCount];
+    // Cache NSData slices by (bitcodeOffset, bitcodeBytes) so 612-function libraries sharing 1 AIR blob share 1 NSData!
+    NSMutableDictionary<NSNumber *, NSData *> *bcCache=[NSMutableDictionary new];
+    for (uint32_t i=0; i<arch.functionCount; ++i) {
+        const IGGTMetallibFunctionDesc *fd=&arch.functions[i];
+        NSNumber *key=@(((uint64_t)fd->bitcodeOffset<<32)|fd->bitcodeBytes);
+        NSData *bc=bcCache[key];
+        if (!bc) {
+            bc=[NSData dataWithBytes:arch.mtlbCopy+fd->bitcodeOffset length:fd->bitcodeBytes];
+            bcCache[key]=bc;
+        }
+        IGGTFunction *fn=[IGGTFunction new];
+        fn.device=device;
+        fn.name=[NSString stringWithUTF8String:fd->name];
+        fn.airBitcode=bc;
+        fn.airStage=fd->stage;
+        fn.functionType=(fd->stage==IGGT_SHADER_STAGE_VERTEX) ? MTLFunctionTypeVertex
+            : ((fd->stage==IGGT_SHADER_STAGE_COMPUTE) ? MTLFunctionTypeKernel : MTLFunctionTypeFragment);
+        dict[fn.name]=fn;
+    }
+    IGGTFreeMetallib(&arch);
+    IGGTLibrary *library=[IGGTLibrary new];
+    library.device=device;
+    library.compiledFunctions=dict;
+    return (id<MTLLibrary>)library;
+}
+
+id<MTLBuffer> IGGTNewBuffer(id<MTLDevice> device, NSUInteger length, MTLResourceOptions options) {
+    return IGGTNewBufferWithLimit(device,length,bufferBytes,options);
+}
+
+id<MTLLibrary> IGGTNewLibrary(id<MTLDevice> device, NSString *source, MTLCompileOptions *options,
+                              unsigned capabilities, NSError **error) {
+    if (!source) {
+        if (error) *error=iggtError(2,@"Shader source is required");
+        return nil;
+    }
+    const BOOL absolute=[source isEqualToString:IGGT_METAL_ABS_SOURCE];
+    const BOOL triangle=[source isEqualToString:IGGT_METAL_TRIANGLE_SOURCE];
+    const BOOL render3D=[source isEqualToString:IGGT_METAL_RENDER_3D_SOURCE];
+    const BOOL square=[source isEqualToString:IGGT_METAL_SQUARE_SOURCE];
+    if (absolute || triangle || render3D || square) {
+        if (options ||
+            (absolute && !(capabilities&IGGT_METAL_ABSOLUTE)) ||
+            (triangle && !(capabilities&IGGT_METAL_OFFSCREEN_TRIANGLE)) ||
+            (render3D && !(capabilities&IGGT_METAL_RCS_RENDER_PASS))) {
+            if (error) *error=iggtError(2,@"Shader source or compile options are unsupported by this IntelGt backend");
+            return nil;
+        }
+        IGGTLibrary *library=[IGGTLibrary new];
+        library.device=device;
+        library.absolute=absolute;
+        library.triangle=triangle;
+        library.render3D=render3D;
+        return (id<MTLLibrary>)library;
+    }
+
+    // Real in-process MSL -> Tiger Lake 12p1 GEN12 compilation!
+    if (!(capabilities&(IGGT_METAL_RCS_FULL_METAL|IGGT_METAL_RCS_FULL_COMPUTE))) {
+        if (error) *error=iggtError(2,@"Custom MSL compilation requires Full Metal capability");
+        return nil;
+    }
+    IGGTCompiledFunction *compiled=NULL;
+    uint32_t count=0;
+    char errBuf[512]={};
+    if (!IGGTCompileMSLLibrary(source.UTF8String,&compiled,&count,errBuf,sizeof(errBuf))) {
+        if (error) *error=iggtError(2,[NSString stringWithUTF8String:errBuf[0] ? errBuf : "MSL compile failed"]);
+        return nil;
+    }
+    NSMutableDictionary<NSString *, IGGTFunction *> *dict=[NSMutableDictionary dictionaryWithCapacity:count];
+    for (uint32_t i=0; i<count; ++i) {
+        IGGTFunction *fn=[IGGTFunction new];
+        fn.device=device;
+        fn.name=[NSString stringWithUTF8String:compiled[i].name];
+        fn.functionType=(compiled[i].stage==IGGT_SHADER_STAGE_VERTEX) ? MTLFunctionTypeVertex
+            : ((compiled[i].stage==IGGT_SHADER_STAGE_FRAGMENT) ? MTLFunctionTypeFragment : MTLFunctionTypeKernel);
+        fn.gen12Binary=[NSData dataWithBytes:compiled[i].binary length:compiled[i].binaryBytes];
+        fn.usesTexture=compiled[i].usesTexture!=0;
+        fn.usesPushConstants=compiled[i].usesPushConstants!=0;
+        dict[fn.name]=fn;
+    }
+    IGGTFreeCompiledFunctions(compiled,count);
+    IGGTLibrary *library=[IGGTLibrary new];
+    library.device=device;
+    library.compiledFunctions=dict;
+    return (id<MTLLibrary>)library;
+}
+
+id<MTLComputePipelineState> IGGTNewPipeline(id<MTLDevice> device, id<MTLFunction> function, NSError **error) {
+    IGGTFunction *fn=(IGGTFunction *)function;
+    if (![(id)function isKindOfClass:[IGGTFunction class]] || fn.device!=device ||
+        fn.functionType!=MTLFunctionTypeKernel) {
+        if (error) *error=iggtError(3,@"Function does not belong to this IntelGt device");
+        return nil;
+    }
+    if (![fn ensureCompiledWithError:error]) return nil;
+    IGTTPipeline *pipeline=[IGTTPipeline new];
+    pipeline.device=device;
+    pipeline.absolute=fn.absolute;
+    pipeline.gen12Binary=fn.gen12Binary;
+    return (id<MTLComputePipelineState>)pipeline;
+}
+
+static BOOL translateFloatVertexFormat(MTLVertexFormat fmt, unsigned int *outCount) {
+    if (fmt==MTLVertexFormatFloat2) { *outCount=2u; return YES; }
+    if (fmt==MTLVertexFormatFloat3) { *outCount=3u; return YES; }
+    if (fmt==MTLVertexFormatFloat4) { *outCount=4u; return YES; }
+    return NO;
+}
+
+static BOOL parseVertexDescriptor(MTLVertexDescriptor *vd, IGGTRenderPipelineConfig *cfg) {
+    if (!vd) return YES;
+    BOOL anyAttr=NO, anyLayout=NO;
+    NSUInteger activeBufIdx=NSNotFound;
+    for (NSUInteger i=0; i<31; ++i) {
+        if (vd.attributes[i].format!=MTLVertexFormatInvalid) anyAttr=YES;
+        if (vd.layouts[i].stride!=0) {
+            anyLayout=YES;
+            if (activeBufIdx==NSNotFound) activeBufIdx=i;
+            else return NO;
+        }
+    }
+    if (!anyAttr && !anyLayout) return YES;
+    if (activeBufIdx!=0 && activeBufIdx!=1) return NO;
+
+    MTLVertexBufferLayoutDescriptor *lay=vd.layouts[activeBufIdx];
+    if (!lay.stride || lay.stride>128 || (lay.stride%sizeof(float))!=0 ||
+        lay.stepFunction!=MTLVertexStepFunctionPerVertex || lay.stepRate!=1)
+        return NO;
+
+    MTLVertexAttributeDescriptor *a0=vd.attributes[0];
+    unsigned int posCount=0u;
+    if (!translateFloatVertexFormat(a0.format,&posCount) || a0.bufferIndex!=activeBufIdx ||
+        (a0.offset%sizeof(float))!=0 || a0.offset>lay.stride ||
+        posCount*sizeof(float)>lay.stride-a0.offset)
+        return NO;
+
+    // Recognize QuartzCore CA::OGL::Vertex layout (bufIdx=1, stride=48, attr0=Float4 pos, attr1=Float2 uv0, attr3=UChar4Norm color)!
+    MTLVertexAttributeDescriptor *a1=vd.attributes[1];
+    MTLVertexAttributeDescriptor *a3=vd.attributes[3];
+    if (activeBufIdx==1 && a3.format==MTLVertexFormatUChar4Normalized &&
+        a3.bufferIndex==activeBufIdx && a3.offset+4u<=lay.stride) {
+        cfg->hasVertexDesc=YES;
+        cfg->vertexBufferIndex=1u;
+        cfg->vertexStride=(unsigned int)lay.stride;
+        cfg->posOffset=(unsigned int)a0.offset;
+        cfg->posComponents=posCount;
+        cfg->attrOffset=(unsigned int)a3.offset;
+        cfg->attrComponents=4u;
+        cfg->attrIsUChar4Norm=YES;
+        if (a1.format==MTLVertexFormatFloat2 && a1.bufferIndex==activeBufIdx && a1.offset+8u<=lay.stride) {
+            cfg->hasUvAttr=YES;
+            cfg->uvOffset=(unsigned int)a1.offset;
+        }
+        return YES;
+    }
+
+    for (NSUInteger i=2; i<31; ++i)
+        if (vd.attributes[i].format!=MTLVertexFormatInvalid) return NO;
+
+    unsigned int attrCount=0u;
+    unsigned int attrOff=0u;
+    if (a1.format!=MTLVertexFormatInvalid) {
+        if (!translateFloatVertexFormat(a1.format,&attrCount) || a1.bufferIndex!=activeBufIdx ||
+            (a1.offset%sizeof(float))!=0 || a1.offset>lay.stride ||
+            attrCount*sizeof(float)>lay.stride-a1.offset)
+            return NO;
+        attrOff=(unsigned int)a1.offset;
+    }
+    cfg->hasVertexDesc=YES;
+    cfg->vertexBufferIndex=(unsigned int)activeBufIdx;
+    cfg->vertexStride=(unsigned int)lay.stride;
+    cfg->posOffset=(unsigned int)a0.offset;
+    cfg->posComponents=posCount;
+    cfg->attrOffset=attrOff;
+    cfg->attrComponents=attrCount;
+    return YES;
+}
+
+id<MTLRenderPipelineState> IGGTNewTrianglePipeline(id<MTLDevice> device,
+    MTLRenderPipelineDescriptor *descriptor, NSError **error) {
+    if (!descriptor) {
+        if (error) *error=iggtError(5,@"A render pipeline descriptor is required");
+        return nil;
+    }
+    IGGTFunction *vertex=(IGGTFunction *)descriptor.vertexFunction;
+    IGGTFunction *fragment=(IGGTFunction *)descriptor.fragmentFunction;
+    const MTLPixelFormat colorFmt=descriptor.colorAttachments[0].pixelFormat;
+    const BOOL validColorFmt=(colorFmt==MTLPixelFormatBGRA8Unorm || colorFmt==MTLPixelFormatBGRA8Unorm_sRGB ||
+                              colorFmt==MTLPixelFormatRGBA8Unorm || colorFmt==MTLPixelFormatRGBA8Unorm_sRGB);
+    if (![vertex isKindOfClass:[IGGTFunction class]] || ![fragment isKindOfClass:[IGGTFunction class]] ||
+        vertex.device!=device || fragment.device!=device ||
+        vertex.functionType!=MTLFunctionTypeVertex || fragment.functionType!=MTLFunctionTypeFragment ||
+        !validColorFmt ||
+        (descriptor.stencilAttachmentPixelFormat!=MTLPixelFormatInvalid &&
+         (descriptor.stencilAttachmentPixelFormat!=MTLPixelFormatStencil8 ||
+          descriptor.depthAttachmentPixelFormat!=MTLPixelFormatInvalid || descriptor.rasterSampleCount!=1))) {
+        if (error) *error=iggtError(5,@"Only bounded BGRA8/RGBA8 render pipelines are supported");
+        return nil;
+    }
+    for (NSUInteger index=1; index<8; ++index)
+        if (descriptor.colorAttachments[index].pixelFormat!=MTLPixelFormatInvalid) {
+            if (error) *error=iggtError(5,@"Only one color attachment is supported");
+            return nil;
+        }
+
+    if (![vertex ensureCompiledWithError:error] || ![fragment ensureCompiledWithError:error])
+        return nil;
+    IGGTRenderPipelineConfig config={};
+    config.expectsStencil=descriptor.stencilAttachmentPixelFormat==MTLPixelFormatStencil8;
+    const BOOL isLegacy2D=!vertex.gen12Binary && !fragment.gen12Binary &&
+                          [vertex.name isEqualToString:@"iggt_triangle_vertex_main"] &&
+                          [fragment.name isEqualToString:@"iggt_triangle_fragment_main"];
+    const BOOL isBuiltinVs=(!vertex.gen12Binary && [vertex.name isEqualToString:@"iggt_render3d_vertex_main"]) ||
+                           vertex.isQuartzCoreBuiltin;
+    const BOOL is3DColor=(!fragment.gen12Binary && [fragment.name isEqualToString:@"iggt_render3d_color_fragment_main"]) ||
+                         (fragment.isQuartzCoreBuiltin && fragment.qcPsMode==IGGT_PS_MODE_VERTEX_COLOR);
+    const BOOL is3DTex=(!fragment.gen12Binary && [fragment.name isEqualToString:@"iggt_render3d_texture_fragment_main"]) ||
+                       (fragment.isQuartzCoreBuiltin && fragment.qcPsMode==IGGT_PS_MODE_TEXTURE_2D);
+    const BOOL is3DLitTex=(!fragment.gen12Binary && [fragment.name isEqualToString:@"iggt_render3d_lit_texture_fragment_main"]) ||
+                          (fragment.isQuartzCoreBuiltin && fragment.qcPsMode==IGGT_PS_MODE_LIT_TEXTURE_2D);
+    const BOOL validVs=isBuiltinVs || (vertex.gen12Binary!=nil);
+    const BOOL validPs=is3DColor || is3DTex || is3DLitTex || (fragment.gen12Binary!=nil);
+    if (!isLegacy2D && !(validVs && validPs)) {
+        if (error) *error=iggtError(5,@"Unsupported vertex/fragment function pair");
+        return nil;
+    }
+    if (isLegacy2D) {
+        if (colorFmt!=MTLPixelFormatBGRA8Unorm ||
+            config.expectsStencil ||
+            descriptor.depthAttachmentPixelFormat!=MTLPixelFormatInvalid ||
+            descriptor.colorAttachments[0].blendingEnabled) {
+            if (error) *error=iggtError(5,@"Legacy 2D triangle pipeline only supports BGRA8 without depth or blending");
+            return nil;
+        }
+        config.is3D=NO;
+        config.psMode=IGGT_PS_MODE_VERTEX_COLOR;
+    } else {
+        if (descriptor.depthAttachmentPixelFormat!=MTLPixelFormatInvalid &&
+            descriptor.depthAttachmentPixelFormat!=MTLPixelFormatDepth32Float) {
+            if (error) *error=iggtError(5,@"Only Depth32Float depth attachments are supported");
+            return nil;
+        }
+        config.is3D=YES;
+        config.psMode=is3DLitTex ? IGGT_PS_MODE_LIT_TEXTURE_2D :
+                      (is3DTex ? IGGT_PS_MODE_TEXTURE_2D : IGGT_PS_MODE_VERTEX_COLOR);
+        if (vertex.gen12Binary) {
+            config.hasCustomVs=YES;
+            config.vsUsesPushConstants=vertex.usesPushConstants;
+            config.vsBinaryBytes=vertex.gen12Binary.bytes;
+            config.vsBinaryLength=(unsigned int)vertex.gen12Binary.length;
+        }
+        if (fragment.gen12Binary) {
+            config.hasCustomPs=YES;
+            config.psUsesPushConstants=fragment.usesPushConstants;
+            config.psUsesTexture=fragment.usesTexture;
+            config.psBinaryBytes=fragment.gen12Binary.bytes;
+            config.psBinaryLength=(unsigned int)fragment.gen12Binary.length;
+        }
+        config.expectsDepth=descriptor.depthAttachmentPixelFormat==MTLPixelFormatDepth32Float;
+        if (!parseVertexDescriptor(descriptor.vertexDescriptor,&config)) {
+            if (error) *error=iggtError(5,@"Unsupported MTLVertexDescriptor layout or format");
+            return nil;
+        }
+        if (vertex.isQuartzCoreBuiltin && !config.hasVertexDesc) {
+            config.hasVertexDesc=YES;
+            config.vertexBufferIndex=1u;
+            config.vertexStride=48u;
+            config.posOffset=0u;
+            config.posComponents=4u;
+            config.attrOffset=32u;
+            config.attrComponents=4u;
+            config.attrIsUChar4Norm=YES;
+            config.hasUvAttr=YES;
+            config.uvOffset=16u;
+        }
+        MTLRenderPipelineColorAttachmentDescriptor *att=descriptor.colorAttachments[0];
+        const MTLColorWriteMask wm=att.writeMask;
+        config.colorWriteDisableMask=
+            ((wm&MTLColorWriteMaskBlue)  ? 0u : IGGT_WRITE_DISABLE_BLUE) |
+            ((wm&MTLColorWriteMaskGreen) ? 0u : IGGT_WRITE_DISABLE_GREEN) |
+            ((wm&MTLColorWriteMaskRed)   ? 0u : IGGT_WRITE_DISABLE_RED) |
+            ((wm&MTLColorWriteMaskAlpha) ? 0u : IGGT_WRITE_DISABLE_ALPHA);
+        if (att.blendingEnabled) {
+            config.blendEnable=YES;
+            if (!translateBlendFactor(att.sourceRGBBlendFactor,&config.srcColorFactor) ||
+                !translateBlendFactor(att.destinationRGBBlendFactor,&config.dstColorFactor) ||
+                !translateBlendOp(att.rgbBlendOperation,&config.colorBlendOp) ||
+                !translateBlendFactor(att.sourceAlphaBlendFactor,&config.srcAlphaFactor) ||
+                !translateBlendFactor(att.destinationAlphaBlendFactor,&config.dstAlphaFactor) ||
+                !translateBlendOp(att.alphaBlendOperation,&config.alphaBlendOp)) {
+                if (error) *error=iggtError(5,@"Unsupported blend factor or blend operation");
+                return nil;
+            }
+        }
+    }
+
+    IGGTRenderPipeline *pipeline=[IGGTRenderPipeline new];
+    pipeline.device=device;
+    pipeline.vertexFunction=(id<MTLFunction>)vertex;
+    pipeline.fragmentFunction=(id<MTLFunction>)fragment;
+    pipeline.config=config;
+    return (id<MTLRenderPipelineState>)pipeline;
+}
+
+BOOL IGGTIsTrianglePipeline(id pipeline, id<MTLDevice> device) {
+    return [pipeline isKindOfClass:[IGGTRenderPipeline class]] &&
+        ((IGGTRenderPipeline *)pipeline).device==device;
+}
+
+BOOL IGGTGetRenderPipelineConfig(id pipeline, id<MTLDevice> device, IGGTRenderPipelineConfig *outConfig) {
+    if (!IGGTIsTrianglePipeline(pipeline,device)) return NO;
+    if (outConfig) *outConfig=((IGGTRenderPipeline *)pipeline).config;
+    return YES;
+}
+
+id<MTLCommandQueue> IGGTNewQueue(id<MTLDevice> device, io_service_t service, unsigned capabilities) {
+    return (id<MTLCommandQueue>)[[IGGTQueue alloc] initWithDevice:device service:service capabilities:capabilities];
+}
