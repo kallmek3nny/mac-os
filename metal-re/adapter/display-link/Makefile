@@ -30,7 +30,7 @@ $(CONTENTS)/Info.plist: Info.plist
 
 build/probe-display-metal: probe-display-metal.m Makefile
 	mkdir -p build
-	xcrun clang -fobjc-arc -Wall -Wextra -Werror $< -framework Foundation -framework Metal -framework IOKit -framework CoreGraphics -o $@
+	xcrun clang -fobjc-arc -Wall -Wextra -Werror $< -framework Foundation -framework Metal -framework IOKit -framework CoreGraphics -framework CoreVideo -o $@
 
 check: all
 	python3 $(MACHO_CHECK) build/$(NAME).kext --opencore

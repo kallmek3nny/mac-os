@@ -5,6 +5,7 @@
 #import <Metal/Metal.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreGraphics/CGDirectDisplayMetal.h>
+#import <CoreVideo/CoreVideo.h>
 #import <IOKit/IOKitLib.h>
 #import <IOKit/graphics/IOGraphicsInterface.h>
 #include <inttypes.h>
@@ -40,10 +41,53 @@ static io_service_t bootFramebuffer(void) {
     return result;
 }
 
+// A display link can be driven by a software timer on the boot framebuffer.
+// Measure its callbacks separately from the refresh rate advertised by IOKit.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+static void sampleTiming(CGDirectDisplayID display, io_service_t fb) {
+    NSDictionary *config = property(fb, CFSTR("IOFBConfig"));
+    if (![config isKindOfClass:NSDictionary.class]) config = nil;
+    printf("IOFB0Hz=%s IOFBNeedsRefresh=%s\n", [config[@"IOFB0Hz"] description].UTF8String ?: "absent",
+           [property(fb, CFSTR("IOFBNeedsRefresh")) description].UTF8String ?: "absent");
+    CVDisplayLinkRef link = NULL;
+    CVReturn result = CVDisplayLinkCreateWithCGDisplay(display, &link);
+    if (result || !link) { printf("CVDisplayLink create=%d\n", result); return; }
+    CVTime nominal = CVDisplayLinkGetNominalOutputVideoRefreshPeriod(link);
+    double hz = nominal.timeValue > 0 && nominal.timeScale > 0 && !(nominal.flags & kCVTimeIsIndefinite)
+              ? (double)nominal.timeScale / nominal.timeValue : 0;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    __block uint64_t first = 0, last = 0;
+    __block unsigned count = 0;
+    result = CVDisplayLinkSetOutputHandler(link, ^CVReturn(CVDisplayLinkRef sender,
+        const CVTimeStamp *now, const CVTimeStamp *output, CVOptionFlags inFlags, CVOptionFlags *outFlags) {
+        (void)sender; (void)now; (void)output; (void)inFlags; (void)outFlags;
+        if (count < 61) {
+            last = CVGetCurrentHostTime();
+            if (!count) first = last;
+            if (++count == 61) dispatch_semaphore_signal(done);
+        }
+        return kCVReturnSuccess;
+    });
+    if (!result) result = CVDisplayLinkStart(link);
+    if (result) printf("CVDisplayLink setup=%d nominalHz=%.3f\n", result, hz);
+    else {
+        long timeout = dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC));
+        double actual = CVDisplayLinkGetActualOutputVideoRefreshPeriod(link);
+        CVDisplayLinkStop(link);
+        double measured = count > 1 && last > first ? (count - 1) * CVGetHostClockFrequency() / (last - first) : 0;
+        printf("CVDisplayLink nominalHz=%.3f reportedHz=%.3f callbacks=%u callbackHz=%.3f timeout=%d\n",
+               hz, actual > 0 ? 1.0 / actual : 0, count, measured, timeout != 0);
+    }
+    CVDisplayLinkRelease(link);
+}
+#pragma clang diagnostic pop
+
 int main(int argc, const char **argv) {
     @autoreleasepool {
         const bool report = argc == 2 && !strcmp(argv[1], "--report");
-        if (argc != 1 && !report) return 64;
+        const bool timing = argc == 2 && !strcmp(argv[1], "--timing");
+        if (argc != 1 && !report && !timing) return 64;
         CGDirectDisplayID display = CGMainDisplayID();
         CGDisplayModeRef mode = CGDisplayCopyDisplayMode(display);
         if (!mode) { fprintf(stderr, "No main display mode\n"); return 1; }
@@ -79,6 +123,7 @@ int main(int argc, const char **argv) {
         bool app = bridgeID && device.registryID == bridgeID;
         bool active = bridgeID && current.registryID == bridgeID;
         printf("RESULT framebufferLink=%d defaultMatches=%d displayMatches=%d\n", linked, app, active);
+        if (timing) sampleTiming(display, fb);
         if (bridge) IOObjectRelease(bridge);
         if (link) IOObjectRelease(link);
         if (accel) IOObjectRelease(accel);
