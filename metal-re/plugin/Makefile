@@ -32,9 +32,13 @@ build/no-metal.bundle: $(DEVICE_SOURCES) $(DEVICE_HEADERS) build/IntelGtShaderCo
 	mkdir -p build
 	xcrun clang $(FLAGS) -DIGGT_TEST_NO_METAL -bundle $(DEVICE_SOURCES) build/IntelGtShaderCompiler.o build/IntelGtAirCompiler.o "$(IGA_LIB)" -lc++ $(FRAMEWORKS) -o $@
 
-build/probe-swiftui: probe-swiftui.swift
+build/probe-own-window.o: probe-own-window.m probe-own-window.h
 	mkdir -p build
-	xcrun swiftc -swift-version 6 -warnings-as-errors $< -o $@
+	xcrun clang $(FLAGS) -c $< -o $@
+
+build/probe-swiftui: probe-swiftui.swift build/probe-own-window.o
+	mkdir -p build
+	xcrun swiftc -swift-version 6 -warnings-as-errors -import-objc-header probe-own-window.h $^ -framework ScreenCaptureKit -o $@
 
 build/probe-queues: probe-queues.m $(DEVICE_HEADERS)
 	mkdir -p build
@@ -48,9 +52,9 @@ build/probe-renderbox: probe-renderbox.m
 	mkdir -p build
 	xcrun clang $(FLAGS) $< $(FRAMEWORKS) -o $@
 
-build/probe-window-pixels: probe-window-pixels.m $(DEVICE_HEADERS)
+build/probe-window-pixels: probe-window-pixels.m build/probe-own-window.o $(DEVICE_HEADERS)
 	mkdir -p build
-	xcrun clang $(FLAGS) $< $(FRAMEWORKS) -framework AppKit -framework QuartzCore -framework ScreenCaptureKit -framework CoreGraphics -o $@
+	xcrun clang $(FLAGS) $< build/probe-own-window.o $(FRAMEWORKS) -framework AppKit -framework QuartzCore -framework ScreenCaptureKit -framework CoreGraphics -o $@
 
 build/test-device-admission: test-device-admission.m
 	mkdir -p build

@@ -5,7 +5,7 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <QuartzCore/CATransaction.h>
-#import <ScreenCaptureKit/ScreenCaptureKit.h>
+#import "probe-own-window.h"
 #import "IntelGtMetalClear.h"
 
 enum { Width=384, Height=216 };
@@ -46,55 +46,16 @@ static BOOL draw(id<MTLCommandQueue> queue, id<MTLRenderPipelineState> pipeline,
     return pixel==(0xff000000u|(0xffu<<(16-8*channel)));
 }
 
-static BOOL waitFor(dispatch_semaphore_t done) {
-    NSDate *limit=[NSDate dateWithTimeIntervalSinceNow:4];
-    while (dispatch_semaphore_wait(done,DISPATCH_TIME_NOW)) {
-        if (limit.timeIntervalSinceNow<=0) return NO;
-        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+static BOOL matchWindow(CGWindowID number, unsigned channel) {
+    NSMutableData *data=[NSMutableData dataWithLength:Width*Height*4];
+    if (!IGGTCaptureOwnWindow(number,Width,Height,data.mutableBytes)) return NO;
+    const uint8_t *rgba=data.bytes;
+    unsigned matches=0;
+    for (unsigned i=0;i<Width*Height;++i,rgba+=4) {
+        if (rgba[channel]>220 && rgba[(channel+1)%3]<45 && rgba[(channel+2)%3]<45 && rgba[3]>240) ++matches;
     }
-    return YES;
-}
-
-static SCWindow *ownWindow(CGWindowID number) {
-    __block SCWindow *selected=nil;
-    dispatch_semaphore_t done=dispatch_semaphore_create(0);
-    [SCShareableContent getCurrentProcessShareableContentWithCompletionHandler:^(SCShareableContent *list,NSError *error){
-        if (error) fprintf(stderr,"Cannot list own window: %s\n",error.localizedDescription.UTF8String);
-        for (SCWindow *w in list.windows) {
-            if (w.windowID==number && w.owningApplication.processID==getpid()) selected=w;
-        }
-        dispatch_semaphore_signal(done);
-    }];
-    return waitFor(done) ? selected : nil;
-}
-
-static BOOL matchWindow(SCWindow *window, unsigned channel) {
-    SCContentFilter *filter=[[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
-    SCStreamConfiguration *config=[SCStreamConfiguration new];
-    config.width=Width;
-    config.height=Height;
-    config.ignoreShadowsSingleWindow=YES;
-    config.showsCursor=NO;
-    config.includeChildWindows=NO;
-    __block BOOL match=NO;
-    dispatch_semaphore_t done=dispatch_semaphore_create(0);
-    [SCScreenshotManager captureImageWithFilter:filter configuration:config completionHandler:^(CGImageRef image,NSError *error){
-        if (error || !image) fprintf(stderr,"Own-window capture failed: %s\n",error.localizedDescription.UTF8String ?: "empty image");
-        else {
-            uint8_t rgba[4]={};
-            CGColorSpaceRef space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-            CGContextRef ctx=CGBitmapContextCreate(rgba,1,1,8,4,space,kCGImageAlphaPremultipliedLast|kCGBitmapByteOrder32Big);
-            if (ctx) {
-                CGContextDrawImage(ctx,CGRectMake(0,0,1,1),image);
-                printf("window RGB=%u,%u,%u alpha=%u\n",rgba[0],rgba[1],rgba[2],rgba[3]);
-                match=rgba[channel]>220 && rgba[(channel+1)%3]<45 && rgba[(channel+2)%3]<45 && rgba[3]>240;
-                CGContextRelease(ctx);
-            }
-            CGColorSpaceRelease(space);
-        }
-        dispatch_semaphore_signal(done);
-    }];
-    return waitFor(done) && match;
+    printf("window channel=%u matched=%u/%u\n",channel,matches,Width*Height);
+    return matches*100>=99*Width*Height;
 }
 
 int main(void) {
@@ -127,8 +88,7 @@ int main(void) {
         [window orderFrontRegardless];
         [NSApp finishLaunching];
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.25]];
-        SCWindow *own=ownWindow((CGWindowID)window.windowNumber);
-        if (!own) { fprintf(stderr,"Own window unavailable\n"); return 3; }
+        CGWindowID own=(CGWindowID)window.windowNumber;
         unsigned matches=0;
         for (unsigned c=0;c<3;++c) @autoreleasepool {
             if (!draw(queue,pipeline,layer,c)) return 4;
