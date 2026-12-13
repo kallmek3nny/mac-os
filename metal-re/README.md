@@ -39,6 +39,10 @@ AGX scheduling and the live layout checks for the newer builds.
 | `tools/objc_dump.py` | dumps a single image's ObjC classes, methods, protocols, ivars and type encodings |
 | `tools/dump_all.py` | runs the ObjC dump over a list of images and collapses the result into one JSON + Markdown pair per image |
 | `tools/decompile.py` | decompiles a function (by symbol substring or by address) through IDA's Hex-Rays, with the stub-resolving wrapper it needs |
+| `tools/instruction_map.py` | exports Hex-Rays line references and machine instructions, checks the map against the Mach-O, and shows SLEIGH effects by address |
+| `tools/metal_recovery.py` | checks 26B131 Metal switch tables and recovers missing function bodies from a temporary IDA database |
+| `tools/metal_coverage.py` | reconciles the Metal instruction maps with compact unwind records, landing pads and switch targets |
+| `tools/compiler_recovery.py` | retries 26B131 GPUCompilerImpl decompilations with corrected callee types, dispatch bounds and function size limits |
 | `tools/kc_datasym.py` | decodes a plain data table of chained function pointers out of a kernel collection entry (stride and pointer offset selectable) and names every target — how AMD's GL token table was recovered |
 | `tools/vtable_slot.py` | resolves a vtable slot in a kernel collection to the function it points at, decoding the chained fixups |
 | `tools/kext_abi.py` | emits the dispatch tables of a kernel entry as Markdown, with unresolved handlers named as counts rather than guesses |
