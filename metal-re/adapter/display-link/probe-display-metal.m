@@ -8,7 +8,9 @@
 #import <CoreVideo/CoreVideo.h>
 #import <IOKit/IOKitLib.h>
 #import <IOKit/graphics/IOGraphicsInterface.h>
+#import <IOKit/graphics/IOFramebufferShared.h>
 #include <inttypes.h>
+#include <stddef.h>
 
 static uint64_t entryID(io_registry_entry_t entry) {
     uint64_t number = 0;
@@ -45,6 +47,55 @@ static io_service_t bootFramebuffer(void) {
 // Measure its callbacks separately from the refresh rate advertised by IOKit.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+// Inspect the VBL fields of the existing shared block on the inherited display.
+// Only the shared connection is needed. WindowServer owns the framebuffer.
+typedef struct {
+    io_connect_t connection;
+    mach_vm_address_t address;
+    mach_vm_size_t size;
+    const StdFBShmem_t *shared;
+    uint64_t startCount, startTime;
+} VBLObservation;
+
+static void beginVBL(io_service_t fb, VBLObservation *vbl) {
+    kern_return_t kr = IOServiceOpen(fb, mach_task_self(), kIOFBSharedConnectType, &vbl->connection);
+    if (kr != KERN_SUCCESS) { printf("IOFB VBL unavailable: open=%#x\n", kr); return; }
+    kr = IOConnectMapMemory64(vbl->connection, kIOFBCursorMemory, mach_task_self(),
+                              &vbl->address, &vbl->size, kIOMapAnywhere | kIOMapReadOnly);
+    if (kr != KERN_SUCCESS) { printf("IOFB VBL unavailable: map=%#x\n", kr); return; }
+    const size_t minimum = offsetof(StdFBShmem_t, vblCount) + sizeof(vbl->shared->vblCount);
+    if (!vbl->address || vbl->size < minimum) { puts("IOFB VBL unavailable: short mapping"); return; }
+    const StdFBShmem_t *block = (const StdFBShmem_t *)(uintptr_t)vbl->address;
+    const int version = block->version & kIOFBShmemVersionMask;
+    const int bytes = block->structSize;
+    printf("IOFB shared version=%d bytes=%d\n", version, bytes);
+    if ((version != kIOFBTenPtOneShmemVersion && version != kIOFBTenPtTwoShmemVersion) ||
+        bytes < (int)minimum || (size_t)bytes > vbl->size) {
+        puts("IOFB VBL unavailable: unknown shared layout");
+        return;
+    }
+    vbl->shared = block;
+    vbl->startTime = CVGetCurrentHostTime();
+    vbl->startCount = block->vblCount;
+}
+
+static void endVBL(VBLObservation *vbl) {
+    if (vbl->shared) {
+        uint64_t endCount = vbl->shared->vblCount;
+        uint64_t endTime = CVGetCurrentHostTime();
+        printf("IOFB VBL start=%" PRIu64 " end=%" PRIu64, vbl->startCount, endCount);
+        if (endTime <= vbl->startTime || endCount < vbl->startCount) puts(" discontinuity");
+        else {
+            double seconds = (endTime - vbl->startTime) / CVGetHostClockFrequency();
+            printf(" elapsed=%.3fs", seconds);
+            if (endCount == vbl->startCount) puts(" no advance");
+            else printf(" counterHz=%.3f\n", (endCount - vbl->startCount) / seconds);
+        }
+    }
+    if (vbl->address) IOConnectUnmapMemory64(vbl->connection, kIOFBCursorMemory, mach_task_self(), vbl->address);
+    if (vbl->connection) IOServiceClose(vbl->connection);
+}
+
 static void sampleTiming(CGDirectDisplayID display, io_service_t fb) {
     NSDictionary *config = property(fb, CFSTR("IOFBConfig"));
     if (![config isKindOfClass:NSDictionary.class]) config = nil;
@@ -72,7 +123,10 @@ static void sampleTiming(CGDirectDisplayID display, io_service_t fb) {
     if (!result) result = CVDisplayLinkStart(link);
     if (result) printf("CVDisplayLink setup=%d nominalHz=%.3f\n", result, hz);
     else {
+        VBLObservation vbl = {};
+        beginVBL(fb, &vbl);
         long timeout = dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC));
+        endVBL(&vbl);
         double actual = CVDisplayLinkGetActualOutputVideoRefreshPeriod(link);
         CVDisplayLinkStop(link);
         double measured = count > 1 && last > first ? (count - 1) * CVGetHostClockFrequency() / (last - first) : 0;
