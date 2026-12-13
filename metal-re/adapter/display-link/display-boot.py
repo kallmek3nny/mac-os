@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Prepare the Tahoe 25G342 display-link trial and restore Stage 1 at login."""
+"""Prepare the Tahoe 25G342 display link and its early-start connector update."""
 import argparse
 import datetime
 import hashlib
@@ -26,6 +26,10 @@ GT_SHA = 'bb11a99010f761a9180aceac6a8a48ae8754ea9ffe01726ef52dcceb58d91006'
 PLUGIN_SHA = '1ea67aacf1e107661360c8032ac40aae6ed69504b64f8ad44ee59031aa037bb0'
 LINK_SHA = 'b9291ce3b909ca18b9db1ec84994368d21eec1cbd05c9ed431923593ad5630de'
 INFO_SHA = '2212d56870c620146d86b664800b02efc979dc1056f8fea03a04e0d336c032a7'
+CONNECT_LINK = 'IntelGtDisplayLinkConnect.kext'
+CONNECT_PROFILE = 'config.display-connect.plist'
+CONNECT_SHA = '20ba59aefdee2e288e5be51f5f6305fb46557c3762687f5bd66b2b38e5f2fa95'
+CONNECT = '2be84c872362a52f6692d561624491a95ae2c6a10bedfe3ad201a565e41de8b7'
 
 
 def check(condition, message):
@@ -72,9 +76,54 @@ def check_volume():
           'Unexpected OPENCORE partition')
 
 
-def check_link(bundle):
-    verified(bundle / 'Contents/MacOS/IntelGtDisplayLink', LINK_SHA)
+def check_link(bundle, expected=LINK_SHA):
+    verified(bundle / 'Contents/MacOS/IntelGtDisplayLink', expected)
     verified(bundle / 'Contents/Info.plist', INFO_SHA)
+
+
+def connect_profile(base):
+    check(sha(base) == TRIAL, 'Unexpected Stage 4 display-link profile')
+    config = plistlib.loads(base)
+    entry = config['Kernel']['Add'][-1]
+    check(entry['BundlePath'] == LINK and entry['Enabled'], 'Missing original display link')
+    entry.update(BundlePath=CONNECT_LINK,
+                 Comment='Link the inherited Tiger Lake display at framebuffer or connector publication')
+    data = plistlib.dumps(config, sort_keys=False)
+    check(sha(data) == CONNECT, 'Connector profile differs from the validated copy')
+    return data
+
+
+def check_connect(oc):
+    expected = connect_profile(verified(oc / PROFILE, TRIAL))
+    check(verified(oc / CONNECT_PROFILE, CONNECT) == expected, 'Unexpected connector profile')
+    kexts = oc / 'Kexts'
+    check_link(kexts / LINK)
+    check_link(kexts / CONNECT_LINK, CONNECT_SHA)
+    verified(kexts / 'IntelGtAccelFullMetal.kext/Contents/MacOS/IntelGtAccel', GT_SHA)
+    for entry in plistlib.loads(expected)['Kernel']['Add']:
+        if entry['Enabled']:
+            for key in ('ExecutablePath', 'PlistPath'):
+                path = kexts / entry['BundlePath'] / entry[key]
+                check(not entry[key] or path.is_file(), f'Missing enabled extension file {path}')
+
+
+def prepare_connect(oc, source):
+    verified(oc / 'config.plist', TRIAL)
+    data = connect_profile(verified(oc / PROFILE, TRIAL))
+    check_link(source, CONNECT_SHA)
+    dest = oc / 'Kexts' / CONNECT_LINK
+    if not dest.exists():
+        with tempfile.TemporaryDirectory(dir=dest.parent, prefix='pending-') as tmp:
+            staged = Path(tmp) / CONNECT_LINK
+            (staged / 'Contents/MacOS').mkdir(parents=True)
+            for name, digest in [('Contents/Info.plist', INFO_SHA), ('Contents/MacOS/IntelGtDisplayLink', CONNECT_SHA)]:
+                create(staged / name, verified(source / name, digest))
+            check_link(staged, CONNECT_SHA)
+            staged.rename(dest)
+    if not (oc / CONNECT_PROFILE).exists():
+        create(oc / CONNECT_PROFILE, data)
+    check_connect(oc)
+    print('Verified connector profile and both display links', CONNECT)
 
 
 def prepare():
@@ -100,8 +149,15 @@ def prepare():
 
 def switch(oc, old, new):
     active = oc / 'config.plist'
-    data = verified(oc / (SAFE if new == STAGE1 else PROFILE), new)
-    check((old, new) in ((STAGE1, TRIAL), (TRIAL, STAGE1)), 'Unexpected profile transition')
+    check((old, new) in ((STAGE1, TRIAL), (TRIAL, STAGE1), (TRIAL, CONNECT), (CONNECT, TRIAL)),
+          'Unexpected profile transition')
+    profiles = {STAGE1: SAFE, TRIAL: PROFILE, CONNECT: CONNECT_PROFILE}
+    data = verified(oc / profiles[new], new)
+    if new == CONNECT:
+        check(not AGENT.exists(), 'Retire the earlier Stage 1 restore job first')
+        check_connect(oc)
+    if old == CONNECT:
+        check_link(oc / 'Kexts' / LINK)
     verified(active, old)
     backup = oc / ('config.plist.bak-' + datetime.datetime.now().strftime('%Y%m%d-%H%M%S'))
     create(backup, active.read_bytes())
@@ -165,12 +221,19 @@ def restore(session):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['prepare', 'stage', 'restore', 'login'])
+    parser.add_argument('action', choices=['prepare', 'stage', 'restore', 'login',
+                                           'prepare-connect', 'select-connect', 'restore-connect'])
     parser.add_argument('session', nargs='?')
     args = parser.parse_args()
     check((args.action == 'login') == bool(args.session), 'Only the login job takes a boot ID')
     check_volume()
-    if args.action == 'prepare':
+    if args.action == 'prepare-connect':
+        prepare_connect(OC, HERE / 'build' / LINK)
+    elif args.action == 'select-connect':
+        switch(OC, TRIAL, CONNECT)
+    elif args.action == 'restore-connect':
+        switch(OC, CONNECT, TRIAL)
+    elif args.action == 'prepare':
         prepare()
     elif args.action == 'stage':
         stage()
