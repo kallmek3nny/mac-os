@@ -4,6 +4,7 @@
 #import <Metal/Metal.h>
 #import <IOSurface/IOSurface.h>
 #import <CoreVideo/CoreVideo.h>
+#import "IntelGtMetalClear.h"
 #include <dlfcn.h>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -87,6 +88,93 @@ static int roundTrip(const char *exe, const char *image, id<MTLDevice> dev) {
     return errors ? 10 : 0;
 }
 
+static int linearViews(id<MTLDevice> dev, MTLPixelFormat format) {
+    enum { Offset=256, Length=Offset+(H-1)*Pitch+W*4 };
+    id<MTLBuffer> backing=[dev newBufferWithLength:Length options:MTLResourceStorageModeShared];
+    id<MTLBuffer> shortBuffer=[dev newBufferWithLength:Length-1 options:MTLResourceStorageModeShared];
+    if (!backing || !shortBuffer) return 20;
+    uint8_t *base=backing.contents;
+    memset(base,0xcd,Length);
+    MTLTextureDescriptor *desc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
+                                                    width:W height:H mipmapped:NO];
+    desc.usage=MTLTextureUsageShaderRead|MTLTextureUsageRenderTarget|MTLTextureUsagePixelFormatView;
+    desc.storageMode=MTLStorageModeShared;
+    if ([shortBuffer newTextureWithDescriptor:desc offset:Offset bytesPerRow:Pitch] ||
+        [backing newTextureWithDescriptor:desc offset:Offset bytesPerRow:128] ||
+        [backing newTextureWithDescriptor:desc offset:Offset+1 bytesPerRow:Pitch] ||
+        [backing newTextureWithDescriptor:desc offset:Offset bytesPerRow:NSUIntegerMax-63]) return 21;
+    id<MTLTexture> parent=[backing newTextureWithDescriptor:desc offset:Offset bytesPerRow:Pitch];
+    if (parent.buffer!=backing || parent.bufferBytesPerRow!=Pitch || parent.bufferOffset!=Offset) return 22;
+    const BOOL rgba=format==MTLPixelFormatRGBA8Unorm;
+    MTLTextureViewDescriptor *vd=[MTLTextureViewDescriptor new];
+    vd.pixelFormat=rgba ? MTLPixelFormatRGBA8Unorm_sRGB : MTLPixelFormatBGRA8Unorm_sRGB;
+    id<MTLTexture> srgb=[parent newTextureViewWithDescriptor:vd];
+    id<MTLTexture> view=[srgb newTextureViewWithPixelFormat:format];
+    if (srgb.parentTexture!=parent || srgb.pixelFormat!=vd.pixelFormat || view.parentTexture!=srgb ||
+        [parent newTextureViewWithPixelFormat:MTLPixelFormatR8Unorm] ||
+        [parent newTextureViewWithPixelFormat:format textureType:MTLTextureType2D
+                                       levels:NSMakeRange(0,2) slices:NSMakeRange(0,1)]) return 23;
+    MTLRegion last=MTLRegionMake2D(W-1,H-1,1,1);
+    uint32_t read=0;
+    [parent replaceRegion:last mipmapLevel:0 withBytes:&initial bytesPerRow:4];
+    [view getBytes:&read bytesPerRow:4 fromRegion:last mipmapLevel:0];
+    if (read!=initial || memcmp(base+Length-4,&initial,4)) return 24;
+    memcpy(base+Length-4,&changed,4);
+    [srgb getBytes:&read bytesPerRow:4 fromRegion:last mipmapLevel:0];
+    if (read!=changed) return 25;
+    id<MTLTexture> plain=[dev newTextureWithDescriptor:desc];
+    id<MTLTexture> twin=[plain newTextureViewWithPixelFormat:format];
+    [twin replaceRegion:last mipmapLevel:0 withBytes:&patchPixel bytesPerRow:4];
+    [plain getBytes:&read bytesPerRow:4 fromRegion:last mipmapLevel:0];
+    if (read!=patchPixel) return 26;
+
+    NSError *error=nil;
+    id<MTLLibrary> lib=[dev newLibraryWithSource:IGGT_METAL_RENDER_3D_SOURCE options:nil error:&error];
+    MTLRenderPipelineDescriptor *pd=[MTLRenderPipelineDescriptor new];
+    pd.vertexFunction=[lib newFunctionWithName:@"iggt_render3d_vertex_main"];
+    pd.fragmentFunction=[lib newFunctionWithName:@"iggt_render3d_color_fragment_main"];
+    pd.colorAttachments[0].pixelFormat=format;
+    id<MTLRenderPipelineState> pipeline=[dev newRenderPipelineStateWithDescriptor:pd error:&error];
+    id<MTLCommandQueue> queue=[dev newCommandQueue];
+    if (!pipeline || !queue) return 27;
+    MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture=view;
+    pass.colorAttachments[0].loadAction=MTLLoadActionLoad;
+    pass.colorAttachments[0].storeAction=MTLStoreActionStore;
+    id<MTLCommandBuffer> command=[queue commandBuffer];
+    id<MTLRenderCommandEncoder> enc=[command renderCommandEncoderWithDescriptor:pass];
+    if (!enc) return 28;
+    IGGTRenderVertex3D quad[4]={};
+    for (unsigned i=0;i<4;++i) {
+        quad[i].position[0]=(i&1) ? 1 : -1;
+        quad[i].position[1]=(i&2) ? 1 : -1;
+        quad[i].position[3]=quad[i].attr0[0]=quad[i].attr0[3]=1;
+    }
+    [enc setRenderPipelineState:pipeline];
+    [enc setVertexBytes:quad length:sizeof(quad) atIndex:0];
+    [enc setScissorRect:(MTLScissorRect){0,0,W-1,H}];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+    [enc endEncoding];
+    [command commit];
+    [command waitUntilCompleted];
+    if (command.status!=MTLCommandBufferStatusCompleted || command.error) return 29;
+    uint32_t pixels[H][W]={};
+    [parent getBytes:pixels bytesPerRow:W*4 fromRegion:MTLRegionMake2D(0,0,W,H) mipmapLevel:0];
+    const uint32_t red=rgba ? 0xff0000ff : 0xffff0000;
+    for (unsigned i=0;i<Offset;++i) if (base[i]!=0xcd) return 30;
+    for (unsigned y=0;y<H;++y) {
+        const uint8_t *row=base+Offset+y*Pitch;
+        for (unsigned x=0;x<W;++x) {
+            uint32_t expected=x<W-1 ? red : y==H-1 ? changed : 0xcdcdcdcd;
+            if (pixels[y][x]!=expected || memcmp(row+x*4,&expected,4)) return 31;
+        }
+        if (y<H-1) for (unsigned b=W*4;b<Pitch;++b) if (row[b]!=0xcd) return 32;
+    }
+    printf("%s nested views, backing buffer and scissored draw: %u pixels and %u guard bytes exact\n",
+           rgba ? "RGBA" : "BGRA",W*H,Length-W*H*4);
+    return 0;
+}
+
 static int planar(id<MTLDevice> dev) {
     CVPixelBufferRef pb=NULL;
     NSDictionary *attrs=@{(id)kCVPixelBufferIOSurfacePropertiesKey:@{},(id)kCVPixelBufferMetalCompatibilityKey:@YES};
@@ -148,6 +236,8 @@ int main(int argc, const char **argv) {
         if (!dev) return 1;
         int interprocess=roundTrip(argv[0],image,dev), planes=planar(dev);
         printf("%s shared surface exchange=%d CoreVideo=%d\n",image ? "explicit plugin" : "system Metal",interprocess,planes);
-        return interprocess ? interprocess : planes;
+        if (interprocess || planes) return interprocess ? interprocess : planes;
+        int result=linearViews(dev,MTLPixelFormatBGRA8Unorm);
+        return result ? result : linearViews(dev,MTLPixelFormatRGBA8Unorm);
     }
 }

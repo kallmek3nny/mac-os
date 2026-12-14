@@ -20,6 +20,17 @@ static NSUInteger pixelFormatBytesPerPixel(MTLPixelFormat fmt);
 - (instancetype)initWithIOSurface:(IOSurfaceRef)surface label:(NSString *)label;
 @end
 
+// Format views share a replaceable snapshot. Render passes retain the actual
+// bytes they upload, so replacing the snapshot also invalidates cached uploads.
+@interface IGGTTextureStorage : NSObject
+@property (atomic, strong) NSData *pixels;
+@property (atomic) uint64_t generation;
+@property (nonatomic, strong) id<MTLBuffer> buffer;
+@property (nonatomic) NSUInteger offset, pitch;
+@end
+@implementation IGGTTextureStorage
+@end
+
 @interface IGGTClearTexture : NSObject {
 @public
     IOSurfaceRef _iosurface;
@@ -36,11 +47,13 @@ static NSUInteger pixelFormatBytesPerPixel(MTLPixelFormat fmt);
 @property (nonatomic) MTLPixelFormat storedPixelFormat;
 @property (nonatomic) MTLTextureUsage storedUsage;
 @property (nonatomic) MTLStorageMode storedStorageMode;
+@property (nonatomic, strong) IGGTTextureStorage *storage;
+@property (nonatomic, strong) IGGTClearTexture *parent;
 @property (atomic, copy) NSString *label;
 @property (atomic, strong) NSData *pixels;
 @property (atomic) uint64_t uploadGeneration;
 - (BOOL)refreshSurface;
-- (BOOL)syncToIOSurface;
+- (BOOL)publishPixels;
 @end
 
 @interface IGGTLiveDrawable : NSObject
@@ -96,6 +109,10 @@ static void copyTextureRow(uint8_t *dst, const uint8_t *src, NSUInteger count, M
 }
 
 @implementation IGGTClearTexture
+- (NSData *)pixels { return self.storage.pixels; }
+- (void)setPixels:(NSData *)pixels { self.storage.pixels=pixels; }
+- (uint64_t)uploadGeneration { return self.storage.generation; }
+- (void)setUploadGeneration:(uint64_t)generation { self.storage.generation=generation; }
 - (MTLTextureType)textureType { return self.storedTextureType ?: MTLTextureType2D; }
 - (MTLPixelFormat)pixelFormat { return self.storedPixelFormat; }
 - (MTLStorageMode)storageMode { return self.storedStorageMode; }
@@ -132,6 +149,15 @@ static void copyTextureRow(uint8_t *dst, const uint8_t *src, NSUInteger count, M
     const NSUInteger bpp=pixelFormatBytesPerPixel(self.storedPixelFormat);
     const NSUInteger rowBytes=region.size.width*bpp;
     if (!bpp || stride<rowBytes || (region.size.height-1)>(NSUIntegerMax-rowBytes)/stride) return;
+    if (self.storage.buffer) {
+        // The backing buffer can be changed directly between calls. Update only
+        // the requested rows and leave all other pixels and padding untouched.
+        uint8_t *base=(uint8_t *)self.storage.buffer.contents+self.storage.offset;
+        for (NSUInteger row=0; row<region.size.height; ++row)
+            memmove(base+(region.origin.y+row)*self.storage.pitch+region.origin.x*bpp,
+                    (const uint8_t *)bytes+row*stride,rowBytes);
+        return;
+    }
     if (_iosurface) {
         // Write only the requested rectangle. An older snapshot can contain
         // pixels that another client has already replaced outside this region.
@@ -159,6 +185,18 @@ static void copyTextureRow(uint8_t *dst, const uint8_t *src, NSUInteger count, M
     self.uploadGeneration+=1u;
 }
 - (BOOL)refreshSurface {
+    if (self.storage.buffer) {
+        const NSUInteger rowBytes=self.width*pixelFormatBytesPerPixel(self.storedPixelFormat);
+        NSMutableData *fresh=[NSMutableData dataWithLength:rowBytes*self.height];
+        if (!fresh) return NO;
+        const uint8_t *base=(const uint8_t *)self.storage.buffer.contents+self.storage.offset;
+        uint8_t *out=fresh.mutableBytes;
+        for (NSUInteger row=0;row<self.height;++row)
+            copyTextureRow(out+row*rowBytes,base+row*self.storage.pitch,self.width,self.storedPixelFormat);
+        self.pixels=fresh;
+        self.uploadGeneration+=1u;
+        return YES;
+    }
     if (!_iosurface) return YES;
     @synchronized(self) {
         if (_surfaceValid && IOSurfaceGetSeed(_iosurface)==_surfaceSeed) return YES;
@@ -181,7 +219,17 @@ static void copyTextureRow(uint8_t *dst, const uint8_t *src, NSUInteger count, M
         return YES;
     }
 }
-- (BOOL)syncToIOSurface {
+- (BOOL)publishPixels {
+    if (self.storage.buffer) {
+        NSData *pixels=self.pixels;
+        const NSUInteger rowBytes=self.width*pixelFormatBytesPerPixel(self.storedPixelFormat);
+        if (pixels.length<rowBytes*self.height) return NO;
+        uint8_t *base=(uint8_t *)self.storage.buffer.contents+self.storage.offset;
+        const uint8_t *src=pixels.bytes;
+        for (NSUInteger row=0;row<self.height;++row)
+            copyTextureRow(base+row*self.storage.pitch,src+row*rowBytes,self.width,self.storedPixelFormat);
+        return YES;
+    }
     if (!_iosurface) return YES;
     @synchronized(self) {
         NSData *pixels=self.pixels;
@@ -239,15 +287,20 @@ static void copyTextureRow(uint8_t *dst, const uint8_t *src, NSUInteger count, M
 - (MTLTextureSwizzleChannels)swizzle { return MTLTextureSwizzleChannelsDefault; }
 - (MTLTextureCompressionType)compressionType { return MTLTextureCompressionTypeLossless; }
 - (BOOL)allowGPUOptimizedContents { return NO; }
-- (id<MTLBuffer>)buffer { return nil; }
-- (NSUInteger)bufferOffset { return 0; }
-- (NSUInteger)bufferBytesPerRow { return 0; }
+- (id<MTLBuffer>)buffer { return self.parent ? nil : self.storage.buffer; }
+- (NSUInteger)bufferOffset { return self.parent ? 0 : self.storage.offset; }
+- (NSUInteger)bufferBytesPerRow { return self.parent ? 0 : self.storage.pitch; }
 - (BOOL)isShareable { return _shareable; }
 - (MTLResourceID)gpuResourceID { MTLResourceID rid={ (uint64_t)(uintptr_t)self }; return rid; }
-- (id<MTLTexture>)parentTexture { return nil; }
+- (id<MTLTexture>)parentTexture { return (id<MTLTexture>)self.parent; }
 - (NSUInteger)parentRelativeLevel { return 0; }
 - (NSUInteger)parentRelativeSlice { return 0; }
-- (id<MTLResource>)rootResource { return nil; }
+- (id<MTLResource>)rootResource {
+    if (self.storage.buffer) return self.storage.buffer;
+    IGGTClearTexture *root=self.parent;
+    while (root.parent) root=root.parent;
+    return (id<MTLResource>)root;
+}
 - (id<MTLTexture>)remoteStorageTexture { return nil; }
 - (NSInteger)sparseTextureTier { return 0; }
 - (MTLSharedTextureHandle *)newSharedTextureHandle {
@@ -258,26 +311,38 @@ static void copyTextureRow(uint8_t *dst, const uint8_t *src, NSUInteger count, M
 }
 - (id<MTLTexture>)newRemoteTextureViewForDevice:(id<MTLDevice>)d { (void)d; return nil; }
 - (id<MTLTexture>)newTextureViewWithPixelFormat:(MTLPixelFormat)fmt {
-    if (!pixelFormatBytesPerPixel(fmt) ||
-        pixelFormatBytesPerPixel(fmt)!=pixelFormatBytesPerPixel(self.storedPixelFormat)) return nil;
+    // The UNorm and sRGB variants use the same byte layout internally. A
+    // different channel order would require conversion on every view access.
+    MTLPixelFormat base=self.storedPixelFormat;
+    if (fmt!=base &&
+        !((base==MTLPixelFormatBGRA8Unorm && fmt==MTLPixelFormatBGRA8Unorm_sRGB) ||
+          (base==MTLPixelFormatBGRA8Unorm_sRGB && fmt==MTLPixelFormatBGRA8Unorm) ||
+          (base==MTLPixelFormatRGBA8Unorm && fmt==MTLPixelFormatRGBA8Unorm_sRGB) ||
+          (base==MTLPixelFormatRGBA8Unorm_sRGB && fmt==MTLPixelFormatRGBA8Unorm))) return nil;
     IGGTClearTexture *view=[IGGTClearTexture new];
     view.device=self.device; view.width=self.width; view.height=self.height;
+    view.storedTextureType=self.textureType; view.storedDepth=self.depth;
     view.storedPixelFormat=fmt; view.storedUsage=self.storedUsage;
-    view.storedStorageMode=self.storedStorageMode; view.pixels=self.pixels;
+    view.storedStorageMode=self.storedStorageMode; view.storage=self.storage; view.parent=self;
     if (_iosurface) { CFRetain(_iosurface); view->_iosurface=_iosurface; view->_surfacePlane=_surfacePlane; }
     return (id<MTLTexture>)view;
 }
 - (id<MTLTexture>)newTextureViewWithPixelFormat:(MTLPixelFormat)fmt textureType:(MTLTextureType)tt
                                          levels:(NSRange)lv slices:(NSRange)sl {
-    (void)tt; (void)lv; (void)sl; return [self newTextureViewWithPixelFormat:fmt];
+    if (tt!=self.textureType || lv.location || lv.length!=1 || sl.location || sl.length!=1) return nil;
+    return [self newTextureViewWithPixelFormat:fmt];
 }
 - (id<MTLTexture>)newTextureViewWithPixelFormat:(MTLPixelFormat)fmt textureType:(MTLTextureType)tt
                                          levels:(NSRange)lv slices:(NSRange)sl
                                         swizzle:(MTLTextureSwizzleChannels)sw {
-    (void)tt; (void)lv; (void)sl; (void)sw; return [self newTextureViewWithPixelFormat:fmt];
+    if (sw.red!=MTLTextureSwizzleRed || sw.green!=MTLTextureSwizzleGreen ||
+        sw.blue!=MTLTextureSwizzleBlue || sw.alpha!=MTLTextureSwizzleAlpha) return nil;
+    return [self newTextureViewWithPixelFormat:fmt textureType:tt levels:lv slices:sl];
 }
-- (id<MTLTexture>)newTextureViewWithDescriptor:(id)desc {
-    (void)desc; return [self newTextureViewWithPixelFormat:self.storedPixelFormat];
+- (id<MTLTexture>)newTextureViewWithDescriptor:(MTLTextureViewDescriptor *)desc {
+    if (!desc) return nil;
+    return [self newTextureViewWithPixelFormat:desc.pixelFormat textureType:desc.textureType
+                                       levels:desc.levelRange slices:desc.sliceRange swizzle:desc.swizzle];
 }
 - (void)getBytes:(void *)bytes bytesPerRow:(NSUInteger)bpr bytesPerImage:(NSUInteger)bpi
       fromRegion:(MTLRegion)region mipmapLevel:(NSUInteger)level slice:(NSUInteger)slice {
@@ -1534,8 +1599,26 @@ id<MTLTexture> IGGTNewClearTexture(id<MTLDevice> device, MTLTextureDescriptor *d
     texture.storedPixelFormat=fmt;
     texture.storedUsage=usage ?: (MTLTextureUsageRenderTarget|MTLTextureUsageShaderRead);
     texture.storedStorageMode=descriptor.storageMode;
+    texture.storage=[IGGTTextureStorage new];
     texture.pixels=[NSMutableData dataWithLength:width*height*depth*bpp];
     return texture.pixels ? (id<MTLTexture>)texture : nil;
+}
+
+id<MTLTexture> IGGTNewLinearTexture(id<MTLBuffer> buffer, MTLTextureDescriptor *descriptor,
+                                    NSUInteger offset, NSUInteger bytesPerRow) {
+    if (!buffer.contents || !descriptor || descriptor.textureType!=MTLTextureType2D ||
+        descriptor.storageMode!=buffer.storageMode || descriptor.depth!=1 || descriptor.arrayLength!=1 ||
+        descriptor.mipmapLevelCount!=1 || descriptor.sampleCount!=1) return nil;
+    const NSUInteger alignment=[buffer.device minimumLinearTextureAlignmentForPixelFormat:descriptor.pixelFormat];
+    if (!alignment || offset%alignment || bytesPerRow%alignment) return nil;
+    id<MTLTexture> texture=IGGTNewClearTexture(buffer.device,descriptor);
+    if (!IGGTValidTextureTransfer(texture,MTLOriginMake(0,0,0),MTLSizeMake(descriptor.width,descriptor.height,1),
+                                  bytesPerRow,offset,buffer.length)) return nil;
+    IGGTTextureStorage *storage=((IGGTClearTexture *)texture).storage;
+    storage.buffer=buffer;
+    storage.offset=offset;
+    storage.pitch=bytesPerRow;
+    return texture;
 }
 
 BOOL IGGTSharedTextureLayout(MTLTextureDescriptor *d) {
@@ -2246,7 +2329,7 @@ kern_return_t IGGTSubmitFullRenderRcs(id<MTLRenderCommandEncoder> encoder, io_co
             for (NSUInteger i=0; i<total; ++i) px[i]=render.color;
             render.target.pixels=cleared;
             render.target.uploadGeneration+=1u;
-            if (![render.target syncToIOSurface]) return kIOReturnIOError;
+            if (![render.target publishPixels]) return kIOReturnIOError;
         }
         return KERN_SUCCESS;
     }
@@ -2371,7 +2454,7 @@ kern_return_t IGGTSubmitFullRenderRcs(id<MTLRenderCommandEncoder> encoder, io_co
             memcpy(dst+r*rowBytes,src+r*IGGT_FULL_PITCH_BYTES,rowBytes);
         render.target.pixels=outPixels;
         render.target.uploadGeneration+=1u;
-        if (![render.target syncToIOSurface]) return kIOReturnIOError;
+        if (![render.target publishPixels]) return kIOReturnIOError;
     }
     return KERN_SUCCESS;
 }
@@ -2389,6 +2472,7 @@ kern_return_t IGGTSubmitRenderWithArena(id<MTLRenderCommandEncoder> encoder,
     IGGTLiveDrawable *live=(IGGTLiveDrawable *)drawable;
     const BOOL needsFull=
         render.stencilTarget!=nil ||
+        render.target.storage.buffer!=nil || render.sampledTexture.storage.buffer!=nil ||
         ((capabilities&IGGT_METAL_RCS_MULTI_CLIENT)!=0u) ||
         render->_hasCustomShader || render->_hasPsParams || render->_hasVsParams || render->_hasMultiTexture ||
         render.target.width>IGGT_HIGHRES_MAX_DIM || render.target.height>IGGT_HIGHRES_MAX_DIM ||

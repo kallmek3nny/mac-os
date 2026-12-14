@@ -78,14 +78,8 @@ static NSError *iggtError(NSInteger code, NSString *description) {
 - (IOSurfaceRef)_aneIOSurface { return NULL; }
 - (IOSurfaceRef)iosurface { return NULL; }
 - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor offset:(NSUInteger)offset
-                               bytesPerRow:(NSUInteger)bytesPerRow {
-    id<MTLTexture> tex=IGGTNewClearTexture(self.device,descriptor);
-    if (tex && self.contents && offset<self.length && bytesPerRow>0 &&
-        descriptor.height>0 && bytesPerRow<=((self.length-offset)/descriptor.height)) {
-        [tex replaceRegion:MTLRegionMake2D(0,0,descriptor.width,descriptor.height)
-               mipmapLevel:0 withBytes:(const uint8_t *)self.contents+offset bytesPerRow:bytesPerRow];
-    }
-    return tex;
+                                bytesPerRow:(NSUInteger)bytesPerRow {
+    return IGGTNewLinearTexture((id<MTLBuffer>)self,descriptor,offset,bytesPerRow);
 }
 - (id<MTLTexture>)newLinearTextureWithDescriptor:(MTLTextureDescriptor *)descriptor offset:(NSUInteger)offset
                                      bytesPerRow:(NSUInteger)bytesPerRow bytesPerImage:(NSUInteger)bytesPerImage {
