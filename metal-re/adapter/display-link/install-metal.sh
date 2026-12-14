@@ -15,7 +15,7 @@ support='/Library/Application Support/IntelGtMetal'
 bridge=/private/var/tmp/iggt-metal-install.qcl8P5/IntelGtAcceleratorBridge.kext
 old=1ea67aacf1e107661360c8032ac40aae6ed69504b64f8ad44ee59031aa037bb0
 previous=1e7257a4addcaf0317688ecadb18547f3bac2d5578931444a63836a1cdeb3124
-new=cb59c0b6ec27a3c0e4a0025fc2418a3b623ff5aa768ee298e1570a04746259bf
+new=411e97ca55280e32cd3eb7d582e63f942a6bfb6a396553beaa84edc129f02366
 rollback="$support/xpc-textures"
 
 check_file() {
@@ -173,7 +173,7 @@ case "${1:-install}" in
         check_file "$rollback" "$previous"
         replace_binary "$candidate/$binary" "$new"
         /bin/sh "$support/start-bridge.sh"
-        echo 'Installed the bundled shader and multi-dispatch build. Bridge requested for this boot.'
+        echo 'Installed the bundled shader, multi-dispatch and shared texture view build. Bridge requested for this boot.'
         ;;
     startup-check)
         check_startup
