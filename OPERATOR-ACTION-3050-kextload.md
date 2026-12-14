@@ -154,25 +154,26 @@ Section 3 lists no boot-arg for this service. It runs whenever its personality m
 
 | Key | `phase0-kext/NV3050Probe.cpp` | What the value proves or refutes |
 |---|---|---|
-| `NVVendorID`, `NVDeviceID` | `:1219-1220` (identity read), `:1269-1270` (identity failed) | PCI config-space IDs of the function the probe attached to. `0x10de` / `0x25a2` proves it matched the intended device. Any other value refutes the match. |
-| `NVSubsystem` | `:1221` | 32-bit subsystem dword from config space, which identifies the laptop board. Published on the identity-read path. |
-| `NVIdentityReadable`, `NVIdentityUnreadableReason` | `:1225` (Yes), `:1250` (No); `:1260` | Yes proves BAR0 is live and the identity registers answered. No refutes that. In that case, read `NVIdentityUnreadableReason` and expect `NVPhase` = `3 - identity read FAILED, aperture not live` (`:1273`). |
-| `NV_PMC_BOOT_0` | `:1103`, `:1249` | Raw PMC_BOOT_0. It is published on both paths, so a failed read still shows what came back. |
-| `NVBoot42Readable`, `NV_PMC_BOOT_42`, `NVBoot42UnreadableReason` | `:1125`, `:1258` (No); `:1159`; `:1161` | Whether PMC_BOOT_42 could be read, its raw value, and the reason if it couldn't. |
-| `NVChipVerdict`, `NVChipIsTarget`, `NVChipSiblingNote`, `NVChipIdExpected` | `:1147`, `:1148`, `:1151`, `:1216` / `:1266` | `NVChipIsTarget` = Yes proves the silicon is GA107, which `NVChipIdExpected` (`NV_CHIP_ID_GA107`) names. No refutes the GA107 assumption that every other service is built on. `NVChipVerdict` and `NVChipSiblingNote` say what was found instead. |
-| `NVPartVerdict`, `NVPartIsTarget`, `NVArchitecture`, `NVImplementation`, `NVPartRetargetNote` | `:1193`, `:1194`, `:1196`, `:1206`, `:1209` | The same question at part level, with architecture and Ampere implementation names. `NVPartIsTarget` = No refutes the part assumption, and `NVPartRetargetNote` records what to retarget. |
-| `NVGfwBootVerdict`, `NVGfwBootProgressRead`, `NVGfwBootOk`, `NVGfwBootProgress` | `:1285`, `:1286`, `:1294`, `:1305` | Whether the GPU's own firmware boot (GFW) had finished before the probe looked. `NVGfwBootOk` = Yes proves it had. No with `NVGfwBootProgressRead` = Yes means progress was read and was not complete. `NVGfwBootProgressRead` = No means the progress value could not be read. Compare with `NVGspWprFactsGfwProgress` (7.4). |
-| `NVUsableFramebufferVerdict`, `NVUsableFramebufferMeasured`, `NVUsableFramebufferMB` | `:1313`, `:1314`, `:1323` | VRAM size as this probe decodes it. `NVUsableFramebufferMeasured` = Yes proves the size decoded. Compare `NVUsableFramebufferMB` with `NVGspWprFactsUsableFbBytes` (7.4), which another service decodes separately. If they disagree, one decoder is wrong. |
-| `NVGspUnreadableReason` | `:1089` | Why the GSP engine could not be inspected. |
-| `NVGspBootResult`, `NVGspBootState` | `:1558`, `:1559` | Where the GSP boot state machine stopped. On the stock build, `regWrite32()` refuses every store, so expect the writes-disabled stop described in section 2. A result implying that a store landed refutes the read-only build. |
-| `NVGspBootWrites`, `NVGspBootScrubPolls`, `NVGspBootActivePolls`, `NVGspBootReadMask` | `:1561`, `:1562`, `:1563`, `:1578` | The state machine's counters (`writeCount`, `scrubPolls`, `activePolls`) and its read mask. Read them with `NVGspBootResult`: together they show how far the machine got. |
-| `NVGspBootCpuctl`, `NVGspBootHwcfg2`, `NVGspBootRiscvCpuctl`, `NVGspBootPrivErrStat`, `NVGspBootHubErrStat`, `NVGspBootErrVerdict`, `NVGspBootFaultingOffset` | `:1581`, `:1583`, `:1585`, `:1587`, `:1589`, `:1608`, `:1612` | Raw GSP control, config and error-status registers. `NVGspBootErrVerdict` and `NVGspBootFaultingOffset` decode the error registers. |
-| `NVGspBootMailbox0` | `:1591` | Raw GSP Falcon MAILBOX0 sampled alongside RISCV_CPUCTL in the active-wait phase. Bit `0x20` in `NVGspBootReadMask` qualifies this sample. Bit 31 indicates processor-suspended, except that an all-ones word is unreadable. No mailbox write is performed for this observation. |
-| `NVGspBootRiscvStarted` | `:1625` | Startup evidence from ACTIVE_STAT or MAILBOX0's processor-suspended bit (`kernel_gsp_tu102.c:592-601`). A readable positive half proves startup; `not started (inactive and not suspended)` requires both halves readable. `not evaluated` means neither was sampled, and `unknown (...)` distinguishes incomplete or unreadable evidence. Suspended proves startup, not active execution: the boot state machine still waits for ACTIVE_STAT and can time out while this diagnostic reports suspended. |
-| `NVGspWritesAllowed` | `:1628` | Whether this run let the GSP boot path write (`fAllowGspWrites`). Section 2's stock build exists to make this No. Yes would need explaining before anything else in the run is trusted. |
-| `NVGspStageVerdict`, `NVGspStageOk`, `NVGspStageUcodeEvaluated`, `NVGspStageUcode` | `:1697`, `:1698`, `:1701` / `:1706`, `:1702` / `:1707` | Result of the GSP staging plan. `NVGspStageUcode` = `not evaluated` (`:1702`) with `NVGspStageUcodeEvaluated` = No means the ucode step was skipped in this run. |
-| `NVGspStageFalconOs` | `:1780`, `:1845` | Bootloader appVersion staged for FALCON_OS, with its ucode verdict. `not evaluated` means no descriptor was checked; `not staged (...)` means validation refused it; `withheld (...)` reports disagreement between the helper and stage plan. A hexadecimal value with `(well-formed)` proves decoding only, not that the register was written. |
-| `NVPhase` | `:1059`, `:1224`, `:1273`, `:1325`, `:1630` | Furthest phase reached, as a string, where the last write wins. The two Phase 3 outcomes are `:1224` (`3 - register reads only, no GPU initialisation`) and `:1273` (`3 - identity read FAILED, aperture not live`). The later values are `:1059` (`3.75 - GSP engine inspected and bootable, …`), `:1325` (depends on the GFW verdict) and `:1630` (depends on `fAllowGspWrites`). |
+| `NVVendorID`, `NVDeviceID` | `:1258-1259` (identity read), `:1308-1309` (identity failed) | PCI config-space IDs of the function the probe attached to. `0x10de` / `0x25a2` proves it matched the intended device. Any other value refutes the match. |
+| `NVSubsystem` | `:1260` | 32-bit subsystem dword from config space, which identifies the laptop board. Published on the identity-read path. |
+| `NVIdentityReadable`, `NVIdentityUnreadableReason` | `:1264` (Yes), `:1289` (No); `:1299` | Yes proves BAR0 is live and the identity registers answered. No refutes that. In that case, read `NVIdentityUnreadableReason` and expect `NVPhase` = `3 - identity read FAILED, aperture not live` (`:1312`). |
+| `NV_PMC_BOOT_0` | `:1142`, `:1288` | Raw PMC_BOOT_0. It is published on both paths, so a failed read still shows what came back. |
+| `NVBoot42Readable`, `NV_PMC_BOOT_42`, `NVBoot42UnreadableReason` | `:1164`, `:1297` (No); `:1198`; `:1200` | Whether PMC_BOOT_42 could be read, its raw value, and the reason if it couldn't. |
+| `NVChipVerdict`, `NVChipIsTarget`, `NVChipSiblingNote`, `NVChipIdExpected` | `:1186`, `:1187`, `:1190`, `:1255` / `:1305` | `NVChipIsTarget` = Yes proves the silicon is GA107, which `NVChipIdExpected` (`NV_CHIP_ID_GA107`) names. No refutes the GA107 assumption that every other service is built on. `NVChipVerdict` and `NVChipSiblingNote` say what was found instead. |
+| `NVPartVerdict`, `NVPartIsTarget`, `NVArchitecture`, `NVImplementation`, `NVPartRetargetNote` | `:1232`, `:1233`, `:1235`, `:1245`, `:1248` | The same question at part level, with architecture and Ampere implementation names. `NVPartIsTarget` = No refutes the part assumption, and `NVPartRetargetNote` records what to retarget. |
+| `NVGfwBootVerdict`, `NVGfwBootProgressRead`, `NVGfwBootOk`, `NVGfwBootProgress` | `:1324`, `:1325`, `:1333`, `:1344` | Whether the GPU's own firmware boot (GFW) had finished before the probe looked. `NVGfwBootOk` = Yes proves it had. No with `NVGfwBootProgressRead` = Yes means progress was read and was not complete. `NVGfwBootProgressRead` = No means the progress value could not be read. Compare with `NVGspWprFactsGfwProgress` (7.4). |
+| `NVUsableFramebufferVerdict`, `NVUsableFramebufferMeasured`, `NVUsableFramebufferMB` | `:1352`, `:1353`, `:1362` | VRAM size as this probe decodes it. `NVUsableFramebufferMeasured` = Yes proves the size decoded. Compare `NVUsableFramebufferMB` with `NVGspWprFactsUsableFbBytes` (7.4), which another service decodes separately. If they disagree, one decoder is wrong. |
+| `NVGspUnreadableReason` | `:1128` | Why the GSP engine could not be inspected. |
+| `NVGspBootResult`, `NVGspBootState` | `:1609`, `:1610` | Where the GSP boot state machine stopped. On the stock build, `regWrite32()` refuses every store, so expect the writes-disabled stop described in section 2. A result implying that a store landed refutes the read-only build. |
+| `NVGspBootWrites`, `NVGspBootScrubPolls`, `NVGspBootActivePolls`, `NVGspBootReadMask` | `:1612`, `:1613`, `:1614`, `:1631` | The state machine's counters (`writeCount`, `scrubPolls`, `activePolls`) and its read mask. Read them with `NVGspBootResult`: together they show how far the machine got. |
+| `NVGspBootDmaPending`, `NVGspBootChunksDone` | `:1615`, `:1616` | Outstanding Falcon transfer and count of chunks confirmed idle when the attempt ended. |
+| `NVGspBootCpuctl`, `NVGspBootHwcfg2`, `NVGspBootRiscvCpuctl`, `NVGspBootPrivErrStat`, `NVGspBootHubErrStat`, `NVGspBootErrVerdict`, `NVGspBootFaultingOffset` | `:1634`, `:1636`, `:1638`, `:1640`, `:1642`, `:1661`, `:1665` | Raw GSP control, config and error-status registers. `NVGspBootErrVerdict` and `NVGspBootFaultingOffset` decode the error registers. |
+| `NVGspBootMailbox0` | `:1644` | Raw GSP Falcon MAILBOX0 sampled alongside RISCV_CPUCTL in the active-wait phase. Bit `0x20` in `NVGspBootReadMask` qualifies this sample. Bit 31 indicates processor-suspended, except that an all-ones word is unreadable. No mailbox write is performed for this observation. |
+| `NVGspBootRiscvStarted` | `:1678` | Startup evidence from ACTIVE_STAT or MAILBOX0's processor-suspended bit (`kernel_gsp_tu102.c:592-601`). A readable positive half proves startup; `not started (inactive and not suspended)` requires both halves readable. `not evaluated` means neither was sampled, and `unknown (...)` distinguishes incomplete or unreadable evidence. Suspended proves startup, not active execution: the boot state machine still waits for ACTIVE_STAT and can time out while this diagnostic reports suspended. |
+| `NVGspWritesAllowed` | `:1681` | Whether this run let the GSP boot path write (`fAllowGspWrites`). Section 2's stock build exists to make this No. Yes would need explaining before anything else in the run is trusted. |
+| `NVGspStageVerdict`, `NVGspStageOk`, `NVGspStageUcodeEvaluated`, `NVGspStageUcode` | `:1751`, `:1752`, `:1755` / `:1760`, `:1756` / `:1761` | Result of the GSP staging plan. `NVGspStageUcode` = `not evaluated` (`:1756`) with `NVGspStageUcodeEvaluated` = No means the ucode step was skipped in this run. |
+| `NVGspStageFalconOs` | `:1834`, `:1899` | Bootloader appVersion staged for FALCON_OS, with its ucode verdict. `not evaluated` means no descriptor was checked; `not staged (...)` means validation refused it; `withheld (...)` reports disagreement between the helper and stage plan. A hexadecimal value with `(well-formed)` proves decoding only, not that the register was written. |
+| `NVPhase` | `:1098`, `:1263`, `:1312`, `:1364`, `:1683` | Furthest phase reached, as a string, where the last write wins. The two Phase 3 outcomes are `:1263` (`3 - register reads only, no GPU initialisation`) and `:1312` (`3 - identity read FAILED, aperture not live`). The later values are `:1098` (`3.75 - GSP engine inspected and bootable, …`), `:1364` (depends on the GFW verdict) and `:1683` (depends on `fAllowGspWrites`). |
 
 ### 7.2 NVPeerMapperProbe (`igsink-peer-map=1`)
 
@@ -303,27 +304,29 @@ If the stage stops at the queue check, expect only `:138` and `:148-153` in its 
 
 ### 7.7 NVGspRmImageStageService (`nvgsp-rm-image-stage=1`)
 
-The gate is read at `:92`. The input is read from this service's own entry at `:37`, then from the PCI provider at `:39`.
+The gate is read at `:98`. The input is read from this service's own entry at `:40`, then from the PCI provider at `:42`.
 
 | Key | `phase0-kext/NVGspRmImageStageService.cpp` | What the value proves or refutes |
 |---|---|---|
-| `NVGspRmImageStageState` | `:86` | The latest state string. Read it first. |
-| `NVGspRmImageStageRequested` | `:96` | Yes proves the gate parsed. |
-| `NVGspRmImageStageDeviceWritesPossible`, `NVGspRmImageStageWprWritten`, `NVGspRmImageStageBooterExecuted`, `NVGspRmImageStageMailboxWritten`, `NVGspRmImageStageGspNotified` | `:97`, `:98`, `:99`, `:100`, `:101` | *Constant* No. |
-| `NVGspRmImageStageContainerPolicyMaxBytes`, `NVGspRmImageStageAllocationPolicyMaxBytes` | `:102`, `:103` | *Constant* `kContainerPolicyMaxBytes` and `kStagePolicyMaxBytes`: the size limits. |
-| `NVGspRmImageStageInputProperty` | `:104` | *Constant* `NVGspRmFirmware` (`NV_GSP_RM_FIRMWARE_PROPERTY_NAME`, `phase0-kext/NVGspRmImage.hpp:15`). |
-| `NVGspRmImageStageContainerBytes` | `:123` | Size of the firmware container the stage received. |
-| `NVGspRmImageStagePlanVerdict`, `NVGspRmImageStagePlanVerdictName` | `:137`, `:138` | Whether the container parsed into an image plan. |
-| `NVGspRmImageStageElfClass`, `NVGspRmImageStageSectionIndex`, `NVGspRmImageStageFwImageOffset`, `NVGspRmImageStageFwImageBytes` | `:145`, `:146`, `:147`, `:148` | The ELF section that holds the firmware image (`plan.imageSection`). The meta stage reads `NVGspRmImageStageFwImageBytes` (`phase0-kext/NVGspWprMetaStageService.cpp:171`). |
-| `NVGspRmImageStageAllocationBytes`, `NVGspRmImageStageAllocationPages`, `NVGspRmImageStageTableBytes`, `NVGspRmImageStageTablePages`, `NVGspRmImageStageDataPages`, `NVGspRmImageStageNoncontiguous`, `NVGspRmImageStageCached` | `:149`, `:150`, `:151`, `:152`, `:153`, `:154`, `:155` | The planned Radix3 staging: allocation size, table and data pages, and whether the stage memory is noncontiguous and cached. Section 3 says the image goes into noncontiguous sysmem, so `NVGspRmImageStageNoncontiguous` = No contradicts the Makefile notes. |
-| `NVGspRmImageStageBackingAllocated`, `NVGspRmImageStageBackingCapacity` | `:178`, `:179` | Yes proves the private sysmem was allocated. Capacity is its size. |
-| `NVGspRmImageStageDeviceMapperResolved` | `:196` | Yes proves this service resolved the GA107 device mapper. |
-| `NVGspRmImageStageDmaSegmentIOReturn`, `NVGspRmImageStageDmaSegmentCount`, `NVGspRmImageStageDmaConsumedBytes` | `:238`, `:239`, `:240` | The IOReturn of segment generation, the segment count and the bytes covered. |
-| `NVGspRmImageStageBuildVerdict`, `NVGspRmImageStageBuildVerdictName`, `NVGspRmImageStageImageBytesWritten` | `:284`, `:285`, `:286` | The Radix3 build result, and the bytes written into private sysmem. |
-| `NVGspRmImageStageDmaSynchronizeIOReturn` | `:299` | IOReturn of the DMA synchronise after the build. |
-| `NVGspRmImageStageRootGpuAddress` | `:310` | GA107-domain address of the Radix3 root. The meta stage reads it (`phase0-kext/NVGspWprMetaStageService.cpp:170`). |
-| `NVGspRmImageStageAddressKind` | `:311` | *Constant* `ga107-device-iovm-radix3-root-not-installed`. |
-| `NVGspRmImageStagePrepared` | `:312` | Yes only on success. There is no No write. The meta stage requires it (`phase0-kext/NVGspWprMetaStageService.cpp:169`). |
+| `NVGspRmImageStageState` | `:92` | The latest state string. Read it first. |
+| `NVGspRmImageStageRequested` | `:102` | Yes proves the gate parsed. |
+| `NVGspRmImageStageDeviceWritesPossible`, `NVGspRmImageStageWprWritten`, `NVGspRmImageStageBooterExecuted`, `NVGspRmImageStageMailboxWritten`, `NVGspRmImageStageGspNotified` | `:103`, `:104`, `:105`, `:106`, `:107` | *Constant* No. |
+| `NVGspRmImageStageContainerPolicyMaxBytes`, `NVGspRmImageStageAllocationPolicyMaxBytes` | `:108`, `:109` | *Constant* `kContainerPolicyMaxBytes` and `kStagePolicyMaxBytes`: the size limits. |
+| `NVGspRmImageStageInputProperty` | `:110` | *Constant* `NVGspRmFirmware` (`NV_GSP_RM_FIRMWARE_PROPERTY_NAME`, `phase0-kext/NVGspRmImage.hpp:15`). |
+| `NVGspRmImageStageContainerBytes` | `:129` | Size of the firmware container the stage received. |
+| `NVGspRmImageStagePlanVerdict`, `NVGspRmImageStagePlanVerdictName` | `:143`, `:144` | Whether the container parsed into an image plan. |
+| `NVGspRmImageStageColdReleaseVerdict` | `:156` | Cold-boot firmware release check. |
+| `NVGspRmImageStageElfClass`, `NVGspRmImageStageSectionIndex`, `NVGspRmImageStageFwImageOffset`, `NVGspRmImageStageFwImageBytes` | `:161`, `:162`, `:163`, `:164` | The ELF section that holds the firmware image (`plan.imageSection`). The meta stage reads `NVGspRmImageStageFwImageBytes` (`phase0-kext/NVGspWprMetaStageService.cpp:171`). |
+| `NVGspRmImageStageAllocationBytes`, `NVGspRmImageStageAllocationPages`, `NVGspRmImageStageTableBytes`, `NVGspRmImageStageTablePages`, `NVGspRmImageStageDataPages`, `NVGspRmImageStageNoncontiguous`, `NVGspRmImageStageCached` | `:165`, `:166`, `:167`, `:168`, `:169`, `:170`, `:171` | The planned Radix3 staging: allocation size, table and data pages, and whether the stage memory is noncontiguous and cached. Section 3 says the image goes into noncontiguous sysmem, so `NVGspRmImageStageNoncontiguous` = No contradicts the Makefile notes. |
+| `NVGspRmImageStageBackingAllocated`, `NVGspRmImageStageBackingCapacity` | `:194`, `:195` | Yes proves the private sysmem was allocated. Capacity is its size. |
+| `NVGspRmImageStageDeviceMapperResolved` | `:212` | Yes proves this service resolved the GA107 device mapper. |
+| `NVGspRmImageStageDmaSegmentIOReturn`, `NVGspRmImageStageDmaSegmentCount`, `NVGspRmImageStageDmaConsumedBytes` | `:254`, `:255`, `:256` | The IOReturn of segment generation, the segment count and the bytes covered. |
+| `NVGspRmImageStageBuildVerdict`, `NVGspRmImageStageBuildVerdictName`, `NVGspRmImageStageImageBytesWritten` | `:300`, `:301`, `:302` | The Radix3 build result, and the bytes written into private sysmem. |
+| `NVGspRmImageStageDmaSynchronizeIOReturn` | `:315` | IOReturn of the DMA synchronise after the build. |
+| `NVGspRmImageStageSignatureIOReturn`, `NVGspRmImageStageSignatureGpuAddress`, `NVGspRmImageStageSignatureBytes` | `:346`, `:348`, `:349` | Signature staging result. The address and size describe the held mapping on success. |
+| `NVGspRmImageStageRootGpuAddress` | `:354` | GA107-domain address of the Radix3 root. The meta stage reads it (`phase0-kext/NVGspWprMetaStageService.cpp:170`). |
+| `NVGspRmImageStageAddressKind` | `:355` | *Constant* `ga107-device-iovm-radix3-root-not-installed`. |
+| `NVGspRmImageStagePrepared` | `:356` | Yes only on success. There is no No write. The meta stage requires it (`phase0-kext/NVGspWprMetaStageService.cpp:169`). |
 
 Firmware inputs: nothing in this repository sets `NVGspRmFirmware` or `NVGspFirmware`. A search of every `.cpp`, `.hpp`, `.h`, `.plist`, `.py` and `.sh` file finds only their definitions, the tests and the reads (`phase0-kext/NVGspRmImageStageService.cpp:37-39`, `phase0-kext/NVGspWprBootUcodeStageService.cpp:33-35`, `phase0-kext/NV3050Probe.cpp:1632`). `phase0-kext/Info.plist` has neither. This action does not supply them, so expect both firmware stages (7.7, 7.8) to stop at the input step. Their `State`, `Requested` and constant keys still prove the gate parsed and the lookup ran.
 
@@ -376,3 +379,46 @@ The gate is read at `:104`. The stage waits for `NVGspRmImageStageService` (`:13
 | `NVGspWprMetaStagePrepared` | `:328` | Yes only on success. There is no No write. |
 
 Without the firmware inputs (7.7), neither firmware stage reaches `Prepared`, so the check at `:169-180` cannot pass. In that case expect only `:98` and `:108-119` in this entry. The raw WPR facts it would have consumed are still captured directly in 7.4.
+
+### 7.10 NVVbiosCaptureService (`nvvbios-capture=1`)
+
+The gate is read at `:436` (macro `NV_VBIOS_CAPTURE_BOOT_ARG`). ACPI `_ROM` is tried first. The `nvvbios-capture-prom` argument enables the PROM fallback. `nvvbios-boot-facts=1` additionally enables the capability and fuse reads and, since 0.1.2, the PCI snapshot.
+
+| Key | `phase0-kext/NVVbiosCaptureService.cpp` | What the value proves or refutes |
+|---|---|---|
+| `NVVbiosCaptureState` | `:171` | The latest state string. Read it first. |
+| `NVVbiosCaptureRequested` | `:464` | Yes proves the gate parsed and `start()` ran. |
+| `NVVbiosCaptureDeviceWritesPossible` | `:466` | *Constant* No. The service installs only read callbacks. |
+| `NVVbiosCaptureAcpiCompiled` | `:467` | Yes when the binary was built with the ACPI header present. |
+| `NVVbiosCaptureAcpiDeviceResolved` | `:489` | Yes when the PCI nub led to an ACPI device that has a `_ROM` method. |
+| `NVVbiosCaptureAcpiRomMethodPresent` | `:241` | Published when an ACPI device was found and indicates whether it carries `_ROM`. |
+| `NVVbiosCapturePromArgument` | `:468` | The parsed `nvvbios-capture-prom` value. |
+| `NVVbiosCapturePciCommand` | `:307` | The PCI command word as found when PROM or boot facts were requested. |
+| `NVVbiosCapturePromSkipped` | `:494` | Reason a requested PROM read was unavailable, such as memory decoding off or an insufficient BAR window. |
+| `NVVbiosCaptureBarLength` | `:320` | The BAR0 mapping length. It must reach `0x400000` for the PROM window. |
+| `NVVbiosCapturePromMapped` | `:495` | Yes when BAR0 was available for PROM reads. |
+| `NVVbiosCaptureAttempt0` | `:533` | Dictionary for the first source tried with verdict, chain verdict, bytes, image count, `_ROM` calls, register reads and writes, and FWSEC lookup verdict. |
+| `NVVbiosCaptureAttempt1` | `:540` | The same dictionary for the second source, present only when two were tried. |
+| `NVVbiosCaptureGateRehearsal` | `:563` | Present only with `nvvbios-capture-prom=2` or `3` after a failed capture. `RegisterWrites` inside it must be 0. |
+| `NVVbiosCaptureRefusedReads` | `:570` | Count of BAR0 reads the service refused. |
+| `NVVbiosCaptureFirstRefusedReadOffset` | `:572` | The first refused BAR0 offset, present only when the count above is nonzero. |
+| `NVVbiosVerdict` | `:386` | The reader's verdict. 0 indicates a complete image with FWSEC was read. Check `NVVbiosCaptureState` for publication and `NVVbiosImageComplete` before extracting it. |
+| `NVVbiosVerdictName` | `:387` | The verdict as text. The 65,024-byte dump reports `truncated: falcon data pointer beyond image`. |
+| `NVVbiosImageComplete` | `:425`, `:469` | Yes only when the chain is complete, FWSEC and its ucode are inside it, and `NVVbiosImage` was stored. |
+| `NVVbiosFwsecPresent` | `:426`, `:470` | Same condition as `NVVbiosImageComplete`. |
+| `NVVbiosCaptureAttemptCount` | `:393` | How many sources were tried, from 0 to 2. |
+| `NVVbiosCaptureSelectedAttempt` | `:407` | Which attempt supplied the published image. |
+| `NVVbiosSource` | `:408` | The selected source by name. |
+| `NVVbiosImageBytes` | `:409` | Length of the published image in bytes. |
+| `NVVbiosImageFnv1a32` | `:410` | FNV-1a 32 of the published image, for comparing the saved file. |
+| `NVVbiosImageByteSum8` | `:411` | Byte sum modulo 256 of the published image. |
+| `NVVbiosExpansionRomOffset` | `:413` | The offset `nvFwsecLookup()` must be given for this image. |
+| `NVVbiosFwsecVerdictName` | `:415` | The FWSEC lookup verdict over the published bytes. |
+| `NVVbiosRequiredBytesLowerBound` | `:417` | Where the Falcon ucode table header ends. A lower bound when no extension image was reached. |
+| `NVVbiosFwsecDescOffset` | `:419` | File offset of the FWSEC descriptor. Published only on success. |
+| `NVVbiosFwsecDescVersion` | `:420` | Descriptor version, 2 or 3. Published only on success. |
+| `NVVbiosFwsecDescSize` | `:421` | Declared descriptor size. Published only on success. |
+| `NVVbiosFwsecAppId` | `:422` | Application ID of the entry found. Published only on success. |
+| `NVVbiosImage` | `:401` | The complete image with FWSEC. |
+| `NVVbiosPartialImage` | `:402` | The bytes of the completed ROM images from a reader attempt that returned a failure verdict. |
+| `NVVbiosBootFacts` | `:583` | Optional dictionary with the BAR0 or identity outcome, raw capability words, capacities in bytes, debug fuse, FWSEC V3 fuse evidence, and PCI facts. |
