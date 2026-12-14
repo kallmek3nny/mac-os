@@ -35,7 +35,7 @@ class BootCheck(unittest.TestCase):
             json.dumps({'finished': True}),
         ]
 
-    def report(self, exit_code=0):
+    def report(self, exit_code=0, installed=None):
         def registry(name):
             if name == 'IOFramebufferUserClient':
                 return [{'IOUserClientCreator': 'pid 198, WindowServer'}]
@@ -44,7 +44,7 @@ class BootCheck(unittest.TestCase):
         job = subprocess.CompletedProcess([], 0, stdout=f'runs = 1\nlast exit code = {exit_code}\n')
         output = StringIO()
         report = verify['startup_report']
-        with patch.dict(report.__globals__, registry=registry), redirect_stdout(output), \
+        with patch.dict(report.__globals__, registry=registry, installed_image=lambda: installed), redirect_stdout(output), \
                 patch.object(subprocess, 'run', return_value=job), \
                 patch.object(subprocess, 'check_output', side_effect=['current\n', '\n'.join(self.events)]):
             return report(), output.getvalue()
@@ -68,6 +68,26 @@ class BootCheck(unittest.TestCase):
                         event(4, 0, 'child IntelGtDisplayLink(0x54f) published')]
         with self.assertRaisesRegex(SystemExit, 'Incomplete startup log for IntelGtDisplayLink'):
             self.report()
+
+    def test_uuid_attribution_across_a_live_upgrade(self):
+        prior = '4CDF57EA-5C19-3CF0-A7DA-71B368661A21'
+        current = '616B68FA-0241-3170-AECE-EA0A0FA9D128'
+        def failure(uid, host='WindowServer', pid=198, boot='current', suffix=''):
+            path = verify['DEVICE']
+            reason = f"code signature in <{uid}> '{path}{suffix}' not valid for use in process"
+            return json.dumps(dict(bootUUID=boot, processID=pid, processImagePath='/bin/' + host,
+                                   eventMessage=f'Error loading {path} (79): {reason}, {reason}'))
+        self.events += [event(4, 0, 'child IntelGtDisplayLink(0x53c) published'),
+                        event(7, 0, rejection('WindowServer(198)')), failure(prior.lower()),
+                        failure(current, pid=200), failure(current, boot='earlier'),
+                        failure(current, suffix='.dylib'), failure(current, 'Finder', 458)]
+        _, output = self.report(installed=current)
+        self.assertIn(f'WindowServer signature errors for {prior} (other build) = 1', output)
+        self.assertIn(f'Finder signature errors for {current} (installed) = 1', output)
+        self.assertIn('No rejection tied to the installed UUID', output)
+        self.events.append(failure(current))
+        self.assertIn('rejected the installed image UUID', self.report(installed=current)[1])
+        self.assertIn('UUID unavailable', self.report()[1])
 
     def test_late_bridge_load_cannot_pass_as_early(self):
         self.events.append(event(7, 0, 'child IntelGtDisplayLink(0x53c) published'))

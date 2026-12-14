@@ -13,6 +13,10 @@ import time
 
 
 HERE = Path(__file__).resolve().parent
+DEVICE = '/Library/GPUBundles/IntelGtMetalDevice.bundle/Contents/MacOS/IntelGtMetalDevice'
+IMAGE_UUID = r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
+REJECTED_IMAGE = re.compile(r"code signature in <(" + IMAGE_UUID + r")> '" + re.escape(DEVICE) +
+                            r"' not valid for use in process")
 PLUGIN = Path.home() / 'rcs-experiments/intel-metal-3d-suite-20261209/plugin/build'
 TESTS = {
     'system-metal-suite': 'e90676489ee6a60ec411f3e6fea8e4451001c6dccbf7bc91bd57fb527d53a85c',
@@ -28,11 +32,22 @@ def registry(name, timeout=10):
     return plistlib.loads(data) if data else []
 
 
+def installed_image():
+    try:
+        ids = subprocess.check_output(['/usr/bin/dwarfdump', '--uuid', DEVICE],
+                                      text=True, stderr=subprocess.DEVNULL, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    matches = re.findall(r'^UUID: (' + IMAGE_UUID + r') \(x86_64\) ', ids, re.M)
+    return matches[0].upper() if len(matches) == 1 else None
+
+
 def boot_events(lines, boot, services, ws_pid):
     # PIDs and registry IDs can repeat after a restart. Bind observations to
     # this boot and the live framebuffer, bridge, link and WindowServer owner.
     times = {}
     rejections = Counter()
+    images = Counter()
     for line in lines:
         if not line.strip():
             continue
@@ -41,12 +56,18 @@ def boot_events(lines, boot, services, ws_pid):
             continue
         message = event.get('eventMessage', '')
         pid = event.get('processID')
+        # Kernel failures identify a path only. A dyld error can name the
+        # image twice in a single event, or mention an unrelated dependency.
+        host = Path(event.get('processImagePath') or '').name
+        if (host == 'Finder' or (host == 'WindowServer' and pid == ws_pid)) and message.startswith('Error loading ' + DEVICE + ' '):
+            for image in {uid.upper() for uid in REJECTED_IMAGE.findall(message)}:
+                images[host, image] += 1
         key = None
         if pid == 0:
             published = re.search(r'child (\w+)\((0x[0-9a-fA-F]+)\) published', message)
             if published and services.get(published[1]) == int(published[2], 16):
                 key = published[1]
-            if "Library Validation failed: Rejecting '/Library/GPUBundles/IntelGtMetalDevice.bundle/Contents/MacOS/IntelGtMetalDevice'" in message:
+            if f"Library Validation failed: Rejecting '{DEVICE}'" in message:
                 owner = re.search(r"for process '(WindowServer|Finder)\((\d+)\)'", message)
                 if owner and (owner[1] != 'WindowServer' or int(owner[2]) == ws_pid):
                     rejections[owner[1]] += 1
@@ -60,7 +81,7 @@ def boot_events(lines, boot, services, ws_pid):
             stamp = event['machTimestamp'], event['timestamp']
             if key not in times or stamp < times[key]:
                 times[key] = stamp
-    return times, rejections
+    return times, rejections, images
 
 
 def startup_report():
@@ -88,16 +109,26 @@ def startup_report():
                  'eventMessage CONTAINS "child IONDRVFramebuffer(" OR '
                  '(eventMessage CONTAINS "IntelGtMetalDevice" AND eventMessage CONTAINS "Library Validation failed"))) '
                  'OR (process == "WindowServer" AND eventMessage CONTAINS "IOFBSetDisplayModeAndDepth: Setting mode") '
-                 'OR (process == "launchd" AND eventMessage CONTAINS "Successfully spawned WindowServer[")')
+                  'OR ((process == "WindowServer" OR process == "Finder") AND '
+                  'eventMessage CONTAINS "IntelGtMetalDevice" AND eventMessage CONTAINS "code signature in <") '
+                  'OR (process == "launchd" AND eventMessage CONTAINS "Successfully spawned WindowServer[")')
     logs = subprocess.check_output(['/usr/bin/log', 'show', '--last', 'boot', '--style', 'ndjson',
                                     '--predicate', predicate], text=True, timeout=30)
-    events, rejected = boot_events(logs.splitlines(), boot, services, ws_pid)
+    events, rejected, images = boot_events(logs.splitlines(), boot, services, ws_pid)
     for key, (_, timestamp) in sorted(events.items(), key=lambda item: item[1]):
         print(timestamp, key, hex(services[key]) if key in services else f'pid {ws_pid}')
     print('IntelGtMetalDevice library validation failures this boot:',
           f'WindowServer({ws_pid})={rejected["WindowServer"]} Finder={rejected["Finder"]}')
-    if rejected['WindowServer']:
-        print('WindowServer rejected the plugin. Display discovery can still succeed.')
+    installed = installed_image()
+    print('Installed x86_64 Metal plugin UUID', installed or 'unavailable')
+    for (host, image), count in sorted(images.items()):
+        relation = 'unknown' if not installed else 'installed' if image == installed else 'other build'
+        print(f'{host} signature errors for {image} ({relation}) = {count}')
+    if installed and images['WindowServer', installed]:
+        print('WindowServer rejected the installed image UUID on this boot.')
+    elif rejected['WindowServer'] or any(host == 'WindowServer' for host, _ in images):
+        print('WindowServer rejected the plugin path. No rejection tied to the installed UUID. '
+              'WindowServer composition remains unverified.')
     else:
         print('No rejection observed. WindowServer composition remains unverified.')
     missing = (set(services) | {'WindowServer', 'mode setup'}) - events.keys()
