@@ -267,7 +267,8 @@ static void setPipelineError(NSError **error, NSString *reason) {
 - (id<MTLSharedEvent>)newSharedEvent { return IGGTNewSharedEvent(self); }
 - (id<MTLSharedEvent>)newSharedEventWithHandle:(MTLSharedEventHandle *)sharedEventHandle {
     (void)sharedEventHandle;
-    return IGGTNewSharedEvent(self);
+    // Importing another process's event requires a shared backing object.
+    return nil;
 }
 - (id<MTLHeap>)newHeapWithDescriptor:(MTLHeapDescriptor *)descriptor {
     return IGGTNewHeap(self,descriptor);

@@ -129,23 +129,85 @@ static NSError *iggtError(NSInteger code, NSString *description) {
 @implementation IGGTFence
 @end
 
-@interface IGGTEvent : NSObject
-@property (nonatomic, strong) id<MTLDevice> device;
-@property (atomic, copy) NSString *label;
+@interface IGGTNotification : NSObject
+@property (nonatomic) uint64_t threshold;
+@property (nonatomic, strong) dispatch_queue_t queue;
+@property (nonatomic, copy) MTLSharedEventNotificationBlock block;
 @end
-@implementation IGGTEvent
+@implementation IGGTNotification
 @end
 
-@interface IGGTSharedEvent : NSObject
+// The signaled value only advances after the preceding synchronous GPU requests
+// have retired. Both host and queue waiters recheck the predicate under lock.
+@interface IGGTEvent : NSObject <MTLEvent> {
+@protected
+    NSCondition *_condition;
+    uint64_t _value;
+    NSMutableArray<IGGTNotification *> *_listeners;
+}
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (atomic, copy) NSString *label;
-@property (atomic) uint64_t signaledValue;
+- (void)advance:(uint64_t)value;
+- (BOOL)waitUntilSignaledValue:(uint64_t)value timeoutMS:(uint64_t)ms;
+@end
+@implementation IGGTEvent
+- (instancetype)init {
+    if ((self=[super init])) {
+        _condition=[NSCondition new];
+        _listeners=[NSMutableArray new];
+    }
+    return self;
+}
+- (void)advance:(uint64_t)value {
+    [_condition lock];
+    if (value>_value) {
+        _value=value;
+        [_condition broadcast];
+        for (NSUInteger i=0;i<_listeners.count;) {
+            IGGTNotification *n=_listeners[i];
+            if (n.threshold>value) { ++i; continue; }
+            [_listeners removeObjectAtIndex:i];
+            dispatch_async(n.queue,^{ n.block((id<MTLSharedEvent>)self,value); });
+        }
+    }
+    [_condition unlock];
+}
+- (BOOL)waitUntilSignaledValue:(uint64_t)value timeoutMS:(uint64_t)ms {
+    NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:ms/1000.0];
+    [_condition lock];
+    while (_value<value && ms && [_condition waitUntilDate:deadline]) {}
+    BOOL ready=_value>=value;
+    [_condition unlock];
+    return ready;
+}
+@end
+
+@interface IGGTSharedEvent : IGGTEvent <MTLSharedEvent>
 @end
 @implementation IGGTSharedEvent
+- (uint64_t)signaledValue {
+    [_condition lock];
+    uint64_t value=_value;
+    [_condition unlock];
+    return value;
+}
+- (void)setSignaledValue:(uint64_t)value { [self advance:value]; }
 - (void)notifyListener:(MTLSharedEventListener *)listener atValue:(uint64_t)value
                  block:(MTLSharedEventNotificationBlock)block {
+    if (!block) return;
     dispatch_queue_t q=listener.dispatchQueue ?: dispatch_get_global_queue(QOS_CLASS_DEFAULT,0);
-    if (block) dispatch_async(q,^{ block((id<MTLSharedEvent>)self,value); });
+    [_condition lock];
+    if (_value>=value) {
+        uint64_t current=_value;
+        dispatch_async(q,^{ block(self,current); });
+    } else {
+        IGGTNotification *n=[IGGTNotification new];
+        n.threshold=value;
+        n.queue=q;
+        n.block=block;
+        [_listeners addObject:n];
+    }
+    [_condition unlock];
 }
 - (MTLSharedEventHandle *)newSharedEventHandle { return nil; }
 @end
@@ -1056,12 +1118,29 @@ typedef void (^IGGTOperation)(IGGTCommand *command);
     if (self.status==MTLCommandBufferStatusNotEnqueued && !self.error)
         self.error=iggtError(1,reason);
 }
+- (BOOL)canEncodeEvent:(id<MTLEvent>)event {
+    if (self.status!=MTLCommandBufferStatusNotEnqueued || (self.encoderCreated && !self.encoderEnded) ||
+        ![(id)event isKindOfClass:IGGTEvent.class] || event.device!=self.device) {
+        [self reject:@"Event requires the same device and no active encoder"];
+        return NO;
+    }
+    return YES;
+}
 - (void)encodeSignalEvent:(id<MTLEvent>)event value:(uint64_t)value {
-    if ([event isKindOfClass:[IGGTSharedEvent class]])
-        ((IGGTSharedEvent *)event).signaledValue=value;
+    if (![self canEncodeEvent:event]) return;
+    [self.operations addObject:^(IGGTCommand *command) {
+        (void)command;
+        [(IGGTEvent *)event advance:value];
+    }];
 }
 - (void)encodeWaitForEvent:(id<MTLEvent>)event value:(uint64_t)value {
-    (void)event; (void)value;
+    if (![self canEncodeEvent:event]) return;
+    [self.operations addObject:^(IGGTCommand *command) {
+        // Bound a dead producer's impact to this queue. Never execute a
+        // dependent operation or signal its completion after a timeout.
+        if (![(IGGTEvent *)event waitUntilSignaledValue:value timeoutMS:10000])
+            command.error=iggtError(kIOReturnTimeout,@"Metal event wait timed out");
+    }];
 }
 - (id<MTLComputeCommandEncoder>)computeCommandEncoder {
     const BOOL canCompute=!(self.queue.capabilities&IGGT_METAL_OFFSCREEN_CLEAR) ||
@@ -1181,7 +1260,7 @@ typedef void (^IGGTOperation)(IGGTCommand *command);
 - (void)commit {
     [_commitLock lock];
     if (self.status==MTLCommandBufferStatusNotEnqueued) {
-        if (!self.encoderEnded || !self.operations.count)
+        if ((self.encoderCreated && !self.encoderEnded) || !self.operations.count)
             [self reject:@"No completed encoder"];
         if ([self nativePresent] && (!self.finalGPUIsRender || self.lastGPU+1!=self.operations.count))
             [self reject:@"Direct scanout requires a final render pass"];
@@ -1388,7 +1467,8 @@ typedef void (^IGGTOperation)(IGGTCommand *command);
 - (CFTimeInterval)GPUStartTime { return 0.0; }
 - (CFTimeInterval)GPUEndTime { return 0.0; }
 - (void)encodeWaitForEvent:(id<MTLEvent>)event value:(uint64_t)value timeout:(unsigned int)timeout {
-    (void)event; (void)value; (void)timeout;
+    (void)timeout;
+    [self encodeWaitForEvent:event value:value];
 }
 - (void)encodeDashboardTagForResourceGroup:(id)g dashboard:(NSUInteger)d { (void)g; (void)d; }
 @end
