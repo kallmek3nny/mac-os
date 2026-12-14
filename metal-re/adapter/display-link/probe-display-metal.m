@@ -98,7 +98,7 @@ static void endVBL(VBLObservation *vbl) {
     if (vbl->connection) IOServiceClose(vbl->connection);
 }
 
-static void sampleTiming(CGDirectDisplayID display, io_service_t fb) {
+static void sampleTiming(CGDirectDisplayID display, io_service_t fb, unsigned goal) {
     NSDictionary *config = property(fb, CFSTR("IOFBConfig"));
     if (![config isKindOfClass:NSDictionary.class]) config = nil;
     printf("IOFB0Hz=%s IOFBNeedsRefresh=%s\n", [config[@"IOFB0Hz"] description].UTF8String ?: "absent",
@@ -115,10 +115,10 @@ static void sampleTiming(CGDirectDisplayID display, io_service_t fb) {
     result = CVDisplayLinkSetOutputHandler(link, ^CVReturn(CVDisplayLinkRef sender,
         const CVTimeStamp *now, const CVTimeStamp *output, CVOptionFlags inFlags, CVOptionFlags *outFlags) {
         (void)sender; (void)now; (void)output; (void)inFlags; (void)outFlags;
-        if (count < 61) {
+        if (count < goal) {
             last = CVGetCurrentHostTime();
             if (!count) first = last;
-            if (++count == 61) dispatch_semaphore_signal(done);
+            if (++count == goal) dispatch_semaphore_signal(done);
         }
         return kCVReturnSuccess;
     });
@@ -127,7 +127,8 @@ static void sampleTiming(CGDirectDisplayID display, io_service_t fb) {
     else {
         VBLObservation vbl = {};
         beginVBL(fb, &vbl);
-        long timeout = dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC));
+        long timeout = dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW,
+                                               (goal > 61 ? 5 : 3) * NSEC_PER_SEC));
         endVBL(&vbl);
         double actual = CVDisplayLinkGetActualOutputVideoRefreshPeriod(link);
         CVDisplayLinkStop(link);
@@ -142,7 +143,8 @@ static void sampleTiming(CGDirectDisplayID display, io_service_t fb) {
 int main(int argc, const char **argv) {
     @autoreleasepool {
         const bool report = argc == 2 && !strcmp(argv[1], "--report");
-        const bool timing = argc == 2 && !strcmp(argv[1], "--timing");
+        const bool panel = argc == 2 && !strcmp(argv[1], "--panel");
+        const bool timing = panel || (argc == 2 && !strcmp(argv[1], "--timing"));
         if (argc != 1 && !report && !timing) return 64;
         CGDirectDisplayID display = CGMainDisplayID();
         CGDisplayModeRef mode = CGDisplayCopyDisplayMode(display);
@@ -155,11 +157,12 @@ int main(int argc, const char **argv) {
         CGDisplayModeRelease(mode);
         io_service_t fb = panelFramebuffer();
         if (!fb) { fprintf(stderr, "No unique Intel panel or boot framebuffer\n"); return 1; }
-        if (IOObjectConformsTo(fb, "IntelGtPanel")) {
-            printf("IntelGtPanel VBL source=%s delivered=%llu missed=%llu\n",
+        const bool native = IOObjectConformsTo(fb, "IntelGtPanel");
+        if (native) {
+            printf("IntelGtPanel VBL source=%s delivered=%s missed=%s\n",
                    [property(fb, CFSTR("IGGTPanelVBLState")) description].UTF8String ?: "unavailable",
-                   [property(fb, CFSTR("IGGTPanelDelivered")) unsignedLongLongValue],
-                   [property(fb, CFSTR("IGGTPanelMissed")) unsignedLongLongValue]);
+                   [property(fb, CFSTR("IGGTPanelDelivered")) description].UTF8String ?: "unavailable",
+                   [property(fb, CFSTR("IGGTPanelMissed")) description].UTF8String ?: "unavailable");
         }
         io_service_t accel = 0;
         UInt32 idx = UINT32_MAX;
@@ -185,12 +188,15 @@ int main(int argc, const char **argv) {
         bool app = bridgeID && device.registryID == bridgeID;
         bool active = bridgeID && current.registryID == bridgeID;
         printf("RESULT framebufferLink=%d defaultMatches=%d displayMatches=%d\n", linked, app, active);
-        if (timing) sampleTiming(display, fb);
+        // IntelGtPanel publishes counters every 144 callbacks. Observe more
+        // than two publication periods, even if the sample begins mid-frame.
+        if (timing) sampleTiming(display, fb, panel && native ? 361 : 61);
         if (bridge) IOObjectRelease(bridge);
         if (link) IOObjectRelease(link);
         if (accel) IOObjectRelease(accel);
         IOObjectRelease(fb);
         if (report) return 0;
+        if (panel && !native) { fprintf(stderr,"Generic framebuffer active\n"); return 5; }
         return !linked ? 2 : !app ? 3 : !active ? 4 : 0;
     }
 }

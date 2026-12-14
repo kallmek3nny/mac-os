@@ -114,5 +114,42 @@ class BootCheck(unittest.TestCase):
         self.assertIn('time-7 mode setup', output)
 
 
+class PanelTiming(unittest.TestCase):
+    def setUp(self):
+        self.first = dict(IORegistryEntryID=0x700, IGGTPanelABI=1, IGPresentWidth=1920,
+                          IGPresentHeight=1080, IGPresentBytesPerRow=7680, IGPresentPixelClockKHz=353800,
+                          IGPresentRefresh16_16=9446967, IGGTPanelDelivered=144, IGGTPanelMissed=3)
+        self.last = dict(self.first, IGGTPanelDelivered=432, IGGTPanelMissed=4, IGGTPanelVBLState='pipe-a-polled')
+        self.text = ('CG display=42 builtIn=1 size=1920x1080 hz=144.149 flags=0xf acceleratorBacked=0\n'
+                     'IOKit fb=0x700 link=published bridge=0x400\n'
+                     'RESULT framebufferLink=1 defaultMatches=1 displayMatches=1\n'
+                     'IOFB VBL start=209 end=569 elapsed=2.498s counterHz=144.115\n'
+                     'CVDisplayLink nominalHz=144.149 reportedHz=144.149 callbacks=361 callbackHz=144.125 timeout=0\n')
+
+    def test_requires_measured_delivery_and_cadence(self):
+        with redirect_stdout(StringIO()):
+            verify['verify_panel'](self.first, self.last, self.text)
+        for old, new in [('end=569', 'end=209'), ('end=569', 'end=284'), ('timeout=0','timeout=1'),
+                         ('callbackHz=144.125', 'callbackHz=30.000'), ('hz=144.149', 'hz=0.000'),
+                         ('fb=0x700', 'fb=0x600'), ('displayMatches=1', 'displayMatches=0')]:
+            with self.subTest(old=old, new=new), self.assertRaises(SystemExit):
+                verify['verify_panel'](self.first, self.last, self.text.replace(old, new))
+
+    def test_requires_continuous_panel_identity_and_counters(self):
+        for changes in [dict(IORegistryEntryID=0x701), dict(IGGTPanelDelivered=144), dict(IGGTPanelDelivered=160),
+                        dict(IGGTPanelMissed=0), dict(IGGTPanelVBLState='timer-error'),
+                        dict(IGPresentPixelClockKHz=None), dict(IGGTPanelABI=True)]:
+            with self.subTest(changes=changes), self.assertRaises(SystemExit):
+                verify['verify_panel'](self.first, dict(self.last, **changes), self.text)
+
+    def test_refuses_generic_display_and_sleep(self):
+        sample = verify['panel_sample']
+        with patch.dict(sample.__globals__, registry=lambda name: []), self.assertRaisesRegex(SystemExit, 'absent'):
+            sample()
+        with patch.dict(sample.__globals__, registry=lambda name: [self.first] if name=='IntelGtPanel' else
+                        [{'IOPowerManagement': {'CurrentPowerState': 0}}]), self.assertRaisesRegex(SystemExit, 'Wake'):
+            sample()
+
+
 if __name__ == '__main__':
     unittest.main()

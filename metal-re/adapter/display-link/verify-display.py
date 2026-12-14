@@ -201,18 +201,78 @@ def observe_glass(command):
         raise SystemExit('Inconclusive GPU ownership sample, demo client never observed')
 
 
+def panel_sample():
+    frames = registry('IntelGtPanel')
+    if len(frames) != 1:
+        raise SystemExit('IntelGtPanel is absent or ambiguous. Check the trial flag and auxiliary collection.')
+    power = registry('IODisplayWrangler')
+    if len(power) != 1 or power[0].get('IOPowerManagement', {}).get('CurrentPowerState') != 4:
+        raise SystemExit('Wake the display before measuring the panel')
+    return frames[0]
+
+
+def verify_panel(before, after, output):
+    expected = {'IGGTPanelABI': 1, 'IGPresentWidth': 1920, 'IGPresentHeight': 1080,
+                'IGPresentBytesPerRow': 7680, 'IGPresentPixelClockKHz': 353800,
+                'IGPresentRefresh16_16': 9446967}
+    for entry in (before, after):
+        for key, value in expected.items():
+            if type(entry.get(key)) is not int or entry[key] != value:
+                raise SystemExit(f'Missing or unexpected panel property {key}')
+        for key in ('IORegistryEntryID', 'IGGTPanelDelivered', 'IGGTPanelMissed'):
+            if type(entry.get(key)) is not int or entry[key] < 0:
+                raise SystemExit(f'Missing or invalid panel counter or identity {key}')
+    fb = re.search(r'^IOKit fb=(0x[0-9a-fA-F]+) link=published ', output, re.M)
+    if not fb or not before['IORegistryEntryID'] or not (
+            before['IORegistryEntryID'] == after['IORegistryEntryID'] == int(fb[1], 16)):
+        raise SystemExit('Panel identity changed or display link was unavailable')
+    if 'RESULT framebufferLink=1 defaultMatches=1 displayMatches=1' not in output.splitlines():
+        raise SystemExit('Display and Metal device lookup disagree')
+    delivered = after['IGGTPanelDelivered'] - before['IGGTPanelDelivered']
+    missed = after['IGGTPanelMissed'] - before['IGGTPanelMissed']
+    if after.get('IGGTPanelVBLState') != 'pipe-a-polled' or delivered <= 0 or missed < 0:
+        raise SystemExit('Panel VBL callbacks stopped or counters reset')
+    mode = re.search(r'^CG display=\d+ builtIn=\d size=1920x1080 hz=([\d.]+) ', output, re.M)
+    vbl = re.search(r'^IOFB VBL start=(\d+) end=(\d+) elapsed=([\d.]+)s counterHz=([\d.]+)$', output, re.M)
+    cv = re.search(r'^CVDisplayLink .* callbacks=361 callbackHz=([\d.]+) timeout=0$', output, re.M)
+    if not mode or not vbl or not cv or int(vbl[2]) <= int(vbl[1]):
+        raise SystemExit('Incomplete mode, framebuffer VBL or Core Video measurement')
+    duration = float(vbl[3])
+    if not 2 <= duration <= 5:
+        raise SystemExit('Unexpected panel observation interval')
+    shared = int(vbl[2]) - int(vbl[1])
+    nominal = expected['IGPresentRefresh16_16'] / 65536
+    # Acceptance tolerances for the trial. A registry sample can lag the live
+    # callback count by 143 frames. The shared block is sampled directly.
+    if abs(float(mode[1]) - nominal) > 1 or abs(shared / duration - nominal) > 0.05 * nominal or \
+            abs(float(cv[1]) - nominal) > 0.05 * nominal or abs(shared - delivered) > 160:
+        raise SystemExit('Panel mode, VBL count and Core Video cadence disagree')
+    print(f'Panel timing passed with {shared} shared VBLs in {duration:.3f}s, '
+          f'published delivery delta {delivered}, missed delta {missed}. WindowServer GPU use is separate.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--boot', action='store_true',
                         help='Check launchd and early display link publication. Report WindowServer load errors separately.')
     parser.add_argument('--exercise', action='store_true', help='Run non-root Metal and QuartzCore checks')
+    parser.add_argument('--panel', action='store_true', help='Require an active IntelGtPanel and measured 144 Hz delivery')
     parser.add_argument('--glass', action='store_true', help='Show the 180-frame demo and sample GPU client owners')
     args = parser.parse_args()
     if args.glass and not args.exercise:
         parser.error('--glass requires --exercise')
     before = snapshot()
     probe = HERE / 'build/probe-display-metal'
-    status = subprocess.run([probe] + (['--timing'] if args.boot else []), timeout=20).returncode
+    if args.panel:
+        panel = panel_sample()
+        result = subprocess.run([probe, '--panel'], stdout=subprocess.PIPE, text=True, timeout=20)
+        print(result.stdout, end='', flush=True)
+        if result.returncode or before is None:
+            raise SystemExit('Panel discovery or Stage 4 runtime check failed')
+        verify_panel(panel, panel_sample(), result.stdout)
+        status = result.returncode
+    else:
+        status = subprocess.run([probe] + (['--timing'] if args.boot else []), timeout=20).returncode
     if args.boot and (not startup_report() or before is None):
         raise SystemExit('Early Stage 4 startup could not be verified')
     if not args.exercise:
