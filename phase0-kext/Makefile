@@ -68,8 +68,21 @@ SOURCES      := NV3050Probe.cpp NVPeerMapperProbe.cpp NVGspQueueObserver.cpp \
 	IntelGtProbe.cpp IntelGtBringup.cpp IntelGtBringupSurface.cpp IntelGtPersistentSurfaces.cpp IntelGtSurfaceStageService.cpp IntelGtFill.cpp IntelGtBlitUserClient.cpp IntelGtScanout.cpp
 OBJECTS      := $(SOURCES:%.cpp=$(BUILD_DIR)/%.o)
 
+#
+# The kmod_info record. NOT optional and NOT supplied by any library: see the
+# header of NV3050Probe_info.c. Every bundle built before 2026-12-03 linked
+# without it, which is why OpenCore answered "Invalid Parameter" and why no
+# loader could ever have started this kext. It is a C file because Apple's own
+# kext template generates it as C, and because KMOD_EXPLICIT_DECL is a C
+# aggregate initialiser.
+#
+C_SOURCES    := NV3050Probe_info.c
+C_OBJECTS    := $(C_SOURCES:%.c=$(BUILD_DIR)/%.o)
+
 SDK          := $(shell xcrun --sdk macosx --show-sdk-path)
 CXX          := $(shell xcrun --sdk macosx --find clang++)
+CC           := $(shell xcrun --sdk macosx --find clang)
+NM           := $(shell xcrun --sdk macosx --find nm)
 ARCH         := -arch x86_64
 
 #
@@ -101,6 +114,28 @@ CXXFLAGS     := $(ARCH) $(KERNEL_FLAGS) $(INCLUDES) -isysroot $(SDK) \
 	-std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter -MMD -MP
 
 #
+# The C dialect for NV3050Probe_info.c. Deliberately NOT $(KERNEL_FLAGS):
+# -fapple-kext, -fno-rtti, -fno-exceptions and -nostdinc++ are C++ driver flags,
+# and a warning promoted by a future -Werror on a file this small would burn a
+# build attempt on the one translation unit that cannot be wrong in an
+# interesting way. The flags that matter to C are repeated here.
+#
+KERNEL_CFLAGS := \
+	-mkernel \
+	-fno-builtin \
+	-fno-common \
+	-fno-stack-protector \
+	-nostdinc \
+	-DKERNEL \
+	-DKERNEL_PRIVATE \
+	-DDRIVER_PRIVATE \
+	-DAPPLE \
+	-DNeXT
+
+CFLAGS       := $(ARCH) $(KERNEL_CFLAGS) $(INCLUDES) -isysroot $(SDK) \
+	-O2 -Wall -Wextra -MMD -MP
+
+#
 # -Xlinker passes exactly ONE token to ld. That matters here, because ld64
 # splits its flags into two classes and they look identical on this line:
 #
@@ -109,10 +144,18 @@ CXXFLAGS     := $(ARCH) $(KERNEL_FLAGS) $(INCLUDES) -isysroot $(SDK) \
 #
 # `-Xlinker -object_path_lto` used to sit between `-kext` and `-lkmod`. ld saw
 # `-object_path_lto -lkmod` and took `-lkmod` as the LTO object path, so
-# libkmod.a was never linked -- and libkmod.a is what supplies the kmod_info
-# start/stop glue that makes a bundle loadable at all. Nothing on the host can
+# libkmod.a was never linked -- and libkmod.a is what supplies the start/stop
+# glue that makes a bundle loadable at all. Nothing on the host can
 # see that: it is a linker-argument bug, and this project has never run a
 # linker. The flag was also dead weight, since no -flto appears in CXXFLAGS.
+#
+# CORRECTION, 2026-12-03. The sentence above used to say libkmod.a supplies
+# "the kmod_info start/stop glue". It supplies _start and _stop ONLY. The
+# kmod_info record is the kext's own (NV3050Probe_info.c), and until that file
+# existed nothing referenced _start/_stop, so ld pulled ZERO members out of
+# libkmod.a and still exited 0. `-lkmod` on the link line is necessary and was
+# never sufficient. The link rule below now PROVES the record is present with
+# nm rather than trusting the exit status a second time.
 #
 # Passing it properly would need TWO -Xlinker tokens:
 #   -Xlinker -object_path_lto -Xlinker /path/to/lto.o
@@ -169,9 +212,32 @@ ifdef PHASE4_ALLOW_WRITES
 	@echo "*** Intel GT hardware writes require iggt-bringup separately. ***"
 endif
 
-$(MACOS_DIR)/$(KEXT_NAME): $(OBJECTS)
+#
+# check-loadable: the three symbols a loader needs, read back out of the linked
+# executable. A link that exits 0 is not evidence (see LDFLAGS above); this is.
+#   _kmod_info  EXTERNAL definition -- OpenCore and XNU both find it by name
+#   __start     definition, pulled from libkmod.a by the kmod_info record
+#   __stop      likewise
+# $(1) is the executable. Fails the build, and removes the unusable output so
+# a later `make` cannot mistake it for a product.
+#
+define check-loadable
+	@$(NM) -g $(1) | grep -q ' [DS] _kmod_info$$' || { \
+		echo "*** $(1): no external _kmod_info -- NOT a loadable kext ***"; \
+		rm -f $(1); exit 1; }
+	@$(NM) $(1) | grep -q ' [Tt] __start$$' || { \
+		echo "*** $(1): no __start -- libkmod.a contributed nothing ***"; \
+		rm -f $(1); exit 1; }
+	@$(NM) $(1) | grep -q ' [Tt] __stop$$' || { \
+		echo "*** $(1): no __stop -- libkmod.a contributed nothing ***"; \
+		rm -f $(1); exit 1; }
+	@echo "loadable: $(1) carries _kmod_info, __start, __stop"
+endef
+
+$(MACOS_DIR)/$(KEXT_NAME): $(OBJECTS) $(C_OBJECTS)
 	@mkdir -p $(MACOS_DIR)
-	$(CXX) $(LDFLAGS) -o $@ $(OBJECTS)
+	$(CXX) $(LDFLAGS) -o $@ $(OBJECTS) $(C_OBJECTS)
+	$(call check-loadable,$@)
 
 $(CONTENTS)/Info.plist: Info.plist Makefile
 	@mkdir -p $(CONTENTS)
@@ -184,7 +250,12 @@ $(BUILD_DIR)/%.o: %.cpp
 	@mkdir -p $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/%.o: %.c
+	@mkdir -p $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
 -include $(OBJECTS:.o=.d)
+-include $(C_OBJECTS:.o=.d)
 
 clean:
 	rm -rf $(BUILD_DIR)
@@ -239,3 +310,35 @@ $(BUILD_DIR)/iggt-blit: ../tools/iggt-blit.cpp IntelGtBlitABI.h
 	@mkdir -p $(BUILD_DIR)
 	$(CXX) $(ARCH) -isysroot $(SDK) -std=c++17 -O2 -Wall -Wextra -I . \
 		-framework IOKit -framework CoreFoundation -o $@ ../tools/iggt-blit.cpp
+
+# Standalone GA107 observer. Keep its compile flags and objects independent
+# of the combined driver's opt-in hardware and panic builds.
+GA107_NAME := NVGa107Probe
+GA107_DIR := $(BUILD_DIR)/ga107-probe
+GA107_CONTENTS := $(BUILD_DIR)/$(GA107_NAME).kext/Contents
+GA107_EXEC := $(GA107_CONTENTS)/MacOS/$(GA107_NAME)
+GA107_OBJECTS := $(GA107_DIR)/NV3050Probe.o $(GA107_DIR)/module.o
+
+.PHONY: ga107-probe
+ga107-probe: $(GA107_EXEC) $(GA107_CONTENTS)/Info.plist
+
+$(GA107_DIR)/NV3050Probe.o: NV3050Probe.cpp Makefile
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -UPANIC_TEST -UPHASE4_ALLOW_WRITES -DNV_GA107_PASSIVE_PROBE -c $< -o $@
+
+$(GA107_DIR)/module.o: NV3050Probe_info.c Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DKEXT_BUNDLE_ID=local.nv3050.$(GA107_NAME) \
+		'-DKEXT_BUNDLE_VERSION="0.1.0"' -c $< -o $@
+
+$(GA107_EXEC): $(GA107_OBJECTS)
+	@mkdir -p $(@D)
+	$(CXX) $(LDFLAGS) -o $@ $^
+	$(call check-loadable,$@)
+
+$(GA107_CONTENTS)/Info.plist: NVGa107Probe-Info.plist Makefile
+	@mkdir -p $(@D)
+	plutil -convert xml1 -o $@ $<
+	@plutil -lint $@
+
+-include $(GA107_OBJECTS:.o=.d)

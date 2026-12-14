@@ -505,6 +505,8 @@ REM the three Intel headers had no consumer outside tests/ at all -- so nothing
 REM ever checked that a real IOService subclass could actually CALL them.
 "!CLANG!" %FLAGS% phase0-kext/NV3050Probe.cpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NV3050Probe.cpp) else (echo   ok   NV3050Probe.cpp)
+"!CLANG!" %FLAGS% -DNV_GA107_PASSIVE_PROBE phase0-kext/NV3050Probe.cpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107Probe) else (echo   ok   NVGa107Probe)
 "!CLANG!" %FLAGS% phase0-kext/IntelDisplayProbe.cpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelDisplayProbe.cpp) else (echo   ok   IntelDisplayProbe.cpp)
 REM IntelFbPresentProbe.cpp is the THIRD IOKit shell and the first IOFramebuffer

@@ -11,6 +11,11 @@
 //
 
 #include "NV3050Probe.hpp"
+#include "NVGa107PciIdentity.hpp"
+
+#if defined(NV_GA107_PASSIVE_PROBE) && (defined(PHASE4_ALLOW_WRITES) || defined(PANIC_TEST))
+#error The standalone GA107 probe requires a diagnostic build
+#endif
 
 #define super IOService
 OSDefineMetaClassAndStructors(NV3050Probe, IOService);
@@ -150,6 +155,20 @@ bool NV3050Probe::start(IOService *provider)
     }
     fPCIDevice->retain();
 
+#ifdef NV_GA107_PASSIVE_PROBE
+    // The standalone probe shares the provider with other observers. Leave
+    // PCI power, memory decoding and bus mastering as the platform set them.
+    {
+        const UInt16 command = fPCIDevice->configRead16(kIOPCIConfigCommand);
+        if (!nvGa107PciIdentityEligible(fPCIDevice->configRead16(kIOPCIConfigVendorID),
+                                        fPCIDevice->configRead16(kIOPCIConfigDeviceID),
+                                        fPCIDevice->configRead32(kIOPCIConfigRevisionID)) ||
+            command == 0xffffu || !(command & 0x0002u)) {
+            NVLOG("passive probe requires the GA107 display function with PCI memory enabled");
+            goto fail;
+        }
+    }
+#else
     //
     // Wake the function and enable the memory space decoder. Without this the
     // BAR reads back as all-ones no matter how correct the mapping code is --
@@ -161,6 +180,7 @@ bool NV3050Probe::start(IOService *provider)
 
     fPCIDevice->setMemoryEnable(true);
     fPCIDevice->setBusMasterEnable(true);
+#endif
 
     NVLOG("start: PCI command register now 0x%04x",
           fPCIDevice->configRead16(kIOPCIConfigCommand));
@@ -301,7 +321,9 @@ void NV3050Probe::stop(IOService *provider)
     unmapBar0();
 
     if (fPCIDevice) {
+#ifndef NV_GA107_PASSIVE_PROBE
         fPCIDevice->setBusMasterEnable(false);
+#endif
         if (!fGspFwQuarantined)
             OSSafeReleaseNULL(fPCIDevice);
     }
@@ -402,7 +424,9 @@ void NV3050Probe::regWrite32(UInt32 offset, UInt32 value)
         return;
     }
 
+#ifndef NV_GA107_PASSIVE_PROBE
     OSWriteLittleInt32(fBar0Base, offset, value);
+#endif
 }
 
 #pragma mark - Phase 3: identity
@@ -1425,6 +1449,7 @@ bool NV3050Probe::attemptGspBoot(void)
     // worth doing, and stopping honestly at FIRMWARE_NOT_IMPLEMENTED reports
     // more than refusing to start.
     //
+#ifndef NV_GA107_PASSIVE_PROBE
     OSData *blob = copyGspFirmwareBlob();
     if (blob) {
         NVGspFirmwareImage image;
@@ -1452,6 +1477,7 @@ bool NV3050Probe::attemptGspBoot(void)
     } else {
         NVLOG("Phase 5: no NVGspFirmware property present -- no image to load.");
     }
+#endif
 
     NVGspBoot &machine = fGspBoot;
     nvGspBootInit(&machine, io, params);
@@ -1659,6 +1685,7 @@ void NV3050Probe::publishGspBootResult(const NVGspBoot *machine)
                 : "4 - GSP bringup dry rehearsal, still zero writes issued");
 }
 
+#ifndef NV_GA107_PASSIVE_PROBE
 #pragma mark - Phase 5 firmware staging
 
 //
@@ -2062,6 +2089,8 @@ bool NV3050Probe::loadGspFirmware(const unsigned char *blob, UInt32 blobLen,
 }
 
 //
+#endif // NV_GA107_PASSIVE_PROBE
+
 // Tear down the staging buffer. Idempotent by construction: every pointer is
 // nulled as it is released, so loadGspFirmware()'s failure paths, stop(), and
 // free() can all call this in any order and any number of times.
