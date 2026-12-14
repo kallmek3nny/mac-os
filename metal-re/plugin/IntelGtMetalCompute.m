@@ -567,6 +567,7 @@ id<MTLLibrary> IGGTNewStitchedLibrary(id<MTLDevice> device, MTLStitchedLibraryDe
 @end
 
 @class IGGTCommand;
+typedef void (^IGGTOperation)(IGGTCommand *command);
 @interface IGGTQueue : NSObject {
 @public
     IGGTFullArenaState _arenaState;
@@ -586,11 +587,11 @@ id<MTLLibrary> IGGTNewStitchedLibrary(id<MTLDevice> device, MTLStitchedLibraryDe
 @property (atomic, copy) NSString *label;
 @property (nonatomic, strong) IGGTBuffer *input;
 @property (nonatomic, strong) IGGTBuffer *output;
-@property (nonatomic, strong) id<MTLRenderCommandEncoder> clearEncoder;
-@property (nonatomic, strong) NSMutableArray<id<MTLRenderCommandEncoder>> *renderEncoders;
+@property (nonatomic, strong) NSMutableArray<IGGTOperation> *operations;
+@property (nonatomic) NSUInteger lastGPU;
+@property (nonatomic) BOOL hasRender;
+@property (nonatomic) BOOL finalGPUIsRender;
 @property (nonatomic, strong) id<MTLDrawable> pendingDrawable;
-@property (nonatomic, strong) NSMutableArray<void (^)(void)> *blitOps;
-@property (nonatomic) BOOL blitEncoded;
 @property (nonatomic) NSUInteger inputOffset;
 @property (nonatomic) NSUInteger outputOffset;
 @property (nonatomic) NSUInteger dispatchBytes;
@@ -604,6 +605,9 @@ id<MTLLibrary> IGGTNewStitchedLibrary(id<MTLDevice> device, MTLStitchedLibraryDe
 @property (nonatomic) BOOL encoderCreated;
 @property (nonatomic) BOOL encoderEnded;
 @property (nonatomic) BOOL dispatchEncoded;
+- (void)recordRender:(id<MTLRenderCommandEncoder>)encoder;
+- (void)recordCompute;
+- (void)submitCompute:(BOOL)last;
 - (void)reject:(NSString *)reason;
 @end
 
@@ -722,7 +726,7 @@ id<MTLLibrary> IGGTNewStitchedLibrary(id<MTLDevice> device, MTLStitchedLibraryDe
 // half-float texture or expose the intermediate values to a different kernel.
 - (id<MTLTexture>)blurTarget:(IGGTImageKernel)kernel {
     if (kernel==IGGTImageDownY) {
-        if (self.nextBlur || self.command.renderEncoders.count || self.source.width<=24 || self.source.height<=24 ||
+        if (self.nextBlur || self.command.hasRender || self.source.width<=24 || self.source.height<=24 ||
             self.source.width>IGGT_FULL_MAX_TEX_DIM || self.source.height>IGGT_FULL_MAX_TEX_DIM) return nil;
         self.blurWidth=self.source.width-24;
         self.blurHeight=self.source.height-24;
@@ -791,8 +795,7 @@ id<MTLLibrary> IGGTNewStitchedLibrary(id<MTLDevice> device, MTLStitchedLibraryDe
     id<MTLRenderCommandEncoder> render=IGGTEncodeImagePass(self.device,input,output,self.sampler,
         (id<MTLRenderPipelineState>)pipeline,kernel,pass);
     if (!render) { [command reject:@"Unsupported image texture layout or sampler"]; return; }
-    [command.renderEncoders addObject:render];
-    command.clearEncoder=render;
+    [command recordRender:render];
     if (blur && kernel!=IGGTImageUpY) {
         self.nextBlur=kernel+1;
         self.priorOutput=self.destination;
@@ -830,7 +833,7 @@ id<MTLLibrary> IGGTNewStitchedLibrary(id<MTLDevice> device, MTLStitchedLibraryDe
         self.command.computeGridX=(grid.width+7u)/8u;
         self.command.computeGridY=grid.height;
         self.command.customComputeBinary=self.pipeline.gen12Binary;
-        self.command.dispatchEncoded=YES;
+        [self.command recordCompute];
         return;
     }
     if (!grid.width || grid.width>laneCount || grid.height!=1 || grid.depth!=1 ||
@@ -846,7 +849,7 @@ id<MTLLibrary> IGGTNewStitchedLibrary(id<MTLDevice> device, MTLStitchedLibraryDe
     }
     self.command.dispatchBytes=bytes;
     self.command.absolute=self.pipeline.absolute;
-    self.command.dispatchEncoded=YES;
+    [self.command recordCompute];
 }
 - (void)dispatchThreadgroups:(MTLSize)grid threadsPerThreadgroup:(MTLSize)group {
     if (self.pipeline.imageKernel) { [self encodeImageGrid:grid group:group grouped:YES]; return; }
@@ -896,10 +899,10 @@ id<MTLLibrary> IGGTNewStitchedLibrary(id<MTLDevice> device, MTLStitchedLibraryDe
         [self.command reject:@"Invalid blit buffer copy parameters"];
         return;
     }
-    [self.command.blitOps addObject:^{
+    [self.command.operations addObject:^(IGGTCommand *command) {
+        (void)command;
         memmove((uint8_t *)dst.contents+destinationOffset,(const uint8_t *)src.contents+sourceOffset,size);
     }];
-    self.command.blitEncoded=YES;
 }
 - (void)fillBuffer:(id<MTLBuffer>)buffer range:(NSRange)range value:(uint8_t)value {
     IGGTBuffer *dst=(IGGTBuffer *)buffer;
@@ -908,10 +911,10 @@ id<MTLLibrary> IGGTNewStitchedLibrary(id<MTLDevice> device, MTLStitchedLibraryDe
         [self.command reject:@"Invalid blit fillBuffer range"];
         return;
     }
-    [self.command.blitOps addObject:^{
+    [self.command.operations addObject:^(IGGTCommand *command) {
+        (void)command;
         memset((uint8_t *)dst.contents+range.location,value,range.length);
     }];
-    self.command.blitEncoded=YES;
 }
 - (void)copyFromTexture:(id<MTLTexture>)sourceTexture
             sourceSlice:(NSUInteger)sourceSlice sourceLevel:(NSUInteger)sourceLevel
@@ -933,17 +936,16 @@ id<MTLLibrary> IGGTNewStitchedLibrary(id<MTLDevice> device, MTLStitchedLibraryDe
         [self.command reject:@"Invalid blit texture copy parameters"];
         return;
     }
-    [self.command.blitOps addObject:^{
+    [self.command.operations addObject:^(IGGTCommand *command) {
         const NSUInteger rowBytes=sourceSize.width*4u;
         NSMutableData *tmp=[NSMutableData dataWithLength:rowBytes*sourceSize.height];
-        if (!tmp) return;
+        if (!tmp) { command.error=iggtError(kIOReturnNoMemory,@"Texture copy allocation failed"); return; }
         [sourceTexture getBytes:tmp.mutableBytes bytesPerRow:rowBytes
                      fromRegion:MTLRegionMake2D(sourceOrigin.x,sourceOrigin.y,sourceSize.width,sourceSize.height)
                     mipmapLevel:0];
         [destinationTexture replaceRegion:MTLRegionMake2D(destinationOrigin.x,destinationOrigin.y,sourceSize.width,sourceSize.height)
                               mipmapLevel:0 withBytes:tmp.bytes bytesPerRow:rowBytes];
     }];
-    self.command.blitEncoded=YES;
 }
 - (void)copyFromBuffer:(id<MTLBuffer>)sourceBuffer sourceOffset:(NSUInteger)sourceOffset
      sourceBytesPerRow:(NSUInteger)sourceBytesPerRow sourceBytesPerImage:(NSUInteger)sourceBytesPerImage
@@ -954,16 +956,16 @@ id<MTLLibrary> IGGTNewStitchedLibrary(id<MTLDevice> device, MTLStitchedLibraryDe
     IGGTBuffer *src=(IGGTBuffer *)sourceBuffer;
     if (self.ended || ![src isKindOfClass:[IGGTBuffer class]] || !destinationTexture ||
         src.device!=self.command.queue.device || destinationTexture.device!=self.command.queue.device ||
-        destinationSlice || destinationLevel || destinationOrigin.z || sourceSize.depth!=1 ||
-        !sourceSize.width || !sourceSize.height || sourceOffset>src.length) {
+        destinationSlice || destinationLevel || !IGGTValidTextureTransfer(destinationTexture,
+            destinationOrigin,sourceSize,sourceBytesPerRow,sourceOffset,src.length)) {
         [self.command reject:@"Invalid blit buffer-to-texture copy"];
         return;
     }
-    [self.command.blitOps addObject:^{
+    [self.command.operations addObject:^(IGGTCommand *command) {
+        (void)command;
         [destinationTexture replaceRegion:MTLRegionMake2D(destinationOrigin.x,destinationOrigin.y,sourceSize.width,sourceSize.height)
                               mipmapLevel:0 withBytes:(const uint8_t *)src.contents+sourceOffset bytesPerRow:sourceBytesPerRow];
     }];
-    self.command.blitEncoded=YES;
 }
 - (void)copyFromBuffer:(id<MTLBuffer>)sourceBuffer sourceOffset:(NSUInteger)sourceOffset
      sourceBytesPerRow:(NSUInteger)sourceBytesPerRow sourceBytesPerImage:(NSUInteger)sourceBytesPerImage
@@ -984,17 +986,17 @@ id<MTLLibrary> IGGTNewStitchedLibrary(id<MTLDevice> device, MTLStitchedLibraryDe
     IGGTBuffer *dst=(IGGTBuffer *)destinationBuffer;
     if (self.ended || !sourceTexture || ![dst isKindOfClass:[IGGTBuffer class]] ||
         sourceTexture.device!=self.command.queue.device || dst.device!=self.command.queue.device ||
-        sourceSlice || sourceLevel || sourceOrigin.z || sourceSize.depth!=1 ||
-        !sourceSize.width || !sourceSize.height || destinationOffset>dst.length) {
+        sourceSlice || sourceLevel || !IGGTValidTextureTransfer(sourceTexture,sourceOrigin,
+            sourceSize,destinationBytesPerRow,destinationOffset,dst.length)) {
         [self.command reject:@"Invalid blit texture-to-buffer copy"];
         return;
     }
-    [self.command.blitOps addObject:^{
+    [self.command.operations addObject:^(IGGTCommand *command) {
+        (void)command;
         [sourceTexture getBytes:(uint8_t *)dst.contents+destinationOffset bytesPerRow:destinationBytesPerRow
                      fromRegion:MTLRegionMake2D(sourceOrigin.x,sourceOrigin.y,sourceSize.width,sourceSize.height)
                     mipmapLevel:0];
     }];
-    self.command.blitEncoded=YES;
 }
 - (void)generateMipmapsForTexture:(id<MTLTexture>)texture { (void)texture; }
 - (void)synchronizeResource:(id<MTLResource>)resource {
@@ -1002,7 +1004,8 @@ id<MTLLibrary> IGGTNewStitchedLibrary(id<MTLDevice> device, MTLStitchedLibraryDe
         [self.command reject:@"Invalid blit synchronizeResource target"];
         return;
     }
-    self.command.blitEncoded=YES;
+    // Earlier requests have retired synchronously when this operation runs.
+    [self.command.operations addObject:^(IGGTCommand *command) { (void)command; }];
 }
 - (void)endEncoding {
     if (self.ended) [self.command reject:@"Blit encoder already ended"];
@@ -1030,8 +1033,7 @@ id<MTLLibrary> IGGTNewStitchedLibrary(id<MTLDevice> device, MTLStitchedLibraryDe
         _completed=dispatch_group_create();
         _scheduledHandlers=[NSMutableArray new];
         _completedHandlers=[NSMutableArray new];
-        _blitOps=[NSMutableArray new];
-        _renderEncoders=[NSMutableArray new];
+        _operations=[NSMutableArray new];
     }
     return self;
 }
@@ -1099,7 +1101,7 @@ id<MTLLibrary> IGGTNewStitchedLibrary(id<MTLDevice> device, MTLStitchedLibraryDe
     const BOOL allowMultiPass=(self.queue.capabilities&IGGT_METAL_RCS_FULL_METAL)!=0u;
     if (!(self.queue.capabilities&IGGT_METAL_OFFSCREEN_CLEAR) || activeEnc ||
         (!allowMultiPass && descriptor.stencilAttachment.texture) ||
-        (!allowMultiPass && self.clearEncoder) ||
+        (!allowMultiPass && self.hasRender) ||
         self.status!=MTLCommandBufferStatusNotEnqueued) {
         [self reject:@"Render pass unavailable for this command buffer"];
         return nil;
@@ -1114,8 +1116,7 @@ id<MTLLibrary> IGGTNewStitchedLibrary(id<MTLDevice> device, MTLStitchedLibraryDe
     else {
         self.encoderCreated=YES;
         self.encoderEnded=NO;
-        self.clearEncoder=encoder;
-        [self.renderEncoders addObject:encoder];
+        [self recordRender:encoder];
     }
     return encoder;
 }
@@ -1180,8 +1181,10 @@ id<MTLLibrary> IGGTNewStitchedLibrary(id<MTLDevice> device, MTLStitchedLibraryDe
 - (void)commit {
     [_commitLock lock];
     if (self.status==MTLCommandBufferStatusNotEnqueued) {
-        if (!self.encoderEnded || (!self.dispatchEncoded && !self.clearEncoder && !self.blitEncoded))
+        if (!self.encoderEnded || !self.operations.count)
             [self reject:@"No completed encoder"];
+        if ([self nativePresent] && (!self.finalGPUIsRender || self.lastGPU+1!=self.operations.count))
+            [self reject:@"Direct scanout requires a final render pass"];
         dispatch_group_enter(_scheduled);
         dispatch_group_enter(_completed);
         self.status=MTLCommandBufferStatusCommitted;
@@ -1198,45 +1201,51 @@ id<MTLLibrary> IGGTNewStitchedLibrary(id<MTLDevice> device, MTLStitchedLibraryDe
     // Image waits for its scheduled handler even after an encoding error.
     for (MTLCommandBufferHandler handler in _scheduledHandlers) handler(command);
     if (!self.error) [self submit];
+    [_operations removeAllObjects];
     [_scheduledHandlers removeAllObjects];
     for (MTLCommandBufferHandler handler in _completedHandlers) handler(command);
     [_completedHandlers removeAllObjects];
     dispatch_group_leave(_completed);
 }
+- (BOOL)nativePresent {
+    return self.pendingDrawable && [NSStringFromClass([self.pendingDrawable class]) isEqualToString:@"IGGTLiveDrawable"];
+}
+// The command owns the operations. Pass it in at execution time to avoid a
+// retain cycle. Image dispatches append rendered passes to this same stream.
+- (void)recordRender:(id<MTLRenderCommandEncoder>)encoder {
+    self.hasRender=YES;
+    self.finalGPUIsRender=YES;
+    const NSUInteger index=self.operations.count;
+    self.lastGPU=index;
+    [self.operations addObject:^(IGGTCommand *command) {
+        const BOOL last=command.lastGPU==index;
+        const BOOL release=last && ([command.label containsString:@"iggt-release"] ||
+                                    [encoder.label containsString:@"iggt-release"]);
+        const kern_return_t result=IGGTSubmitRenderWithArena(encoder,command.queue.connection,
+            command.queue.capabilities,[command.queue arenaStatePtr],
+            (last && [command nativePresent]) ? command.pendingDrawable : nil,release);
+        if (result!=KERN_SUCCESS)
+            command.error=iggtError(result,[NSString stringWithFormat:@"IntelGt offscreen render failed (0x%x)",result]);
+    }];
+}
+- (void)recordCompute {
+    self.dispatchEncoded=YES;
+    self.finalGPUIsRender=NO;
+    const NSUInteger index=self.operations.count;
+    self.lastGPU=index;
+    [self.operations addObject:^(IGGTCommand *command) {
+        [command submitCompute:command.lastGPU==index];
+    }];
+}
 - (void)submit {
-    if (self.blitEncoded) {
-        for (void (^op)(void) in self.blitOps) op();
-        [self.blitOps removeAllObjects];
-        if (!self.clearEncoder && !self.dispatchEncoded) {
-            self.status=MTLCommandBufferStatusCompleted;
-            return;
-        }
+    for (IGGTOperation operation in self.operations) {
+        operation(self);
+        if (self.error) break;
     }
-    if (self.renderEncoders.count > 0) {
-        NSString *cmdLabel=self.label;
-        const BOOL cmdRelease=(cmdLabel && [cmdLabel rangeOfString:@"iggt-release"].location!=NSNotFound);
-        const BOOL isNativeLive=self.pendingDrawable &&
-            [NSStringFromClass([self.pendingDrawable class]) isEqualToString:@"IGGTLiveDrawable"];
-        const NSUInteger totalPasses=self.renderEncoders.count;
-        for (NSUInteger p=0; p<totalPasses; ++p) {
-            id<MTLRenderCommandEncoder> enc=self.renderEncoders[p];
-            NSString *encLabel=enc.label;
-            const BOOL isLast=(p+1u==totalPasses);
-            const BOOL releaseAfter=isLast && (cmdRelease ||
-                (encLabel && [encLabel rangeOfString:@"iggt-release"].location!=NSNotFound));
-            const kern_return_t result=IGGTSubmitRenderWithArena(
-                enc,self.queue.connection,self.queue.capabilities,
-                [self.queue arenaStatePtr],(isLast && isNativeLive) ? self.pendingDrawable : nil,releaseAfter);
-            if (result!=KERN_SUCCESS) {
-                self.error=iggtError(result,[NSString stringWithFormat:@"IntelGt offscreen render failed (0x%x)",result]);
-                break;
-            }
-        }
-        if (!self.error && self.pendingDrawable && !isNativeLive)
-            [self.pendingDrawable present];
-        self.status=self.error ? MTLCommandBufferStatusError : MTLCommandBufferStatusCompleted;
-        return;
-    }
+    if (!self.error && self.pendingDrawable && ![self nativePresent]) [self.pendingDrawable present];
+    self.status=self.error ? MTLCommandBufferStatusError : MTLCommandBufferStatusCompleted;
+}
+- (void)submitCompute:(BOOL)last {
     if (self.customComputeBinary) {
         IGGTFullArenaState *arena=[self.queue arenaStatePtr];
         if (!arena || !arena->arena || arena->arenaBytes<IGGT_FULL_ARENA_BYTES) {
@@ -1273,8 +1282,7 @@ id<MTLLibrary> IGGTNewStitchedLibrary(id<MTLDevice> device, MTLStitchedLibraryDe
         creq.groupCountX=(uint32_t)self.computeGridX;
         creq.groupCountY=(uint32_t)(self.computeGridY ?: 1u);
         creq.threadsPerGroup=1u;
-        NSString *cmdLabel=self.label;
-        const BOOL releaseAfter=(cmdLabel && [cmdLabel rangeOfString:@"iggt-release"].location!=NSNotFound);
+        const BOOL releaseAfter=last && [self.label containsString:@"iggt-release"];
         creq.flags=(releaseAfter ? IGGT_RENDER_FLAG_RELEASE_AFTER : 0u) |
                    (uploaded ? IGGT_FULL_FLAG_FLUSH_CODE : 0u);
         if (self.computeParamsData && self.computeParamsData.length<=sizeof(creq.paramsBits))
@@ -1292,7 +1300,6 @@ id<MTLLibrary> IGGTNewStitchedLibrary(id<MTLDevice> device, MTLStitchedLibraryDe
         }
         memcpy((uint8_t *)self.output.contents+self.outputOffset,
                arena->arena+IGGT_FULL_DATA_OFFSET+outOff,inBytes);
-        self.status=MTLCommandBufferStatusCompleted;
         return;
     }
     struct IgGtComputeLanesRequest request={};
@@ -1322,7 +1329,6 @@ id<MTLLibrary> IGGTNewStitchedLibrary(id<MTLDevice> device, MTLStitchedLibraryDe
     }
     uint8_t *output=(uint8_t *)self.output.contents+self.outputOffset;
     memcpy(output,&response,self.dispatchBytes);
-    self.status=MTLCommandBufferStatusCompleted;
 }
 - (void)waitUntilScheduled { dispatch_group_wait(_scheduled,DISPATCH_TIME_FOREVER); }
 - (void)waitUntilCompleted { dispatch_group_wait(_completed,DISPATCH_TIME_FOREVER); }

@@ -1469,6 +1469,18 @@ static NSUInteger pixelFormatBytesPerPixel(MTLPixelFormat fmt) {
     }
 }
 
+BOOL IGGTValidTextureTransfer(id<MTLTexture> texture, MTLOrigin origin, MTLSize size,
+                              NSUInteger stride, NSUInteger offset, NSUInteger length) {
+    if (![(id)texture isKindOfClass:IGGTClearTexture.class] || origin.z || size.depth!=1 ||
+        !size.width || !size.height || origin.x>texture.width || size.width>texture.width-origin.x ||
+        origin.y>texture.height || size.height>texture.height-origin.y || offset>length) return NO;
+    const NSUInteger bpp=pixelFormatBytesPerPixel(texture.pixelFormat);
+    if (!bpp || size.width>stride/bpp) return NO;
+    // Only the last row's actual pixels have to fit, not its trailing padding.
+    const NSUInteger bytes=size.width*bpp;
+    return bytes<=length-offset && size.height-1<=(length-offset-bytes)/stride;
+}
+
 id<MTLTexture> IGGTNewClearTexture(id<MTLDevice> device, MTLTextureDescriptor *descriptor) {
     if (!descriptor) return nil;
     const NSUInteger width=descriptor.width, height=descriptor.height;
