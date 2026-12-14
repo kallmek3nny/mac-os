@@ -120,10 +120,8 @@ static inline NVGspInitPayloadVerdict nvGa107BuildSystemInfo610(
         !nvGa107BootRegisterReadable(boot.bar0WidthRaw))
         return NV_GSP_INIT_PAYLOAD_SYSTEM_FACTS;
 
-    // ga100/dev_nv_xve.h NV_XVE_DBG_CYA_0_BAR0_ADDR_WIDTH and PCI Express
-    // Device Capabilities bit 28. Decode only after checking both reads.
-    const bool wide = (boot.bar0WidthRaw & (1u << 19)) != 0;
-    const bool flr = (source.pcie.device & (1u << 28)) != 0;
+    const bool wide = nvGa107Bar0Supports64Bit(boot);
+    const bool flr = nvGa107FlrSupported(source.pcie);
     const NVGspRpcU64 bases[] = {source.bar0, source.bar1, source.bar3};
     const NVGspRpcU64 sizes[] = {source.bar0Bytes, source.bar1Bytes, source.bar3Bytes};
     for (NVU32 i = 0; i < 3; ++i) {

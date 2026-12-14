@@ -30,12 +30,14 @@ enum {
     kIOPCIConfigBaseAddress0        = 0x10,
     kIOPCIConfigBaseAddress1        = 0x14,
     kIOPCIConfigBaseAddress2        = 0x18,
+    kIOPCIConfigBaseAddress3        = 0x1C,
     kIOPCIConfigSubSystemVendorID   = 0x2C,
     kIOPCIConfigSubSystemID         = 0x2E,
     kIOPCIConfigExpansionROMBase    = 0x30,
     kIOPCIConfigCapabilitiesPtr     = 0x34,
     kIOPCIConfigInterruptLine       = 0x3C,
     kIOPCIConfigInterruptPin        = 0x3D,
+    kIOPCIPCIExpressCapability      = 0x10,
 };
 
 enum {
@@ -69,6 +71,10 @@ public:
     // position in the device-memory list. The provider retains the result; the
     // caller must not release it.
     virtual IODeviceMemory *getDeviceMemoryWithRegister(UInt8 reg);
+    virtual UInt32 findPCICapability(UInt8 capabilityID, UInt8 *offset = 0);
+    virtual UInt8 getBusNumber();
+    virtual UInt8 getDeviceNumber();
+    virtual UInt8 getFunctionNumber();
 };
 
 #endif // NVSHIM_IOKIT_PCI_IOPCIDEVICE_H

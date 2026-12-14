@@ -1896,7 +1896,9 @@ MEASURED = {
     # with NV_FIRMWARE_DIR pointing to the real 65,024-byte dump.
     # Re-measured 2026-12-07 with MSVC after adding PROM revalidation and alias checks.
     #   test_nv_vbios_acquire 824 checks, 0 failures
-    "test_nv_vbios_acquire": 824,
+    # 2026-12-14: MSVC and Apple Clang, including PCIe flag provenance.
+    #   test_nv_vbios_acquire 830 checks, 0 failures
+    "test_nv_vbios_acquire": 830,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

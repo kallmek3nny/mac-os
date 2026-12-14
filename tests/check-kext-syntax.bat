@@ -568,6 +568,8 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspWprBootUcodeStageService.cpp) e
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspWprFactsObserver.cpp) else (echo   ok   NVGspWprFactsObserver.cpp)
 "!CLANG!" %FLAGS% phase0-kext/NVGspWprMetaStageService.cpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspWprMetaStageService.cpp) else (echo   ok   NVGspWprMetaStageService.cpp)
+"!CLANG!" %FLAGS% phase0-kext/NVVbiosCaptureService.cpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVVbiosCaptureService.cpp) else (echo   ok   NVVbiosCaptureService.cpp)
 "!CLANG!" %FLAGS% phase0-kext/NVPeerMapperProbe.cpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVPeerMapperProbe.cpp) else (echo   ok   NVPeerMapperProbe.cpp)
 echo.

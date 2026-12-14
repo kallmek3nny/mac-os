@@ -57,6 +57,20 @@ struct NVGa107PcieCapabilities {
     NVU32 link;
 };
 
+// PCI Express Device Capabilities bit 28 and GA100 NV_XVE_DBG_CYA_0
+// BAR0_ADDR_WIDTH bit 19. Only report a flag for a readable source word.
+static inline bool nvGa107FlrSupported(const NVGa107PcieCapabilities &pcie)
+{
+    return pcie.sampled && nvGa107BootRegisterReadable(pcie.device) &&
+           (pcie.device & (1u << 28)) != 0;
+}
+
+static inline bool nvGa107Bar0Supports64Bit(const NVGa107BootFacts &facts)
+{
+    return facts.targetConfirmed && nvGa107BootRegisterReadable(facts.bar0WidthRaw) &&
+           (facts.bar0WidthRaw & (1u << 19)) != 0;
+}
+
 // PCI Express Device Capabilities at +4 and Link Capabilities at +0x0c.
 // On GA107 these correspond to NV_XVE_DEVICE_CAPABILITY and
 // NV_XVE_LINK_CAPABILITIES. The caller finds the capability on the PCI nub.

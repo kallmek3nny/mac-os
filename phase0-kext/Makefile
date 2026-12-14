@@ -64,6 +64,7 @@ INSTALL_DIR  := /Library/Extensions
 SOURCES      := NV3050Probe.cpp NVPeerMapperProbe.cpp NVGspQueueObserver.cpp \
 	NVGspWprFactsObserver.cpp NVGspQueueBackingService.cpp NVGspBootArgsRehearsalService.cpp \
 	NVGspRmImageStageService.cpp NVGspWprBootUcodeStageService.cpp NVGspWprMetaStageService.cpp \
+	NVVbiosCaptureService.cpp \
 	IntelDisplayProbe.cpp IntelFbPresentProbe.cpp IntelSinkCandidateService.cpp \
 	IntelGtProbe.cpp IntelGtBringup.cpp IntelGtBringupSurface.cpp IntelGtPersistentSurfaces.cpp IntelGtSurfaceStageService.cpp IntelGtFill.cpp IntelGtBlitUserClient.cpp IntelGtScanout.cpp
 OBJECTS      := $(SOURCES:%.cpp=$(BUILD_DIR)/%.o)
@@ -78,6 +79,17 @@ OBJECTS      := $(SOURCES:%.cpp=$(BUILD_DIR)/%.o)
 #
 C_SOURCES    := NV3050Probe_info.c
 C_OBJECTS    := $(C_SOURCES:%.c=$(BUILD_DIR)/%.o)
+
+# Capture the RTX 3050 VBIOS independently of the combined driver. This
+# bundle has no framebuffer dependency and does not include NV3050Probe,
+# which changes PCI command state even with GSP MMIO writes disabled.
+NV_VBIOS_KEXT_NAME   := NVVbiosCapture
+NV_VBIOS_BUNDLE_ID   := local.nv3050.$(NV_VBIOS_KEXT_NAME)
+NV_VBIOS_VERSION     := 0.1.3
+NV_VBIOS_CONTENTS    := $(BUILD_DIR)/$(NV_VBIOS_KEXT_NAME).kext/Contents
+NV_VBIOS_EXECUTABLE  := $(NV_VBIOS_CONTENTS)/MacOS/$(NV_VBIOS_KEXT_NAME)
+NV_VBIOS_OBJECTS     := $(BUILD_DIR)/NVVbiosCaptureService.o
+NV_VBIOS_INFO_OBJECT := $(BUILD_DIR)/nv-vbios/$(NV_VBIOS_KEXT_NAME)_info.o
 
 SDK          := $(shell xcrun --sdk macosx --show-sdk-path)
 CXX          := $(shell xcrun --sdk macosx --find clang++)
@@ -256,6 +268,25 @@ $(BUILD_DIR)/%.o: %.c
 
 -include $(OBJECTS:.o=.d)
 -include $(C_OBJECTS:.o=.d)
+
+.PHONY: nv-vbios-kext
+nv-vbios-kext: $(NV_VBIOS_EXECUTABLE) $(NV_VBIOS_CONTENTS)/Info.plist
+	@echo "built $(NV_VBIOS_KEXT_NAME).kext"
+
+$(NV_VBIOS_INFO_OBJECT): NV3050Probe_info.c Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DKEXT_BUNDLE_ID=$(NV_VBIOS_BUNDLE_ID) \
+		'-DKEXT_BUNDLE_VERSION="$(NV_VBIOS_VERSION)"' -c $< -o $@
+
+$(NV_VBIOS_EXECUTABLE): $(NV_VBIOS_OBJECTS) $(NV_VBIOS_INFO_OBJECT)
+	@mkdir -p $(@D)
+	$(CXX) $(LDFLAGS) -o $@ $(NV_VBIOS_OBJECTS) $(NV_VBIOS_INFO_OBJECT)
+	$(call check-loadable,$@)
+
+$(NV_VBIOS_CONTENTS)/Info.plist: NVVbiosCapture-Info.plist Makefile
+	@mkdir -p $(@D)
+	plutil -convert xml1 -o $@ $<
+	@plutil -lint $@
 
 clean:
 	rm -rf $(BUILD_DIR)

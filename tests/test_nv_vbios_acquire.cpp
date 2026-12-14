@@ -2309,6 +2309,21 @@ static void testGa107BootFacts()
               pcie.sampled && device.reads == std::vector<NVU32>{0x7c, 0x84});
     checkU32("PCIe device capabilities are carried verbatim", pcie.device, 0x112c8de1);
     checkU32("PCIe link capabilities are carried verbatim", pcie.link, 0x00454d04);
+    checkTrue("PCIe FLR and BAR0 width are independent",
+              nvGa107FlrSupported(pcie) && !nvGa107Bar0Supports64Bit(facts));
+    auto width = facts;
+    width.bar0WidthRaw = 0x80000u;
+    checkTrue("64-bit BAR0 survives a valid width read", nvGa107Bar0Supports64Bit(width));
+    width.targetConfirmed = false;
+    checkTrue("unconfirmed width is unavailable", !nvGa107Bar0Supports64Bit(width));
+    checkTrue("an unsampled capability cannot advertise FLR",
+              !nvGa107FlrSupported({false, 0x10000000u, 0}));
+    for (NVU32 invalid : {0xffffffffu, 0xbadf0000u}) {
+        width = facts;
+        width.bar0WidthRaw = invalid;
+        checkTrue("refused reads cannot advertise PCIe features",
+                  !nvGa107FlrSupported({true, invalid, 0}) && !nvGa107Bar0Supports64Bit(width));
+    }
     device.reads.clear();
     const auto lastPcie = nvGa107ReadPcieCapabilities(0xf0, &BootFactDevice::read, &device);
     checkTrue("last legal PCIe capability read stays inside conventional config space",
