@@ -134,6 +134,10 @@ int main(int argc, const char **argv) {
             int rc=check(device,ctx,queue,space,97,65,i%4);
             if (rc) result=rc;
         }
+        for (unsigned i=0;i<3;++i) @autoreleasepool {
+            int rc=check(device,ctx,queue,space,1920,1080,i);
+            if (rc) result=rc;
+        }
         for (unsigned i=0;i<2;++i) @autoreleasepool {
             int rc=checkBlur(ctx,software,space,96+i,64+i,i!=0);
             if (rc) result=rc;

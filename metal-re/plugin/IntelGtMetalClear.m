@@ -4,6 +4,7 @@
 #import "IntelGtMetalClear.h"
 #import "IntelGtRenderBox.h"
 #import "IntelGtMetalCompute.h"
+#include "IntelGtTextureTiles.h"
 #include "IntelGtBlitABI.h"
 #include "IntelGtRcs3dRenderABI.h"
 #include "IntelGtRcs3dHighResABI.h"
@@ -831,7 +832,7 @@ id<MTLSamplerState> IGGTNewSamplerState(id<MTLDevice> device, MTLSamplerDescript
     if (![known isKindOfClass:[IGGTClearTexture class]] || known.device!=self.target.device ||
         !validTexFmt ||
         !(known.storedUsage&MTLTextureUsageShaderRead) ||
-        known.width>IGGT_FULL_MAX_TEX_DIM || known.height>IGGT_FULL_MAX_TEX_DIM) {
+        known.width>IGGT_FULL_MAX_WIDTH || known.height>IGGT_FULL_MAX_HEIGHT) {
         self.reject(@"Unsupported or oversized fragment texture");
         return;
     }
@@ -1480,7 +1481,9 @@ id<MTLTexture> IGGTNewClearTexture(id<MTLDevice> device, MTLTextureDescriptor *d
                         fmt==MTLPixelFormatX24_Stencil8);
     const BOOL isColor=(bpp>0 && !isDepth);
     const BOOL fitsRender=(width<=IGGT_FULL_MAX_WIDTH && height<=IGGT_FULL_MAX_HEIGHT);
-    const BOOL fitsTex=(width<=IGGT_FULL_MAX_TEX_DIM && height<=IGGT_FULL_MAX_TEX_DIM);
+    const BOOL fitsTex=(width<=IGGT_FULL_MAX_TEX_DIM && height<=IGGT_FULL_MAX_TEX_DIM) ||
+        (fitsRender && descriptor.textureType==MTLTextureType2D && descriptor.arrayLength==1 &&
+         descriptor.sampleCount==1 && descriptor.mipmapLevelCount==1 && bpp==4);
     const BOOL dimOk=isDepth ? fitsRender :
         (isColor && (((usage==0) || (usage&MTLTextureUsageRenderTarget)) ? fitsRender : fitsTex));
     const BOOL validType=(descriptor.textureType==MTLTextureType2D ||
@@ -2021,23 +2024,38 @@ typedef struct {
     uint32_t offset, pitch;
 } IGGTTextureUpload;
 
+typedef struct {
+    IGGTTileGrid grid;
+    uint32_t slot;
+} IGGTDrawTiles;
+
 static kern_return_t planTextures(IGGTClearEncoder *render, IGGTTextureUpload *uploads,
-                                  uint32_t *count, struct IgGtFullRenderRequest *req) {
+                                  uint32_t *count, struct IgGtFullRenderRequest *req,
+                                  IGGTDrawTiles *tiles, BOOL *stream) {
     uint32_t cursor=0;
     *count=0;
+    *stream=NO;
+    const struct IgGtRenderVertex3DBits *vertices=render.fullVerticesData.bytes;
+    if (render.fullVerticesData.length/sizeof(*vertices)<render->_vertexCount) return kIOReturnBadArgument;
     for (uint32_t d=0; d<render->_drawCount; ++d) {
         struct IgGtFullDrawCmd *cmd=&req->draws[d];
         *cmd=render->_fullDraws[d];
         if (!(cmd->drawFlags&IGGT_FULL_DRAW_USE_TEX)) continue;
         IGGTClearTexture *tex=d<render.drawTextures.count ? render.drawTextures[d] : nil;
         if (![tex isKindOfClass:[IGGTClearTexture class]] || !tex.width || !tex.height ||
-            tex.width>IGGT_FULL_MAX_TEX_DIM || tex.height>IGGT_FULL_MAX_TEX_DIM) return kIOReturnBadArgument;
+            tex.width>IGGT_FULL_MAX_WIDTH || tex.height>IGGT_FULL_MAX_HEIGHT) return kIOReturnBadArgument;
+        if (!iggtFitsUpload((uint32_t)tex.width,(uint32_t)tex.height)) {
+            if (tex.storedTextureType!=MTLTextureType2D || pixelFormatBytesPerPixel(tex.storedPixelFormat)!=4 ||
+                cmd->vertexStart>render->_vertexCount || cmd->vertexCount>render->_vertexCount-cmd->vertexStart ||
+                !iggtPlanTiles(cmd,vertices+cmd->vertexStart,req->width,req->height,
+                               (uint32_t)tex.width,(uint32_t)tex.height,&tiles[d].grid)) return kIOReturnUnsupported;
+            *stream=YES;
+        }
         uint32_t slot=0;
         while (slot<*count && uploads[slot].texture!=tex) ++slot;
         if (slot==*count) {
-            const uint32_t pitch=((uint32_t)tex.width*4u+63u)&~63u;
+            const uint32_t pitch=iggtTexturePitch((uint32_t)tex.width);
             const uint32_t size=pitch*(uint32_t)tex.height;
-            if (size>IGGT_FULL_TEX_BYTES-cursor) return kIOReturnNoSpace;
             if (![tex refreshSurface]) return kIOReturnIOError;
             NSData *pixels=tex.pixels;
             const NSUInteger bpp=tex.storedPixelFormat==MTLPixelFormatR8Unorm ? 1u : 4u;
@@ -2046,12 +2064,27 @@ static kern_return_t planTextures(IGGTClearEncoder *render, IGGTTextureUpload *u
             ++*count;
             cursor+=size;
         }
+        tiles[d].slot=slot;
         cmd->texOffset=uploads[slot].offset;
         cmd->texPitchBytes=uploads[slot].pitch;
         cmd->texWidth=(uint32_t)tex.width;
         cmd->texHeight=(uint32_t)tex.height;
     }
-    return KERN_SUCCESS;
+    return *stream || cursor<=IGGT_FULL_TEX_BYTES ? KERN_SUCCESS : kIOReturnNoSpace;
+}
+
+static void uploadTextureRect(uint8_t *dst, const IGGTTextureUpload *item, uint32_t x, uint32_t y,
+                              uint32_t width, uint32_t height, uint32_t pitch) {
+    const uint8_t *src=item->pixels.bytes;
+    const NSUInteger stride=item->texture.width;
+    const BOOL mono=item->texture.storedPixelFormat==MTLPixelFormatR8Unorm;
+    for (uint32_t row=0;row<height;++row) {
+        uint8_t *out=dst+row*pitch;
+        NSUInteger start=(row+y)*stride+x;
+        if (mono) {
+            for (uint32_t i=0;i<width;++i) memset(out+4*i,src[start+i],4);
+        } else memcpy(out,src+4*start,width*4u);
+    }
 }
 
 static uint32_t uploadTextures(IGGTFullArenaState *arena, const IGGTTextureUpload *uploads, uint32_t count) {
@@ -2063,17 +2096,8 @@ static uint32_t uploadTextures(IGGTFullArenaState *arena, const IGGTTextureUploa
         // Match the actual snapshot held by this pass, even across queues.
         if (i<arena->textureCount && arena->textureOffsets[i]==item->offset &&
             arena->textures[i]==tex && arena->snapshots[i]==item->pixels) continue;
-        const uint8_t *src=item->pixels.bytes;
         uint8_t *dst=arena->arena+IGGT_FULL_TEX_OFFSET+item->offset;
-        for (NSUInteger row=0; row<tex.height; ++row) {
-            uint8_t *out=dst+row*item->pitch;
-            if (tex.storedPixelFormat==MTLPixelFormatR8Unorm) {
-                for (NSUInteger x=0; x<tex.width; ++x)
-                    memset(out+4*x,src[row*tex.width+x],4);
-            } else {
-                memcpy(out,src+row*tex.width*4u,tex.width*4u);
-            }
-        }
+        uploadTextureRect(dst,item,0,0,(uint32_t)tex.width,(uint32_t)tex.height,item->pitch);
         arena->textures[i]=tex;
         arena->snapshots[i]=item->pixels;
         arena->textureOffsets[i]=item->offset;
@@ -2083,9 +2107,78 @@ static uint32_t uploadTextures(IGGTFullArenaState *arena, const IGGTTextureUploa
     return dirtyEnd;
 }
 
-// Full-Metal (up to 1280x720 HD, 64 draws, 65,528 vertices, custom compiled
-// Tiger Lake 12p1 VS/PS shaders, 3DSTATE_CONSTANT_PS push constants, multi-
-// texture, GPU clear quad, and up to 1920x1080 live eDP present) via Selector 20!
+static kern_return_t submitFullRequest(io_connect_t connection, const struct IgGtFullRenderRequest *req) {
+    struct IgGtFullRenderResponse resp={};
+    size_t outBytes=sizeof(resp);
+    const kern_return_t status=IOConnectCallStructMethod(connection,IGGT_FULL_RENDER_SELECTOR,
+        req,sizeof(*req),&resp,&outBytes);
+    if (status!=KERN_SUCCESS) return status;
+    if (outBytes!=sizeof(resp) || resp.width!=req->width || resp.height!=req->height ||
+        ((req->flags&IGGT_HIGHRES_FLAG_PRESENT_SCANOUT) && resp.presented!=1u)) return kIOReturnUnderrun;
+    return KERN_SUCCESS;
+}
+
+// Each synchronous request retires before the same upload region is reused.
+// Keep color and depth resident. Only the first request may clear and only
+// the last may expose the result or release the context.
+static kern_return_t streamTiles(io_connect_t connection, IGGTFullArenaState *arena,
+    const struct IgGtFullRenderRequest *pass, const IGGTDrawTiles *tiles,
+    const IGGTTextureUpload *uploads, const struct IgGtRenderVertex3DBits *vertices) {
+    NSMutableData *storage=[NSMutableData dataWithLength:sizeof(*pass)];
+    if (!storage) return kIOReturnNoMemory;
+    struct IgGtFullRenderRequest *req=storage.mutableBytes;
+    memcpy(req,pass,offsetof(struct IgGtFullRenderRequest,draws));
+    req->drawCount=1;
+    arena->textureCount=0;
+    const uint32_t finalFlags=IGGT_FULL_FLAG_READBACK_COLOR|IGGT_RENDER_FLAG_RELEASE_AFTER|
+        IGGT_HIGHRES_FLAG_PRESENT_SCANOUT|IGGT_HIGHRES_FLAG_PRESENT_LINEAR;
+    for (uint32_t d=0;d<pass->drawCount;++d) {
+        const IGGTTileGrid *grid=&tiles[d].grid;
+        const uint32_t count=grid->columns*grid->rows ?: 1;
+        for (uint32_t i=0;i<count;++i) {
+            const BOOL first=!d && !i, last=d+1==pass->drawCount && i+1==count;
+            req->flags=pass->flags;
+            if (!last) req->flags&=~finalFlags;
+            if (!first) {
+                req->loadAction=IGGT_LOAD_ACTION_LOAD;
+                req->flags&=~(IGGT_FULL_FLAG_GPU_CLEAR|IGGT_FULL_FLAG_FLUSH_CODE);
+                req->flushCodeOffset=req->flushCodeBytes=0;
+            }
+            struct IgGtFullDrawCmd *cmd=&req->draws[0];
+            *cmd=pass->draws[d];
+            req->flushTexBytes=0;
+            if (cmd->drawFlags&IGGT_FULL_DRAW_USE_TEX) {
+                const IGGTTextureUpload *item=&uploads[tiles[d].slot];
+                uint32_t x=0,y=0;
+                if (grid->columns) {
+                    const IGGTTileSpan u=grid->x[i%grid->columns],v=grid->y[i/grid->columns];
+                    x=u.origin; y=v.origin;
+                    cmd->scissorEnable=1;
+                    cmd->scissorMinX=u.first; cmd->scissorMaxX=u.last;
+                    cmd->scissorMinY=v.first; cmd->scissorMaxY=v.last;
+                    struct IgGtRenderVertex3DBits *dst=(void *)(arena->arena+IGGT_FULL_DATA_OFFSET);
+                    for (uint32_t j=cmd->vertexStart;j<cmd->vertexStart+cmd->vertexCount;++j) {
+                        float uv[2];
+                        memcpy(uv,&vertices[j].a0Bits,sizeof(uv));
+                        dst[j].a0Bits=floatBits((uv[0]*cmd->texWidth-x)/u.size);
+                        dst[j].a1Bits=floatBits((uv[1]*cmd->texHeight-y)/v.size);
+                    }
+                    cmd->texWidth=u.size; cmd->texHeight=v.size;
+                    cmd->texPitchBytes=iggtTexturePitch(u.size);
+                }
+                cmd->texOffset=0;
+                uploadTextureRect(arena->arena+IGGT_FULL_TEX_OFFSET,item,x,y,cmd->texWidth,cmd->texHeight,cmd->texPitchBytes);
+                req->flags|=IGGT_FULL_FLAG_FLUSH_TEX;
+                req->flushTexBytes=cmd->texPitchBytes*cmd->texHeight;
+            }
+            const kern_return_t status=submitFullRequest(connection,req);
+            if (status!=KERN_SUCCESS) return status;
+        }
+    }
+    return KERN_SUCCESS;
+}
+
+// Full Metal, up to 1920x1080 via selector 20.
 kern_return_t IGGTSubmitFullRenderRcs(id<MTLRenderCommandEncoder> encoder, io_connect_t connection,
     IGGTFullArenaState *arenaState, id<MTLDrawable> drawable, BOOL releaseAfter) {
     IGGTClearEncoder *render=(IGGTClearEncoder *)encoder;
@@ -2140,8 +2233,10 @@ kern_return_t IGGTSubmitFullRenderRcs(id<MTLRenderCommandEncoder> encoder, io_co
     }
 
     IGGTTextureUpload uploads[IGGT_FULL_MAX_DRAWS]={};
+    IGGTDrawTiles tiles[IGGT_FULL_MAX_DRAWS]={};
+    BOOL stream=NO;
     uint32_t uploadCount=0;
-    const kern_return_t plan=planTextures(render,uploads,&uploadCount,req);
+    const kern_return_t plan=planTextures(render,uploads,&uploadCount,req,tiles,&stream);
     if (plan!=KERN_SUCCESS) return plan;
 
     // When loadAction == LOAD, upload existing render target pixels into COLOR arena.
@@ -2203,24 +2298,19 @@ kern_return_t IGGTSubmitFullRenderRcs(id<MTLRenderCommandEncoder> encoder, io_co
         req->flushCodeOffset=dirtyCodeMin;
         req->flushCodeBytes=dirtyCodeMax-dirtyCodeMin;
     }
-    const uint32_t dirtyTexMax=uploadTextures(arenaState,uploads,uploadCount);
-    if (dirtyTexMax>0u) {
-        req->flags|=IGGT_FULL_FLAG_FLUSH_TEX;
-        req->flushTexOffset=0u;
-        req->flushTexBytes=dirtyTexMax;
+    kern_return_t status;
+    if (stream) {
+        status=streamTiles(connection,arenaState,req,tiles,uploads,render.fullVerticesData.bytes);
+    } else {
+        const uint32_t dirtyTexMax=uploadTextures(arenaState,uploads,uploadCount);
+        if (dirtyTexMax>0u) {
+            req->flags|=IGGT_FULL_FLAG_FLUSH_TEX;
+            req->flushTexBytes=dirtyTexMax;
+        }
+        status=submitFullRequest(connection,req);
     }
-
-    struct IgGtFullRenderResponse resp={};
-    size_t outBytes=sizeof(resp);
-    const kern_return_t status=IOConnectCallStructMethod(connection,IGGT_FULL_RENDER_SELECTOR,
-        req,sizeof(*req),&resp,&outBytes);
     if (releaseAfter || status!=KERN_SUCCESS) arenaState->textureCount=0;
     if (status!=KERN_SUCCESS) return status;
-    if (outBytes!=sizeof(resp) || resp.width!=req->width || resp.height!=req->height ||
-        (live && resp.presented!=1u)) {
-        arenaState->textureCount=0;
-        return kIOReturnUnderrun;
-    }
     if (!live) {
         const NSUInteger rowBytes=width*4u;
         NSMutableData *outPixels=[NSMutableData dataWithLength:rowBytes*height];
