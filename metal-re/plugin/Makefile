@@ -87,6 +87,20 @@ build/probe-window-pixels: probe-window-pixels.m build/probe-own-window.o $(DEVI
 	mkdir -p build
 	xcrun clang $(FLAGS) $< build/probe-own-window.o $(FRAMEWORKS) -framework AppKit -framework QuartzCore -framework ScreenCaptureKit -framework CoreGraphics -o $@
 
+build/Compositor: IntelGtCompositor.m IntelGtCompositor.h probe-device.h $(DEVICE_HEADERS)
+	mkdir -p build
+	xcrun clang $(FLAGS) $< $(FRAMEWORKS) -o $@
+
+build/SurfaceApp: probe-compositor.m IntelGtCompositor.h build/probe-own-window.o
+	xcrun clang $(FLAGS) $< build/probe-own-window.o -framework Foundation -framework IOSurface -framework AppKit -framework QuartzCore -framework ScreenCaptureKit -framework CoreGraphics -o $@
+
+.PHONY: test-compositor
+test-compositor: build/SurfaceApp.app/Contents/MacOS/SurfaceApp
+	./$<
+
+build/SurfaceApp.app/Contents/MacOS/SurfaceApp: build/SurfaceApp build/Compositor build-compositor.py Makefile
+	python3 build-compositor.py build/SurfaceApp build/Compositor
+
 build/test-device-admission: test-device-admission.m
 	mkdir -p build
 	xcrun clang $(FLAGS) $< $(FRAMEWORKS) -o $@
