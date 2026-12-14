@@ -1861,7 +1861,9 @@ MEASURED = {
     # Measured 2026-11-03 with MSVC: after tests\build-msvc.bat (104/104 ctest
     # passed), tests/build/test_nv_gsp_init_rpc_plan.exe exited 0 with
     #   test_nv_gsp_init_rpc_plan 89 checks, 0 failures
-    "test_nv_gsp_init_rpc_plan": 89,
+    # 2026-12-14: optimized g++ run with GA107 PCIe facts and BAR extents, exit 0.
+    #   test_nv_gsp_init_rpc_plan 110 checks, 0 failures
+    "test_nv_gsp_init_rpc_plan": 110,
     # NV-GSP-FWSEC-PARSE (t-7c8233): host suite for
     # phase0-kext/NVGspFwsecVbios.hpp. It was registered in tests/CMakeLists.txt
     # without a floor entry, so test_every_suite_on_disk_has_a_recorded_count

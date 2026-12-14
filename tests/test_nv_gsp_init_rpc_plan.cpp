@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include "NVGspInitRpcPlan.hpp"
+#include "NVGspInitPayload610.hpp"
 
 static int gChecks=0, gFailures=0;
 static void check(const char *label, bool ok) {
@@ -173,6 +174,83 @@ static void testVerdicts(void) {
         std::strcmp(nvGspInitRpcPlanVerdictName(NV_GSP_INIT_RPC_PLAN_LIMIT),"unknown")==0);
 }
 
+static void testSystemInfo610(void) {
+    std::printf("\nGA107 system-info payload from PCIe and boot observations\n");
+    NVGa107SystemInfo610Source source={};
+    source.boot.pciVendorId=0x10de;
+    source.boot.pciDeviceId=0x25a2;
+    source.boot.targetConfirmed=true;
+    source.boot.chipId0=0x177000a1;
+    source.boot.boot42=0x177010a1;
+    source.boot.bar0WidthRaw=0x80000;
+    source.pcie={true,0x10000000,0x12345678};
+    source.pciId=0x25a210de;
+    source.pciSubsystem=0x13141462;
+    source.pciClassRevision=0x030200a1;
+    source.pciBus=2;
+    source.bar0=0xff000000;
+    source.bar0Bytes=0x1000000;
+    source.bar1=0x100000000ull;
+    source.bar1Bytes=0x10000000;
+    source.bar3=0x110000000ull;
+    source.bar3Bytes=0x2000000;
+    source.hostPageSize=4096;
+    source.maxUserVa=0x800000000000ull;
+    source.topologyKnown=true;
+    unsigned char wire[953];
+    std::memset(wire,0xcc,sizeof(wire));
+    check("adjacent BARs and direct root port accepted",
+          nvGa107BuildSystemInfo610(source,wire,952)==NV_GSP_INIT_PAYLOAD_OK && wire[952]==0xcc);
+    const unsigned char flags[]={0,1,1,0}, link[]={0x78,0x56,0x34,0x12};
+    check("FLR, 64-bit BAR0 and link are from the capability words",
+          !std::memcmp(wire+124,flags,4) && !std::memcmp(wire+900,link,4));
+    source.pcie.device=0xefffffff;
+    source.boot.bar0WidthRaw=0xfff7ffff;
+    source.behindBridge=true;
+    check("32-bit BAR0 can end at 4 GiB with FLR absent",
+          nvGa107BuildSystemInfo610(source,wire,952)==NV_GSP_INIT_PAYLOAD_OK &&
+          wire[124]==1 && wire[125]==0 && wire[126]==0);
+
+    unsigned char original[sizeof(wire)];
+    std::memcpy(original,wire,sizeof(wire));
+    const auto refuse=[&](const char *label,const NVGa107SystemInfo610Source &bad){
+        check(label,nvGa107BuildSystemInfo610(bad,wire,952)==NV_GSP_INIT_PAYLOAD_SYSTEM_FACTS &&
+                    !std::memcmp(wire,original,sizeof(wire)));
+    };
+    auto bad=source;
+    bad.pciId^=1u<<16; refuse("different PCI device",bad);
+    bad=source; bad.boot.boot42=0; refuse("stale target confirmation",bad);
+    bad=source; bad.boot.targetConfirmed=false; refuse("target not confirmed",bad);
+    bad=source; bad.topologyKnown=false; refuse("unknown bridge topology",bad);
+    bad=source; bad.pcie.sampled=false; refuse("missing PCIe capability",bad);
+    bad=source; bad.pcie.device=0xffffffff; refuse("unreadable FLR",bad);
+    bad=source; bad.pcie.link=0xbadf0002; refuse("unreadable link",bad);
+    bad=source; bad.boot.bar0WidthRaw=0xbadf0010; refuse("unreadable BAR0 width",bad);
+    bad=source; bad.bar0=0x120000000ull; refuse("BAR0 exceeds 32-bit width",bad);
+    bad=source; bad.bar1=0xf0000000; refuse("BAR1 starts below and overlaps BAR0",bad);
+    bad=source; bad.bar3-=4096; refuse("BAR3 overlaps end of BAR1",bad);
+    bad=source; bad.bar1Bytes=0; refuse("missing BAR1 extent",bad);
+    bad=source; bad.bar3=~0xfffull; refuse("BAR3 extent wraps",bad);
+    check("refuse output inside observations",
+          nvGa107BuildSystemInfo610(source,reinterpret_cast<unsigned char *>(&source),952)==NV_GSP_INIT_PAYLOAD_ALIAS);
+
+    const NVGspRegistry610Entry entry={"A",2,NV_GSP_REGISTRY_610_DWORD,0x12345678,nullptr,0};
+    NVU32 written=0;
+    unsigned char registry[26]={};
+    check("one inline DWORD with a NUL-terminated name",
+          nvGspBuildRegistry610(&entry,1,registry,sizeof(registry),&written)==NV_GSP_INIT_PAYLOAD_OK &&
+          written==26 && registry[0]==26 && registry[4]==1 && registry[8]==24 && registry[12]==1 &&
+          registry[16]==0x78 && registry[19]==0x12 && registry[20]==4 && registry[24]=='A' && registry[25]==0);
+    NVGspInitRpcFramePlan plan={};
+    check("actual encoded payload lengths fit both RPCs",
+          nvGspPlanInitRpcsNoCc(0,NV_GSP_SYSTEM_INFO_610_BYTES,written,&plan)==NV_GSP_INIT_RPC_PLAN_OK &&
+          plan.steps[0].frame.parameterBytes==952 && plan.steps[1].frame.parameterBytes==26);
+    const NVGspInitPayload610Expected expected={original,registry,written};
+    check("independent system-info copy matches",nvGspValidateInitPayload610(expected,72,wire,952)==NV_GSP_INIT_PAYLOAD_OK);
+    wire[900]^=1;
+    check("modified link is refused",nvGspValidateInitPayload610(expected,72,wire,952)==NV_GSP_INIT_PAYLOAD_WIRE_MISMATCH);
+}
+
 int main(void) {
     std::printf("NVGspInitRpcPlan.hpp -- GSP init RPC send-order rehearsal\n");
     testConstants();
@@ -182,6 +260,7 @@ int main(void) {
     testPayloadBounds();
     testRefusalsAndPrecedence();
     testVerdicts();
+    testSystemInfo610();
     std::printf("\n%d checks, %d failures\n",gChecks,gFailures);
     return gFailures?1:0;
 }

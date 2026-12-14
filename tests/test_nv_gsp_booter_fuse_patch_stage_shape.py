@@ -28,7 +28,7 @@ for token in [
 # require the parsed Booter ucode ID to equal the observed SEC2 ucode ID.
 for token in [
     'nvGspBooterFuseObservationIsCanonical(',
-    'observation->rawFuse == 0xffffffffu',
+    '!nvGspBooterFuseWordReadable(observation->rawFuse)',
     'observation->fuseVersion ==',
     'nvGspBooterFuseVersionFromMask(observation->rawFuse)',
     'patch.ucodeId != observation->ucodeId',

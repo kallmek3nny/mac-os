@@ -32,8 +32,9 @@ required_planner = {
     "source-backed SEC2 base": "NV_GSP_GA107_SEC2_UCODE_VERSION_BASE_REG      0x00824140u",
     "1-indexed lower bound": "NV_GSP_GA107_SEC2_UCODE_FIRST_ID              1u",
     "16-entry upper bound": "NV_GSP_GA107_SEC2_UCODE_LAST_ID               16u",
-    "all-ones refusal": "rawFuse == 0xffffffffu",
-    "zero remains valid": "zero fuse bitmask to version zero",
+    "readable fuse includes zero and excludes BAR and privilege errors":
+        "return rawFuse != 0xffffffffu && (rawFuse & 0xffff0000u) != 0xbadf0000u;",
+    "decoder rejects unreadable words": "if (!nvGspBooterFuseWordReadable(rawFuse))",
 }
 for label, needle in required_planner.items():
     if needle not in planner:

@@ -456,6 +456,8 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspRpcTransaction.hpp) else (echo 
 REM NVGspInitRpcPlan.hpp, dependency-free (t-ee79e7, NV-GSP-INIT-RPCS-GAP, gap row 13).
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspInitRpcPlan.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspInitRpcPlan.hpp) else (echo   ok   NVGspInitRpcPlan.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspInitPayload610.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspInitPayload610.hpp) else (echo   ok   NVGspInitPayload610.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspStatusQueueInit.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspStatusQueueInit.hpp) else (echo   ok   NVGspStatusQueueInit.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspWprBootDma.hpp
