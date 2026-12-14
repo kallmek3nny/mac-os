@@ -17,6 +17,9 @@ static void setPipelineError(NSError **error, NSString *reason) {
 // This class symbol and the inherited init are available on Intel 25G342.
 // No inherited ivar offsets are used.
 @interface _MTLDevice : NSObject
+- (id<MTLTexture>)newSharedTextureWithHandle:(MTLSharedTextureHandle *)handle;
+- (id<MTLSharedEvent>)newSharedEvent;
+- (id<MTLSharedEvent>)newSharedEventWithHandle:(MTLSharedEventHandle *)handle;
 @end
 
 @interface IntelGtMetalDevice : _MTLDevice <MTLDevice> {
@@ -264,11 +267,12 @@ static void setPipelineError(NSError **error, NSString *reason) {
 }
 - (id<MTLFence>)newFence { return IGGTNewFence(self); }
 - (id<MTLEvent>)newEvent { return IGGTNewEvent(self); }
-- (id<MTLSharedEvent>)newSharedEvent { return IGGTNewSharedEvent(self); }
+// Tahoe's native shared events provide CPU waits, listener queues and XPC
+// handles backed by the same timeline in every participating process.
+- (id<MTLSharedEvent>)newSharedEvent { return [super newSharedEvent]; }
 - (id<MTLSharedEvent>)newSharedEventWithHandle:(MTLSharedEventHandle *)sharedEventHandle {
-    (void)sharedEventHandle;
-    // Importing another process's event requires a shared backing object.
-    return nil;
+    if (![sharedEventHandle isKindOfClass:MTLSharedEventHandle.class]) return nil;
+    return [super newSharedEventWithHandle:sharedEventHandle];
 }
 - (id<MTLHeap>)newHeapWithDescriptor:(MTLHeapDescriptor *)descriptor {
     return IGGTNewHeap(self,descriptor);
@@ -334,6 +338,30 @@ static void setPipelineError(NSError **error, NSString *reason) {
 }
 - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor {
     return (_iggtMultiClient || [self clearAvailable]) ? IGGTNewClearTexture(self,descriptor) : nil;
+}
+- (BOOL)supportsSharedTextureHandles {
+    return _iggtMultiClient && IOObjectConformsTo(_iggtService,"IntelGtAcceleratorBridge") &&
+           [MTLSharedTextureHandle instancesRespondToSelector:NSSelectorFromString(@"initWithIOSurface:label:")];
+}
+// _MTLDevice adds the Metal descriptor and registry ID to these mutable
+// creation properties before allocating the surface and importing its handle.
+- (NSMutableDictionary *)copyIOSurfaceSharedTextureProperties:(MTLTextureDescriptor *)desc {
+    if (![self supportsSharedTextureHandles] || !IGGTSharedTextureLayout(desc)) return nil;
+    const size_t pitch=IOSurfaceAlignProperty(kIOSurfaceBytesPerRow,desc.width*4);
+    if (pitch<desc.width*4 || pitch>SIZE_MAX/desc.height) return nil;
+    const size_t bytes=IOSurfaceAlignProperty(kIOSurfaceAllocSize,pitch*desc.height);
+    if (bytes<pitch*desc.height) return nil;
+    const uint32_t format=desc.pixelFormat==MTLPixelFormatBGRA8Unorm ? 'BGRA' : 'RGBA';
+    return [@{(id)kIOSurfaceWidth:@(desc.width),(id)kIOSurfaceHeight:@(desc.height),
+              (id)kIOSurfaceBytesPerRow:@(pitch),(id)kIOSurfaceBytesPerElement:@4,
+              (id)kIOSurfaceAllocSize:@(bytes),(id)kIOSurfacePixelFormat:@(format),
+              @"IntelGtSharedTextureABI":@1} mutableCopy];
+}
+- (id<MTLTexture>)newSharedTextureWithHandle:(MTLSharedTextureHandle *)handle {
+    if (![self supportsSharedTextureHandles] || ![handle isKindOfClass:MTLSharedTextureHandle.class] ||
+        handle.device.registryID!=self.registryID) return nil;
+    id<MTLTexture> texture=[super newSharedTextureWithHandle:handle];
+    return texture.isShareable ? texture : nil;
 }
 - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor
                                  iosurface:(IOSurfaceRef)iosurface plane:(NSUInteger)plane {

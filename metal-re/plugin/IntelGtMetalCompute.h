@@ -126,7 +126,6 @@ id<MTLBuffer> IGGTNewBufferWithBytesNoCopy(id<MTLDevice> device, void *pointer, 
                                            void (^deallocator)(void *, NSUInteger));
 id<MTLFence> IGGTNewFence(id<MTLDevice> device);
 id<MTLEvent> IGGTNewEvent(id<MTLDevice> device);
-id<MTLSharedEvent> IGGTNewSharedEvent(id<MTLDevice> device);
 id<MTLHeap> IGGTNewHeap(id<MTLDevice> device, MTLHeapDescriptor *descriptor);
 id<MTLLibrary> IGGTNewLibraryWithData(id<MTLDevice> device, dispatch_data_t data, NSError **error);
 id<MTLLibrary> IGGTNewStitchedLibrary(id<MTLDevice> device, MTLStitchedLibraryDescriptor *descriptor,

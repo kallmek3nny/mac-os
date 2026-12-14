@@ -14,12 +14,19 @@
 
 static NSUInteger pixelFormatBytesPerPixel(MTLPixelFormat fmt);
 
+// Intel Tahoe 25G342 Metal.framework. The framework retains the IOSurface
+// and resolves the handle's device from the original creation properties.
+@interface MTLSharedTextureHandle (IntelGtSurface)
+- (instancetype)initWithIOSurface:(IOSurfaceRef)surface label:(NSString *)label;
+@end
+
 @interface IGGTClearTexture : NSObject {
 @public
     IOSurfaceRef _iosurface;
     NSUInteger _surfacePlane;
     uint32_t _surfaceSeed;
     BOOL _surfaceValid;
+    BOOL _shareable;
 }
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic) NSUInteger width;
@@ -191,7 +198,7 @@ static void copyTextureRow(uint8_t *dst, const uint8_t *src, NSUInteger count, M
 }
 - (IOSurfaceRef)iosurface { return _iosurface; }
 - (NSUInteger)iosurfacePlane { return _surfacePlane; }
-- (BOOL)isDrawable { return _iosurface!=NULL; }
+- (BOOL)isDrawable { return _iosurface!=NULL && !_shareable; }
 - (BOOL)isCompressed { return NO; }
 - (NSUInteger)numFaces { return 1; }
 - (NSUInteger)rotation { return 0; }
@@ -235,7 +242,7 @@ static void copyTextureRow(uint8_t *dst, const uint8_t *src, NSUInteger count, M
 - (id<MTLBuffer>)buffer { return nil; }
 - (NSUInteger)bufferOffset { return 0; }
 - (NSUInteger)bufferBytesPerRow { return 0; }
-- (BOOL)isShareable { return _iosurface!=NULL; }
+- (BOOL)isShareable { return _shareable; }
 - (MTLResourceID)gpuResourceID { MTLResourceID rid={ (uint64_t)(uintptr_t)self }; return rid; }
 - (id<MTLTexture>)parentTexture { return nil; }
 - (NSUInteger)parentRelativeLevel { return 0; }
@@ -243,7 +250,12 @@ static void copyTextureRow(uint8_t *dst, const uint8_t *src, NSUInteger count, M
 - (id<MTLResource>)rootResource { return nil; }
 - (id<MTLTexture>)remoteStorageTexture { return nil; }
 - (NSInteger)sparseTextureTier { return 0; }
-- (MTLSharedTextureHandle *)newSharedTextureHandle { return nil; }
+- (MTLSharedTextureHandle *)newSharedTextureHandle {
+    if (!_shareable || !_iosurface || ![MTLSharedTextureHandle instancesRespondToSelector:
+        @selector(initWithIOSurface:label:)]) return nil;
+    MTLSharedTextureHandle *handle=[[MTLSharedTextureHandle alloc] initWithIOSurface:_iosurface label:self.label];
+    return handle.device.registryID==self.device.registryID ? handle : nil;
+}
 - (id<MTLTexture>)newRemoteTextureViewForDevice:(id<MTLDevice>)d { (void)d; return nil; }
 - (id<MTLTexture>)newTextureViewWithPixelFormat:(MTLPixelFormat)fmt {
     if (!pixelFormatBytesPerPixel(fmt) ||
@@ -1526,6 +1538,19 @@ id<MTLTexture> IGGTNewClearTexture(id<MTLDevice> device, MTLTextureDescriptor *d
     return texture.pixels ? (id<MTLTexture>)texture : nil;
 }
 
+BOOL IGGTSharedTextureLayout(MTLTextureDescriptor *d) {
+    if (!d || d.textureType!=MTLTextureType2D ||
+        (d.pixelFormat!=MTLPixelFormatBGRA8Unorm && d.pixelFormat!=MTLPixelFormatRGBA8Unorm) ||
+        !d.width || !d.height || d.width>IGGT_FULL_MAX_WIDTH || d.height>IGGT_FULL_MAX_HEIGHT ||
+        d.storageMode!=MTLStorageModePrivate || d.depth!=1 || d.arrayLength!=1 ||
+        d.sampleCount!=1 || d.mipmapLevelCount!=1 || d.cpuCacheMode!=MTLCPUCacheModeDefaultCache ||
+        d.compressionType!=MTLTextureCompressionTypeLossless || d.hazardTrackingMode==MTLHazardTrackingModeUntracked ||
+        (d.usage&~(MTLTextureUsageShaderRead|MTLTextureUsageRenderTarget))) return NO;
+    const MTLTextureSwizzleChannels s=d.swizzle;
+    return s.red==MTLTextureSwizzleRed && s.green==MTLTextureSwizzleGreen &&
+           s.blue==MTLTextureSwizzleBlue && s.alpha==MTLTextureSwizzleAlpha;
+}
+
 id<MTLTexture> IGGTNewClearTextureWithIOSurface(id<MTLDevice> device, MTLTextureDescriptor *descriptor,
     IOSurfaceRef iosurface, NSUInteger plane) {
     if (!iosurface || !descriptor || plane>=MAX((size_t)1,IOSurfaceGetPlaneCount(iosurface)) ||
@@ -1537,11 +1562,24 @@ id<MTLTexture> IGGTNewClearTextureWithIOSurface(id<MTLDevice> device, MTLTexture
         IOSurfaceGetWidthOfPlane(iosurface,plane)<descriptor.width ||
         IOSurfaceGetHeightOfPlane(iosurface,plane)<descriptor.height ||
         IOSurfaceGetBytesPerRowOfPlane(iosurface,plane)/bpp<descriptor.width) return nil;
+    BOOL shareable=NO;
+    if (descriptor.storageMode==MTLStorageModePrivate && plane==0) {
+        id props=CFBridgingRelease(IOSurfaceCopyValue(iosurface,CFSTR("CreationProperties")));
+        if ([props isKindOfClass:NSDictionary.class] && [props[@"IntelGtSharedTextureABI"] isEqual:@1]) {
+            if (!IGGTSharedTextureLayout(descriptor) || ![props[@"kMetalRegistryID"] isEqual:@(device.registryID)] ||
+                IOSurfaceGetPlaneCount(iosurface) || IOSurfaceGetWidth(iosurface)!=descriptor.width ||
+                IOSurfaceGetHeight(iosurface)!=descriptor.height ||
+                IOSurfaceGetPixelFormat(iosurface)!=(descriptor.pixelFormat==MTLPixelFormatBGRA8Unorm ? 'BGRA' : 'RGBA') ||
+                IOSurfaceGetAllocSize(iosurface)/descriptor.height<IOSurfaceGetBytesPerRow(iosurface)) return nil;
+            shareable=YES;
+        }
+    }
     IGGTClearTexture *tex=(IGGTClearTexture *)IGGTNewClearTexture(device,descriptor);
     if (!tex) return nil;
     CFRetain(iosurface);
     tex->_iosurface=iosurface;
     tex->_surfacePlane=plane;
+    tex->_shareable=shareable;
     return (id<MTLTexture>)tex;
 }
 

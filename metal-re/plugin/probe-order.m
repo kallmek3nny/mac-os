@@ -63,12 +63,15 @@ static int events(id<MTLCommandQueue> producer, id<MTLRenderPipelineState> pipel
     MTLSharedEventListener *listener=[[MTLSharedEventListener alloc] initWithDispatchQueue:callbacks];
     __block unsigned hits=0;
     __block uint64_t observed=0;
+    dispatch_semaphore_t delivered=dispatch_semaphore_create(0);
     [shared notifyListener:listener atValue:7 block:^(id<MTLSharedEvent> e,uint64_t value) {
         if (e.signaledValue>=value) observed=value;
         ++hits;
+        dispatch_semaphore_signal(delivered);
     }];
-    dispatch_sync(callbacks,^{});
-    if (hits) { fprintf(stderr,"Event listener fired before signal\n"); return 11; }
+    if (!dispatch_semaphore_wait(delivered,dispatch_time(DISPATCH_TIME_NOW,20*NSEC_PER_MSEC))) {
+        fprintf(stderr,"Event listener fired before signal\n"); return 11;
+    }
     memset(result.contents,0xa5,Bytes);
     id<MTLCommandBuffer> read=[consumer commandBuffer];
     [read encodeWaitForEvent:ready value:1];
@@ -92,9 +95,12 @@ static int events(id<MTLCommandQueue> producer, id<MTLRenderPipelineState> pipel
     if (shared.signaledValue!=8) return 17;
     [shared notifyListener:listener atValue:8 block:^(id<MTLSharedEvent> e,uint64_t value) {
         if (value==8 && e.signaledValue>=8) ++hits;
+        dispatch_semaphore_signal(delivered);
     }];
+    for (unsigned i=0;i<2;++i)
+        if (dispatch_semaphore_wait(delivered,dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC))) return 18;
     dispatch_sync(callbacks,^{});
-    if (hits!=2 || observed!=8) return 18;
+    if (hits!=2 || observed!=7) return 18;
     id<MTLCommandBuffer> signal=[producer commandBuffer];
     [signal encodeSignalEvent:shared value:9];
     [signal commit];

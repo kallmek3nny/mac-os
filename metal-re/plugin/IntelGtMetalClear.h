@@ -19,6 +19,7 @@ typedef struct {
 } IGGTRenderUniforms3D;
 
 id<MTLTexture> IGGTNewClearTexture(id<MTLDevice> device, MTLTextureDescriptor *descriptor);
+BOOL IGGTSharedTextureLayout(MTLTextureDescriptor *descriptor);
 BOOL IGGTValidTextureTransfer(id<MTLTexture> texture, MTLOrigin origin, MTLSize size,
                               NSUInteger stride, NSUInteger offset, NSUInteger length);
 id<MTLTexture> IGGTNewClearTextureWithIOSurface(id<MTLDevice> device, MTLTextureDescriptor *descriptor,
