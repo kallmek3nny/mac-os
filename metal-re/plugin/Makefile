@@ -11,7 +11,7 @@ ENCODER_SOURCES := IntelGtMetalCompute.m IntelGtMetalClear.m IntelGtImageKernels
 DEVICE_SOURCES := IntelGtMetalDevice.m $(ENCODER_SOURCES)
 DEVICE_HEADERS := IntelGtMetalCompute.h IntelGtMetalClear.h IntelGtTextureTiles.h IntelGtImageKernels.h IntelGtRenderBox.h IntelGtShaderCompiler.h IntelGtAirCompiler.h $(ABI_HEADERS)/IntelGtBlitABI.h $(RCS_ABI_HEADERS)/IntelGtRcsTriangleABI.h $(RCS_ABI_HEADERS)/IntelGtRcs3dRenderABI.h $(RCS_ABI_HEADERS)/IntelGtRcs3dHighResABI.h $(RCS_ABI_HEADERS)/IntelGtRcsFullMetalABI.h
 
-.PHONY: all test test-live
+.PHONY: all test test-live test-app test-app-installed
 all: $(CONTENTS)/MacOS/$(NAME) $(CONTENTS)/Info.plist build/probe build/compute build/clear build/triangle build/rcs-triangle build/rcs-3d-suite build/live-cube build/full-metal-demo build/system-metal-suite build/metal-window-app build/probe-metallib-air build/probe-quartzcore-metal build/trace.dylib
 
 test: all build/test-device build/test-compute
@@ -54,6 +54,19 @@ build/probe-desktop: probe-desktop.m $(DEVICE_HEADERS)
 build/probe-order: probe-order.m $(DEVICE_HEADERS)
 	mkdir -p build
 	xcrun clang $(FLAGS) $< $(FRAMEWORKS) -o $@
+
+# Set AIR_FIXTURE to the same air_scale_add archive used by probe-metallib-air.
+APP_CONTENTS := build/Compute.app/Contents
+$(APP_CONTENTS)/MacOS/Compute: probe-app.m probe-device.h Makefile
+	mkdir -p $(@D)
+	xcrun clang $(FLAGS) $< $(FRAMEWORKS) -o $@
+
+test-app: $(CONTENTS)/MacOS/$(NAME) $(CONTENTS)/Info.plist
+test-app test-app-installed: $(APP_CONTENTS)/MacOS/Compute
+	test -f "$(AIR_FIXTURE)"
+	mkdir -p $(APP_CONTENTS)/Resources
+	cp "$(AIR_FIXTURE)" $(APP_CONTENTS)/Resources/default.metallib
+	./$(APP_CONTENTS)/MacOS/Compute $(if $(filter test-app,$@),"$(CURDIR)/$(CONTENTS)/MacOS/$(NAME)")
 
 build/exchange-local.app/Contents/MacOS/exchange: EXCHANGE_FLAGS = '-DIGGT_TEST_IMAGE="$(CURDIR)/$(CONTENTS)/MacOS/$(NAME)"'
 build/exchange-local.app/Contents/MacOS/exchange: $(CONTENTS)/MacOS/$(NAME)

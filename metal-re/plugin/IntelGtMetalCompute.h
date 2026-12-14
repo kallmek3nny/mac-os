@@ -138,3 +138,5 @@ id<MTLRenderPipelineState> IGGTNewTrianglePipeline(id<MTLDevice> device,
 BOOL IGGTIsTrianglePipeline(id pipeline, id<MTLDevice> device);
 BOOL IGGTGetRenderPipelineConfig(id pipeline, id<MTLDevice> device, IGGTRenderPipelineConfig *outConfig);
 id<MTLCommandQueue> IGGTNewQueue(id<MTLDevice> device, io_service_t service, unsigned capabilities);
+id<MTLCommandQueue> IGGTNewLimitedQueue(id<MTLDevice> device, io_service_t service, unsigned capabilities,
+                                         NSUInteger maxCommandBufferCount);

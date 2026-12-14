@@ -329,12 +329,19 @@ static void setPipelineError(NSError **error, NSString *reason) {
 - (BOOL)supportsFeatureSet:(MTLFeatureSet)featureSet { (void)featureSet; return NO; }
 #pragma clang diagnostic pop
 - (id<MTLCommandQueue>)newCommandQueue {
+    return [self newCommandQueueWithMaxCommandBufferCount:64];
+}
+- (id<MTLCommandQueue>)newCommandQueueWithDescriptor:(MTLCommandQueueDescriptor *)descriptor {
+    if (!descriptor || descriptor.logState) return nil;
+    return [self newCommandQueueWithMaxCommandBufferCount:descriptor.maxCommandBufferCount];
+}
+- (id<MTLCommandQueue>)newCommandQueueWithMaxCommandBufferCount:(NSUInteger)count {
     if (_iggtMultiClient || [self clearAvailable])
-        return IGGTNewQueue(self,_iggtService,
+        return IGGTNewLimitedQueue(self,_iggtService,
                             IGGT_METAL_OFFSCREEN_CLEAR|[self renderCapabilities]|
-                            (_iggtMultiClient ? IGGT_METAL_RCS_MULTI_CLIENT : 0u));
+                            (_iggtMultiClient ? IGGT_METAL_RCS_MULTI_CLIENT : 0u),count);
     if (![self computeAvailable]) return nil;
-    return IGGTNewQueue(self,_iggtService,[self computeCapabilities]);
+    return IGGTNewLimitedQueue(self,_iggtService,[self computeCapabilities],count);
 }
 - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor {
     return (_iggtMultiClient || [self clearAvailable]) ? IGGTNewClearTexture(self,descriptor) : nil;
@@ -373,7 +380,9 @@ static void setPipelineError(NSError **error, NSString *reason) {
 - (id<MTLSamplerState>)newSamplerStateWithDescriptor:(MTLSamplerDescriptor *)descriptor {
     return (_iggtMultiClient || [self renderAvailable]) ? IGGTNewSamplerState(self,descriptor) : nil;
 }
-- (id<MTLLibrary>)newDefaultLibrary { return nil; }
+- (id<MTLLibrary>)newDefaultLibrary {
+    return [self newDefaultLibraryWithBundle:NSBundle.mainBundle error:NULL];
+}
 - (id<MTLLibrary>)newDefaultLibraryWithBundle:(NSBundle *)bundle error:(NSError **)error {
     NSURL *url=[bundle URLForResource:@"default" withExtension:@"metallib"];
     if (!url) {
@@ -407,9 +416,6 @@ static void setPipelineError(NSError **error, NSString *reason) {
 }
 - (id<MTLLibrary>)newLibraryWithFile:(NSString *)filepath error:(NSError **)error {
     return filepath ? [self newLibraryWithURL:[NSURL fileURLWithPath:filepath] error:error] : nil;
-}
-- (id<MTLCommandQueue>)newCommandQueueWithMaxCommandBufferCount:(NSUInteger)count {
-    return count>=1 ? [self newCommandQueue] : nil;
 }
 - (id<MTLBuffer>)newBufferWithLength:(NSUInteger)length options:(MTLResourceOptions)options {
     const NSUInteger limit=[self maxBufferLength];
@@ -448,11 +454,46 @@ static void setPipelineError(NSError **error, NSString *reason) {
     setPipelineError(error,@"The IntelGt compute queue is unavailable");
     return nil;
 }
+- (id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)function
+    options:(MTLPipelineOption)options reflection:(MTLComputePipelineReflection **)reflection error:(NSError **)error {
+    if (reflection) *reflection=nil;
+    if (options) {
+        setPipelineError(error,@"Compute reflection and binary archives are unavailable");
+        return nil;
+    }
+    return [self newComputePipelineStateWithFunction:function error:error];
+}
 - (void)newComputePipelineStateWithFunction:(id<MTLFunction>)function
                           completionHandler:(MTLNewComputePipelineStateCompletionHandler)completionHandler {
-    NSError *err=nil;
-    id<MTLComputePipelineState> pso=[self newComputePipelineStateWithFunction:function error:&err];
-    if (completionHandler) completionHandler(pso,err);
+    if (!completionHandler) return;
+    [self newComputePipelineStateWithFunction:function options:MTLPipelineOptionNone
+        completionHandler:^(id<MTLComputePipelineState> state, MTLComputePipelineReflection *reflection, NSError *error) {
+            (void)reflection;
+            completionHandler(state,error);
+        }];
+}
+- (void)newComputePipelineStateWithFunction:(id<MTLFunction>)function options:(MTLPipelineOption)options
+     completionHandler:(MTLNewComputePipelineStateWithReflectionCompletionHandler)completionHandler {
+    if (!completionHandler) return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        NSError *error=nil;
+        MTLComputePipelineReflection *reflection=nil;
+        id<MTLComputePipelineState> state=[self newComputePipelineStateWithFunction:function options:options
+            reflection:&reflection error:&error];
+        completionHandler(state,reflection,error);
+    });
+}
+- (void)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)descriptor options:(MTLPipelineOption)options
+     completionHandler:(MTLNewComputePipelineStateWithReflectionCompletionHandler)completionHandler {
+    if (!completionHandler) return;
+    MTLComputePipelineDescriptor *snapshot=[descriptor copy];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        NSError *error=nil;
+        MTLComputePipelineReflection *reflection=nil;
+        id<MTLComputePipelineState> state=[self newComputePipelineStateWithDescriptor:snapshot options:options
+            reflection:&reflection error:&error];
+        completionHandler(state,reflection,error);
+    });
 }
 - (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)descriptor
     options:(MTLPipelineOption)options reflection:(MTLComputePipelineReflection **)reflection error:(NSError **)error {
