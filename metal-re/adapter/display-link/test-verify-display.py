@@ -35,8 +35,12 @@ class BootCheck(unittest.TestCase):
             json.dumps({'finished': True}),
         ]
 
-    def report(self, exit_code=0, installed=None):
+    def report(self, exit_code=0, installed=None, panel=None, generic=True):
         def registry(name):
+            if name == 'IntelGtPanel':
+                return [panel] if panel else []
+            if name == 'IONDRVFramebuffer' and not generic:
+                return []
             if name == 'IOFramebufferUserClient':
                 return [{'IOUserClientCreator': 'pid 198, WindowServer'}]
             return [{'IORegistryEntryID': SERVICES[name], 'IORegistryEntryName': '.Display_boot'}]
@@ -94,6 +98,20 @@ class BootCheck(unittest.TestCase):
         early, output = self.report()
         self.assertFalse(early)
         self.assertIn('composition remains unverified', output)
+
+    def test_panel_publication_and_mode_must_match_the_live_service(self):
+        panel = {'IGGTPanelABI': 1, 'IORegistryEntryID': 0x700}
+        self.events += [event(3, 0, 'child IntelGtPanel(0x700) published'),
+                        event(4, 0, 'child IntelGtDisplayLink(0x53c) published')]
+        with self.assertRaisesRegex(SystemExit, 'Expected one panel'):
+            self.report(panel=panel)
+        with self.assertRaisesRegex(SystemExit, 'Incomplete startup log for mode setup'):
+            self.report(panel=panel, generic=False)
+        self.events.append(event(7, 198, 'IOFBSetDisplayModeAndDepth: Setting mode fbRegID: 0x700'))
+        early, output = self.report(panel=panel, generic=False)
+        self.assertTrue(early)
+        self.assertIn('Active framebuffer IntelGtPanel 0x700', output)
+        self.assertIn('time-7 mode setup', output)
 
 
 if __name__ == '__main__':

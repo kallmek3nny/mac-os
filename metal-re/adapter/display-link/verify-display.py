@@ -75,7 +75,7 @@ def boot_events(lines, boot, services, ws_pid):
             key = 'WindowServer'
         elif pid == ws_pid and 'IOFBSetDisplayModeAndDepth: Setting mode' in message:
             fb = re.search(r'fbRegID: (0x[0-9a-fA-F]+)', message)
-            if fb and int(fb[1], 16) == services['IONDRVFramebuffer']:
+            if fb and int(fb[1], 16) == services.get('IntelGtPanel', services.get('IONDRVFramebuffer')):
                 key = 'mode setup'
         if key and type(event.get('machTimestamp')) is int:
             stamp = event['machTimestamp'], event['timestamp']
@@ -93,13 +93,21 @@ def startup_report():
     print('Boot', boot, 'bridge job runs', runs[1] if runs else 'unknown',
           'exit', code[1] if code else 'unknown', flush=True)
     services = {}
-    for name in ('IntelGtAcceleratorBridge', 'IntelGtDisplayLink', 'IONDRVFramebuffer'):
+    for name in ('IntelGtAcceleratorBridge', 'IntelGtDisplayLink'):
         entries = registry(name)
-        if name == 'IONDRVFramebuffer':
-            entries = [e for e in entries if e.get('IORegistryEntryName') == '.Display_boot']
         if len(entries) != 1:
             raise SystemExit(f'Expected exactly one {name} for this boot, got {len(entries)}')
         services[name] = entries[0]['IORegistryEntryID']
+    frames = [('IONDRVFramebuffer', e) for e in registry('IONDRVFramebuffer')
+              if e.get('IORegistryEntryName') == '.Display_boot']
+    frames.extend(('IntelGtPanel', e) for e in registry('IntelGtPanel'))
+    if len(frames) != 1:
+        raise SystemExit(f'Expected one panel or boot framebuffer, got {len(frames)}')
+    name, frame = frames[0]
+    if name == 'IntelGtPanel' and frame.get('IGGTPanelABI') != 1:
+        raise SystemExit('Unrecognized IntelGtPanel ABI')
+    services[name] = frame['IORegistryEntryID']
+    print('Active framebuffer', name, hex(services[name]), flush=True)
     owners = {int(m[1]) for entry in registry('IOFramebufferUserClient')
               if (m := re.fullmatch(r'pid (\d+), WindowServer', entry.get('IOUserClientCreator', '')))}
     if len(owners) != 1:
