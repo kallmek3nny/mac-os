@@ -14,9 +14,9 @@ job="/Library/LaunchDaemons/$label.plist"
 support='/Library/Application Support/IntelGtMetal'
 bridge=/private/var/tmp/iggt-metal-install.qcl8P5/IntelGtAcceleratorBridge.kext
 old=1ea67aacf1e107661360c8032ac40aae6ed69504b64f8ad44ee59031aa037bb0
-previous=a50d7f6f9465854f876fa5cea1e566b3c70ab0becac3cf257d7567f726631b77
-new=d274999a94545090510cc5364897a525f73a025cc96a1c439525dfb65495d97e
-rollback="$support/core-image"
+previous=d274999a94545090510cc5364897a525f73a025cc96a1c439525dfb65495d97e
+new=c70c0cf69c18db1995d6ee59a5ef4f66570a3776e93f18c641a47aa5956f11fd
+rollback="$support/swiftui"
 
 check_file() {
     [ -f "$1" ] && [ ! -L "$1" ] && [ "$(shasum -a 256 "$1" | awk '{print $1}')" = "$2" ] || {
@@ -84,6 +84,20 @@ check_support() {
     write_startup | cmp - "$support/start-bridge.sh"
 }
 
+# A plugin update works on a running Stage 4 system. Leave an existing
+# verified startup job in place across both upgrade and rollback.
+check_existing_job() {
+    [ ! -L "$job" ] || exit 1
+    if [ -e "$job" ]; then
+        [ -f "$job" ] && [ "$(stat -f '%u:%Lp' "$job")" = 0:644 ] || exit 1
+        write_job | cmp - "$job"
+        launchctl print "system/$label" >/dev/null
+    elif launchctl print "system/$label" >/dev/null 2>&1; then
+        echo 'Startup service is registered without its expected file' >&2
+        exit 1
+    fi
+}
+
 check_startup() {
     check_file "$target" "$new"
     check_file "$rollback" "$previous"
@@ -136,7 +150,7 @@ fi
 check_support
 case "${1:-install}" in
     check|install)
-        candidate=${2:-/Users/kenny/rcs-experiments/iggt-ui-89.mogJiM/plugin/build/IntelGtMetalDevice.bundle}
+        candidate=${2:-/Users/kenny/rcs-experiments/iggt-desktop-93.pLMpaC/plugin/build/IntelGtMetalDevice.bundle}
         check_file "$target" "$previous"
         if [ -e "$rollback" ] || [ -L "$rollback" ]; then
             check_file "$rollback" "$previous"
@@ -149,7 +163,7 @@ case "${1:-install}" in
         done
         codesign --verify --deep --strict "$candidate"
         codesign --verify --deep --strict "$bundle"
-        [ ! -L "$support" ] && [ ! -e "$job" ] && [ ! -L "$job" ] || exit 1
+        check_existing_job
         write_job | plutil -lint -
         write_startup | /bin/sh -n
         if [ "${1:-install}" = check ]; then exit 0; fi
@@ -159,7 +173,7 @@ case "${1:-install}" in
         check_file "$rollback" "$previous"
         replace_binary "$candidate/$binary" "$new"
         /bin/sh "$support/start-bridge.sh"
-        echo 'Installed the SwiftUI RenderBox build. Bridge requested for this boot.'
+        echo 'Installed the tiled texture build. Bridge requested for this boot.'
         ;;
     startup-check)
         check_startup
@@ -180,7 +194,7 @@ case "${1:-install}" in
         [ "$(id -u)" = 0 ] || exit 1
         check_file "$target" "$new"
         check_file "$rollback" "$previous"
-        disable_startup
+        check_existing_job
         backup_binary "$new"
         replace_binary "$rollback" "$previous"
         ;;
