@@ -3,8 +3,10 @@
 import argparse
 from collections import Counter
 import hashlib
+import json
 from pathlib import Path
 import plistlib
+import re
 import subprocess
 import sys
 import time
@@ -24,6 +26,87 @@ TESTS = {
 def registry(name, timeout=10):
     data = subprocess.check_output(['/usr/sbin/ioreg', '-a', '-l', '-r', '-c', name, '-d', '1'], timeout=timeout)
     return plistlib.loads(data) if data else []
+
+
+def boot_events(lines, boot, services, ws_pid):
+    # PIDs and registry IDs can repeat after a restart. Bind observations to
+    # this boot and the live framebuffer, bridge, link and WindowServer owner.
+    times = {}
+    rejections = Counter()
+    for line in lines:
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        if event.get('bootUUID') != boot:
+            continue
+        message = event.get('eventMessage', '')
+        pid = event.get('processID')
+        key = None
+        if pid == 0:
+            published = re.search(r'child (\w+)\((0x[0-9a-fA-F]+)\) published', message)
+            if published and services.get(published[1]) == int(published[2], 16):
+                key = published[1]
+            if "Library Validation failed: Rejecting '/Library/GPUBundles/IntelGtMetalDevice.bundle/Contents/MacOS/IntelGtMetalDevice'" in message:
+                owner = re.search(r"for process '(WindowServer|Finder)\((\d+)\)'", message)
+                if owner and (owner[1] != 'WindowServer' or int(owner[2]) == ws_pid):
+                    rejections[owner[1]] += 1
+        elif pid == 1 and f'Successfully spawned WindowServer[{ws_pid}]' in message:
+            key = 'WindowServer'
+        elif pid == ws_pid and 'IOFBSetDisplayModeAndDepth: Setting mode' in message:
+            fb = re.search(r'fbRegID: (0x[0-9a-fA-F]+)', message)
+            if fb and int(fb[1], 16) == services['IONDRVFramebuffer']:
+                key = 'mode setup'
+        if key and type(event.get('machTimestamp')) is int:
+            stamp = event['machTimestamp'], event['timestamp']
+            if key not in times or stamp < times[key]:
+                times[key] = stamp
+    return times, rejections
+
+
+def startup_report():
+    boot = subprocess.check_output(['/usr/sbin/sysctl', '-n', 'kern.bootsessionuuid'], text=True).strip()
+    job = subprocess.run(['/bin/launchctl', 'print', 'system/local.nv3050.iggt-bridge'],
+                         capture_output=True, text=True, timeout=10)
+    runs = re.search(r'^\s*runs = (\d+)$', job.stdout, re.M)
+    code = re.search(r'^\s*last exit code = (\d+)$', job.stdout, re.M)
+    print('Boot', boot, 'bridge job runs', runs[1] if runs else 'unknown',
+          'exit', code[1] if code else 'unknown', flush=True)
+    services = {}
+    for name in ('IntelGtAcceleratorBridge', 'IntelGtDisplayLink', 'IONDRVFramebuffer'):
+        entries = registry(name)
+        if name == 'IONDRVFramebuffer':
+            entries = [e for e in entries if e.get('IORegistryEntryName') == '.Display_boot']
+        if len(entries) != 1:
+            raise SystemExit(f'Expected exactly one {name} for this boot, got {len(entries)}')
+        services[name] = entries[0]['IORegistryEntryID']
+    owners = {int(m[1]) for entry in registry('IOFramebufferUserClient')
+              if (m := re.fullmatch(r'pid (\d+), WindowServer', entry.get('IOUserClientCreator', '')))}
+    if len(owners) != 1:
+        raise SystemExit('Cannot identify a unique live WindowServer framebuffer owner')
+    ws_pid = owners.pop()
+    predicate = ('(process == "kernel" AND (eventMessage CONTAINS "child IntelGt" OR '
+                 'eventMessage CONTAINS "child IONDRVFramebuffer(" OR '
+                 '(eventMessage CONTAINS "IntelGtMetalDevice" AND eventMessage CONTAINS "Library Validation failed"))) '
+                 'OR (process == "WindowServer" AND eventMessage CONTAINS "IOFBSetDisplayModeAndDepth: Setting mode") '
+                 'OR (process == "launchd" AND eventMessage CONTAINS "Successfully spawned WindowServer[")')
+    logs = subprocess.check_output(['/usr/bin/log', 'show', '--last', 'boot', '--style', 'ndjson',
+                                    '--predicate', predicate], text=True, timeout=30)
+    events, rejected = boot_events(logs.splitlines(), boot, services, ws_pid)
+    for key, (_, timestamp) in sorted(events.items(), key=lambda item: item[1]):
+        print(timestamp, key, hex(services[key]) if key in services else f'pid {ws_pid}')
+    print('IntelGtMetalDevice library validation failures this boot:',
+          f'WindowServer({ws_pid})={rejected["WindowServer"]} Finder={rejected["Finder"]}')
+    if rejected['WindowServer']:
+        print('WindowServer rejected the plugin. Display discovery can still succeed.')
+    else:
+        print('No rejection observed. WindowServer composition remains unverified.')
+    missing = (set(services) | {'WindowServer', 'mode setup'}) - events.keys()
+    if missing:
+        raise SystemExit('Incomplete startup log for ' + ', '.join(sorted(missing)))
+    # On this x86_64 Tahoe target the Mach timebase is 1 ns per tick.
+    lead = events['mode setup'][0] - events['IntelGtDisplayLink'][0]
+    print(f'Display link publication relative to first logged mode setup: {-lead / 1e6:+.3f} ms', flush=True)
+    return (job.returncode == 0 and runs and int(runs[1]) > 0 and code and int(code[1]) == 0 and lead > 0)
 
 
 def snapshot():
@@ -81,6 +164,8 @@ def observe_glass(command):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--boot', action='store_true',
+                        help='Check launchd and early display link publication. Report WindowServer load errors separately.')
     parser.add_argument('--exercise', action='store_true', help='Run non-root Metal and QuartzCore checks')
     parser.add_argument('--glass', action='store_true', help='Show the 180-frame demo and sample GPU client owners')
     args = parser.parse_args()
@@ -88,7 +173,9 @@ def main():
         parser.error('--glass requires --exercise')
     before = snapshot()
     probe = HERE / 'build/probe-display-metal'
-    status = subprocess.run([probe], timeout=20).returncode
+    status = subprocess.run([probe] + (['--timing'] if args.boot else []), timeout=20).returncode
+    if args.boot and (not startup_report() or before is None):
+        raise SystemExit('Early Stage 4 startup could not be verified')
     if not args.exercise:
         return status
     if before is None or status not in (0, 2, 4):
