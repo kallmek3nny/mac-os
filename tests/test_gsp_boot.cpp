@@ -1381,7 +1381,7 @@ static void testNames(void)
             std::printf("        state %d prints UNKNOWN\n", s);
         }
     }
-    for (int r = NVGSP_RESULT_INPROGRESS; r <= NVGSP_RESULT_ERR_STEP_BUDGET;
+    for (int r = NVGSP_RESULT_INPROGRESS; r <= NVGSP_RESULT_ERR_DMA_UNREADABLE;
          ++r) {
         if (std::strcmp(nvGspBootResultName((NVGspBootResult)r),
                         "UNKNOWN") == 0) {
@@ -1899,6 +1899,62 @@ static void testDmaWedged(void)
     //
     checkJournal("CMD was written before the wait",
                  8u, ABS_DMATRFCMD, OBS_DMATRFCMD_VALUE);
+    checkBool("timeout keeps the mapping live", m.dmaPending, true);
+    checkBool("still busy at teardown", nvGspBootRetireStoppedDma(&m), false);
+    checkBool("busy sample keeps the mapping live", m.dmaPending, true);
+    gFix.dmaNeverIdle = false;
+    checkBool("a late idle releases the hold", nvGspBootRetireStoppedDma(&m), true);
+    checkBool("late release preserves the original failure",
+              !m.dmaPending && m.result == NVGSP_RESULT_ERR_DMA_TIMEOUT &&
+              m.chunksDone == 0 && m.dmatrfcmd == OBS_DMATRFCMD_VALUE, true);
+    checkBool("repeated retirement takes no further sample or write",
+              nvGspBootRetireStoppedDma(&m) && gFix.dmaReadsSinceCmd == 1 &&
+              gFix.writeCount == 9, true);
+}
+
+static void testDmaRetirement(void)
+{
+    section("DMA: retirement belongs to the last trigger, including interrupted drains");
+    NVGspBootParams p = nvGspBootObservedParams();
+    p.image = fixtureImage(2u, 0u);
+    NVGspBoot m;
+
+    fixtureResetHealthy();
+    nvGspBootInit(&m, fixtureIo(false), p);
+    checkResult("closed gate", nvGspBootRun(&m, 1000), NVGSP_RESULT_ERR_WRITES_DISABLED);
+    checkBool("a dry run incurs no DMA hold or retirement read",
+              !m.dmaPending && nvGspBootRetireStoppedDma(&m) && !gFix.dmaReadsSinceCmd, true);
+
+    // Stop at each boundary from immediately before the first trigger to
+    // immediately after the second drain. The same terminal code can require
+    // either action. In particular the second trigger still has a stale IDLE.
+    const bool pending[] = {false, true, false, true, false};
+    for (NVU32 i = 0; i < 5; ++i) {
+        fixtureResetHealthy();
+        nvGspBootInit(&m, fixtureIo(true), p);
+        checkResult("backstop during DMA", nvGspBootRun(&m, 8u + i), NVGSP_RESULT_ERR_STEP_BUDGET);
+        checkBool("only an undrained trigger holds the mapping", m.dmaPending, pending[i]);
+        checkU32("completed chunks at interruption", m.chunksDone, i / 2u);
+    }
+
+    const NVU32 badSamples[] = {0xffffffffu, 0xbadf0002u, 0xbadf0000u};
+    for (NVU32 bad : badSamples) {
+        fixtureResetHealthy();
+        nvGspBootInit(&m, fixtureIo(true), p);
+        for (NVU32 i = 0; i < 11 && nvGspBootStep(&m); ++i) {}
+        checkBool("second trigger has a stale idle and a fresh hold",
+                  m.state == NVGSP_STATE_DMA_DRAIN && m.dmaPending && nvFalconDmaIdle(m.dmatrfcmd), true);
+        checkBool("cannot retire an active run", nvGspBootRetireStoppedDma(&m), false);
+        gFix.dmaNeverIdle = true;
+        gFix.regs[ABS_DMATRFCMD / 4u] = bad;
+        checkResult("reject invalid drain sample", nvGspBootRun(&m, 1000), NVGSP_RESULT_ERR_DMA_UNREADABLE);
+        checkBool("no BROM writes or false chunk completion",
+                  m.dmaPending && m.chunksDone == 1 && m.dmatrfcmd == bad && gFix.writeCount == 12, true);
+        checkBool("invalid late sample keeps the hold", !nvGspBootRetireStoppedDma(&m) && m.dmaPending, true);
+        m.io.read32 = nullptr;
+        checkBool("missing reader cannot retire or change diagnosis",
+                  !nvGspBootRetireStoppedDma(&m) && m.dmaPending && m.result == NVGSP_RESULT_ERR_DMA_UNREADABLE, true);
+    }
 }
 
 
@@ -3047,6 +3103,7 @@ int main(void)
     testDmaStateSequence();
     testDmaDrainPolls();
     testDmaWedged();
+    testDmaRetirement();
     testDmaImageValidation();
     testDmaImageBeatsSkip();
     testDmaRespectsDryRun();

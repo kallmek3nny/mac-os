@@ -69,8 +69,8 @@ private:
     //
     // The buffer must outlive the state machine run: DMATRFBASE hands the GPU a
     // physical address and the engine reads it asynchronously, so freeing at the
-    // end of attemptGspBoot() would race the transfer. Both objects are released
-    // in releaseGspFirmware(), which stop() and free() both call.
+    // end of attemptGspBoot() would race the transfer. Keep the machine with
+    // its mapping so stop() can check an outstanding command before release.
     //
     // fGspFwDma exists rather than a bare getPhysicalSegment() call because the
     // transfer is constrained to 41 bits -- DMATRFBASE carries physical bits
@@ -82,6 +82,8 @@ private:
     //
     IOBufferMemoryDescriptor *fGspFwBuffer;
     IODMACommand             *fGspFwDma;
+    NVGspBoot                 fGspBoot;
+    bool                      fGspFwQuarantined;
 
     //
     // True only between a prepare() that returned kIOReturnSuccess and its

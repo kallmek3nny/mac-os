@@ -35,6 +35,8 @@ bool NV3050Probe::init(OSDictionary *dict)
     fGspFwDma              = nullptr;
     fGspFwPrepared         = false;
     fGspFwDmaHasDescriptor = false;
+    fGspBoot               = {};
+    fGspFwQuarantined      = false;
 
     //
     // Gate 1 of two. A stock build cannot turn this on: the only way to reach
@@ -59,8 +61,7 @@ void NV3050Probe::free(void)
     //
     // Belt and braces: stop() already released the staging buffer on the normal
     // path, but a start() that failed after loadGspFirmware() never reaches
-    // stop(). releaseGspFirmware() is idempotent, so calling it twice is safe
-    // and leaking a wired contiguous allocation is not.
+    // stop(). The same pending-DMA guard applies here, without any BAR read.
     //
     releaseGspFirmware();
 
@@ -122,6 +123,8 @@ bool NV3050Probe::start(IOService *provider)
 {
     UInt32 boot0  = 0;
     UInt32 boot42 = 0;
+
+    if (fGspBoot.dmaPending) return false;
 
     if (!super::start(provider)) {
         NVLOG("start: super::start failed");
@@ -277,18 +280,30 @@ void NV3050Probe::stop(IOService *provider)
     NVLOG("stop");
 
     //
-    // Release the firmware staging BEFORE unmapping BAR0. The GPU may still be
-    // mid-DMA out of that buffer; the only thing this driver can do about that
-    // ordering is complete()/clear() the descriptor while the register aperture
-    // is still mapped, so a future halt-the-engine step has somewhere to write.
+    // A failed start sequence can leave one command outstanding. Sample once
+    // while the original provider and BAR are still available. Disabling bus
+    // mastering alone cannot prove that an already issued read has drained.
     //
+    if (fGspBoot.dmaPending && !fGspFwQuarantined) {
+        if (fPCIDevice && provider == fPCIDevice && fBar0Map && fBar0Base &&
+            nvGspBootRetireStoppedDma(&fGspBoot)) {
+            NVLOG("stop: late Falcon DMA idle observed, releasing firmware");
+        } else {
+            // No reset/retirement callback exists after detach. Pin this
+            // owner once, including its provider, command and wired buffer.
+            fGspFwQuarantined = true;
+            retain();
+            NVLOG("stop: Falcon DMA retirement unproven, firmware pinned until reboot");
+        }
+    }
     releaseGspFirmware();
 
     unmapBar0();
 
     if (fPCIDevice) {
         fPCIDevice->setBusMasterEnable(false);
-        OSSafeReleaseNULL(fPCIDevice);
+        if (!fGspFwQuarantined)
+            OSSafeReleaseNULL(fPCIDevice);
     }
 
     super::stop(provider);
@@ -1371,6 +1386,10 @@ void NV3050Probe::gspBootWrite32(void *ctx, NVU32 bar0Offset, NVU32 value)
 //
 bool NV3050Probe::attemptGspBoot(void)
 {
+    // Do not reset the machine or replace its backing while a previous
+    // transfer can still be using it, even on a retry without a new blob.
+    if (fGspBoot.dmaPending) return false;
+
     NVGspBootIo io;
     io.read32      = &NV3050Probe::gspBootRead32;
     io.write32     = &NV3050Probe::gspBootWrite32;
@@ -1434,7 +1453,7 @@ bool NV3050Probe::attemptGspBoot(void)
         NVLOG("Phase 5: no NVGspFirmware property present -- no image to load.");
     }
 
-    NVGspBoot machine;
+    NVGspBoot &machine = fGspBoot;
     nvGspBootInit(&machine, io, params);
 
     NVLOG("Phase 4: starting GSP bringup (writes %s)",
@@ -1455,11 +1474,10 @@ bool NV3050Probe::attemptGspBoot(void)
         IOSleep(NV_GFW_BOOT_POLL_INTERVAL_MS);
 
         //
-        // Backstop only. The machine's own budgets bound it at roughly
-        // maxScrubPolls + maxActivePolls + a handful of one-shot transitions,
-        // so this can only fire if those budgets were mis-set.
+        // The total budget can expire between a chunk trigger and its drain.
         //
         if (++steps >= 1000) {
+            nvGspBootStop(&machine, NVGSP_RESULT_ERR_STEP_BUDGET);
             NVLOG("Phase 4: step budget exhausted -- aborting the loop rather "
                   "than spinning in start()");
             break;
@@ -1472,6 +1490,13 @@ bool NV3050Probe::attemptGspBoot(void)
           (unsigned)steps, (unsigned)machine.writeCount);
 
     switch (machine.result) {
+    case NVGSP_RESULT_ERR_DMA_TIMEOUT:
+    case NVGSP_RESULT_ERR_DMA_UNREADABLE:
+        NVLOG("     Falcon DMATRFCMD = 0x%08x after %u completed chunks, "
+              "firmware held pending idle", (unsigned)machine.dmatrfcmd,
+              (unsigned)machine.chunksDone);
+        break;
+
     case NVGSP_RESULT_ERR_WRITES_DISABLED:
         NVLOG("     Dry rehearsal complete. Preconditions held and the first "
               "write it would have issued targets BAR0 offset 0x%x. Rebuild "
@@ -1561,6 +1586,8 @@ void NV3050Probe::publishGspBootResult(const NVGspBoot *machine)
     setProperty("NVGspBootWrites",      (UInt64)machine->writeCount,  32);
     setProperty("NVGspBootScrubPolls",  (UInt64)machine->scrubPolls,  32);
     setProperty("NVGspBootActivePolls", (UInt64)machine->activePolls, 32);
+    setProperty("NVGspBootDmaPending", machine->dmaPending);
+    setProperty("NVGspBootChunksDone", (UInt64)machine->chunksDone, 32);
 
     //
     // The diagnostic words, each published ONLY if this run actually read
@@ -1858,10 +1885,9 @@ bool NV3050Probe::loadGspFirmware(const unsigned char *blob, UInt32 blobLen,
     UInt32 padded  = (UInt32)plan.paddedBytes;
 
     //
-    // Release any previous staging before allocating a new one. Idempotent, so
-    // a retried boot attempt does not leak a contiguous allocation -- which is
-    // the scarcest thing this driver asks the kernel for.
+    // Refuse replacement as well as release of a still-exposed allocation.
     //
+    if (fGspBoot.dmaPending) return false;
     releaseGspFirmware();
 
     //
@@ -2046,6 +2072,8 @@ bool NV3050Probe::loadGspFirmware(const unsigned char *blob, UInt32 blobLen,
 //
 void NV3050Probe::releaseGspFirmware(void)
 {
+    if (fGspBoot.dmaPending) return;
+
     if (fGspFwDma) {
         //
         // Guarded on whether a descriptor was ever TAKEN, not on whether the

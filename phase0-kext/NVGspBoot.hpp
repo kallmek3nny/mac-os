@@ -279,7 +279,8 @@ enum NVGspBootResult {
     NVGSP_RESULT_ERR_APERTURE_VIOLATION,
     NVGSP_RESULT_ERR_WRITES_DISABLED,
     NVGSP_RESULT_ERR_NO_IO,
-    NVGSP_RESULT_ERR_STEP_BUDGET
+    NVGSP_RESULT_ERR_STEP_BUDGET,
+    NVGSP_RESULT_ERR_DMA_UNREADABLE
 };
 
 
@@ -437,6 +438,7 @@ struct NVGspBoot {
     NVU32 chunkCount;    // chunks the image needs
     NVU32 chunksDone;    // chunks confirmed IDLE
     NVU32 dmatrfcmd;     // last DMATRFCMD read back
+    bool  dmaPending;    // CMD issued without a subsequent readable IDLE
 
     // Last values read, kept for diagnostics and for the caller's log.
     //
@@ -599,9 +601,43 @@ static inline bool nvGspBootWrite(NVGspBoot *m, NVU32 absolute, NVU32 value)
         nvGspBootStop(m, NVGSP_RESULT_ERR_WRITES_DISABLED);
         return false;
     }
+    // The callback has no acknowledgement. From this point the engine may
+    // have fetched the command, even if the very next step is cancelled.
+    if (absolute == nvGspFalconReg(NV_PFALCON_FALCON_DMATRFCMD))
+        m->dmaPending = true;
     m->io.write32(m->io.ctx, absolute, value);
     m->writeCount++;
     return true;
+}
+
+// Both the BAR refusal value and a 0xbadfxxxx privilege error can have IDLE
+// set. Use the same read policy as the SEC2 and FWSEC execution plans.
+enum NVGspDmaObservation {
+    NVGSP_DMA_UNREADABLE,
+    NVGSP_DMA_BUSY,
+    NVGSP_DMA_IDLE
+};
+
+static inline NVGspDmaObservation nvGspBootObserveDma(NVGspBoot *m, NVU32 command)
+{
+    if (command == 0xffffffffu || (command & 0xffff0000u) == 0xbadf0000u)
+        return NVGSP_DMA_UNREADABLE;
+    if (!nvFalconDmaIdle(command)) return NVGSP_DMA_BUSY;
+    m->dmaPending = false;
+    return NVGSP_DMA_IDLE;
+}
+
+// Called only while the original mapping and PCI provider are still held.
+// A late IDLE permits teardown. Keep the failed boot's result, sample and
+// chunk count intact and never resume the machine or issue another command.
+static inline bool nvGspBootRetireStoppedDma(NVGspBoot *m)
+{
+    if (!m || !nvGspBootTerminal(m)) return false;
+    if (!m->dmaPending) return true;
+    NVU32 command = 0;
+    return m->io.read32 &&
+           nvGspBootRead(m, nvGspFalconReg(NV_PFALCON_FALCON_DMATRFCMD), &command) &&
+           nvGspBootObserveDma(m, command) == NVGSP_DMA_IDLE;
 }
 
 //
@@ -716,6 +752,7 @@ static inline void nvGspBootInit(NVGspBoot *m,
     m->chunkCount       = 0;
     m->chunksDone       = 0;
     m->dmatrfcmd        = 0;
+    m->dmaPending       = false;
     m->cpuctl           = 0;
     m->hwcfg2           = 0;
     m->riscvCpuctl      = 0;
@@ -991,12 +1028,18 @@ static inline bool nvGspBootStep(NVGspBoot *m)
                            &m->dmatrfcmd)) {
             return false;
         }
-        if (nvFalconDmaIdle(m->dmatrfcmd)) {
+        switch (nvGspBootObserveDma(m, m->dmatrfcmd)) {
+        case NVGSP_DMA_UNREADABLE:
+            nvGspBootStop(m, NVGSP_RESULT_ERR_DMA_UNREADABLE);
+            return false;
+        case NVGSP_DMA_IDLE:
             m->chunksDone++;
             m->state = (m->chunksDone >= m->chunkCount)
                            ? NVGSP_STATE_BROM_PARAMS
                            : NVGSP_STATE_DMA_XFER;
             return true;
+        case NVGSP_DMA_BUSY:
+            break;
         }
         m->dmaPolls++;
         m->dmaPollsTotal++;
@@ -1134,6 +1177,7 @@ static inline const char *nvGspBootResultName(NVGspBootResult r)
     case NVGSP_RESULT_ERR_SCRUB_TIMEOUT:        return "ERR_SCRUB_TIMEOUT";
     case NVGSP_RESULT_ERR_ACTIVE_TIMEOUT:       return "ERR_ACTIVE_TIMEOUT";
     case NVGSP_RESULT_ERR_DMA_TIMEOUT:          return "ERR_DMA_TIMEOUT";
+    case NVGSP_RESULT_ERR_DMA_UNREADABLE:       return "ERR_DMA_UNREADABLE";
     case NVGSP_RESULT_ERR_FIRMWARE_INVALID:     return "ERR_FIRMWARE_INVALID";
     case NVGSP_RESULT_ERR_RISCV_FAULT:          return "ERR_RISCV_FAULT";
     case NVGSP_RESULT_ERR_RISCV_ERR_UNREADABLE: return "ERR_RISCV_ERR_UNREADABLE";

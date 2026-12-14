@@ -1478,7 +1478,9 @@ MEASURED = {
     # 2026-11-15: direct g++ run after MAILBOX0 startup observation, exit 0.
     #   test_gsp_boot 443 checks, 0 failures
     # Reproduced by the fresh MSVC build and direct run the same day.
-    "test_gsp_boot": 443,
+    # 2026-12-14: optimized g++ run with interrupted and late DMA drains, exit 0.
+    #   test_gsp_boot 484 checks, 0 failures
+    "test_gsp_boot": 484,
     "test_gsp_stage": 181,
     "test_intel_display": 480,
     "test_intel_gpu_id": 77,
