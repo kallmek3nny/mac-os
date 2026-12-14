@@ -39,6 +39,43 @@ SCALAR = {'v': 'void', 'B': 'bool', 'C': 'unsigned char', 'c': 'signed char',
           'S': 'unsigned short', 's': 'short'}
 POINTER = 'void *'
 
+# The non-trivial C++ pair is returned indirectly even though it is 16 bytes.
+# The selector stub sets X1. Both callers supply scratch storage in X8.
+LIBRARY_PAIR = '{pair<id<MTLLibrary>, id<MTLBinaryArchive>>=@@}24@0:8I16B20'
+PAIR_ARGS = 'unsigned int backend@<W2>, bool assertLib@<W3>, void **pairOut@<X8>'
+SHADER_CACHE = {
+    0x248baa6c0: 'unsigned int getBackend(void *device);',
+    0x248baa7d8: 'unsigned int backendOverride(void);',
+    0x248ba9dd8: 'bool allowShaderValidation(void);',
+    0x248ba9e34: 'bool logPSOCompileTime(void);',
+    0x248bab594: 'bool logFunctionNames(void);',
+    0x248bab5f0: 'bool skipBinaryArchive(void);',
+    0x248ba8eb0: 'void *getPipeline(void *self, unsigned int kernel, unsigned int backend, bool assertLib);',
+    0x248ba907c: 'void *get(void *entry, bool assertLib, void *factory);',
+    0x248ba9590: f'void __usercall getLibrary(void *self@<X0>, void *cmd@<X1>, {PAIR_ARGS});',
+    0x248ba9750: 'void get(void **pairOut, void **slot, void *factory);',
+    0x248ba9cd8: 'void *getEntryPoint(unsigned int kernel, unsigned int backend);',
+    0x248ba9e90: 'void __usercall findMissing(void *self@<X0>, void *cmd@<X1>, unsigned int backend@<W2>, '
+                 'bool assertLib@<W3>, void *namesOut@<X8>);',
+    0x248baafb0: 'void __usercall loadLibrary(void *capture@<X0>, void **pairOut@<X8>);',
+}
+G13G_SENDS = {
+    'stringWithUTF8String:': 'void *__usercall send@<X0>(void *receiver@<X0>, const char *text@<X2>);',
+    'stringByAppendingString:': 'void *__usercall send@<X0>(void *receiver@<X0>, void *suffix@<X2>);',
+    'arrayWithObjects:count:': 'void *__usercall send@<X0>(void *receiver@<X0>, void **objects@<X2>, unsigned __int64 count@<X3>);',
+    'URLForResource:withExtension:': 'void *__usercall send@<X0>(void *receiver@<X0>, void *resource@<X2>, void *extension@<X3>);',
+    'bundleForClass:': 'void *__usercall send@<X0>(void *receiver@<X0>, void *cls@<X2>);',
+}
+G13G_IMPORTS = {
+    '_objc_opt_new': 'void *f(void *);', '_objc_opt_class': 'void *f(void *);',
+    '_objc_autoreleasePoolPush': 'void *f(void);', '_objc_autoreleasePoolPop': 'void f(void *);',
+    '_objc_claimAutoreleasedReturnValue': 'void *f(void *);',
+    '_os_unfair_lock_lock_with_options': 'void f(void *, unsigned int);',
+    '__ZnwmSt19__type_descriptor_t': 'void *f(unsigned __int64, unsigned __int64);',
+    '___stack_chk_fail': 'void __noreturn f(void);', '___cxa_guard_acquire': 'int f(void *);',
+    '___cxa_guard_abort': 'void f(void *);', '__platform_strcmp': 'int f(const char *, const char *);',
+}
+
 # Only give a C import an explicit prototype when the ABI is known. Keep
 # aliases, untyped imports and runtime resolvers visible in the evidence.
 IMPORT_TYPES = {
@@ -65,6 +102,20 @@ IMPORT_TYPES = {
     '_dispatch_data_create_subrange': 'void *f(void *, unsigned __int64, unsigned __int64);',
     '_abort': 'void __noreturn f(void);', '__Unwind_Resume': 'void __noreturn f(void *);',
     '__ZNSt3__122__libcpp_verbose_abortEPKcz': 'void __noreturn f(const char *, ...);',
+    '_objc_autoreleaseReturnValue': 'void *f(void *);', '_objc_retainAutoreleaseReturnValue': 'void *f(void *);',
+    '__platform_memset': 'void *f(void *, int, unsigned __int64);',
+    '_dyld_get_program_sdk_version': 'unsigned int f(void);',
+    '_MTLReportFailure': 'void f(void *, const char *, int, void *, ...);',
+    # Argument registers in the forwarding methods and the imported entry
+    # points agree. Use opaque pointers for the resource and list types.
+    '_IOAccelGLDrawableSetSwapRect': 'int f(void *, unsigned int, unsigned int, unsigned int, unsigned int);',
+    '_IOAccelGLDrawableSetSwapInterval': 'int f(void *, int, int);',
+    '_IOAccelResourceSetOwnerIdentity': 'int f(void *, unsigned int);',
+    '_IOSurfaceSetOwnershipIdentity': 'int f(void *, unsigned int, unsigned int, unsigned int);',
+    '_IOAccelResourceListAddResource': 'unsigned int f(void *, void *, unsigned int);',
+    # libc++ to_string copies X8 into X19 at both 0x185583c64 and 0x185567878.
+    '__ZNSt3__19to_stringEy': 'void __usercall f(unsigned __int64 value@<X0>, void *result@<X8>);',
+    '__ZNSt3__19to_stringEx': 'void __usercall f(__int64 value@<X0>, void *result@<X8>);',
 }
 for _setter in ('atomic', 'nonatomic', 'atomic_copy', 'nonatomic_copy'):
     IMPORT_TYPES['_objc_setProperty_' + _setter] = 'void f(void *, void *, void *, __int64);'
@@ -185,6 +236,7 @@ def inventory(data, report):
 def symbols(report, selectors):
     result = {}
     used = set()
+    g13g = report.get('uuid') == '0A57038E-467A-3697-94C2-0220A1C4AE8D'
     for item in report['entries']:
         pc = item['stub']
         if item['kind'] == 'selector':
@@ -196,16 +248,50 @@ def symbols(report, selectors):
                 proto = 'void *__usercall send@<X0>(void *receiver@<X0>, float value@<S0>);'
             if sel == 'initWithBaseObject:parent:':
                 proto = 'void *__usercall send@<X0>(void *receiver@<X0>, void *base@<X2>, void *parent@<X3>);'
+            if sel == 'setObject:forKeyedSubscript:':
+                proto = 'void __usercall send(void *receiver@<X0>, void *object@<X2>, void *key@<X3>);'
+            if sel == 'getLibrary:assertLib:':
+                if selectors.get(sel) != {(sel, LIBRARY_PAIR)}:
+                    raise ValueError('unexpected library pair encoding')
+                proto = f'void __usercall send(void *receiver@<X0>, {PAIR_ARGS});'
+            if g13g and sel in G13G_SENDS:
+                proto = G13G_SENDS[sel]
         else:
             symbol = item['symbols'][0]
             name = ('resolve_' if item['kind'] == 'resolver' else 'ext_') + symbol.lstrip('_')
             proto = IMPORT_TYPES.get(symbol) if item['kind'] == 'import' else None
+            if g13g and item['kind'] == 'import' and symbol in G13G_IMPORTS:
+                proto = G13G_IMPORTS[symbol]
         name = re.sub('[^A-Za-z0-9_]', '_', name)[:180]
         if name in used or len(name) == 180:
             name += f'_{pc:x}'
         used.add(name)
         result[pc] = name, proto
     return result
+
+
+def prepare_shader_cache(targets, names, imps, starts):
+    import ida_nalt
+    import ida_typeinf as ti
+    import idc
+
+    if (imps[0x248ba9590] != {('getLibrary:assertLib:', LIBRARY_PAIR)} or
+            imps[0x248ba98b4] != {('compilePipeline:backend:assertLib:', '@28@0:8I16I20B24')}):
+        raise ValueError('unexpected shader cache methods')
+    if len(starts) != 57 or not SHADER_CACHE.keys() <= starts:
+        raise ValueError('unexpected shader cache function starts')
+    targets.update(starts)
+    targets.add(0x248b869ac)  # +[AccelerationStructureBuilder backendForDevice:]
+    # The driver also uses these two selectors with object-valued options.
+    # Narrow only the three descriptor pairs with an observed integer OR.
+    for get, put in ((0x248ba9958, 0x248ba9964), (0x248ba9f64, 0x248ba9f70), (0x248bab1d4, 0x248bab1e4)):
+        for pc, name, proto in (
+                (get, 'send_options', 'unsigned __int64 __usercall f@<X0>(void *receiver@<X0>);'),
+                (put, 'send_setOptions_', 'void __usercall f(void *receiver@<X0>, unsigned __int64 options@<X2>);')):
+            info = ti.tinfo_t()
+            if (idc.print_insn_mnem(pc) != 'BL' or names[idc.get_operand_value(pc, 0)][0] != name
+                    or not ti.parse_decl(info, None, proto, ti.PT_SIL) or not ida_nalt.set_op_tinfo(pc, 0, info)):
+                raise ValueError(f'cannot type descriptor send at {pc:#x}')
 
 
 def owners(index, digest, tails, image):
@@ -255,11 +341,13 @@ def owners(index, digest, tails, image):
     return seen, spans
 
 
-def prepare(data, regions, expected, spans, names, imps, details):
+def prepare(data, regions, expected, spans, names, imps, details, starts):
     import ida_auto
     import ida_funcs as fn
     import ida_hexrays as hx
+    import ida_nalt
     import ida_segment
+    import ida_typeinf as ti
     import ida_xref
     import idc
 
@@ -286,6 +374,8 @@ def prepare(data, regions, expected, spans, names, imps, details):
         if fn.get_func_start(end-4) != entry:
             restore_caller(entry, end)
     targets = set(expected.values())
+    if 0x248ba98b4 in targets:
+        prepare_shader_cache(targets, names, imps, starts)
     for pc, entry in expected.items():
         if fn.get_func_start(pc) != entry:
             raise ValueError(f'IDA disagrees on owner of {pc:#x}')
@@ -310,7 +400,18 @@ def prepare(data, regions, expected, spans, names, imps, details):
                 raise ValueError(f'cannot type IOGPU helper at {pc:#x}')
     for entry in sorted(targets):
         methods = imps.get(entry, ())
-        proto = declaration(methods)
+        proto = SHADER_CACHE.get(entry) or declaration(methods)
+        # The selector at 0x1f5253ed0 takes a 32-bit identity. Apply the
+        # signature to these super sends only. Other calls share this stub.
+        if entry in (0x193f1fc3c, 0x193f39020, 0x19407435c, 0x194075418):
+            call = entry + 0x5c
+            info = ti.tinfo_t()
+            signature = 'int f(void *info, void *sel, unsigned int identity);'
+            if (('setOwnerWithIdentity:', 'i20@0:8I16') not in methods
+                    or idc.get_operand_value(call, 0) != 0x198104760
+                    or not ti.parse_decl(info, None, signature, ti.PT_SIL)
+                    or not ida_nalt.set_op_tinfo(call, 0, info)):
+                raise ValueError(f'could not type super send at {call:#x}')
         if entry in (0x193f28e08, 0x193f28de8):
             proto = idc.get_type(entry)
             details[entry] = dict(methods=[], prototype=proto)
@@ -331,6 +432,19 @@ def prepare(data, regions, expected, spans, names, imps, details):
             proto = 'void copyBlock(void *destination, void *source);'
         if entry in (0x19405acf4, 0x194117804):
             proto = 'void once(void);'
+        if entry in (0x248bac1f0, 0x248bac1f4, 0x248bae228, 0x248baef34):
+            target = idc.get_operand_value(entry, 0)
+            if target not in (0x25002ca00, 0x25002c9f0):
+                raise ValueError('unexpected to_string thunk')
+            proto = 'void __usercall formatter(unsigned __int64 bits@<X0>, void *outString@<X8>);'
+        if entry == 0x248b5b458:
+            proto = 'void *destroy(void *self);'
+        if entry == 0x193fa2718:
+            proto = 'void setString(void *self, unsigned int index, void *value);'
+        if entry == 0x193fa2848:
+            proto = 'void setName(void *self, void *name);'
+        if entry == 0x194125d24:
+            proto = 'void setNamePrefix(void *self, const char *prefix);'
         if '.cold.' in idc.get_func_name(entry) and idc.get_operand_value(entry+16, 0) == 0x198104430:
             proto = 'void once(void);'
         if proto and not idc.SetType(entry, proto):
@@ -362,13 +476,42 @@ def recover(image, directory, label, output):
     imps, selectors = objc_types(image.parent / 'userspace-survey')
     names = symbols(report, selectors)
     details = {}
-    export(image, output, recover=lambda data, regions: prepare(data, regions, expected, spans, names, imps, details))
+    starts = set()
+    if label == 'G13G':
+        survey, = (image.parent / 'userspace-survey').glob('AGXMetal13_3-*.symbols.json')
+        doc = checked_json(survey, STARTS[image.stem])
+        starts = {a for a in doc['function_starts'] if 0x248ba8e08 <= a < 0x248bab64c}
+    export(image, output, recover=lambda data, regions: prepare(data, regions, expected, spans, names, imps, details, starts))
     proof = verify(output, image, lift=True)
+    if 0x248ba98b4 in details:
+        check_shader_cache(output, report['sha256'])
     proof.update(methods=details, externals=names, calls_sha256=CALLS[label], surveys=OBJC, starts=STARTS[image.stem],
                  map_sha256=sha256(output.read_bytes()).hexdigest())
     with output.with_suffix('.verification.json').open('x', encoding='utf8') as stream:
         json.dump(proof, stream, separators=(',', ':'))
     return proof['totals']
+
+
+def check_shader_cache(path, digest):
+    """Check both pair consumers and the two-word result in the loader and cache."""
+    required = {
+        0x248baa6c0: ('send_supportsFamily_', '1010', '1009'),
+        0x248ba98b4: ('send_getLibrary_assertLib_(', 'pairOut:', 'send_newFunctionWithDescriptor_error_',
+                      'send_newComputePipelineStateWithDescriptor_options_reflection_error_', '| 0x10'),
+        0x248ba9e90: ('send_getLibrary_assertLib_(', 'pairOut:', 'send_setSupportIndirectCommandBuffers_'),
+        0x248ba9590: ('pairOut@<X8>', 'Library::get(pairOut,'),
+        0x248ba9750: ('*pairOut =', 'pairOut[1] ='),
+        0x248baafb0: ('pairOut@<X8>', '*pairOut =', 'pairOut[1] =', '| 0x20'),
+    }
+    for rec in read_map(path, digest, 'selected'):
+        entry = rec['entry']
+        if entry in required:
+            text = '\n'.join(rec.get('code', ()))
+            if ('may be wrong' in text or 'JUMPOUT(' in text or '__noreturn' in text or
+                    any(token not in text for token in required.pop(entry))):
+                raise ValueError(f'incomplete shader-cache listing at {entry:#x}')
+    if required:
+        raise ValueError('missing shader-cache listings')
 
 
 def tail_lines(code, rows, tails, labels):

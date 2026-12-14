@@ -45,6 +45,7 @@ AGX scheduling and the live layout checks for the newer builds.
 | `tools/metal_tailcalls.py` | re-decompiles arm64e Metal, IOGPU and G13G wrappers using verified cache targets and Objective-C signatures |
 | `tools/metal_features.py` | replays the Metal feature predicates, initializer, family lookup and table accessors on 26B131 |
 | `tools/agx_25g83.py` | verifies switch tables, Objective-C stub boundaries and the large BVH listing in the 25G83 G13G driver |
+| `tools/agx_shader_cache.py` | replays G13G shader selection and compares the 26B131 driver kernel tables with compute archives |
 | `tools/metal_listings.py` | exports searchable pseudocode and a checked address and line index from a Metal SQLite database |
 | `tools/compiler_recovery.py` | retries 26B131 GPUCompilerImpl decompilations with corrected callee types, dispatch bounds and function size limits |
 | `tools/compiler_coverage.py` | merges verified GPUCompilerImpl instructions, switch metadata, displaced decodes and padding into a byte coverage report |
