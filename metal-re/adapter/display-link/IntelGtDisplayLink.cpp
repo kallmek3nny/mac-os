@@ -67,7 +67,7 @@ bool IntelGtDisplayLink::start(IOService *provider) {
     }
     index = OSNumber::withNumber(0ULL, 32);
     lock = IOLockAlloc();
-    OSDictionary *match = serviceMatching("IONDRVFramebuffer");
+    OSDictionary *match = serviceMatching("IOFramebuffer");
     if (path && index && lock && match) {
         setProperty("IGGTDisplayLinkState", "waiting-for-framebuffer");
         // Installation can immediately invoke the callback for existing services.
@@ -96,7 +96,8 @@ bool IntelGtDisplayLink::start(IOService *provider) {
 
 bool IntelGtDisplayLink::onPublish(void *target, void *, IOService *fb, IONotifier *) {
     auto *self = static_cast<IntelGtDisplayLink *>(target);
-    if (fb->getProvider() != self->pci || !fb->metaCast("IONDRVFramebuffer")) return true;
+    if (fb->getProvider() != self->pci || (!fb->metaCast("IONDRVFramebuffer") &&
+        !fb->metaCast("IntelGtPanel"))) return true;
     IOLockLock(self->lock);
     if (!self->framebuffer && !self->isInactive() && !fb->isInactive()) self->link(fb);
     IOLockUnlock(self->lock);
@@ -143,8 +144,13 @@ IOReturn IntelGtDisplayLink::removePair(OSObject *target, void *arg, void *, voi
 }
 
 void IntelGtDisplayLink::link(IOService *fb) {
-    const char *name = fb->getName();
-    if (!name || strcmp(name, ".Display_boot") != 0) return;
+    if (fb->metaCast("IntelGtPanel")) {
+        if (!numberIs(fb, "IGGTPanelABI", 1) || !numberIs(fb, "IGPresentPixelClockKHz", 353800) ||
+            !numberIs(fb, "IGPresentRefresh16_16", 9446967)) return;
+    } else {
+        const char *name = fb->getName();
+        if (!name || strcmp(name, ".Display_boot") != 0) return;
+    }
     IOReturn result = fb->runPropertyAction(publishPair, this, fb);
     if (result != kIOReturnSuccess) {
         setProperty("IGGTDisplayLinkState", result == kIOReturnExclusiveAccess ?

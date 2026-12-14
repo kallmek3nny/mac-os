@@ -97,7 +97,7 @@ struct IOService : OSObject {
     static OSDictionary *serviceMatching(const char *s) {
         auto *m = new Match;
         m->child = !strcmp(s,"IODisplayConnect");
-        assert(m->child || !strcmp(s,"IONDRVFramebuffer"));
+        assert(m->child || !strcmp(s,"IOFramebuffer"));
         return m;
     }
     static IONotifier *addMatchingNotification(int kind,OSDictionary *dict,Handler fn,void *t) {
@@ -184,6 +184,25 @@ int main() {
     callbacks[gIOTerminatedNotification]->send(&fb);
     assert(fb.refs==1 && fb.props.empty());
     renamed.stop(&bridge);
+    existing=nullptr;
+    IOService panel("IntelGtPanel",&pci), unrelated("OtherFramebuffer",&pci,".Display_boot");
+    IntelGtDisplayLink native;
+    assert(native.start(&bridge));
+    publish(unrelated); publish(panel);
+    assert(unrelated.props.empty() && panel.props.empty());
+    panel.number("IGGTPanelABI",1); panel.number("IGPresentPixelClockKHz",353800);
+    panel.number("IGPresentRefresh16_16",60<<16);
+    publish(panel);
+    assert(!panel.getProperty(kIOAccelTypesKey));
+    panel.number("IGPresentRefresh16_16",9446967);
+    panel.parent=&other; publish(panel); assert(panel.refs==1);
+    panel.parent=&pci; publish(panel); publish(fb);
+    assert(panel.refs==2 && panel.getProperty(kIOAccelTypesKey) && fb.refs==1);
+    callbacks[gIOTerminatedNotification]->send(&panel);
+    assert(panel.refs==1 && !panel.getProperty(kIOAccelTypesKey));
+    publish(fb); assert(fb.refs==2);
+    native.stop(&bridge);
+    existing=&fb;
     // A child can exist before the bridge loads. Both immediate callbacks
     // must leave just one owned reference. Partial setup must undo the pair.
     existingConnect=&child;
@@ -194,7 +213,7 @@ int main() {
     IntelGtDisplayLink failed;
     assert(!failed.start(&bridge) && fb.refs==1 && fb.props.empty());
     assert(!callbacks[0] && !callbacks[1] && !callbacks[2] && pci.refs==1 && bridge.refs==1);
-    puts("PASS registration order, late boot name, connection ownership, conflicts, partial setup and detach");
+    puts("PASS IntelGtPanel timing and ownership, boot fallback, late name, conflicts, partial setup and detach");
 }
 '''
 

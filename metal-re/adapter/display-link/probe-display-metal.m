@@ -23,13 +23,15 @@ static id property(io_registry_entry_t entry, CFStringRef key) {
     return CFBridgingRelease(IORegistryEntryCreateCFProperty(entry, key, kCFAllocatorDefault, 0));
 }
 
-static io_service_t bootFramebuffer(void) {
+static io_service_t panelFramebuffer(void) {
     io_iterator_t it = IO_OBJECT_NULL;
-    if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IONDRVFramebuffer"), &it)) return 0;
+    if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOFramebuffer"), &it)) return 0;
     io_service_t result = 0, candidate;
     while ((candidate = IOIteratorNext(it))) {
         io_name_t name = {};
-        if (!IORegistryEntryGetName(candidate, name) && !strcmp(name, ".Display_boot")) {
+        if ((IOObjectConformsTo(candidate, "IONDRVFramebuffer") &&
+             !IORegistryEntryGetName(candidate, name) && !strcmp(name, ".Display_boot")) ||
+            (IOObjectConformsTo(candidate, "IntelGtPanel") && [property(candidate, CFSTR("IGGTPanelABI")) isEqual:@1])) {
             if (result) {
                 IOObjectRelease(candidate);
                 IOObjectRelease(result);
@@ -151,8 +153,14 @@ int main(int argc, const char **argv) {
                CGDisplayModeGetPixelHeight(mode), CGDisplayModeGetRefreshRate(mode), flags,
                !!(flags & kDisplayModeAcceleratorBackedFlag));
         CGDisplayModeRelease(mode);
-        io_service_t fb = bootFramebuffer();
-        if (!fb) { fprintf(stderr, "No unique .Display_boot\n"); return 1; }
+        io_service_t fb = panelFramebuffer();
+        if (!fb) { fprintf(stderr, "No unique Intel panel or boot framebuffer\n"); return 1; }
+        if (IOObjectConformsTo(fb, "IntelGtPanel")) {
+            printf("IntelGtPanel VBL source=%s delivered=%llu missed=%llu\n",
+                   [property(fb, CFSTR("IGGTPanelVBLState")) description].UTF8String ?: "unavailable",
+                   [property(fb, CFSTR("IGGTPanelDelivered")) unsignedLongLongValue],
+                   [property(fb, CFSTR("IGGTPanelMissed")) unsignedLongLongValue]);
+        }
         io_service_t accel = 0;
         UInt32 idx = UINT32_MAX;
         IOReturn kr = IOAccelFindAccelerator(fb, &accel, &idx);
