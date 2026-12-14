@@ -1,12 +1,14 @@
 """Independent controls for G13G script layout, cache replay and archive matching."""
 
+import gzip
+import json
 import os
 from pathlib import Path
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from agx_shader_cache import analyze, airp, check_slice, expand, listing_map
+from agx_shader_cache import CacheEvidence, analyze, airp, check_slice, compare_tables, expand, listing_map
 from metal_tailcalls import LIBRARY_PAIR, symbols
 
 
@@ -93,3 +95,28 @@ class DriverTests(unittest.TestCase):
             self.assertIn(row['symbol'], lines[row['line']-2])
         entries = [r for r in functions if r['image'] == 'AGXMetalG17P' and r['address'] == '0x251967e9c']
         self.assertEqual([r['g13g'] for r in entries], ['0x248ba98b4'])
+
+
+@unittest.skipUnless(os.environ.get('METAL_26B131_SHADER_SNAPSHOT'), 'requires saved dyld data')
+class SnapshotTests(unittest.TestCase):
+    def test_relocated_operands_keep_their_identity(self):
+        with gzip.open(os.environ['METAL_26B131_SHADER_SNAPSHOT'], 'rt', encoding='utf8') as fp:
+            data = json.load(fp)
+        drivers, _, layout = compare_tables(CacheEvidence(snapshot=data))
+        self.assertEqual((len(drivers), len(layout)), (16, 57))
+        self.assertEqual(len({d['code']['raw_sha256'] for d in drivers}), 16)
+        self.assertEqual(len({d['code']['normalized_sha256'] for d in drivers}), 1)
+        key = '248ba8e08/10308'
+        original = bytes.fromhex(data['reads'][key])
+        # Flip a bit in MOV X2,#-1009, then change just the second use of
+        # the logging byte and of the saved backend value respectively.
+        for addr, mask, reason in ((0x248baa72c, 0x20, 'different shader cache'),
+                                   (0x248ba9ae4, 0x400, 'reused page'),
+                                   (0x248baa790, 0x400, 'reused page')):
+            with self.subTest(address=hex(addr)):
+                pos = addr-0x248ba8e08
+                word = int.from_bytes(original[pos:pos+4], 'little')
+                mutated = original[:pos]+(word ^ mask).to_bytes(4, 'little')+original[pos+4:]
+                data['reads'][key] = mutated.hex()
+                with self.assertRaisesRegex(ValueError, reason):
+                    compare_tables(CacheEvidence(snapshot=data))

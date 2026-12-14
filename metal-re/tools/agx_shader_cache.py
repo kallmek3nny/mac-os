@@ -5,11 +5,13 @@ import argparse
 from collections import Counter
 from contextlib import closing
 import csv
+import gzip
 from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
 import struct
+from types import SimpleNamespace
 
 import unicorn as uc
 from unicorn import arm64_const as arm
@@ -25,6 +27,73 @@ KERNELS = 0x26929f2b8
 COUNT = 172
 BACKENDS = ('', 'Ria1', 'Ria2', 'Ria3')
 SLOT_COUNT = 6
+
+
+class CacheEvidence:
+    """Keep the precise reads used in the comparison and the image metadata for resolving them."""
+
+    def __init__(self, cache=None, snapshot=None):
+        self.cache = cache
+        self.data = snapshot or dict(format='26B131-agx-v1', images=[], reads={}, strings={})
+        if self.data['format'] != '26B131-agx-v1':
+            raise ValueError('wrong cache evidence format')
+
+    def read(self, address, size):
+        key = f'{address:x}/{size}'
+        if self.cache:
+            self.data['reads'][key] = self.cache.read(address, size).hex()
+        value = bytes.fromhex(self.data['reads'][key])
+        require(len(value) == size, f'truncated cache read at {address:#x}')
+        return value
+
+    def cstring(self, address):
+        key = hex(address)
+        if self.cache:
+            text = self.cache.cstring(address)
+            self.data['strings'][key] = self.cache.read(address, len(text.encode())+1).hex()
+        raw = bytes.fromhex(self.data['strings'][key])
+        require(raw.endswith(b'\0') and b'\0' not in raw[:-1], f'bad string at {address:#x}')
+        return raw[:-1].decode()
+
+    def images(self):
+        if not self.cache:
+            for item in self.data['images']:
+                yield EvidenceImage(self, item)
+            return
+        for image in self.cache.images():
+            gpu = '/AGXMetal' in image.path and '.bundle/' in image.path
+            if not gpu and '/libobjcMsgSend' not in image.path:
+                continue
+            item = dict(path=image.path, uuid=image.uuid,
+                        sections=[dict(name=s.name, addr=s.addr, size=s.size) for s in image.sections],
+                        spans=[(s.vmaddr, s.vmaddr+s.vmsize) for s in image.segments],
+                        starts=list(image.function_starts()) if gpu else [],
+                        symbols=[(n, a) for n, a in image.symbols() if gpu or n == '_objc_msgSend'])
+            self.data['images'].append(item)
+            yield EvidenceImage(self, item, image)
+
+
+class EvidenceImage:
+    def __init__(self, cache, item, original=None):
+        self.cache, self.item, self.original = cache, item, original
+        self.path, self.uuid = item['path'], item['uuid']
+        self.sections = [SimpleNamespace(**s) for s in item['sections']]
+
+    def symbols(self):
+        return self.item['symbols']
+
+    def function_starts(self):
+        return self.item['starts']
+
+    def in_image(self, addr):
+        return any(lo <= addr < hi for lo, hi in self.item['spans'])
+
+    def pointer_at(self, addr):
+        raw, = struct.unpack('<Q', self.cache.read(addr, 8))
+        value = 0x180000000 + (raw & 0x3ffffffff)
+        if self.original and self.original.pointer_at(addr) != value:
+            raise ValueError(f'unexpected slide format at {addr:#x}')
+        return value
 
 
 def normalize_region(cache, image, symbols, starts, dispatch, table):
@@ -134,34 +203,47 @@ def normalize_region(cache, image, symbols, starts, dispatch, table):
                 references=Counter('page' if len(r) == 3 else r[1][0] for r in refs)), layout
 
 
-def cache_tables(root):
+def cache_tables(root, snapshot=None, save_cache=None):
     """Read each driver's own symbols, slid pointers and strings from dyld."""
+    if snapshot:
+        with gzip.open(snapshot, 'rt', encoding='utf8') as fp:
+            return compare_tables(CacheEvidence(snapshot=json.load(fp)))
     from dyldcache import CacheSet
 
+    with closing(CacheSet(root / 'cache-extract/System/Library/dyld', 'dyld_shared_cache_arm64e')) as cache:
+        if not save_cache:
+            return compare_tables(cache)
+        evidence = CacheEvidence(cache)
+        result = compare_tables(evidence)
+        with gzip.open(save_cache, 'xt', encoding='utf8', compresslevel=3) as fp:
+            json.dump(evidence.data, fp, separators=(',', ':'))
+        return result
+
+
+def compare_tables(cache):
     identities, drivers = [], []
     common = None
-    with closing(CacheSet(root / 'cache-extract/System/Library/dyld', 'dyld_shared_cache_arm64e')) as cache:
-        images = list(cache.images())
-        dispatch = {a for image in images if '/libobjcMsgSend' in image.path
-                    for n, a in image.symbols() if n == '_objc_msgSend' and image.in_image(a)}
-        for image in images:
-            if '/AGXMetal' not in image.path or '.bundle/' not in image.path:
-                continue
-            symbols = list(image.symbols())
-            table, = [a for n, a in symbols if n == '__ZL8kKernels']
-            name = image.path.split('/')[-1]
-            identities.append((name, image.uuid))
-            rows = [(cache.cstring(image.pointer_at(pc)), *struct.unpack('<iI', cache.read(pc+8, 8)))
-                    for pc in range(table, table+16*COUNT, 16)]
-            suffixes = tuple(cache.cstring(image.pointer_at(table+16*COUNT+8*i)) for i in range(3))
-            if suffixes != BACKENDS[1:] or (common is not None and rows != common):
-                raise ValueError(f'kernel table mismatch for {name}')
-            common = rows
-            code, layout = normalize_region(cache, image, symbols, set(image.function_starts()), dispatch, table)
-            if drivers and code['normalized_sha256'] != drivers[0]['code']['normalized_sha256']:
-                raise ValueError(f'different shader cache implementation in {name}')
-            drivers.append(dict(name=name, uuid=image.uuid, table=hex(table), code=code,
-                                raw_sha256=sha256(cache.read(table, 16*COUNT+24)).hexdigest()))
+    images = list(cache.images())
+    dispatch = {a for image in images if '/libobjcMsgSend' in image.path
+                for n, a in image.symbols() if n == '_objc_msgSend' and image.in_image(a)}
+    for image in images:
+        if '/AGXMetal' not in image.path or '.bundle/' not in image.path:
+            continue
+        symbols = list(image.symbols())
+        table, = [a for n, a in symbols if n == '__ZL8kKernels']
+        name = image.path.split('/')[-1]
+        identities.append((name, image.uuid))
+        rows = [(cache.cstring(image.pointer_at(pc)), *struct.unpack('<iI', cache.read(pc+8, 8)))
+                for pc in range(table, table+16*COUNT, 16)]
+        suffixes = tuple(cache.cstring(image.pointer_at(table+16*COUNT+8*i)) for i in range(3))
+        if suffixes != BACKENDS[1:] or (common is not None and rows != common):
+            raise ValueError(f'kernel table mismatch for {name}')
+        common = rows
+        code, layout = normalize_region(cache, image, symbols, set(image.function_starts()), dispatch, table)
+        if drivers and code['normalized_sha256'] != drivers[0]['code']['normalized_sha256']:
+            raise ValueError(f'different shader cache implementation in {name}')
+        drivers.append(dict(name=name, uuid=image.uuid, table=hex(table), code=code,
+                            raw_sha256=sha256(cache.read(table, 16*COUNT+24)).hexdigest()))
     if sha256(json.dumps(sorted(identities)).encode()).hexdigest() != DRIVERS:
         raise ValueError('unexpected 26B131 driver inventory')
     return drivers, common, layout
@@ -708,10 +790,10 @@ def check_backends(machine):
     return cases
 
 
-def analyze(root, directory):
-    drivers, rows, layout = cache_tables(root)
+def analyze(root, directory, snapshot=None, save_cache=None, shaders=None):
+    drivers, rows, layout = cache_tables(root, snapshot, save_cache)
     catalog = expand(rows)
-    archives, objects = match_archives(root / 'lowering/native-shaders', catalog)
+    archives, objects = match_archives(shaders or root / 'lowering/native-shaders', catalog)
     machine = Replay(root, directory)
     counts = check_requests(machine, rows, catalog)
     fallbacks = check_fallbacks(machine, rows)
@@ -803,8 +885,12 @@ def main():
     parser.add_argument('directory', type=Path, help='verified call inventory directory')
     parser.add_argument('output', type=Path, help='new report directory')
     parser.add_argument('--index', type=Path, help='G13G wrapper index for cross-driver address and line tables')
+    parser.add_argument('--shaders', type=Path, help='native-shaders directory on a separate mirror')
+    evidence = parser.add_mutually_exclusive_group()
+    evidence.add_argument('--save-cache', type=Path, help='save the required dyld data to a new .json.gz file')
+    evidence.add_argument('--snapshot', type=Path, help='recompute driver comparisons using saved dyld data')
     args = parser.parse_args()
-    report, kernels, objects, layout = analyze(args.root, args.directory)
+    report, kernels, objects, layout = analyze(args.root, args.directory, args.snapshot, args.save_cache, args.shaders)
     tables = {'kernels': kernels, 'objects': objects}
     if args.index:
         coverage, functions, instructions, code, paths = listing_map(args.root, args.index, report['drivers'], layout)
