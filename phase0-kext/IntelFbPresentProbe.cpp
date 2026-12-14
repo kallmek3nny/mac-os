@@ -6,18 +6,8 @@
 //  the firmware already programmed, describes it to IOKit, and writes nothing to
 //  the GPU -- not one register.
 //
-//  Every number handed to IOKit below comes out of IntelFbPresent.hpp. There is
-//  no shift, no mask, and no arithmetic over a register value anywhere in this
-//  file, deliberately: this translation unit reaches IOFramebuffer, so no host
-//  suite can compile it, so anything computed HERE is computed where nothing can
-//  execute it. IntelDisplayNames.hpp is what that costs when it is ignored.
-//
-//  The read path is IntelDisplayProbe.cpp's, verbatim in shape: one regRead32()
-//  funnel, igReadDecision() deciding, every refusal answering IG_MMIO_INVALID and
-//  saying which guard fired. It is duplicated rather than shared because the two
-//  classes are separate IOService subclasses with separate BAR0 mappings and
-//  separate lifetimes; a shared accessor would need a shared object whose
-//  mapping state neither class owns.
+//  IntelFbPresent.hpp validates the plane and IntelTiming.hpp decodes its
+//  nominal timing. All BAR reads pass through regRead32() during startup.
 //
 
 #include "IntelFbPresentProbe.hpp"
@@ -44,6 +34,7 @@ bool IntelFbPresentProbe::init(OSDictionary *dict)
     fApertureBytes  = 0;
     fApertureRange  = nullptr;
     fDeviceId       = 0;
+    fTiming         = {};
 
     fCtl            = IG_PRESENT_INVALID32;
     fStride         = IG_PRESENT_INVALID32;
@@ -81,15 +72,9 @@ void IntelFbPresentProbe::free(void)
 
 bool IntelFbPresentProbe::start(IOService *provider)
 {
-    if (!super::start(provider)) {
-        IGLOG("start: super::start() declined");
-        return false;
-    }
-
     fPCIDevice = OSDynamicCast(IOPCIDevice, provider);
     if (fPCIDevice == nullptr) {
         IGLOG("start: provider is not an IOPCIDevice");
-        super::stop(provider);
         return false;
     }
     fPCIDevice->retain();
@@ -128,7 +113,15 @@ bool IntelFbPresentProbe::start(IOService *provider)
     if (!sliceScanout())
         goto fail;
 
+    sampleTiming();
     publishPresentation();
+
+    // IOFramebuffer::start registers the service. An immediate client may
+    // query both the mode and the aperture before that call returns.
+    if (!super::start(provider)) {
+        IGLOG("start: super::start() declined");
+        goto fail;
+    }
 
     IGLOG("start: complete -- presenting %ux%u, %u bpp, %u bytes per row",
           igPresentWidth(fCtl, fStride, fSize, fSurf, fApertureBytes),
@@ -138,10 +131,10 @@ bool IntelFbPresentProbe::start(IOService *provider)
     return true;
 
 fail:
+    fSampleTaken = false;
     OSSafeReleaseNULL(fApertureRange);
     unmapBar0();
     OSSafeReleaseNULL(fPCIDevice);
-    super::stop(provider);
     return false;
 }
 
@@ -149,18 +142,18 @@ void IntelFbPresentProbe::stop(IOService *provider)
 {
     IGLOG("stop");
 
+    super::stop(provider);
+    fSampleTaken = false;
     OSSafeReleaseNULL(fApertureRange);
     unmapBar0();
     OSSafeReleaseNULL(fPCIDevice);
-
-    super::stop(provider);
 }
 
 //
 // ---- the two mappings ------------------------------------------------------
 //
 // They are DIFFERENT BARs and the fields holding their lengths are deliberately
-// separate. BAR0 is the MMIO register window this class reads four words out of;
+// separate. BAR0 supplies the plane and mode timing registers.
 // the aperture is the graphics memory the scanout surface itself lives in.
 // igPresentVerdict() takes the APERTURE size, because what it checks is whether
 // the surface's byte extent fits the memory holding it -- handing it a register
@@ -338,10 +331,8 @@ bool IntelFbPresentProbe::sliceScanout(void)
 //
 // ---- the read funnel -------------------------------------------------------
 //
-// Identical in shape to IntelDisplayProbe::regRead32(). The guards live in
-// igReadDecision() in IntelDisplay.hpp so a host suite can execute them; their
-// ORDER is the part worth keeping honest, and tests/test_intel_display.cpp pins
-// the precedence on inputs where two guards are true at once.
+// Keep a single read path. The PLL and clock selection registers fall outside
+// the plane window. Admit only those specific offsets on the measured device.
 //
 UInt32 IntelFbPresentProbe::regRead32(UInt32 offset)
 {
@@ -355,6 +346,9 @@ UInt32 IntelFbPresentProbe::regRead32(UInt32 offset)
         return IG_MMIO_INVALID;
 
     case IG_READ_OUT_OF_POLICY:
+        if (fDeviceId == IG_DEVICE_OBSERVED_2026_08_16 && igTimingExtraClockRegister(offset) &&
+            (IGU64)offset + IG_MMIO_ACCESS_BYTES <= fBar0Length)
+            break;
         IGLOG("regRead32(0x%x): outside the display policy range "
               "0x%x..0x%x -- refusing",
               offset, IG_DISPLAY_POLICY_BASE, IG_DISPLAY_POLICY_LIMIT);
@@ -366,8 +360,10 @@ UInt32 IntelFbPresentProbe::regRead32(UInt32 offset)
               offset, (unsigned long long) fBar0Length, IG_MMIO_ACCESS_BYTES);
         return IG_MMIO_INVALID;
 
-    default:
+    case IG_READ_OK:
         break;
+    default:
+        return IG_MMIO_INVALID;
     }
 
     return *(volatile UInt32 *) (fBar0Base + offset);
@@ -407,6 +403,46 @@ bool IntelFbPresentProbe::samplePlane(void)
           igPresentVerdictName(fPresentVerdict));
 
     return fPresentVerdict == IG_PRESENT_OK;
+}
+
+// Optional timing evidence for the accepted plane. Read twice during start
+// so a changing raster, link or PLL cannot supply a mixed mode description.
+// The accessors below use only this cached result.
+void IntelFbPresentProbe::sampleTiming(void)
+{
+    fTiming = {};
+    if (fDeviceId != IG_DEVICE_OBSERVED_2026_08_16 ||
+        fPCIDevice->configRead16(kIOPCIConfigVendorID) != IG_PCI_VENDOR_INTEL ||
+        fBar0Length < (IGU64)IG_TIMING_TGL_DPLL0_CFGCR1 + IG_MMIO_ACCESS_BYTES)
+        return;
+
+    const UInt32 confReg = igTransConfReg(IG_TRANSCODER_A);
+    const UInt32 conf = regRead32(confReg);
+    if (igReadRefused(conf) || !igTransconfLive(conf)) return;
+    const UInt32 offsets[] = {
+        IG_TIMING_TRANS_A_HTOTAL, IG_TIMING_TRANS_A_HBLANK, IG_TIMING_TRANS_A_HSYNC,
+        IG_TIMING_TRANS_A_VTOTAL, IG_TIMING_TRANS_A_VBLANK, IG_TIMING_TRANS_A_VSYNC,
+        IG_TIMING_PIPE_A_SRC, IG_TIMING_TRANS_A_DDI_FUNC_CTL, IG_TIMING_DPCLKA_CFGCR0,
+        IG_TIMING_DPLL0_ENABLE, IG_TIMING_DSSM, IG_TIMING_TGL_DPLL0_CFGCR0,
+        IG_TIMING_TGL_DPLL0_CFGCR1, IG_TIMING_TRANS_A_LINK_M1, IG_TIMING_TRANS_A_LINK_N1
+    };
+    constexpr unsigned count = sizeof(offsets) / sizeof(offsets[0]);
+    UInt32 words[count];
+    for (unsigned i = 0; i < count; ++i) {
+        words[i] = regRead32(offsets[i]);
+        if (igReadRefused(words[i])) return;
+    }
+    for (unsigned i = 0; i < count; ++i)
+        if (words[i] != regRead32(offsets[i])) return;
+    if (regRead32(confReg) != conf) return;
+
+    const IgTimingWords timing = {words[0], words[1], words[2], words[3], words[4], words[5], words[6]};
+    const IgTimingClockWords clock = {words[7], words[8], words[9], words[10], words[11],
+                                       words[12], words[13], words[14]};
+    if (!igTimingForPlane(timing, clock, conf,
+                          igPresentWidth(fCtl, fStride, fSize, fSurf, fApertureBytes),
+                          igPresentHeight(fCtl, fStride, fSize, fSurf, fApertureBytes), fTiming))
+        IGLOG("sampleTiming: inherited mode or clock could not be validated");
 }
 
 //
@@ -496,13 +532,15 @@ void IntelFbPresentProbe::publishPresentation(void)
                 (UInt64) igPresentExtentBytes(fCtl, fStride, fSize, fSurf,
                                               fApertureBytes), 64);
 
-    //
-    // The refresh rate this class reports, published under a key that says what
-    // it is. It is NOT measured -- see IG_PRESENT_REFRESH_UNMEASURED. Deriving a
-    // real one needs the transcoder timings and the link clock, and the link
-    // clock needs the PLL block at 0x164000 that nothing in this tree decodes.
-    //
+    // A programmed mode clock does not measure frame delivery.
     setProperty("IGPresentRefreshIsMeasured", false);
+    setProperty("IGPresentRefreshSource", fTiming.refresh16_16 ? "pipe-a-clock" : "fallback");
+    setProperty("IGPresentRefresh16_16", (UInt64)(fTiming.refresh16_16 ? fTiming.refresh16_16 :
+                IG_PRESENT_REFRESH_UNMEASURED), 32);
+    if (fTiming.refresh16_16)
+        setProperty("IGPresentPixelClockKHz", (UInt64)fTiming.pixelClockKHz, 32);
+    else
+        removeProperty("IGPresentPixelClockKHz");
 }
 
 //
@@ -621,12 +659,7 @@ IOReturn IntelFbPresentProbe::getInformationForDisplayMode(
     info->nominalHeight = igPresentHeight(fCtl, fStride, fSize, fSurf,
                                           fApertureBytes);
 
-    //
-    // NOT MEASURED. The name of the constant says so and IGPresentRefreshIsMeasured
-    // says so in the IORegistry; this field cannot carry the caveat itself
-    // because IOKit's struct has nowhere to put one.
-    //
-    info->refreshRate   = IG_PRESENT_REFRESH_UNMEASURED;
+    info->refreshRate   = fTiming.refresh16_16 ? fTiming.refresh16_16 : IG_PRESENT_REFRESH_UNMEASURED;
 
     //
     // maxDepthIndex is the largest legal INDEX, not the count -- so one depth
@@ -972,37 +1005,31 @@ IOReturn IntelFbPresentProbe::getTimingInfoForDisplayMode(
         return kIOReturnBadArgument;
     }
 
-    //
-    // NOT A STANDARD TIMING, AND NO DETAILED TIMING. Both are written here, and
-    // neither is left to the caller's initialiser.
-    //
-    // IOFramebuffer.h:732-733 is the whole contract for a driver in this
-    // position: appleTimingID is timingInvalid when the mode has no Apple
-    // constant, and kIODetailedTimingValid is CLEARED when the driver cannot
-    // supply detailedInfo.v2. The clear is the load-bearing line. Callers SET
-    // the flag before asking (IOFramebuffer.cpp:10724, :11487), so leaving flags
-    // alone would answer "detailed timing valid" over a union this class never
-    // wrote, and IOFramebuffer.cpp:7934-7941 would read its pixelClock.
-    //
-    // kIOScalingInfoValid is cleared for the same reason, since
-    // IOFramebuffer.cpp:10738-10744 reads the same union's scaler fields when it
-    // is set. No caller read for FB-2 sets it, so that clear is defensive rather
-    // than corrective.
-    //
-    // Not kIOTimingIDApple_FixedRateLCD: nothing read for FB-2 shows what a
-    // consumer does with it, so it would be a claim without a source. And never
-    // kIOTimingIDApple_0x0_0hz_Offline, because IOFramebuffer.cpp:7825-7827
-    // would adopt this mode as the OFFLINE mode.
-    //
-    // Success rather than a refusal, because IOFramebuffer.h:735 says a
-    // non-success return "will prevent the system from using the device". The
-    // refresh rate stays IG_PRESENT_REFRESH_UNMEASURED in
-    // getInformationForDisplayMode(), and detailedInfo gets filled only once
-    // DISP-1 has decoded the transcoder timings and the pixel clock from the
-    // captures.
-    //
+    // IOFramebuffer uses the incoming flag to request the v2 union. A caller
+    // asking only for the Apple ID may supply just the fixed-size prefix.
+    const bool detailed = (info->flags & kIODetailedTimingValid) != 0;
     info->appleTimingID = kIOTimingIDInvalid;
     info->flags        &= ~((UInt32) (kIODetailedTimingValid | kIOScalingInfoValid));
+    if (!detailed) return kIOReturnSuccess;
+
+    IODetailedTimingInformationV2 &v = info->detailedInfo.v2;
+    bzero(&v, sizeof(v));
+    if (!fTiming.refresh16_16) return kIOReturnSuccess;
+
+    const IgModeTiming &m = fTiming.mode;
+    v.signalConfig = kIODigitalSignal;
+    v.pixelClock = (UInt64)fTiming.pixelClockKHz * 1000u;
+    v.horizontalActive = m.hdisplay;
+    v.horizontalBlanking = m.htotal - m.hdisplay;
+    v.horizontalSyncOffset = m.hsyncStart - m.hdisplay;
+    v.horizontalSyncPulseWidth = m.hsyncEnd - m.hsyncStart;
+    v.verticalActive = m.vdisplay;
+    v.verticalBlanking = m.vtotal - m.vdisplay;
+    v.verticalSyncOffset = m.vsyncStart - m.vdisplay;
+    v.verticalSyncPulseWidth = m.vsyncEnd - m.vsyncStart;
+    v.horizontalSyncConfig = fTiming.positiveHSync ? kIOSyncPositivePolarity : 0;
+    v.verticalSyncConfig = fTiming.positiveVSync ? kIOSyncPositivePolarity : 0;
+    info->flags |= kIODetailedTimingValid;
 
     return kIOReturnSuccess;
 }

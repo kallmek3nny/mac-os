@@ -8,7 +8,7 @@ FLAGS := -arch x86_64 -isysroot $(SDK) -mkernel -fno-builtin -fno-common \
          -DAPPLE -DNeXT -isystem $(SDK)/System/Library/Frameworks/Kernel.framework/Headers \
          -I"$(KEXT_SOURCE)" -O2 -Wall -Wextra -Werror
 
-.PHONY: all check
+.PHONY: all check check-presenter
 all: $(CONTENTS)/MacOS/$(NAME) $(CONTENTS)/Info.plist
 
 build/timing.o: $(NAME).cpp PipeTiming.hpp $(KEXT_SOURCE)/IntelTiming.hpp Makefile
@@ -28,7 +28,10 @@ $(CONTENTS)/Info.plist: Info.plist
 	plutil -convert xml1 -o $@ $<
 	plutil -lint $@
 
-check: all
+check-presenter:
+	python3 test-presenter.py
+
+check: all check-presenter
 	python3 test-pipe-timing.py
 	python3 $(MACHO_CHECK) build/$(NAME).kext --opencore
 	nm -gjU /System/Library/Kernels/kernel > build/kernel.exports

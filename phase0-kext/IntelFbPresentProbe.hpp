@@ -19,14 +19,9 @@
 //
 //  THE SPLIT, RESTATED FOR THIS FILE
 //  ---------------------------------
-//  Every number this class hands IOKit comes from IntelFbPresent.hpp, which is
-//  dependency-free and driven by tests/test_intel_fb_present.cpp under MSVC. This
-//  file contains no shift, no mask, and no arithmetic over a register value. That
-//  is not tidiness: no host suite can compile this translation unit, because
-//  IOFramebuffer's declarations do not exist off macOS, so anything computed HERE
-//  is computed where nothing can execute it. IntelDisplayNames.hpp is what that
-//  costs when it is ignored -- four verdict-name switches sat in a shell for weeks
-//  with a missing arm publishing the unknown string, green through all four gates.
+//  IntelFbPresent.hpp describes the inherited surface. IntelTiming.hpp decodes
+//  the programmed raster and clock. This service owns the PCI mapping and
+//  translates those results into IOKit's mode and detailed timing structures.
 //
 //  WHY THE VERDICT IS CACHED RATHER THAN RE-READ
 //  ---------------------------------------------
@@ -79,6 +74,7 @@
 #include "IntelFbPresent.hpp"
 #include "IntelGpuId.hpp"
 #include "IntelDisplayNames.hpp"
+#include "IntelTiming.hpp"
 
 //
 //  The one display mode this class offers.
@@ -120,13 +116,8 @@
 //
 //  The refresh rate reported to IOKit, in 16.16 fixed point.
 //
-//  60 << 16. THIS IS NOT MEASURED, and the name says so. Deriving a real refresh
-//  rate needs the transcoder timings and the link clock, and the link clock needs
-//  the PLL block at 0x164000 that the final capture dumped but nothing in this
-//  tree decodes yet. A value invented to fill a field, filed next to values
-//  witnessed on hardware, destroys the only evidence trail this project has --
-//  so this one carries UNMEASURED in its name and the field is documented as a
-//  placeholder rather than a measurement.
+//  The unmeasured 60 Hz fallback applies only when the optional pipe A clock
+//  and raster sample cannot be validated against the inherited plane.
 //
 #define IG_PRESENT_REFRESH_UNMEASURED   0x003C0000u
 
@@ -250,10 +241,8 @@ public:
     //      The base returns kIOReturnUnsupported (IOFramebuffer.cpp:12901-12908)
     //      and IOFramebuffer.h:735 says a non-success return "will prevent the
     //      system from using the device". Answered success with appleTimingID
-    //      kIOTimingIDInvalid and kIODetailedTimingValid CLEARED -- exactly what
-    //      IOFramebuffer.h:732-733 prescribes for a mode with no Apple timing
-    //      constant and no detailed timing. No detailed timing is reported until
-    //      DISP-1 decodes one from the captures.
+    //      kIOTimingIDInvalid. Advertise detailedInfo.v2 only on request and
+    //      only when the same snapshot also supplies the nominal refresh rate.
     //
     //  NOT OVERRIDDEN, because the base answer is already right or unused:
     //
@@ -339,6 +328,7 @@ private:
     //
     UInt32              fPresentVerdict;
     bool                fSampleTaken;
+    IgInheritedTiming   fTiming;
 
     bool     mapBar0(void);
     void     unmapBar0(void);
@@ -347,6 +337,7 @@ private:
     UInt32   regRead32(UInt32 offset);
 
     bool     samplePlane(void);
+    void     sampleTiming(void);
     void     publishPresentation(void);
 
     //

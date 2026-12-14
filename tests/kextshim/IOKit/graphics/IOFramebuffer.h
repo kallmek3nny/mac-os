@@ -128,22 +128,30 @@ enum {
 };
 
 //
-//  IOTimingInformation, DELIBERATELY WITHOUT its detailedInfo union.
-//
-//  Apple's struct (IOGraphicsTypes.h:523-530) is appleTimingID, flags, and a
-//  union of IODetailedTimingInformationV1/V2. The union is left out on purpose,
-//  and this is the one place the shim is knowingly STRICTER than Apple's. The
-//  FB-2 rule is that no detailed timing is reported until DISP-1 has decoded the
-//  transcoder timing words and the pixel clock from the captures; an absent
-//  member turns any write to detailedInfo into a failed syntax probe instead of
-//  a plausible-looking number. Whoever lands measured timings adds the union
-//  here, in the same commit that fills it.
+//  Tahoe SDK IOGraphicsTypes.h:473-539. The presenter uses the v2 arm only.
 //
 typedef UInt32 IOAppleTimingID;
+
+struct IODetailedTimingInformationV2 {
+    UInt32 __reservedA[3], horizontalScaledInset, verticalScaledInset;
+    UInt32 scalerFlags, horizontalScaled, verticalScaled, signalConfig, signalLevels;
+    UInt64 pixelClock, minPixelClock, maxPixelClock;
+    UInt32 horizontalActive, horizontalBlanking, horizontalSyncOffset, horizontalSyncPulseWidth;
+    UInt32 verticalActive, verticalBlanking, verticalSyncOffset, verticalSyncPulseWidth;
+    UInt32 horizontalBorderLeft, horizontalBorderRight, verticalBorderTop, verticalBorderBottom;
+    UInt32 horizontalSyncConfig, horizontalSyncLevel, verticalSyncConfig, verticalSyncLevel;
+    UInt32 numLinks, verticalBlankingExtension;
+    UInt16 pixelEncoding, bitsPerColorComponent, colorimetry, dynamicRange;
+    UInt16 dscCompressedBitsPerPixel, dscSliceHeight, dscSliceWidth;
+    UInt16 verticalBlankingMaxStretchPerFrame, verticalBlankingMaxShrinkPerFrame, __reservedB[3];
+};
+
+enum { kIODigitalSignal = 1, kIOSyncPositivePolarity = 1 };
 
 struct IOTimingInformation {
     IOAppleTimingID     appleTimingID;
     UInt32              flags;
+    union { IODetailedTimingInformationV2 v2; } detailedInfo;
 };
 
 // IOTimingInformation flags. IOGraphicsTypes.h:533-537.

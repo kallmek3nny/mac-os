@@ -527,4 +527,47 @@ static inline unsigned int igTimingRefresh16_16(const IgModeTiming *mode,
     return rate > 0xFFFFFFFFull ? 0u : (unsigned int) rate;
 }
 
+// Registers outside IntelDisplay's normal window. Restrict the exception to
+// the five clock words used by the TGL DDI A / DPLL0 decoder above.
+static inline bool igTimingExtraClockRegister(unsigned int offset)
+{
+    return offset == IG_TIMING_DPLL0_ENABLE || offset == IG_TIMING_DSSM ||
+           offset == IG_TIMING_DPCLKA_CFGCR0 || offset == IG_TIMING_TGL_DPLL0_CFGCR0 ||
+           offset == IG_TIMING_TGL_DPLL0_CFGCR1;
+}
+
+struct IgInheritedTiming {
+    IgModeTiming mode;
+    unsigned int pixelClockKHz;
+    unsigned int refresh16_16;
+    bool positiveHSync;
+    bool positiveVSync;
+};
+
+// i915_reg.h:1615 TRANSCONF_INTERLACE_MASK_HSW and :3771-3772
+// TRANS_DDI_PVSYNC/PHSYNC. Only progressive, unscaled, borderless rasters
+// can be represented by the presenter's single inherited mode.
+static inline bool igTimingForPlane(const IgTimingWords &timing, const IgTimingClockWords &clock,
+                                    unsigned int transconf, unsigned int width, unsigned int height,
+                                    IgInheritedTiming &out)
+{
+    out = {};
+    IgModeTiming mode = {};
+    IgTimingClock decoded = {};
+    if ((transconf & (3u << 21)) || igTimingDecode(&timing, &mode) != IG_TIMING_DECODED ||
+        mode.hdisplay != width || mode.vdisplay != height ||
+        mode.srcWidth != width || mode.srcHeight != height ||
+        mode.hblankStart != width || mode.hblankEnd != mode.htotal ||
+        mode.vblankStart != height || mode.vblankEnd != mode.vtotal ||
+        mode.hsyncStart < width || mode.hsyncStart >= mode.hsyncEnd || mode.hsyncEnd > mode.htotal ||
+        mode.vsyncStart < height || mode.vsyncStart >= mode.vsyncEnd || mode.vsyncEnd > mode.vtotal ||
+        igTimingClockDecode(&clock, &decoded) != IG_TIMING_CLOCK_DECODED)
+        return false;
+    const unsigned int refresh = igTimingRefresh16_16(&mode, decoded.pixelClockKHz);
+    if (!refresh || refresh > 0x7fffffffu) return false;
+    out = {mode, decoded.pixelClockKHz, refresh, (clock.ddiFuncCtl & (1u << 16)) != 0,
+           (clock.ddiFuncCtl & (1u << 17)) != 0};
+    return true;
+}
+
 #endif // IntelTiming_hpp
