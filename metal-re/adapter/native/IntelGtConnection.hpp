@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Discovery-only IOAccelerator transport for x86_64 Tahoe 25G342.
+// IOAccelerator connection setup for x86_64 Tahoe 25G342.
 #pragma once
 
 namespace IntelGtConnection {
@@ -9,7 +9,7 @@ enum : U32 { Device = 5, Shared = 6, Queue = 8 };
 enum : U32 { Page = 4096, Entries = 1024, RecordBytes = 16, RingBytes = Entries * RecordBytes };
 
 // IOAccelDeviceCreateWithAPIProperty reads one stamp immediately at creation.
-// This adapter has a single, initially idle timeline. It accepts no submissions.
+// This synchronous adapter has a single, initially idle timeline.
 struct Events {
     U64 stamps;
     U32 parameters[3], count;
@@ -30,6 +30,37 @@ struct Ring { U64 consumer, producer, records; };
 // The path and QoS are descriptive only. They never establish ownership.
 struct QueueInfo { char path[1024]; U32 qos; };
 static_assert(sizeof(QueueInfo)==1028, "queue info layout");
+// IOAcceleratorFamily2 is followed by the 25G342 Intel-specific query at
+// 0x7ffb0c975013. IGAccelDevice::get_hw_info (0x140832b8) copies four spans.
+// The field order is from the live MTLIGAccelDevice.hwInfo type encoding.
+struct HardwareInfo {
+    U32 revision, pchRevision, pciID, pchID, sku, eus;
+    U32 shaderLimits[10];
+    U32 maxMHz, minMHz, subslices, disabled, slices, l3KB, banks, fillRate, maxEU;
+    U32 displayTiling, threadsPerEU, minPSD, maxPSD, fillPerSlice, flags, timestampHz;
+    unsigned char workarounds[218], features[110], platform[192];
+};
+struct MemoryInfo { U64 scratchGPUAddress, sharedBytes; };
+static_assert(sizeof(HardwareInfo)==648 && __builtin_offsetof(HardwareInfo,eus)==0x14 &&
+              __builtin_offsetof(HardwareInfo,subslices)==0x48 &&
+              __builtin_offsetof(HardwareInfo,workarounds)==0x80 &&
+              __builtin_offsetof(HardwareInfo,features)==0x15a &&
+              __builtin_offsetof(HardwareInfo,platform)==0x1c8, "IntelHwInfoRec layout");
+
+// Only for this laptop's confirmed 9a68 rev 01, single-slice, DSS mask 1,
+// L3 bank mask 0xf profile. See tgl-final-capture-2026-08-18-201412.txt
+// lines 642–644 and 776–780. No Gen11 workaround bits or shader limits assumed.
+inline HardwareInfo targetInfo() {
+    HardwareInfo hw={};
+    hw.revision=1;
+    hw.pciID=0x9a688086;
+    hw.eus=hw.maxEU=16;
+    hw.maxMHz=1450;
+    hw.minMHz=350;
+    hw.subslices=hw.slices=1;
+    hw.banks=4;
+    return hw;
+}
 static_assert(sizeof(Events)==600 && __builtin_offsetof(Events,offsets)==88, "event layout");
 static_assert(sizeof(Config)==64 && __builtin_offsetof(Config,sharedBytes)==32, "device layout");
 static_assert(sizeof(DeviceInfo)==24 && sizeof(SharedInfo)==16 && sizeof(Ring)==24, "client layouts");
@@ -128,15 +159,21 @@ inline Result call(const Client &client, U32 selector, const void *in, U64 inByt
             case 2: {
                 Events events={};
                 events.stamps=client.userBase;
+                // IGAccelResource::initClientShared zeroes five qwords at
+                // ClientSharedRO + 0x108. The texture constructor uses +0x24.
+                events.parameters[0]=40;
                 events.count=1;
                 return reply(events,out,outBytes);
             }
             case 7: return reply(DeviceInfo{client.id,0,0,0},out,outBytes);
+            case 0x18: return reply(targetInfo(),out,outBytes);
             default: return Result::Unsupported;
         }
     }
     if (selector==9) return reply(SharedInfo{client.id,client.userBase+8},out,outBytes);
     if (selector==10) return reply(Ring{client.userBase,client.userBase+Page,client.userBase+2*Page},out,outBytes);
+    // This diagnostic client has no GPU virtual allocations or scratch address.
+    if (selector==0x101) return reply(MemoryInfo{},out,outBytes);
     return Result::Unsupported;
 }
 } // namespace IntelGtConnection
