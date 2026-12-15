@@ -11,32 +11,40 @@ import sqlite3
 
 
 def export(index, directory):
-    directory.mkdir()
-    listing = directory / 'pseudocode.c'
-    table = directory / 'functions.tsv'
     with closing(sqlite3.connect(index.resolve().as_uri()+'?mode=ro', uri=True)) as db:
         summary = json.loads(db.execute('SELECT result FROM summary').fetchone()[0])
         query = '''SELECT id,entry,name,source,code FROM listing
                    WHERE error IS NULL AND code != '[]' ORDER BY entry,id DESC'''
-        entries = set()
-        count = 0
-        with table.open('x', encoding='utf8', newline='') as fp, listing.open('xb') as out:
-            tsv = csv.writer(fp, delimiter='\t', lineterminator='\n')
-            tsv.writerow(('entry', 'name', 'source', 'id', 'line', 'offset', 'size', 'sha256', 'jumpout', 'noreturn'))
-            out.write(f"// Hex-Rays pseudocode for {summary['architecture']} image {summary['sha256']}\n".encode())
-            line = 2
-            for key, entry, name, source, code in db.execute(query):
-                text = '\n'.join(json.loads(code))+'\n'
-                body = text.encode('utf8')
-                if not text.strip() or '\n' in name or '\n' in source:
-                    raise ValueError(f'invalid listing at {entry:#x}')
-                out.write(f'\n// {entry:#x} {name} [{source} #{key}]\n'.encode('utf8'))
-                tsv.writerow((hex(entry), name, source, key, line+2, out.tell(), len(body),
-                              sha256(body).hexdigest(), text.count('JUMPOUT('), int('__noreturn' in text)))
-                out.write(body)
-                line += 2 + text.count('\n')
-                entries.add(entry)
-                count += 1
+        rows = ((key, entry, name, source, json.loads(code))
+                for key, entry, name, source, code in db.execute(query))
+        return export_rows(rows, directory, summary['architecture'], summary['sha256'])
+
+
+def export_rows(rows, directory, architecture, digest):
+    """Write a sorted stream from SQLite or a checked instruction map, including high kernel addresses."""
+    directory.mkdir()
+    listing = directory / 'pseudocode.c'
+    table = directory / 'functions.tsv'
+    entries = count = 0
+    previous = -1
+    with table.open('x', encoding='utf8', newline='') as fp, listing.open('xb') as out:
+        tsv = csv.writer(fp, delimiter='\t', lineterminator='\n')
+        tsv.writerow(('entry', 'name', 'source', 'id', 'line', 'offset', 'size', 'sha256', 'jumpout', 'noreturn'))
+        out.write(f'// Hex-Rays pseudocode for {architecture} image {digest}\n'.encode())
+        line = 2
+        for key, entry, name, source, code in rows:
+            text = '\n'.join(code)+'\n'
+            body = text.encode('utf8')
+            if entry < previous or not text.strip() or '\n' in name or '\n' in source:
+                raise ValueError(f'invalid listing at {entry:#x}')
+            out.write(f'\n// {entry:#x} {name} [{source} #{key}]\n'.encode('utf8'))
+            tsv.writerow((hex(entry), name, source, key, line+2, out.tell(), len(body),
+                          sha256(body).hexdigest(), text.count('JUMPOUT('), int('__noreturn' in text)))
+            out.write(body)
+            line += 2 + text.count('\n')
+            entries += entry != previous
+            previous = entry
+            count += 1
     # The line and the byte offset must identify the very same text even for
     # non-ASCII names and large functions. Only complete output gets a summary.
     checked = 0
@@ -55,7 +63,7 @@ def export(index, directory):
             checked += 1
         if not checked or checked != count or stream.read(1):
             raise ValueError('listing count mismatch')
-    result = dict(image=summary['sha256'], entries=len(entries), listings=count, alternatives=count-len(entries))
+    result = dict(image=digest, entries=entries, listings=count, alternatives=count-entries)
     with (directory/'summary.json').open('x', encoding='utf8') as stream:
         json.dump(result, stream, indent=2)
     return result
