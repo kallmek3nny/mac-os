@@ -1009,7 +1009,7 @@ static void testInitPayload610(const Baseline &b)
     const auto ok = run(b,good,NV_GSP_COMPLETION_OBSERVED_INIT_DONE);
     const auto *cmd = good.shared.data() + good.layout.commandQueueOffset;
     checkBool("610 encoders reach both real record paths with verified payloads",
-        ok.validationCalls == 2 && ok.sentRpcCount == 2 &&
+        ok.validationCalls == 2 && ok.sentRpcCount == 2 && ok.rxHeaderOffset == 32u &&
         !std::memcmp(cmd+4096+48,expectedSystem.data(),952) &&
         !std::memcmp(cmd+8192+48,wireRegistry.data(),73));
     Model tampered(b); tampered.info = system; tampered.registry = registry; tampered.expectedPayloads = &expected;

@@ -793,3 +793,7 @@ add_kext_test(test_nv_gsp_boot_completion test_nv_gsp_boot_completion.cpp)
 
 # Full-VBIOS acquisition (ACPI _ROM / PROM), chain walk and FWSEC presence.
 add_kext_test(test_nv_vbios_acquire test_nv_vbios_acquire.cpp)
+
+# Post-GSP_INIT_DONE 610.57.04 live RPC transport and unified GA107 normal-boot session.
+add_kext_test(test_nv_gsp_rpc610_session test_nv_gsp_rpc610_session.cpp)
+add_kext_test(test_nv_ga107_normal_boot_session test_nv_ga107_normal_boot_session.cpp)

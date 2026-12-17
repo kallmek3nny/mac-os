@@ -162,7 +162,7 @@ struct NVGspBootCompletionResult {
     NVU32 falconOs, riscvCpuctl, mailbox0;
     bool falconOsIssued, falconOsWritten, riscvSampled, mailboxSampled, cpuStarted;
     NVU32 statusAttempts, lastLinkVerdict, receiveAttempts, partialRecords;
-    NVU32 rxMessageCount, rxEntryOffset, rxReadPtr, rxHead, rxAvailable;
+    NVU32 rxMessageCount, rxHeaderOffset, rxEntryOffset, rxReadPtr, rxHead, rxAvailable;
     NVU32 rxRpcBytes, rxRecordBytes, rxRecordElements, rxElementsRead, nextRxTransportSequence;
     NVU32 lastTransportSequence, responseVerdict, recordsObserved, recordsConsumed, asyncDispatched;
     NVGspRpcResponsePlan response;
@@ -511,7 +511,7 @@ static inline bool nvGspBootCompletionLink(NVGspBootCompletionContext &c)
             r.lastLinkVerdict = NV_GSP_QUEUE_INIT_BAD_RX_HEADER;
         r.waitElapsedUs = c.clock.last - start;
         if (r.lastLinkVerdict == NV_GSP_QUEUE_INIT_OK) {
-            r.rxMessageCount = header[3]; r.rxEntryOffset = header[7];
+            r.rxMessageCount = header[3]; r.rxHeaderOffset = header[6]; r.rxEntryOffset = header[7];
             if (!nvGspBootCompletionFenceIo(c, NV_GSP_COMPLETION_FENCE_STORE)) return false;
             NVU32 zero = 0;
             const NVGspWprU64 writes = r.writeQueueCalls;

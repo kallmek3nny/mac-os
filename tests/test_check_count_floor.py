@@ -1961,6 +1961,16 @@ MEASURED = {
     # 2026-12-14: MSVC and Apple Clang, including PCIe flag provenance.
     #   test_nv_vbios_acquire 830 checks, 0 failures
     "test_nv_vbios_acquire": 830,
+    # Post-GSP_INIT_DONE 610.57.04 live RPC transport (single/continuation TX/RX,
+    # SWAP_RX TX space polling, ring wrap, interleaved async events, poisoning).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_gsp_rpc610_session 74 checks, 0 failures
+    "test_nv_gsp_rpc610_session": 74,
+    # Unified GA107 normal-boot session (owner workspace, 610 init payload staging,
+    # prefix -> completion -> live 610 RPC handoff, monotonic sticky obligations).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_normal_boot_session 45 checks, 0 failures
+    "test_nv_ga107_normal_boot_session": 45,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on
