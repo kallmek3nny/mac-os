@@ -8,7 +8,7 @@
 // Build & offline ABI self-test on Windows / Linux:
 //   g++ -static -std=c++17 -O2 -Wall -Wextra -Wpedantic -Werror -Iphase0-kext tools/nv3050-ctl.cpp -o nv3050-ctl && ./nv3050-ctl --self-test
 
-#include "NVGa107UserClientTransport.hpp"
+#include "NVGa107UserClientExt610.hpp"
 
 #include <cstddef>
 #include <cstdio>
@@ -23,13 +23,13 @@ static int runOfflineAbiSelfTest()
 {
     int failures = 0;
     NVGa107UcSelectorSpec spec = {};
-    for (NVU32 sel = 0u; sel < NV_GA107_UC_SELECTOR_COUNT; ++sel) {
-        if (!nvGa107UcLookupSelector(sel, &spec) || spec.selector != sel) {
+    for (NVU32 sel = 0u; sel < NV_GA107_UC_EXT_SELECTOR_COUNT; ++sel) {
+        if (!nvGa107UcLookupExtSelector(sel, &spec) || spec.selector != sel) {
             std::printf("FAIL: selector %u lookup mismatch\n", sel);
             ++failures;
         }
     }
-    if (nvGa107UcLookupSelector(NV_GA107_UC_SELECTOR_COUNT, &spec)) {
+    if (nvGa107UcLookupExtSelector(NV_GA107_UC_EXT_SELECTOR_COUNT, &spec)) {
         std::printf("FAIL: out-of-range selector accepted\n");
         ++failures;
     }
@@ -43,19 +43,28 @@ static int runOfflineAbiSelfTest()
         sizeof(NVGa107UcDispatchComputeIn) != 40u ||
         sizeof(NVGa107UcSubmitOut) != 24u ||
         sizeof(NVGa107UcEventSummaryOut) != 312u ||
-        sizeof(NVGa107UcPopPostEventOut) != 40u) {
+        sizeof(NVGa107UcPopPostEventOut) != 40u ||
+        sizeof(NVGa107UcCapabilitiesOut) != 64u ||
+        sizeof(NVGa107UcAllocVidmemIn) != 24u ||
+        sizeof(NVGa107UcAllocVidmemOut) != 24u ||
+        sizeof(NVGa107UcFreeVidmemIn) != 8u ||
+        sizeof(NVGa107Uc3dClearIn) != 64u ||
+        sizeof(NVGa107Uc3dDrawIndexedIn) != 112u ||
+        sizeof(NVGa107UcOffloadIn) != 48u ||
+        sizeof(NVGa107UcOffloadOut) != 32u) {
         std::printf("FAIL: fixed-width ABI struct size drift\n");
         ++failures;
     }
     if (offsetof(NVGa107UcStatusOut, fbLength) != 32u ||
         offsetof(NVGa107UcCopyBuffersIn, fenceOffset) != 40u ||
-        offsetof(NVGa107UcEventSummaryOut, lastXidText) != 56u) {
+        offsetof(NVGa107UcEventSummaryOut, lastXidText) != 56u ||
+        offsetof(NVGa107UcCapabilitiesOut, vramUsableBytes) != 40u) {
         std::printf("FAIL: fixed-width ABI struct offset drift\n");
         ++failures;
     }
     if (!failures) {
         std::printf("nv3050-ctl ABI v%u self-test OK (%u selectors verified)\n",
-                    NV_GA107_UC_ABI_VERSION, NV_GA107_UC_SELECTOR_COUNT);
+                    NV_GA107_UC_ABI_VERSION, NV_GA107_UC_EXT_SELECTOR_COUNT);
     }
     return failures ? 1 : 0;
 }
@@ -95,6 +104,20 @@ static void printEvents(const NVGa107UcEventSummaryOut &ev)
         std::printf("  lastXid: Xid=%u chid=%u msg=\"%s\"\n",
                     ev.lastXidExceptType, ev.lastXidChid, ev.lastXidText);
     }
+}
+
+static void printCaps(const NVGa107UcCapabilitiesOut &c)
+{
+    std::printf("GA107 Capabilities\n");
+    std::printf("  GR0=%u CE_mask=0x%x firstCE=%u SM=%u (ver=0x%04x, %u warps/SM, %u threads/warp)\n",
+                c.hasGr0, c.copyEngineMask, c.firstCopyEngineIndex,
+                c.smCount, c.smVersion, c.maxWarpsPerSm, c.maxThreadsPerWarp);
+    std::printf("  GDDR6: ram=%u KiB bus=%u-bit L2=%u B\n",
+                c.ramSizeKiB, c.busWidthBits, c.l2CacheBytes);
+    std::printf("  VRAM pool: usable=%llu MiB allocated=%llu MiB quarantined=%llu MiB\n",
+                static_cast<unsigned long long>(c.vramUsableBytes / (1024ull * 1024ull)),
+                static_cast<unsigned long long>(c.vramAllocatedBytes / (1024ull * 1024ull)),
+                static_cast<unsigned long long>(c.vramQuarantinedBytes / (1024ull * 1024ull)));
 }
 
 #ifdef __APPLE__
@@ -139,6 +162,17 @@ static int runAppleCommand(const char *cmd, const char *serviceName)
             rc = 3;
         } else {
             printEvents(ev);
+        }
+    } else if (std::strcmp(cmd, "caps") == 0) {
+        NVGa107UcCapabilitiesOut c = {};
+        size_t outSize = sizeof(c);
+        const kern_return_t kr = IOConnectCallStructMethod(
+            conn, NV_GA107_UC_SEL_GET_CAPABILITIES, nullptr, 0u, &c, &outSize);
+        if (kr != KERN_SUCCESS || outSize != sizeof(c)) {
+            std::fprintf(stderr, "GET_CAPABILITIES failed: kr=0x%x outSize=%zu\n", kr, outSize);
+            rc = 3;
+        } else {
+            printCaps(c);
         }
     } else if (std::strcmp(cmd, "smoke-copy") == 0) {
         NVGa107UcRegisterBufferIn reg = {4096ull, (NV_GSP_OS02_COH_CACHED << 2), 0u};
@@ -185,7 +219,7 @@ static int runAppleCommand(const char *cmd, const char *serviceName)
 
 static void usage(const char *argv0)
 {
-    std::printf("Usage: %s [--service <IOServiceName>] <status|events|smoke-copy|--self-test>\n", argv0);
+    std::printf("Usage: %s [--service <IOServiceName>] <status|caps|events|smoke-copy|--self-test>\n", argv0);
 }
 
 int main(int argc, char **argv)
@@ -211,6 +245,7 @@ int main(int argc, char **argv)
     (void)serviceName;
     (void)&printStatus;
     (void)&printEvents;
+    (void)&printCaps;
     std::fprintf(stderr, "nv3050-ctl: live IOKit commands require macOS (run --self-test offline)\n");
     return 2;
 #endif

@@ -832,3 +832,7 @@ add_kext_test(test_nv_ampere_3d610 test_nv_ampere_3d610.cpp)
 add_kext_test(test_nv_ampere_3d_state610 test_nv_ampere_3d_state610.cpp)
 add_kext_test(test_nv_ga107_end_to_end_pipeline610 test_nv_ga107_end_to_end_pipeline610.cpp)
 target_include_directories(test_nv_ga107_end_to_end_pipeline610 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/kextshim)
+
+# 610.57.04 graceful GSP unload/sleep quiesce controller and extended UserClient selectors 8..13.
+add_kext_test(test_nv_ga107_power_quiesce610 test_nv_ga107_power_quiesce610.cpp)
+add_kext_test(test_nv_ga107_user_client_ext610 test_nv_ga107_user_client_ext610.cpp)

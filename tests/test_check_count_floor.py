@@ -2059,6 +2059,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ampere_3d_state610 22 checks, 0 failures
     "test_nv_ampere_3d_state610": 22,
+    # 610.57.04 graceful GSP-RM unload (UNLOADING_GUEST_DRIVER fn=47) & macOS power-state
+    # quiesce controller with MAILBOX0 dead-read hardening and boot DMA obligation retirement.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_power_quiesce610 21 checks, 0 failures
+    "test_nv_ga107_power_quiesce610": 21,
+    # Extended GA107 IOUserClient selectors 8..13 (capabilities, GDDR6 VRAM alloc/free,
+    # 3D clear & indexed draw, PRIME Tiger Lake Intel offload).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_user_client_ext610 22 checks, 0 failures
+    "test_nv_ga107_user_client_ext610": 22,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on
