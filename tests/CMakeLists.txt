@@ -829,5 +829,6 @@ add_kext_test(test_nv_ga107_caps_and_intr610 test_nv_ga107_caps_and_intr610.cpp)
 
 # Ampere 3D Graphics Engine (AMPERE_B = 0xC797) and master 12-stage end-to-end GA107 pipeline suite.
 add_kext_test(test_nv_ampere_3d610 test_nv_ampere_3d610.cpp)
+add_kext_test(test_nv_ampere_3d_state610 test_nv_ampere_3d_state610.cpp)
 add_kext_test(test_nv_ga107_end_to_end_pipeline610 test_nv_ga107_end_to_end_pipeline610.cpp)
 target_include_directories(test_nv_ga107_end_to_end_pipeline610 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/kextshim)

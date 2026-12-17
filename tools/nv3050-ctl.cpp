@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: MIT
+// nv3050-ctl: macOS userspace diagnostic & smoke-test CLI for the GA107
+// (RTX 3050 Mobile) IOUserClient ABI (phase0-kext/NVGa107UserClientTransport.hpp).
+//
+// Build on macOS:
+//   clang++ -std=c++17 -O2 -Wall -Wextra -Werror -Iphase0-kext tools/nv3050-ctl.cpp -framework IOKit -framework CoreFoundation -o nv3050-ctl
+//
+// Build & offline ABI self-test on Windows / Linux:
+//   g++ -static -std=c++17 -O2 -Wall -Wextra -Wpedantic -Werror -Iphase0-kext tools/nv3050-ctl.cpp -o nv3050-ctl && ./nv3050-ctl --self-test
+
+#include "NVGa107UserClientTransport.hpp"
+
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOKitLib.h>
+#endif
+
+static int runOfflineAbiSelfTest()
+{
+    int failures = 0;
+    NVGa107UcSelectorSpec spec = {};
+    for (NVU32 sel = 0u; sel < NV_GA107_UC_SELECTOR_COUNT; ++sel) {
+        if (!nvGa107UcLookupSelector(sel, &spec) || spec.selector != sel) {
+            std::printf("FAIL: selector %u lookup mismatch\n", sel);
+            ++failures;
+        }
+    }
+    if (nvGa107UcLookupSelector(NV_GA107_UC_SELECTOR_COUNT, &spec)) {
+        std::printf("FAIL: out-of-range selector accepted\n");
+        ++failures;
+    }
+    if (sizeof(NVGa107UcStatusOut) != 40u ||
+        sizeof(NVGa107UcRegisterBufferIn) != 16u ||
+        sizeof(NVGa107UcRegisterBufferOut) != 24u ||
+        sizeof(NVGa107UcUnregisterBufferIn) != 8u ||
+        sizeof(NVGa107UcSimpleOut) != 8u ||
+        sizeof(NVGa107UcCopyBuffersIn) != 56u ||
+        sizeof(NVGa107UcInitComputeIn) != 64u ||
+        sizeof(NVGa107UcDispatchComputeIn) != 40u ||
+        sizeof(NVGa107UcSubmitOut) != 24u ||
+        sizeof(NVGa107UcEventSummaryOut) != 312u ||
+        sizeof(NVGa107UcPopPostEventOut) != 40u) {
+        std::printf("FAIL: fixed-width ABI struct size drift\n");
+        ++failures;
+    }
+    if (offsetof(NVGa107UcStatusOut, fbLength) != 32u ||
+        offsetof(NVGa107UcCopyBuffersIn, fenceOffset) != 40u ||
+        offsetof(NVGa107UcEventSummaryOut, lastXidText) != 56u) {
+        std::printf("FAIL: fixed-width ABI struct offset drift\n");
+        ++failures;
+    }
+    if (!failures) {
+        std::printf("nv3050-ctl ABI v%u self-test OK (%u selectors verified)\n",
+                    NV_GA107_UC_ABI_VERSION, NV_GA107_UC_SELECTOR_COUNT);
+    }
+    return failures ? 1 : 0;
+}
+
+static void printStatus(const NVGa107UcStatusOut &st)
+{
+    std::printf("GA107 UserClient Status (ABI v%u)\n", st.abiVersion);
+    std::printf("  coreReady=%u ceReady=%u computeReady=%u computeCtxInit=%u\n",
+                (st.flags >> 0) & 1u, (st.flags >> 1) & 1u,
+                (st.flags >> 2) & 1u, (st.flags >> 3) & 1u);
+    std::printf("  lockdown=%u rcFaulted=%u recoveryReq=%u fatalGspEvent=%u\n",
+                (st.flags >> 4) & 1u, (st.flags >> 5) & 1u,
+                (st.flags >> 6) & 1u, (st.flags >> 7) & 1u);
+    std::printf("  buffers: active=%u quarantined=%u\n", st.activeBuffers, st.quarantinedBuffers);
+    std::printf("  completed jobs: CE=%u Compute=%u\n", st.ceCompletedJobs, st.computeCompletedJobs);
+    std::printf("  VRAM fbLength=0x%llx (%llu MiB) virtualLimit=0x%llx\n",
+                static_cast<unsigned long long>(st.fbLength),
+                static_cast<unsigned long long>(st.fbLength / (1024ull * 1024ull)),
+                static_cast<unsigned long long>(st.virtualMemLimit));
+}
+
+static void printEvents(const NVGa107UcEventSummaryOut &ev)
+{
+    std::printf("GA107 GSP Event Summary\n");
+    std::printf("  total=%u rcTriggered=%u mmuFaults=%u osErrorLogs=%u pendingPost=%u\n",
+                ev.totalEvents, ev.rcTriggeredCount, ev.mmuFaultQueuedCount,
+                ev.osErrorLogCount, ev.pendingPostEvents);
+    std::printf("  flags: lockdown=%u rcFaulted=%u recoveryReq=%u fatal=%u (fn=0x%x)\n",
+                (ev.flags >> 0) & 1u, (ev.flags >> 1) & 1u,
+                (ev.flags >> 2) & 1u, (ev.flags >> 3) & 1u, ev.fatalEventFunction);
+    if (ev.rcTriggeredCount) {
+        std::printf("  lastRC: engine=%u chid=%u exceptType=%u mmuFaultAddr=0x%llx\n",
+                    ev.lastRcEngineType, ev.lastRcChid, ev.lastRcExceptType,
+                    static_cast<unsigned long long>(ev.lastRcMmuFaultAddr));
+    }
+    if (ev.osErrorLogCount) {
+        std::printf("  lastXid: Xid=%u chid=%u msg=\"%s\"\n",
+                    ev.lastXidExceptType, ev.lastXidChid, ev.lastXidText);
+    }
+}
+
+#ifdef __APPLE__
+static io_connect_t openGa107Connection(const char *serviceName)
+{
+    CFMutableDictionaryRef match = IOServiceMatching(serviceName);
+    if (!match) return IO_OBJECT_NULL;
+    io_service_t svc = IOServiceGetMatchingService(kIOMainPortDefault, match);
+    if (svc == IO_OBJECT_NULL) return IO_OBJECT_NULL;
+    io_connect_t conn = IO_OBJECT_NULL;
+    const kern_return_t kr = IOServiceOpen(svc, mach_task_self(), 0u, &conn);
+    IOObjectRelease(svc);
+    return (kr == KERN_SUCCESS) ? conn : IO_OBJECT_NULL;
+}
+
+static int runAppleCommand(const char *cmd, const char *serviceName)
+{
+    io_connect_t conn = openGa107Connection(serviceName);
+    if (conn == IO_OBJECT_NULL) {
+        std::fprintf(stderr, "nv3050-ctl: unable to open IOService '%s'\n", serviceName);
+        return 2;
+    }
+    int rc = 0;
+    if (std::strcmp(cmd, "status") == 0) {
+        NVGa107UcStatusOut out = {};
+        size_t outSize = sizeof(out);
+        const kern_return_t kr = IOConnectCallStructMethod(
+            conn, NV_GA107_UC_SEL_GET_STATUS, nullptr, 0u, &out, &outSize);
+        if (kr != KERN_SUCCESS || outSize != sizeof(out)) {
+            std::fprintf(stderr, "GET_STATUS failed: kr=0x%x outSize=%zu\n", kr, outSize);
+            rc = 3;
+        } else {
+            printStatus(out);
+        }
+    } else if (std::strcmp(cmd, "events") == 0) {
+        NVGa107UcEventSummaryOut ev = {};
+        size_t outSize = sizeof(ev);
+        const kern_return_t kr = IOConnectCallStructMethod(
+            conn, NV_GA107_UC_SEL_GET_EVENT_SUMMARY, nullptr, 0u, &ev, &outSize);
+        if (kr != KERN_SUCCESS || outSize != sizeof(ev)) {
+            std::fprintf(stderr, "GET_EVENT_SUMMARY failed: kr=0x%x outSize=%zu\n", kr, outSize);
+            rc = 3;
+        } else {
+            printEvents(ev);
+        }
+    } else if (std::strcmp(cmd, "smoke-copy") == 0) {
+        NVGa107UcRegisterBufferIn reg = {4096ull, (NV_GSP_OS02_COH_CACHED << 2), 0u};
+        NVGa107UcRegisterBufferOut slots[4] = {};
+        bool ok = true;
+        for (int i = 0; i < 4 && ok; ++i) {
+            size_t sz = sizeof(slots[i]);
+            ok = IOConnectCallStructMethod(conn, NV_GA107_UC_SEL_REGISTER_BUFFER,
+                                           &reg, sizeof(reg), &slots[i], &sz) == KERN_SUCCESS &&
+                 slots[i].runtimeStatus == NV_RT610_OK;
+        }
+        if (ok) {
+            NVGa107UcCopyBuffersIn cp = {
+                slots[0].slot, slots[1].slot, 0ull, 0ull, 4096u,
+                slots[2].slot, 0u, slots[3].slot, 0ull, 0u, 0u
+            };
+            NVGa107UcSubmitOut sub = {};
+            size_t sz = sizeof(sub);
+            ok = IOConnectCallStructMethod(conn, NV_GA107_UC_SEL_COPY_BUFFERS,
+                                           &cp, sizeof(cp), &sub, &sz) == KERN_SUCCESS &&
+                 sub.runtimeStatus == NV_RT610_OK;
+            std::printf("smoke-copy: ok=%d fence=%llu poisoned=%u\n",
+                        ok ? 1 : 0, static_cast<unsigned long long>(sub.observedFenceValue),
+                        sub.channelPoisoned);
+        }
+        for (int i = 3; i >= 0; --i) {
+            if (slots[i].lengthBytes) {
+                NVGa107UcUnregisterBufferIn u = {slots[i].slot, 0u};
+                NVGa107UcSimpleOut uo = {};
+                size_t sz = sizeof(uo);
+                IOConnectCallStructMethod(conn, NV_GA107_UC_SEL_UNREGISTER_BUFFER,
+                                          &u, sizeof(u), &uo, &sz);
+            }
+        }
+        rc = ok ? 0 : 4;
+    } else {
+        std::fprintf(stderr, "unknown command '%s'\n", cmd);
+        rc = 1;
+    }
+    IOServiceClose(conn);
+    return rc;
+}
+#endif
+
+static void usage(const char *argv0)
+{
+    std::printf("Usage: %s [--service <IOServiceName>] <status|events|smoke-copy|--self-test>\n", argv0);
+}
+
+int main(int argc, char **argv)
+{
+    const char *serviceName = "NV3050Probe";
+    const char *cmd = nullptr;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--service") == 0 && i + 1 < argc) {
+            serviceName = argv[++i];
+        } else if (std::strcmp(argv[i], "--self-test") == 0 || std::strcmp(argv[i], "self-test") == 0) {
+            return runOfflineAbiSelfTest();
+        } else {
+            cmd = argv[i];
+        }
+    }
+    if (!cmd) {
+        usage(argv[0]);
+        return 1;
+    }
+#ifdef __APPLE__
+    return runAppleCommand(cmd, serviceName);
+#else
+    (void)serviceName;
+    (void)&printStatus;
+    (void)&printEvents;
+    std::fprintf(stderr, "nv3050-ctl: live IOKit commands require macOS (run --self-test offline)\n");
+    return 2;
+#endif
+}

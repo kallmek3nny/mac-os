@@ -2054,6 +2054,11 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_end_to_end_pipeline610 22 checks, 0 failures
     "test_nv_ga107_end_to_end_pipeline610": 22,
+    # Ampere 3D (AMPERE_B = 0xC797) full pipeline state & indexed-draw stream builder
+    # (ZF32 depth, alpha blend, CCW back-face cull, vertex streams, CBs, TIC/TSC, U16/U32 IB).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ampere_3d_state610 22 checks, 0 failures
+    "test_nv_ampere_3d_state610": 22,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on
