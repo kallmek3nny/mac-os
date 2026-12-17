@@ -301,24 +301,83 @@ static void testTransfers() {
     bcmd[28]=0x30000;
     assert(planBlitsEx(blist,sizeof(blist),bcmd,sizeof(bcmd),meta1080,driver1080,plan));
 
-    // Wave 36: 0x30001 3D copy with non-zero vbOff (vbOff=64, vbLen=160) and 2D sub-rect copy (16,8)+64x32 -> (32,12)!
+    // Wave 36-38: 0x30001 3D copy with non-zero vbOff (vbOff=64, vbLen=160), non-zero batchBaseBytes
+    // (0x10000 +16 = 64 bytes = 16 dwords, binary-verified post-compute batch slicing!), 2D sub-rect
+    // tex->tex, AND opType=1 (copyBufferToTexture) & opType=2 (copyTextureToBuffer) via SSH DW3/DW8!
     {
+        U32 shiftedBatch[16+(sizeof(batchBuf)/sizeof(U32))]={};
+        std::memcpy(shiftedBatch+16,batchBuf,sizeof(batchBuf));
         float subVb[40]={};
         // v0=(dx1,dy1,..,sx1,sy1), v1=(dx0,dy1,..,sx0,sy1), v2=(dx0,dy0,..,sx0,sy0) starting at float[16] (byte offset 64)!
         subVb[16+0]=96.0f; subVb[16+1]=44.0f; subVb[16+6]=80.0f; subVb[16+7]=40.0f;
         subVb[16+8]=32.0f; subVb[16+9]=44.0f; subVb[16+14]=16.0f; subVb[16+15]=40.0f;
         subVb[16+16]=32.0f; subVb[16+17]=12.0f; subVb[16+22]=16.0f; subVb[16+23]=8.0f;
         auto drvSub=[&](U32 id, U32 &len)->const unsigned char * {
-            if (id==11) { len=sizeof(batchBuf); return reinterpret_cast<const unsigned char *>(batchBuf); }
+            if (id==11) { len=sizeof(shiftedBatch); return reinterpret_cast<const unsigned char *>(shiftedBatch); }
             if (id==12) { len=sizeof(subVb); return reinterpret_cast<const unsigned char *>(subVb); }
             len=0; return nullptr;
         };
         U32 subCmd[46]; std::memcpy(subCmd,bcmd,sizeof(bcmd));
         subCmd[34]=64u; subCmd[35]=160u; // vbOff=64, vbLen=160 (vbLen-vbOff == 96!)
-        subCmd[4]=0x10u; subCmd[5]=0x01u; // Wave 37: cross-engine dependency flags at 0x10000 +16/+20!
+        subCmd[4]=64u; subCmd[5]=0x00u;  // Wave 38: batchBaseBytes=64 (16 dwords into shared batch!)
+        subCmd[28]=0x00030001u;          // Wave 38: opType=3 (tex->tex) with mipMask=1!
         assert(planBlitsEx(blist,sizeof(blist),subCmd,sizeof(subCmd),meta1080,drvSub,plan) &&
                plan.count==1u && plan.ops[0].rowBytes==64u*4u && plan.ops[0].rows==32u &&
                plan.ops[0].src.offset==8u*7680u+16u*4u && plan.ops[0].dst.offset==12u*7680u+32u*4u);
+
+        // Wave 38: opType=1 (buf->TileY tex, sourceOffset=256, sourceBytesPerRow=576, dst=(16,8) sz=128x64)
+        // and opType=2 (TileY tex->buf, destinationOffset=512, destinationBytesPerRow=640, src=(32,12) sz=128x64)!
+        U32 sshBuf[64]={}; // srcSsh at 0x00 (0), dstSsh at 0x40 (16 dwords)
+        sshBuf[3]=576u-1u; sshBuf[8]=256u;          // srcSsh: pitch=576, off=256
+        sshBuf[16+3]=640u-1u; sshBuf[16+8]=512u;    // dstSsh: pitch=640, off=512
+        float btVb[24]={
+            144.0f,72.0f,0.9f,1.0f, 0.0f,0.0f,128.0f,64.0f,
+             16.0f,72.0f,0.0f,1.0f, 0.0f,0.0f,  0.0f,64.0f,
+             16.0f, 8.0f,0.0f,0.0f, 0.0f,0.0f,  0.0f, 0.0f,
+        };
+        float tbVb[24]={
+            128.0f,64.0f,0.3f,0.3f, 0.0f,0.0f,160.0f,76.0f,
+              0.0f,64.0f,0.1f,0.3f, 0.0f,0.0f, 32.0f,76.0f,
+              0.0f, 0.0f,0.1f,0.0f, 0.0f,0.0f, 32.0f,12.0f,
+        };
+        auto metaBT=[](U32 id)->ResourceMeta {
+            if (id==30) return {2u*1024u*1024u,0,0,0,0,0,true,false,false};                    // linear buffer
+            if (id==31) return {512u*4u*256u,512,256,2048,4,GenFmtBGRA8Unorm,true,false,true}; // TileY texture
+            return {};
+        };
+        U32 btList[10+8*22]={2,0,1,0x80000000u|(40+8*88),3,0,0,184,8,8};
+        btList[10+0*22]=11; btList[10+1*22]=12; btList[10+3*22]=13; // g0=batch, g1=vb, g3=ssh!
+        btList[10+6*22]=30; btList[10+6*22+6]=2u*1024u*1024u; btList[10+6*22+18]=0x04;
+        btList[10+7*22]=31; btList[10+7*22+6]=512u*4u*256u;   btList[10+7*22+18]=0x05;
+        auto drvBT=[&](U32 id, U32 &len)->const unsigned char * {
+            if (id==11) { len=sizeof(shiftedBatch); return reinterpret_cast<const unsigned char *>(shiftedBatch); }
+            if (id==12) { len=sizeof(btVb); return reinterpret_cast<const unsigned char *>(btVb); }
+            if (id==13) { len=sizeof(sshBuf); return reinterpret_cast<const unsigned char *>(sshBuf); }
+            len=0; return nullptr;
+        };
+        U32 btCmd[46]; std::memcpy(btCmd,bcmd,sizeof(bcmd));
+        btCmd[4]=64u; btCmd[25]=0x00u; btCmd[26]=0x40u; btCmd[28]=0xe2010000u; // opType=1 (buf->tex) with padding byte 0xe2!
+        assert(planBlitsEx(btList,sizeof(btList),btCmd,sizeof(btCmd),metaBT,drvBT,plan) &&
+               plan.count==1u && !plan.ops[0].srcIsTileY && plan.ops[0].dstIsTileY &&
+               plan.ops[0].src.id==30 && plan.ops[0].src.offset==256u && plan.ops[0].srcPitch==576u &&
+               plan.ops[0].dst.id==31 && plan.ops[0].dstTileX==16u*4u && plan.ops[0].dstTileY==8u &&
+               plan.ops[0].rowBytes==128u*4u && plan.ops[0].rows==64u);
+
+        // Now opType=2 (TileY tex->buf)!
+        btList[10+6*22]=31; btList[10+6*22+6]=512u*4u*256u;   btList[10+6*22+18]=0x04;
+        btList[10+7*22]=30; btList[10+7*22+6]=2u*1024u*1024u; btList[10+7*22+18]=0x05;
+        auto drvTB=[&](U32 id, U32 &len)->const unsigned char * {
+            if (id==11) { len=sizeof(shiftedBatch); return reinterpret_cast<const unsigned char *>(shiftedBatch); }
+            if (id==12) { len=sizeof(tbVb); return reinterpret_cast<const unsigned char *>(tbVb); }
+            if (id==13) { len=sizeof(sshBuf); return reinterpret_cast<const unsigned char *>(sshBuf); }
+            len=0; return nullptr;
+        };
+        btCmd[28]=0xe2020000u; // opType=2 (tex->buf)!
+        assert(planBlitsEx(btList,sizeof(btList),btCmd,sizeof(btCmd),metaBT,drvTB,plan) &&
+               plan.count==1u && plan.ops[0].srcIsTileY && !plan.ops[0].dstIsTileY &&
+               plan.ops[0].src.id==31 && plan.ops[0].srcTileX==32u*4u && plan.ops[0].srcTileY==12u &&
+               plan.ops[0].dst.id==30 && plan.ops[0].dst.offset==512u && plan.ops[0].dstPitch==640u &&
+               plan.ops[0].rowBytes==128u*4u && plan.ops[0].rows==64u);
     }
 
     // Wave 21: TileY 2D blit copies (0x30001 TileY->Linear, 0x30003 Linear->TileY & TileY->TileY subrect,

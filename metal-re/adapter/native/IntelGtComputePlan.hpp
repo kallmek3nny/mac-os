@@ -162,7 +162,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                                      [&](U32 id, U32 &len) { return pool.driverBytesOf(id, len); },
                                      out.postBlit, &bStep)) {
                 const U32 tok3 = (s1Len >= 64u) ? (readWord(c1 + 60) & 0xFFu) : 0u;
-                return cfail(1u, 0x20000u | ((bStep & 0xFu) << 12) | (tok3 << 8) | (s1Len & 0xFFu));
+                return cfail(1u, 0x200000u | ((bStep & 0xFFu) << 12) | (tok3 << 8) | (s1Len & 0xFFu));
             }
             out.hasPostBlit = (!out.postBlit.isNoOp && out.postBlit.count > 0u);
         } else {

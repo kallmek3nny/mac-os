@@ -436,7 +436,7 @@ class IntelGtNativeTest final : public IOService {
     bool execute(const Storage<Mapping> &pool);
     bool executeCompute(const Storage<Mapping> &pool);
     bool executeRender(const Storage<Mapping> &pool);
-    bool presentDisplayPipeSurface(task_t task, U32 surfaceID);
+    bool presentDisplayPipeSurface(task_t task, U32 surfaceID, U32 *outErr=nullptr);
     void publishCounts();
 public:
     bool start(IOService *provider) override;
@@ -1072,12 +1072,14 @@ inline unsigned char f16BitsToUnorm8(U32 h) {
     return static_cast<unsigned char>(floatToUnorm8(v,false));
 }
 
-bool IntelGtNativeTest::presentDisplayPipeSurface(task_t task, U32 surfaceID) {
-    if (!task || !surfaceID) return false;
+bool IntelGtNativeTest::presentDisplayPipeSurface(task_t task, U32 surfaceID, U32 *outErr) {
+    auto perr=[&](U32 code) -> bool { if (outErr) *outErr=code; return false; };
+    if (outErr) *outErr=0u;
+    if (!task || !surfaceID) return perr(1u);
     auto *root=IOSurfaceRoot::root();
-    if (!root) return false;
+    if (!root) return perr(1u);
     IOSurface *surf=root->lookupSurface(surfaceID,task);
-    if (!surf) return false;
+    if (!surf) return perr(2u);
     const U32 w=U32(surf->getWidth()), h=U32(surf->getHeight());
     const U32 pitch=U32(surf->getBytesPerRow()), bpp=U32(surf->getBytesPerElement());
     const U32 alloc=U32(surf->getAllocSize()), planes=surf->getPlaneCount();
@@ -1089,22 +1091,23 @@ bool IntelGtNativeTest::presentDisplayPipeSurface(task_t task, U32 surfaceID) {
         (hdrConvert && (U64(w)*4u>IGGT_FULL_PITCH_BYTES || U64(w)*8u>ExternalScratchBytes)) ||
         U64(h)*pitch>alloc || !md || md->getLength()<alloc || Mapping::mdIsPurged(md)) {
         surf->release();
-        return false;
+        return perr(0x30000000u | ((planes & 0xFu) << 24) | ((bpp & 0xFu) << 20) | (w & 0xFFFFu));
     }
     Guard guard(gate);
-    if (!online || !gt) { surf->release(); return false; }
+    if (!online || !gt) { surf->release(); return perr(4u); }
     SInt32 slot=-1;
     IOMemoryDescriptor *arena=acquirePrivateArena(slot);
-    if (!arena) { surf->release(); return false; }
+    if (!arena) { surf->release(); return perr(5u); }
     auto *buffer=OSDynamicCast(IOBufferMemoryDescriptor,arena);
     auto *base=buffer ? static_cast<unsigned char *>(buffer->getBytesNoCopy()) : nullptr;
     bool ok=(base!=nullptr && buffer->getLength()==IGGT_FULL_ARENA_BYTES);
+    U32 failStage=ok ? 0u : 5u;
     if (ok) {
         if (md->prepare(kIODirectionOut)==kIOReturnSuccess) {
             const U32 rowBytes=w*bpp;
             if (hdrConvert) {
                 for (U32 y=0;y<h;++y) {
-                    if (md->readBytes(U64(y)*pitch,externalScratch,rowBytes)!=rowBytes) { ok=false; break; }
+                    if (md->readBytes(U64(y)*pitch,externalScratch,rowBytes)!=rowBytes) { ok=false; failStage=6u; break; }
                     auto *dstRow=base+IGGT_FULL_COLOR_OFFSET+U64(y)*IGGT_FULL_PITCH_BYTES;
                     for (U32 x=0;x<w;++x) {
                         const auto *px=externalScratch+U64(x)*8u;
@@ -1121,10 +1124,12 @@ bool IntelGtNativeTest::presentDisplayPipeSurface(task_t task, U32 surfaceID) {
             } else if (pitch==IGGT_FULL_PITCH_BYTES && rowBytes==IGGT_FULL_PITCH_BYTES) {
                 const U64 total=U64(h)*rowBytes;
                 ok=(md->readBytes(0,base+IGGT_FULL_COLOR_OFFSET,total)==total);
+                if (!ok) failStage=6u;
             } else {
                 for (U32 y=0;y<h;++y) {
                     if (md->readBytes(U64(y)*pitch,base+IGGT_FULL_COLOR_OFFSET+U64(y)*IGGT_FULL_PITCH_BYTES,rowBytes)!=rowBytes) {
                         ok=false;
+                        failStage=6u;
                         break;
                     }
                 }
@@ -1132,6 +1137,7 @@ bool IntelGtNativeTest::presentDisplayPipeSurface(task_t task, U32 surfaceID) {
             md->complete(kIODirectionOut);
         } else {
             ok=false;
+            failStage=6u;
         }
     }
     if (ok) {
@@ -1155,10 +1161,12 @@ bool IntelGtNativeTest::presentDisplayPipeSurface(task_t task, U32 surfaceID) {
         renderReq->drawCount=0u;
         IgGtFullRenderResponse resp={};
         ok=(gt->runFullRenderPass(*renderReq,resp,slot,true)==kIOReturnSuccess && resp.presented==1u);
+        if (!ok) failStage=7u;
     }
     gt->releaseClientArena(slot);
     arena->release();
     surf->release();
+    if (!ok && outErr) *outErr=failStage;
     return ok;
 }
 
@@ -1305,18 +1313,25 @@ IOReturn IOAccelIntelGtUserClient::callDisplayPipe(U32 selector, IOExternalMetho
         const U32 txID=readWord(in+0x10);
         bcopy(in+0x100,&notifyCookie,8);
         bool presented=false;
-        U32 surfID=0u;
-        if ((dirtyBits & 1u)!=0u) {
-            const U32 surfType=readWord(in+0x18);
-            surfID=readWord(in+0x20);
-            if (surfType==1u && surfID!=0u)
-                presented=service->presentDisplayPipeSurface(owner,surfID);
+        U32 surfID=0u, presentErr=0u;
+        const U32 p0Type=readWord(in+0x18), p0Surf=readWord(in+0x20);
+        const U32 p1Type=readWord(in+0x58), p1Surf=readWord(in+0x60);
+        if ((dirtyBits & 1u)!=0u && p0Type==1u && p0Surf!=0u) {
+            surfID=p0Surf;
+            presented=service->presentDisplayPipeSurface(owner,surfID,&presentErr);
+        } else if ((dirtyBits & 2u)!=0u && p1Type==1u && p1Surf!=0u) {
+            surfID=p1Surf;
+            presented=service->presentDisplayPipeSurface(owner,surfID,&presentErr);
         }
         {
             Guard guard(service->gate);
             ++service->displayPipeFlips;
             if (presented) ++service->displayPipePresented;
             if (surfID) service->setProperty("NativeDisplayPipeLastSurfID",surfID,32);
+            service->setProperty("NativeDisplayPipeLastDirty",U32(dirtyBits),32);
+            service->setProperty("NativeDisplayPipeLastP0",((p0Type & 0xFu)<<28)|(p0Surf & 0x0FFFFFFFu),32);
+            service->setProperty("NativeDisplayPipeLastP1",((p1Type & 0xFu)<<28)|(p1Surf & 0x0FFFFFFFu),32);
+            if (presentErr) service->setProperty("NativeDisplayPipeLastPresentErr",presentErr,32);
             service->publishCounts();
         }
         if (notifyCookie!=0u) {

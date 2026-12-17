@@ -437,7 +437,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
         const U32 end = cmdEnd - cmdStart;
         const U32 subBytes = 24u + groupCount * 88u;
         const bool isEmptyTail = (nSub > 1u && sub > 0u && end == 68u && groupCount >= 1u && groupCount <= MaxResources);
-        if (subSeq != seq + 1u + sub) return fail(2u, 0x10000u | (subSeq & 0xFFFFu));
+        if (subSeq <= seq) return fail(2u, 0x10000u | (subSeq & 0xFFFFu));
         if (readWord(subHdr + 4)) return fail(2u, 0x20000u | (readWord(subHdr + 4) & 0xFFFFu));
         if (cmdStart > cmdEnd || cmdEnd > cmdReg->bytes || (cmdStart % 4) || (cmdEnd % 4))
             return fail(2u, 0x30000u | (cmdEnd & 0xFFFFu));
