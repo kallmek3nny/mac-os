@@ -45,6 +45,14 @@ def audit(text):
         if token not in source:
             errors.append("missing backing pool wiring: " + token)
 
+    # UserClient bridge must retain descriptors for clientMemoryForType and keep
+    # quarantined IOKit DMA slots pinned across closeClientAndTeardown.
+    for token in ("desc->retain();",
+                  "if(fSlots[i].inUse&&!ctx->rt->buffers[i].active)releaseSlotBacking(i);",
+                  "releaseSlotBacking(targetSlot);"):
+        if token not in comp:
+            errors.append("missing UserClient bridge safety invariant: " + token)
+
     return errors
 
 
@@ -71,6 +79,18 @@ class MappedDmaShapeTests(unittest.TestCase):
         mut = self.text.replace("pci->retain();", "auto *x = new int; pci->retain();", 1)
         self.assertNotEqual(mut, self.text)
         self.assertIn("IOKit backing pool must use static slots without heap new/delete", audit(mut))
+
+    def test_unconditional_client_close_release_is_caught(self):
+        mut = self.text.replace(
+            "if (fSlots[i].inUse && !ctx->rt->buffers[i].active)",
+            "if (fSlots[i].inUse)",
+            1,
+        )
+        self.assertNotEqual(mut, self.text)
+        self.assertIn(
+            "missing UserClient bridge safety invariant: if(fSlots[i].inUse&&!ctx->rt->buffers[i].active)releaseSlotBacking(i);",
+            audit(mut),
+        )
 
 
 if __name__ == "__main__":

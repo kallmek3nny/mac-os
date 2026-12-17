@@ -9,6 +9,7 @@
 #include <mach/task.h>
 
 #include "NVGa107BootBacking.hpp"
+#include "NVGa107UserClientTransport.hpp"
 
 // Owns one kernel buffer and its GA107 device-domain mapping. Serialize calls
 // and call release() once the device can no longer access the allocation.
@@ -94,6 +95,7 @@ public:
     }
     vm_size_t allocationBytes() const { return fBytes; }
     UInt64 iovmAddress() const { return fAddress; }
+    IOBufferMemoryDescriptor *backingDescriptor() const { return fBacking; }
 
     IOReturn synchronize(IODirection direction)
     {
@@ -238,6 +240,7 @@ public:
         return fBacking ? static_cast<UInt8 *>(fBacking->getBytesNoCopy()) : nullptr;
     }
     vm_size_t allocationBytes() const { return fBytes; }
+    IOBufferMemoryDescriptor *backingDescriptor() const { return fBacking; }
 
     IOReturn synchronize(IODirection direction)
     {
@@ -404,6 +407,294 @@ private:
                 return;
             }
         }
+    }
+};
+
+// Off-stack workspace for NVGa107UserClientBridge::handleExternalMethod
+// (holds flattened 4 KiB IOVA pages and serialized ALLOC_MEMORY RPC payload
+// up to 16 MiB per client buffer without heap or large kernel stack frames).
+struct NVGa107UcBridgeWorkspace {
+    static constexpr UInt32 kMaxBufferPages = 4096u; // 16 MiB max per client buffer
+    static constexpr UInt32 kAllocReqCapacity =
+        NV_GSP_RM_ALLOC_MEMORY_HDR_BYTES + kMaxBufferPages * 8u;
+    NVGspWprU64 pages[kMaxBufferPages];
+    unsigned char allocReqBuf[kAllocReqCapacity];
+};
+
+// Concrete IOKit UserClient kernel bridge pairing NVGa107MappedDma /
+// NVGa107PagedDma (32 zero-heap slots) with NVGa107UserClientTransport.hpp and
+// NVGa107GpuRuntime610.hpp:
+//   - Allocates kernel-owned IOMMU-mapped sysmem for SEL_REGISTER_BUFFER
+//     (userspace never supplies raw physical addresses).
+//   - Retains IOBufferMemoryDescriptor for IOUserClient::clientMemoryForType.
+//   - Synchronizes host DMA caches (kIODirectionOut / kIODirectionIn) around
+//     COPY_BUFFERS, INIT_COMPUTE, and DISPATCH_COMPUTE.
+//   - Keeps quarantined IOKit DMA backing pinned across clientClose() teardown
+//     so stalled hardware DMA can never hit freed memory.
+class NVGa107UserClientBridge {
+public:
+    static constexpr UInt32 kMaxSlots = NV_GA107_RUNTIME_MAX_BUFFERS;
+    static constexpr UInt64 kMaxClientBufferBytes =
+        static_cast<UInt64>(NVGa107UcBridgeWorkspace::kMaxBufferPages) * 4096ull;
+
+    NVGa107UserClientBridge() = default;
+    NVGa107UserClientBridge(const NVGa107UserClientBridge &) = delete;
+    NVGa107UserClientBridge &operator=(const NVGa107UserClientBridge &) = delete;
+
+    NVGa107UcStatus handleExternalMethod(
+        IOPCIDevice *pci,
+        const NVGa107UcDispatchContext610 *ctx,
+        NVGa107UcBridgeWorkspace *ws,
+        NVU32 selector,
+        const void *inBuf, NVU32 inBytes,
+        void *outBuf, NVU32 outBytes)
+    {
+        if (!ctx || !ctx->rt) return NV_GA107_UC_ERR_ARGUMENT;
+        const auto valid = nvGa107UcValidateCall(
+            selector, inBuf, inBytes, outBuf, outBytes, ctx->callerMayWrite, nullptr);
+        if (valid != NV_GA107_UC_OK) return valid;
+
+        if (selector == NV_GA107_UC_SEL_REGISTER_BUFFER)
+            return handleRegisterBuffer(pci, ctx, ws,
+                static_cast<const NVGa107UcRegisterBufferIn *>(inBuf),
+                static_cast<NVGa107UcRegisterBufferOut *>(outBuf));
+
+        if (selector == NV_GA107_UC_SEL_UNREGISTER_BUFFER)
+            return handleUnregisterBuffer(ctx,
+                static_cast<const NVGa107UcUnregisterBufferIn *>(inBuf),
+                static_cast<NVGa107UcSimpleOut *>(outBuf));
+
+        if (selector == NV_GA107_UC_SEL_COPY_BUFFERS) {
+            const auto *in = static_cast<const NVGa107UcCopyBuffersIn *>(inBuf);
+            if (in->reserved0 != 0u || in->reserved1 != 0u) return NV_GA107_UC_ERR_RESERVED;
+            if (!syncSlots(kIODirectionOut, in->srcSlot, in->pushSlot, in->fenceSlot, in->dstSlot))
+                return NV_GA107_UC_ERR_RUNTIME;
+            const auto st = nvGa107UcDispatchRuntimeCall610(ctx, selector, inBuf, inBytes, outBuf, outBytes);
+            if (st == NV_GA107_UC_OK)
+                syncSlots(kIODirectionIn, in->dstSlot, in->fenceSlot, kMaxSlots, kMaxSlots);
+            return st;
+        }
+
+        if (selector == NV_GA107_UC_SEL_INIT_COMPUTE) {
+            const auto *in = static_cast<const NVGa107UcInitComputeIn *>(inBuf);
+            if (in->reserved != 0u) return NV_GA107_UC_ERR_RESERVED;
+            if (!syncSlots(kIODirectionOut, in->pushSlot, in->fenceSlot, kMaxSlots, kMaxSlots))
+                return NV_GA107_UC_ERR_RUNTIME;
+            const auto st = nvGa107UcDispatchRuntimeCall610(ctx, selector, inBuf, inBytes, outBuf, outBytes);
+            if (st == NV_GA107_UC_OK)
+                syncSlots(kIODirectionIn, in->fenceSlot, kMaxSlots, kMaxSlots, kMaxSlots);
+            return st;
+        }
+
+        if (selector == NV_GA107_UC_SEL_DISPATCH_COMPUTE) {
+            const auto *in = static_cast<const NVGa107UcDispatchComputeIn *>(inBuf);
+            if (in->reserved0 != 0u || in->reserved1 != 0u) return NV_GA107_UC_ERR_RESERVED;
+            if (!syncSlots(kIODirectionOut, in->qmdSlot, in->pushSlot, in->fenceSlot, kMaxSlots))
+                return NV_GA107_UC_ERR_RUNTIME;
+            const auto st = nvGa107UcDispatchRuntimeCall610(ctx, selector, inBuf, inBytes, outBuf, outBytes);
+            if (st == NV_GA107_UC_OK)
+                syncSlots(kIODirectionIn, in->fenceSlot, kMaxSlots, kMaxSlots, kMaxSlots);
+            return st;
+        }
+
+        return nvGa107UcDispatchRuntimeCall610(ctx, selector, inBuf, inBytes, outBuf, outBytes);
+    }
+
+    // For IOUserClient::clientMemoryForType(type = slot, ...): retains the
+    // backing IOBufferMemoryDescriptor for userspace mapping.
+    IOReturn retainBufferForClientMap(NVU32 slot, IOMemoryDescriptor **outDesc) const
+    {
+        if (!outDesc) return kIOReturnBadArgument;
+        *outDesc = nullptr;
+        if (slot >= kMaxSlots || !fSlots[slot].inUse) return kIOReturnBadArgument;
+        IOBufferMemoryDescriptor *desc = fSlots[slot].isPaged
+            ? fSlots[slot].paged.backingDescriptor()
+            : fSlots[slot].contig.backingDescriptor();
+        if (!desc) return kIOReturnNotReady;
+        desc->retain();
+        *outDesc = desc;
+        return kIOReturnSuccess;
+    }
+
+    // For IOUserClient::clientClose() / clientDied(): tears down GPU runtime
+    // resources in strict reverse order, then releases ONLY IOKit DMA slots
+    // whose GPU mapping was actually freed (leaving quarantined slots pinned!).
+    IOReturn closeClientAndTeardown(
+        const NVGa107UcDispatchContext610 *ctx,
+        NVGa107RuntimeTeardownReport610 *reportOut)
+    {
+        if (!ctx || !ctx->rt || !ctx->rmIo || !ctx->rmTiming || !ctx->rmBudget ||
+            !ctx->shared || !ctx->workspace || !reportOut)
+            return kIOReturnBadArgument;
+
+        const auto tdSt = nvGa107RuntimeTeardown610(
+            ctx->rt, ctx->rmIo, ctx->rmTiming, ctx->rmBudget,
+            ctx->shared, ctx->sharedCapacity, ctx->workspace, reportOut);
+
+        for (UInt32 i = 0u; i < kMaxSlots; ++i) {
+            if (fSlots[i].inUse && !ctx->rt->buffers[i].active)
+                releaseSlotBacking(i);
+        }
+
+        if (tdSt == NV_RT610_OK) return kIOReturnSuccess;
+        if (tdSt == NV_RT610_ERR_QUARANTINED) return kIOReturnBusy;
+        return kIOReturnIOError;
+    }
+
+    UInt32 activeBackingCount() const
+    {
+        UInt32 n = 0u;
+        for (UInt32 i = 0u; i < kMaxSlots; ++i)
+            if (fSlots[i].inUse) ++n;
+        return n;
+    }
+
+    UInt8 *slotCpuBytes(NVU32 slot) const
+    {
+        if (slot >= kMaxSlots || !fSlots[slot].inUse) return nullptr;
+        return fSlots[slot].isPaged ? fSlots[slot].paged.cpuBytes()
+                                    : fSlots[slot].contig.cpuBytes();
+    }
+
+private:
+    struct SlotBacking {
+        bool inUse = false;
+        bool isPaged = false;
+        NVGa107MappedDma contig;
+        NVGa107PagedDma paged;
+    };
+
+    SlotBacking fSlots[kMaxSlots];
+
+    void releaseSlotBacking(UInt32 slot)
+    {
+        if (slot >= kMaxSlots || !fSlots[slot].inUse) return;
+        const bool wasPaged = fSlots[slot].isPaged;
+        fSlots[slot].inUse = false;
+        fSlots[slot].isPaged = false;
+        if (wasPaged) fSlots[slot].paged.release();
+        else fSlots[slot].contig.release();
+    }
+
+    bool syncOneSlot(UInt32 slot, IODirection dir)
+    {
+        if (slot >= kMaxSlots) return true;
+        if (!fSlots[slot].inUse) return true; // non-bridge/externally backed slot
+        const IOReturn r = fSlots[slot].isPaged
+            ? fSlots[slot].paged.synchronize(dir)
+            : fSlots[slot].contig.synchronize(dir);
+        return r == kIOReturnSuccess;
+    }
+
+    bool syncSlots(IODirection dir, UInt32 s0, UInt32 s1, UInt32 s2, UInt32 s3)
+    {
+        const UInt32 list[4] = {s0, s1, s2, s3};
+        for (UInt32 i = 0u; i < 4u; ++i) {
+            if (list[i] >= kMaxSlots) continue;
+            bool dup = false;
+            for (UInt32 j = 0u; j < i; ++j)
+                if (list[j] == list[i]) { dup = true; break; }
+            if (dup) continue;
+            if (!syncOneSlot(list[i], dir)) return false;
+        }
+        return true;
+    }
+
+    NVGa107UcStatus handleRegisterBuffer(
+        IOPCIDevice *pci,
+        const NVGa107UcDispatchContext610 *ctx,
+        NVGa107UcBridgeWorkspace *ws,
+        const NVGa107UcRegisterBufferIn *in,
+        NVGa107UcRegisterBufferOut *out)
+    {
+        *out = {};
+        if (!pci || !ws || !ctx->rmIo || !ctx->rmTiming || !ctx->rmBudget ||
+            !ctx->shared || !ctx->workspace)
+            return NV_GA107_UC_ERR_ARGUMENT;
+        if (in->reserved != 0u) return NV_GA107_UC_ERR_RESERVED;
+        // Flags: bit0=isVidmem (must be 0 for host sysmem IOKit DMA), bit1=nonContiguous,
+        // bits[3:2]=coherency (0=uncached, 1=cached, 2=write-combine), upper bits=0.
+        if ((in->flags & ~0x0fu) != 0u || (in->flags & 0x01u) != 0u)
+            return NV_GA107_UC_ERR_ARGUMENT;
+        const NVU32 coherency = (in->flags >> 2) & 0x3u;
+        if (coherency > NV_GSP_OS02_COH_WRITE_COMBINE)
+            return NV_GA107_UC_ERR_ARGUMENT;
+        if (!in->lengthBytes || (in->lengthBytes & 4095ull) != 0ull ||
+            in->lengthBytes > kMaxClientBufferBytes)
+            return NV_GA107_UC_ERR_ARGUMENT;
+        if (!ctx->rt->initialized || !ctx->rt->coreReady || !ctx->rt->virtualMemAllocated) {
+            out->runtimeStatus = NV_RT610_ERR_STATE;
+            return NV_GA107_UC_ERR_RUNTIME;
+        }
+
+        // Find the next runtime slot and confirm our backing slot is free too.
+        UInt32 targetSlot = kMaxSlots;
+        for (UInt32 i = 0u; i < kMaxSlots; ++i) {
+            if (!ctx->rt->buffers[i].active) { targetSlot = i; break; }
+        }
+        if (targetSlot == kMaxSlots || fSlots[targetSlot].inUse) {
+            out->runtimeStatus = NV_RT610_ERR_TABLE_FULL;
+            return NV_GA107_UC_ERR_RUNTIME;
+        }
+
+        const bool nonContig = (in->flags & 0x02u) != 0u;
+        UInt32 pteCount = 0u;
+        if (nonContig) {
+            if (fSlots[targetSlot].paged.allocate(static_cast<vm_size_t>(in->lengthBytes)) != kIOReturnSuccess ||
+                fSlots[targetSlot].paged.map(pci, ws->pages, NVGa107UcBridgeWorkspace::kMaxBufferPages,
+                                             &pteCount) != kIOReturnSuccess) {
+                fSlots[targetSlot].paged.release();
+                out->runtimeStatus = NV_RT610_ERR_RM;
+                return NV_GA107_UC_ERR_RUNTIME;
+            }
+            fSlots[targetSlot].inUse = true;
+            fSlots[targetSlot].isPaged = true;
+        } else {
+            if (fSlots[targetSlot].contig.allocate(static_cast<vm_size_t>(in->lengthBytes), 4096u) != kIOReturnSuccess ||
+                fSlots[targetSlot].contig.map(pci) != kIOReturnSuccess) {
+                fSlots[targetSlot].contig.release();
+                out->runtimeStatus = NV_RT610_ERR_RM;
+                return NV_GA107_UC_ERR_RUNTIME;
+            }
+            ws->pages[0] = fSlots[targetSlot].contig.iovmAddress();
+            pteCount = 1u;
+            fSlots[targetSlot].inUse = true;
+            fSlots[targetSlot].isPaged = false;
+        }
+
+        const NVU32 os02Flags = nvGspMakeOs02Flags610(false, nonContig, coherency);
+        NVU32 assignedSlot = kMaxSlots;
+        NVGspWprU64 gpuVa = 0ull;
+        NVGspMapToGpuVaResult610 mapRes = {};
+        const auto rtSt = nvGa107RuntimeRegisterBuffer610(
+            ctx->rt, ctx->rmIo, ctx->rmTiming, ctx->rmBudget,
+            ctx->shared, ctx->sharedCapacity,
+            ws->allocReqBuf, sizeof(ws->allocReqBuf), ctx->workspace,
+            NV_GSP_RM_CLASS_MEMORY_LIST_SYSTEM, os02Flags, in->lengthBytes,
+            ws->pages, pteCount, 0u, 0ull, &assignedSlot, &gpuVa, &mapRes);
+        if (rtSt != NV_RT610_OK || assignedSlot != targetSlot) {
+            releaseSlotBacking(targetSlot);
+            out->runtimeStatus = static_cast<NVU32>(rtSt);
+            return NV_GA107_UC_ERR_RUNTIME;
+        }
+
+        out->runtimeStatus = NV_RT610_OK;
+        out->slot = assignedSlot;
+        out->gpuVa = gpuVa;
+        out->lengthBytes = in->lengthBytes;
+        return NV_GA107_UC_OK;
+    }
+
+    NVGa107UcStatus handleUnregisterBuffer(
+        const NVGa107UcDispatchContext610 *ctx,
+        const NVGa107UcUnregisterBufferIn *in,
+        NVGa107UcSimpleOut *out)
+    {
+        const auto st = nvGa107UcDispatchRuntimeCall610(
+            ctx, NV_GA107_UC_SEL_UNREGISTER_BUFFER, in, sizeof(*in), out, sizeof(*out));
+        if (st == NV_GA107_UC_OK)
+            releaseSlotBacking(in->slot);
+        return st;
     }
 };
 

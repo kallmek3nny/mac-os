@@ -817,3 +817,8 @@ target_include_directories(test_nv_ga107_iokit_backing_pool PRIVATE ${CMAKE_CURR
 add_kext_test(test_nv_gsp_events610 test_nv_gsp_events610.cpp)
 add_kext_test(test_nv_ga107_gpu_runtime610 test_nv_ga107_gpu_runtime610.cpp)
 add_kext_test(test_nv_ga107_user_client_transport test_nv_ga107_user_client_transport.cpp)
+
+# GA107 -> Tiger Lake PRIME shared-surface offload bridge and host-mock IOKit UserClient bridge.
+add_kext_test(test_nv_ga107_shared_offload610 test_nv_ga107_shared_offload610.cpp)
+add_kext_test(test_nv_ga107_user_client_bridge test_nv_ga107_user_client_bridge.cpp)
+target_include_directories(test_nv_ga107_user_client_bridge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/kextshim)

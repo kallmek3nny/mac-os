@@ -2024,6 +2024,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_user_client_transport 22 checks, 0 failures
     "test_nv_ga107_user_client_transport": 22,
+    # GA107 -> Tiger Lake PRIME shared-surface offload bridge connecting Copy Engine (0xC7B5)
+    # directly into NvIntelSharedCopyLifetime.hpp and NvIntelSharedSurfaceHandoff.hpp.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_shared_offload610 21 checks, 0 failures
+    "test_nv_ga107_shared_offload610": 21,
+    # Executable host-mock runtime verification of shipping IOKit NVGa107UserClientBridge
+    # (REGISTER/UNREGISTER/COPY/COMPUTE + clientMemoryForType + quarantined clientClose).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_user_client_bridge 21 checks, 0 failures
+    "test_nv_ga107_user_client_bridge": 21,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on
