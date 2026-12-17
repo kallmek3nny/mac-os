@@ -375,10 +375,46 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
         !(outerFlags >> 31) || totalSegBytes < 40u || totalSegBytes > segBytes)
         return fail(1u, nSub);
 
-    // Persistent state carried across consecutive sub-segments (e.g. QuartzCore multi-pass).
+    // Persistent state carried across consecutive sub-segments (e.g. QuartzCore/WindowServer multi-pass).
     U32 curInstID = 0u, curDynID = 0u, curSurfID = 0u;
     U32 batchCursorDw = 0u, prevBatchID = 0u;
     U32 prevDrawRtID = 0u;
+    U32 prevSubRtID = 0u;
+    ResourceMeta prevSubRtMeta = {};
+    U32 vsKsp = 0, psKsp = 0, topo = 0, vsBtOff = 0, psBtOff = 0;
+    U32 sfClipVpOff = ~0u, ccVpOff = ~0u, scissorOff = ~0u, blendStateOff = ~0u, ccStateOff = ~0u, psSamplerOff = ~0u;
+    bool vsEn = false, psSimd8 = false, psSimd16 = false, psKillsPixel = false;
+    U32 sbeAttrs = 1u, psAttrStartGrf = 4u;
+    U32 cullMode = 1u, frontWinding = 0u, fillMode = 0u;
+    bool curScissorEn = false, curDepthClamp = false;
+    U32 curDepthBiasBits = 0u, curDepthSlopeBits = 0u, curDepthBiasClampBits = 0u;
+    bool blendEn = false;
+    U32 srcCol = 0u, dstCol = 0u, srcAlp = 0u, dstAlp = 0u;
+    bool curDepthTest = false, curDepthWrite = false;
+    U32 curDepthCmp = 0u, curClearDepthBits = 0x3f800000u;
+    U32 curVsConstGrfs = 0u, curPsConstGrfs = 0u;
+    auto *curVsConst = out.parseVsConst;
+    auto *curPsConst = out.parsePsConst;
+    __builtin_memset(curVsConst, 0, sizeof(out.parseVsConst));
+    __builtin_memset(curPsConst, 0, sizeof(out.parsePsConst));
+    U32 curVbStride = 0u, curIbFormat = 0u;
+    auto *curVbStrides = out.parseVbStrides;
+    auto *curVbPatchSlot = out.parseVbPatchSlot; // stores resolved resource IDs so VBs persist across sub-segments!
+    auto *curVbPatchOff = out.parseVbPatchOff;
+    auto *curVbHasPatch = out.parseVbHasPatch;
+    __builtin_memset(curVbStrides, 0, sizeof(out.parseVbStrides));
+    __builtin_memset(curVbPatchSlot, 0, sizeof(out.parseVbPatchSlot));
+    __builtin_memset(curVbPatchOff, 0, sizeof(out.parseVbPatchOff));
+    __builtin_memset(curVbHasPatch, 0, sizeof(out.parseVbHasPatch));
+    U32 curVeCount = 0u, curVeVbIdx = 0u;
+    U32 curVeVbIdxs[RenderDrawPlan::MaxHwElems] = {};
+    HwVertexElem curVe[RenderDrawPlan::MaxHwElems] = {};
+    bool curVfInstEn[RenderDrawPlan::MaxHwElems] = {};
+    U32  curVfStepRate[RenderDrawPlan::MaxHwElems] = {};
+    bool curSgvsInstId = false;
+    bool pendingClear = false;
+    U32 pendingClearRtID = 0u, pendingClearBgra = 0u, pendingClearDepthBits = 0x3f800000u;
+    U32 pendingClearRgbaBits[4] = {};
     U32 curSubOff = 16u;
 
     for (U32 sub = 0u; sub < nSub; ++sub) {
@@ -524,15 +560,15 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
             }
             pos += sz;
         }
-        if (isEmptyTail && sawEnd && !rtPatchCount) {
+        if (isEmptyTail && sawEnd && !rtPatchCount && (!batchLenDw || !prevSubRtID)) {
             const U32 batchID = slotID(0);
             if (batchID != prevBatchID) { batchCursorDw = 0u; prevBatchID = batchID; }
             batchCursorDw += batchLenDw;
             curSubOff += subBytes;
             continue;
         }
-        if (!curInstID || !curSurfID || !rtPatchCount || !sawEnd || !batchLenDw)
-            return fail(4u, (curInstID?1u:0u)|(curSurfID?2u:0u)|(rtPatchCount?4u:0u)|(sawEnd?8u:0u)|(batchLenDw?16u:0u));
+        if (!curInstID || !curSurfID || (!rtPatchCount && !prevSubRtID) || !sawEnd || !batchLenDw)
+            return fail(4u, (curInstID?1u:0u)|(curSurfID?2u:0u)|((rtPatchCount||prevSubRtID)?4u:0u)|(sawEnd?8u:0u)|(batchLenDw?16u:0u));
 
         const U32 batchID = slotID(0);
         if (batchID != prevBatchID) { batchCursorDw = 0u; prevBatchID = batchID; }
@@ -543,6 +579,12 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
         const U32 limit = batchLenDw * 4u;
 
         auto resolveRt = [&](U32 drawDw, U32 &outRtID, ResourceMeta &outMeta) -> bool {
+            if (!rtPatchCount) {
+                if (!prevSubRtID) return fail(10u, 0x10000u);
+                outRtID = prevSubRtID;
+                outMeta = prevSubRtMeta;
+                return true;
+            }
             U32 rslot = rtPatches[0].rtSlot;
             for (U32 i = 0; i < rtPatchCount; ++i)
                 if (rtPatches[i].batchDw <= drawDw) rslot = rtPatches[i].rtSlot;
@@ -566,6 +608,8 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
             }
             outRtID = rtID;
             outMeta = m;
+            prevSubRtID = rtID;
+            prevSubRtMeta = m;
             return true;
         };
 
@@ -618,41 +662,6 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
             return false;
         };
 
-        U32 vsKsp = 0, psKsp = 0, topo = 0, vsBtOff = 0, psBtOff = 0;
-        U32 sfClipVpOff = ~0u, ccVpOff = ~0u, scissorOff = ~0u, blendStateOff = ~0u, ccStateOff = ~0u, psSamplerOff = ~0u;
-        bool vsEn = false, psSimd8 = false, psSimd16 = false, psKillsPixel = false;
-        U32 sbeAttrs = 1u, psAttrStartGrf = 4u;
-        U32 cullMode = 1u, frontWinding = 0u, fillMode = 0u;
-        bool curScissorEn = false, curDepthClamp = false;
-        U32 curDepthBiasBits = 0u, curDepthSlopeBits = 0u, curDepthBiasClampBits = 0u;
-        bool blendEn = false;
-        U32 srcCol = 0u, dstCol = 0u, srcAlp = 0u, dstAlp = 0u;
-        bool curDepthTest = false, curDepthWrite = false;
-        U32 curDepthCmp = 0u, curClearDepthBits = 0x3f800000u;
-        U32 curVsConstGrfs = 0u, curPsConstGrfs = 0u;
-        auto *curVsConst = out.parseVsConst;
-        auto *curPsConst = out.parsePsConst;
-        __builtin_memset(curVsConst, 0, sizeof(out.parseVsConst));
-        __builtin_memset(curPsConst, 0, sizeof(out.parsePsConst));
-        U32 curVbStride = 0u, curIbFormat = 0u;
-        auto *curVbStrides = out.parseVbStrides;
-        auto *curVbPatchSlot = out.parseVbPatchSlot;
-        auto *curVbPatchOff = out.parseVbPatchOff;
-        auto *curVbHasPatch = out.parseVbHasPatch;
-        __builtin_memset(curVbStrides, 0, sizeof(out.parseVbStrides));
-        __builtin_memset(curVbPatchSlot, 0, sizeof(out.parseVbPatchSlot));
-        __builtin_memset(curVbPatchOff, 0, sizeof(out.parseVbPatchOff));
-        __builtin_memset(curVbHasPatch, 0, sizeof(out.parseVbHasPatch));
-        U32 curVeCount = 0u, curVeVbIdx = 0u;
-        U32 curVeVbIdxs[RenderDrawPlan::MaxHwElems] = {};
-        HwVertexElem curVe[RenderDrawPlan::MaxHwElems] = {};
-        bool curVfInstEn[RenderDrawPlan::MaxHwElems] = {};
-        U32  curVfStepRate[RenderDrawPlan::MaxHwElems] = {};
-        bool curSgvsInstId = false;
-        bool pendingClear = false;
-        U32 pendingClearRtID = 0u, pendingClearBgra = 0u, pendingClearDepthBits = 0x3f800000u;
-        U32 pendingClearRgbaBits[4] = {};
-
         for (U32 o = 0; o + 4 <= limit; ) {
             const U32 hdr = readWord(batch + o);
             if (hdr == 0u) { o += 4; continue; }
@@ -699,7 +708,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                         const auto &vp = hwVbPatches[pi - 1u];
                         const bool isClearBuf = (vp.len >= vp.off && ((vp.len - vp.off) == 96u || (vp.len - vp.off) == 192u));
                         if (vp.batchDw == pktDw && vp.entryIdx == bi && !isClearBuf) {
-                            curVbPatchSlot[vbi] = vp.slot;
+                            curVbPatchSlot[vbi] = slotID(vp.slot);
                             curVbPatchOff[vbi]  = vp.off;
                             curVbHasPatch[vbi]  = true;
                             break;
@@ -1063,7 +1072,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                             for (U32 u = 0u; u < uniqueVbCnt; ++u)
                                 if (uniqueVbis[u] == evbi) { slotIdx = u; break; }
                             if (slotIdx == uniqueVbCnt) {
-                                const U32 bid = slotID(curVbPatchSlot[evbi]);
+                                const U32 bid = curVbPatchSlot[evbi];
                                 const U32 bsz = pool.sizeOf(bid);
                                 const U32 boff = curVbPatchOff[evbi];
                                 if (!bid || !bsz || boff >= bsz) { exactPerVb = false; break; }

@@ -1794,6 +1794,52 @@ int main() {
                     // Negative control: out-of-range lane 2 when resource_id_count==2 must reject!
                     writeU32(pkc,28+32+32,(4u<<3)|2u);
                     assert(!planRender(pkSub,*pool,*rplan));
+
+                    // Wave 29: Multi-subsegment inherited GPU pipeline state!
+                    // sub[0] sets 3DSTATE_VS / 3DSTATE_PS / 3DSTATE_SBE + 0x10003/0x10004 and draws 3 verts;
+                    // sub[1] is 68B (0x10000 + 0x10001 only!) and emits ONLY 3DSTATE_VF_TOPOLOGY(TRISTRIP) + 3DPRIMITIVE(4 verts)!
+                    const U32 inhBatchID=addBuf(4096,true,false,false,0,0,0,0,0);
+                    auto *ib2=pool->buffers[inhBatchID-1].map.buf.data()+Page;
+                    std::memcpy(ib2,mb,mbo);
+                    U32 ibo1=mbo;
+                    auto ibemit=[&](std::initializer_list<U32> ws2) { for (U32 v : ws2) { writeU32(ib2,ibo1,v); ibo1+=4; } };
+                    ibemit({0x784b0000u, 5u}); // TRISTRIP
+                    ibemit({0x7b000008u, 0u, 4u, 0u, 1u, 0u, 0u, 0,0,0}); // 4 verts, NO 3DSTATE_VS/PS!
+                    ibemit({0x05000000u});
+                    const U32 sub1BatchDw=(ibo1-mbo)/4u;
+                    const U32 inhSegID=addList(4096), inhCmdID=addList(4096);
+                    auto *inhS=pool->lists[inhSegID-1].region.cpu, *inhC=pool->lists[inhCmdID-1].region.cpu;
+                    U32 ihcp=0;
+                    auto ihtok=[&](std::initializer_list<U32> ws2) { for (U32 v : ws2) { writeU32(inhC,ihcp,v); ihcp+=4; } };
+                    const U32 ic0Start=ihcp;
+                    ihtok({0x10000u,28u, 0,0,0,0,0});
+                    ihtok({0x10003u,32u, 0, 2*8, 3*8, 4*8, 0, 0});
+                    ihtok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0,0,0});
+                    ihtok({0x10005u,40u, 0u, 2u, 6*8, 0u, 4096u, 7*8, 0u, 4096u});
+                    ihtok({0x10001u,40u, mbo/4, mbo/4, 1,0,0,0,0,0});
+                    const U32 ic0End=ihcp;
+                    const U32 ic1Start=ihcp;
+                    ihtok({0x10000u,28u, 0,0,0,0,0});
+                    ihtok({0x10001u,40u, sub1BatchDw, sub1BatchDw, 1,0,0,0,0,0});
+                    const U32 ic1End=ihcp;
+                    const U32 inhRes[8]={inhBatchID,wConstID,rInstID,rDynID,rSurfID,rRtID,rVbID,wA64ID};
+                    const U32 inhS0=24u+8u*88u, inhS1=24u+2u*88u;
+                    writeU32(inhS,0,2u); writeU32(inhS,8,2u); writeU32(inhS,12,0x80000000u|(16u+inhS0+inhS1));
+                    auto writeInhSub=[&](U32 off, U32 sseq, U32 cs, U32 ce, U32 nres) {
+                        writeU32(inhS,off+0,sseq); writeU32(inhS,off+8,cs); writeU32(inhS,off+12,ce);
+                        writeU32(inhS,off+16,nres); writeU32(inhS,off+20,nres);
+                        for (U32 k=0;k<nres;++k) {
+                            writeU32(inhS,off+24+k*88,inhRes[k]);
+                            writeU32(inhS,off+24+k*88+24,pool->buffers[inhRes[k]-1].length);
+                            writeU32(inhS,off+24+k*88+72,(k==5) ? 0x03u : 0x01u);
+                        }
+                    };
+                    writeInhSub(16u,3u,ic0Start,ic0End,8u);
+                    writeInhSub(16u+inhS0,4u,ic1Start,ic1End,2u);
+                    Submission inhSub={0,1,inhCmdID,inhSegID,97,98};
+                    assert(planRender(inhSub,*pool,*rplan) && rplan->valid && rplan->drawCount==2u);
+                    assert(rplan->draws[1].topology==5u && rplan->draws[1].vertexCount==4u &&
+                           rplan->draws[1].targetID==rRtID && rplan->draws[1].isHwVertexFetch);
                 }
                 // Reject reason telemetry check: unknown token sets rejectReason==3 and rejectDetail==(sz<<16)|tok!
                 pcp=0;
