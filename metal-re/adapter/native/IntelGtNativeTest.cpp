@@ -434,7 +434,7 @@ class IntelGtNativeTest final : public IOService {
     IOMemoryDescriptor *acquirePrivateArena(SInt32 &slot);
     bool translateShader(const IgGtTranslateJob &job, unsigned char *outBin, U32 &outBytes, U32 *outReplyFlags=nullptr);
     bool execute(const Storage<Mapping> &pool);
-    bool executeCompute(const Storage<Mapping> &pool);
+    bool executeCompute(const Storage<Mapping> &pool, bool runPostBlit=true);
     bool executeRender(const Storage<Mapping> &pool);
     bool presentDisplayPipeSurface(task_t task, U32 surfaceID, U32 *outErr=nullptr);
     void publishCounts();
@@ -1518,18 +1518,25 @@ bool IntelGtNativeTest::execute(const Storage<Mapping> &pool) {
     return ok;
 }
 
-bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool) {
+bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPostBlit) {
     const auto &plan=*computePlan;
+    auto cfail=[&](U32 site, U32 detail=0u) -> bool {
+        lastExecFailSite=site;
+        lastExecFailDetail=detail;
+        setProperty("NativeLastExecFailSite",site,32);
+        setProperty("NativeLastExecFailDetail",detail,32);
+        return false;
+    };
     if (!plan.valid || !plan.kernelBytes || plan.kernelBytes>IGGT_TRANS_MAX_SHADER_BYTES ||
-        (!plan.bindingCount && !plan.texOut.resID)) return false;
+        (!plan.bindingCount && !plan.texOut.resID)) return cfail(1u,plan.kernelBytes);
     const U32 simd = plan.simdWidth ? plan.simdWidth : (plan.simd32 ? 32u : (plan.simd16 ? 16u : 8u));
-    if (simd!=8u && simd!=16u && simd!=32u) return false;
-    if (simd==8u && plan.groupCountY>1u && plan.threadsPerGroup>1u && !plan.useRawIndirect) return false;
+    if (simd!=8u && simd!=16u && simd!=32u) return cfail(2u,simd);
+    if (simd==8u && plan.groupCountY>1u && plan.threadsPerGroup>1u && !plan.useRawIndirect) return cfail(3u,plan.threadsPerGroup);
     const bool fold1d=(!plan.useRawIndirect && simd==8u && plan.groupCountY==1u && plan.threadsPerGroup>1u);
     const U32 dispatchY=fold1d ? plan.threadsPerGroup : plan.groupCountY;
     const U32 dispatchTpg=fold1d ? 1u : plan.threadsPerGroup;
     if (!plan.groupCountX || plan.groupCountX>4096u || !dispatchY || dispatchY>2048u ||
-        !dispatchTpg || dispatchTpg>32u) return false;
+        !dispatchTpg || dispatchTpg>64u) return cfail(4u,(dispatchTpg<<16)|dispatchY);
 
     bzero(scratchJob,sizeof(IgGtTranslateJob));
     scratchJob->stage=IGGT_TRANS_STAGE_COMPUTE;
@@ -1548,7 +1555,7 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool) {
     bcopy(plan.kernel,scratchJob->gen11,plan.kernelBytes);
 
     U32 gen12Bytes=0;
-    if (!translateShader(*scratchJob,renderCodeBuf,gen12Bytes)) return false;
+    if (!translateShader(*scratchJob,renderCodeBuf,gen12Bytes)) return cfail(5u,plan.kernelBytes);
 
     SInt32 slot=-1;
     IOMemoryDescriptor *arena=acquirePrivateArena(slot);
@@ -1721,10 +1728,12 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool) {
     }
     gt->releaseClientArena(slot);
     arena->release();
-    if (ok && plan.hasPostBlit && plan.postBlit.count) {
+    if (ok && runPostBlit && plan.hasPostBlit && plan.postBlit.count) {
         work->plan=plan.postBlit;
         ok=execute(pool);
+        if (!ok) return cfail(9u,plan.postBlit.count);
     }
+    if (!ok && !lastExecFailSite) return cfail(8u,plan.kernelBytes);
     return ok;
 }
 
@@ -2555,10 +2564,25 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
 
 IOReturn IOAccelIntelGtUserClient::submit(const Submission &request) {
     enum { ModeNone, ModeBlit, ModeCompute, ModeRender } mode=ModeNone;
+    U32 computeWalkers=1u;
     if (service->work->prepare(request,*shared->storage)) mode=ModeBlit;
-    else if (planCompute(request,*shared->storage,*service->computePlan)) mode=ModeCompute;
-    else if (planRender(request,*shared->storage,*service->renderPlan)) mode=ModeRender;
-    else {
+    else if (planCompute(request,*shared->storage,*service->computePlan,0u)) {
+        computeWalkers=service->computePlan->totalWalkers ? service->computePlan->totalWalkers : 1u;
+        bool allValid=true;
+        if (computeWalkers>1u) {
+            // Fail-closed: validate walkers 1..N-1 before executing walker 0 on hardware.
+            for (U32 w=computeWalkers-1u; w>=1u; --w) {
+                if (!planCompute(request,*shared->storage,*service->computePlan,w)) {
+                    allValid=false;
+                    break;
+                }
+            }
+            if (allValid) allValid=planCompute(request,*shared->storage,*service->computePlan,0u);
+        }
+        if (allValid) mode=ModeCompute;
+    }
+    if (mode==ModeNone && planRender(request,*shared->storage,*service->renderPlan)) mode=ModeRender;
+    if (mode==ModeNone) {
         ++service->submitRejects;
         service->setProperty("NativeLastRejectFlags",request.flags,32);
         service->setProperty("NativeLastRejectCmd",request.commands,32);
@@ -2603,7 +2627,13 @@ IOReturn IOAccelIntelGtUserClient::submit(const Submission &request) {
     clock_get_uptime(&start);
     bool ok=false;
     if (mode==ModeBlit) ok=service->execute(*shared->storage);
-    else if (mode==ModeCompute) ok=service->executeCompute(*shared->storage);
+    else if (mode==ModeCompute) {
+        ok=service->executeCompute(*shared->storage,computeWalkers==1u);
+        for (U32 w=1u; ok && w<computeWalkers; ++w) {
+            ok=planCompute(request,*shared->storage,*service->computePlan,w) &&
+               service->executeCompute(*shared->storage,(w+1u)==computeWalkers);
+        }
+    }
     else ok=service->executeRender(*shared->storage);
     if (!ok) {
         ++service->execFails;

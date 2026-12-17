@@ -63,6 +63,7 @@ struct ComputePlan {
     U32  lastTexHint;
     U32  rejectReason;
     U32  rejectDetail;
+    U32  totalWalkers;
     bool hasPostBlit;
     BlitPlan postBlit;
     bool valid;
@@ -83,7 +84,7 @@ inline bool isGen11Eot(const unsigned char *inst) {
 }
 
 template<class Mapping>
-bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan &out) {
+bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan &out, U32 walkerIndex = 0u) {
     out.valid = false;
     out.kernelBytes = 0;
     out.curbeDwords = 0;
@@ -105,6 +106,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     out.lastTexHint = 0u;
     out.rejectReason = 0u;
     out.rejectDetail = 0u;
+    out.totalWalkers = 0u;
     out.hasPostBlit = false;
     out.postBlit = {};
     auto cfail = [&](U32 reason, U32 detail = 0u) -> bool {
@@ -180,8 +182,8 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
 
     U32 dynRef = ~0u, instRef = ~0u, surfRef = ~0u, batchEndDw = 0u;
     bool sawEnd = false;
-    struct TexBindTok { U32 ref, surfOff; };
-    TexBindTok texToks[8] = {};
+    struct TexBindTok { U32 batchDw, ref, surfOff; };
+    TexBindTok texToks[32] = {};
     U32 texTokCount = 0u;
     for (U32 pos = 28u; pos + 8u <= end; ) {
         const U32 tok = readWord(cmd + pos), sz = readWord(cmd + pos + 4);
@@ -193,6 +195,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
         } else if (tok == 0x40004u && sz >= 56u) {
             // Bytes +18..+19 are uninitialized padding in 25G342; count is 16-bit at +16.
             // Entry 0..cnt-1 use a 32-byte stride (total 24 + cnt*32: 56B for 1, 88B for 2).
+            const U32 tokBatchDw = readWord(cmd + pos + 8);
             const U32 cnt = readWord(cmd + pos + 16) & 0xFFFFu;
             const U32 stride = (cnt && 24u + cnt * 32u == sz) ? 32u :
                                ((cnt && 32u + cnt * 24u == sz) ? 24u : 0u);
@@ -203,7 +206,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                 const U32 ref    = readWord(cmd + eOff);
                 const U32 btiVal = readWord(cmd + eOff + 12u) >> 16;
                 if (!validResRef(entries, groupCount, ref)) return cfail(2u, 0x40006u);
-                if (texTokCount < 8u) texToks[texTokCount++] = {ref, btiVal};
+                if (texTokCount < 32u) texToks[texTokCount++] = {tokBatchDw, ref, btiVal};
             }
         } else if (tok == 0x40001u && sz == 28u) {
             if (pos + sz != end) return cfail(2u, tok);
@@ -229,20 +232,30 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     const unsigned char *surf  = (surfRef != ~0u) ? pool.driverBytesOf(refID(surfRef), surfBytes) : nullptr;
     if (!batch || !dyn || !inst || U64(batchEndDw + 1) * 4 > batchBytes) return false;
 
-    // Locate MEDIA_INTERFACE_DESCRIPTOR_LOAD (0x70020002 or 0x70020004) and GPGPU_WALKER (0x7105000d).
-    U32 iddOff = 0, walkerOff = 0, walkerCount = 0;
+    // Locate all (MEDIA_INTERFACE_DESCRIPTOR_LOAD, GPGPU_WALKER) pairs (1..16 dispatches per compute encoder).
+    struct WalkerRec { U32 iddOff, walkerOff; };
+    WalkerRec walkers[16] = {};
+    U32 curIddOff = 0, walkerCount = 0;
     bool hasIdd = false;
     for (U32 off = 0; off + 16 <= batchEndDw * 4; off += 4) {
         const U32 w = readWord(batch + off);
         if ((w & 0xFFFF0000u) == 0x70020000u) {
-            iddOff = readWord(batch + off + 12);
+            curIddOff = readWord(batch + off + 12);
             hasIdd = true;
         } else if (w == 0x7105000du && off + 60 <= batchEndDw * 4) {
-            walkerOff = off;
+            if (hasIdd && walkerCount < 16u)
+                walkers[walkerCount] = {curIddOff, off};
             ++walkerCount;
         }
     }
-    if (!hasIdd || walkerCount != 1 || iddOff + 32 > dynBytes) return cfail(3u, (walkerCount << 16) | (hasIdd?1u:0u));
+    if (!hasIdd || !walkerCount || walkerCount > 16u || walkerIndex >= walkerCount)
+        return cfail(3u, (walkerCount << 16) | (hasIdd ? 1u : 0u));
+    const U32 iddOff = walkers[walkerIndex].iddOff;
+    const U32 walkerOff = walkers[walkerIndex].walkerOff;
+    const U32 prevWalkerDw = (walkerIndex > 0u) ? (walkers[walkerIndex - 1u].walkerOff / 4u) : 0u;
+    const U32 walkerDw = walkerOff / 4u;
+    if (iddOff + 32 > dynBytes) return cfail(3u, (walkerCount << 16) | 2u);
+    out.totalWalkers = walkerCount;
 
     const U32 ksp = readWord(dyn + iddOff);
     const U32 sampDw3 = readWord(dyn + iddOff + 12);
@@ -272,7 +285,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     const U32 gy = readWord(batch + walkerOff + 40);
     const U32 gz = readWord(batch + walkerOff + 48);
     if (simdMode > 2u || !gx || gx > 4096u || !gy || gy > 2048u || gz != 1u ||
-        !tpg || tpg > 32u || iaddr + ilen > dynBytes || ilen < 32u) return cfail(4u, (tpg << 16) | (gz << 8) | simdMode);
+        !tpg || tpg > 64u || iaddr + ilen > dynBytes || ilen < 32u) return cfail(4u, (tpg << 16) | (gz << 8) | simdMode);
 
     // Extract Gen11 EU kernel binary from inst[ksp..] up through its EOT instruction
     // (advancing 8 bytes for compacted instructions, 16 bytes for uncompressed).
@@ -395,7 +408,19 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     const U32 fullCrossRegs = crossThreadRegs ? crossThreadRegs : (curbeReadRegs ? curbeReadRegs : 3u);
     const bool useRawIndir = (simdMode > 0u) || (tpg > 1u && gy > 1u) || (fullCrossRegs > ComputePlan::MaxCurbeDwords / 8u);
     const U32 minTexBti = useRawIndir ? 0u : 2u;
-    if (texTokCount && surf) {
+    if (texTokCount && surf && (btOff != 0u || btCount != 0u)) {
+        // Scope 0x40004 texture binds to this walker: prefer tokens emitted in (prevWalkerDw .. walkerDw]
+        // when multi-walker; otherwise inherit the latest 0x40004 group at or before walkerDw.
+        bool hasWindow = false;
+        U32 latestDw = 0u;
+        bool hasPrior = false;
+        for (U32 ti = 0u; ti < texTokCount; ++ti) {
+            const U32 dw = texToks[ti].batchDw;
+            if (dw <= walkerDw) {
+                if (!hasPrior || dw > latestDw) { latestDw = dw; hasPrior = true; }
+                if (walkerIndex == 0u || dw > prevWalkerDw) hasWindow = true;
+            }
+        }
         U32 usedBtiMask = 0u;
         auto matchSurf2d = [&](U32 bti, const ResourceMeta &tm) -> bool {
             const U32 maxBti = (btCount && btCount < 8u) ? btCount : 8u;
@@ -412,6 +437,14 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
             return fmt == tm.genFormat && w == tm.width && h == tm.height;
         };
         for (U32 ti = 0u; ti < texTokCount; ++ti) {
+            const U32 dw = texToks[ti].batchDw;
+            if (walkerCount > 1u && hasPrior) {
+                if (hasWindow) {
+                    if (dw > walkerDw || (walkerIndex > 0u && dw <= prevWalkerDw)) continue;
+                } else if (dw != latestDw) {
+                    continue;
+                }
+            }
             const U32 tid = refID(texToks[ti].ref);
             const ResourceMeta tm = pool.metaOf(tid);
             if (!tid || !tm.transferable ||

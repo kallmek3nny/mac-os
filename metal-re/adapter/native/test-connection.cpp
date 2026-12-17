@@ -1269,9 +1269,31 @@ int main() {
             }
             Submission pbSub={0,1,pbCmdID,pbSegID,71,72};
             assert(planCompute(pbSub,*pool,*cplan) && cplan->valid &&
+                   cplan->totalWalkers==1u &&
                    cplan->hasPostBlit && cplan->postBlit.count==1u &&
                    cplan->postBlit.ops[0].src.id==pbSrcID && cplan->postBlit.ops[0].dst.id==pbDstID &&
                    cplan->postBlit.ops[0].length==256u);
+
+            // Wave 39: Multi-walker compute (2 GPGPU_WALKERs in one sub[0] + tpg=64 on walker 1) + postBlit in sub[1]!
+            const U32 origEndDw=readWord(pbc+120+12);
+            // Append a second MEDIA_INTERFACE_DESCRIPTOR_LOAD (0x70020002 -> iddOff=0x2100) + GPGPU_WALKER (tpg=64, gx=8, gy=2)
+            // at byte offset 100 in ciBatch (dw 25..44) and update batchEndDw in 0x40001!
+            std::memcpy(ciDyn+0x2100,ciDyn+0x20c0,32u);
+            writeU32(ciBatch,100+0,0x70020002u); writeU32(ciBatch,100+12,0x2100u);
+            std::memcpy(ciBatch+116,ciBatch+24,60u);
+            writeU32(ciBatch,116+16,(1u<<30)|63u); // SIMD16, tpg=64!
+            writeU32(ciBatch,116+28,8u);           // gx=8
+            writeU32(ciBatch,116+40,2u);           // gy=2
+            writeU32(pbc,120+12,48u);              // batchEndDw=48 (192B > 176B)
+            assert(planCompute(pbSub,*pool,*cplan,0u) && cplan->valid &&
+                   cplan->totalWalkers==2u && cplan->threadsPerGroup==32u && cplan->hasPostBlit);
+            assert(planCompute(pbSub,*pool,*cplan,1u) && cplan->valid &&
+                   cplan->totalWalkers==2u && cplan->threadsPerGroup==64u &&
+                   cplan->groupCountX==8u && cplan->groupCountY==2u && cplan->simd16 && cplan->hasPostBlit);
+            assert(!planCompute(pbSub,*pool,*cplan,2u)); // out-of-range walkerIndex must refuse
+            // Restore ciBatch & pbc
+            std::memset(ciBatch+100,0,80u);
+            writeU32(pbc,120+12,origEndDw);
         }
 
         // Wave 20: SIMD8 2D multi-tpg (tpg=4, gy=16) + wide CURBE (crossThreadRegs=10) + BTI 0 texture + SAMPLER_STATE@dyn+0 WRAP!

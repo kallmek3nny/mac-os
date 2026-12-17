@@ -1055,7 +1055,7 @@ static inline bool igGtRcsFullValidateComputeRequest(const IgGtFullComputeReques
         return false;
     if (req->groupCountX == 0u || req->groupCountX > 4096u ||
         req->groupCountY == 0u || req->groupCountY > 2048u ||
-        req->threadsPerGroup == 0u || req->threadsPerGroup > 32u)
+        req->threadsPerGroup == 0u || req->threadsPerGroup > 64u)
         return false;
     const bool texTileY = (req->flags & IGGT_FULL_COMPUTE_TEX_TILEY) != 0u;
     const bool texExt = (req->flags & IGGT_FULL_COMPUTE_TEX_EXTENDED) != 0u;
