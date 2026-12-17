@@ -174,6 +174,35 @@ inline U32 mathScratchGrfCount(const std::string &execSize, bool isHf) {
     return 1u;
 }
 
+// When register pressure leaves no contiguous free GRF block for math.fdiv / math.pow
+// (e.g. Apple CoreImage/QuartzCore SIMD32 sRGB gamma compute shaders using 120+ GRFs),
+// safely reuse the destination GRF block in-place if it starts at subreg 0 with unit stride
+// and does not overlap the remaining source operand (which is read in the final step).
+inline bool canReuseDstAsMathScratch(const std::string &dstOp, const std::string &otherSrcOp,
+                                     U32 grfCount, U32 &outReg) {
+    outReg = 0u;
+    if (!grfCount || grfCount > 4u) return false;
+    std::string dTok = dstOp;
+    if (dTok.rfind("(sat)", 0) == 0) dTok = dTok.substr(5);
+    GenReg d;
+    if (!parseGenReg(dTok, d) || d.sub != 0 || d.region != "<1>" ||
+        d.reg < 1 || U32(d.reg) + grfCount > 128u)
+        return false;
+    std::string sTok = otherSrcOp;
+    if (!sTok.empty() && sTok[0] == '-') sTok = sTok.substr(1);
+    if (sTok.rfind("(abs)", 0) == 0) sTok = sTok.substr(5);
+    GenReg s;
+    if (parseGenReg(sTok, s)) {
+        const bool isScalar = (s.region.find("<0;") != std::string::npos || s.region == "<0>");
+        const U32 sGrfs = isScalar ? 1u : grfCount;
+        const U32 dLo = U32(d.reg), dHi = dLo + grfCount;
+        const U32 sLo = U32(s.reg), sHi = sLo + sGrfs;
+        if (sLo < dHi && dLo < sHi) return false;
+    }
+    outReg = U32(d.reg);
+    return true;
+}
+
 inline const char *execStrideForMath(const std::string &execSize) {
     if (execSize.rfind("(1|", 0) == 0) return "0;1,0";
     if (execSize.rfind("(2|", 0) == 0) return "2;2,1";
@@ -1092,7 +1121,9 @@ inline bool translateGen11ToGen12Asm(const std::string &gen11Asm,
         if ((op == "math.fdiv" || op == "math.fdiv.sat") && ops.size() == 3) {
             const bool isSat = (op == "math.fdiv.sat");
             const bool isHf = (ops[0].find(":hf") != std::string::npos);
-            const U32 sc = pickFreeGrfBlock(usedReg, mathScratchGrfCount(execSize, isHf), 122u);
+            const U32 mGrfs = mathScratchGrfCount(execSize, isHf);
+            U32 sc = pickFreeGrfBlock(usedReg, mGrfs, 122u);
+            if (!sc) canReuseDstAsMathScratch(ops[0], ops[1], mGrfs, sc);
             if (!sc) return false;
             const char *ty = isHf ? "hf" : "f";
             const char *stride = execStrideForMath(execSize);
@@ -1110,7 +1141,9 @@ inline bool translateGen11ToGen12Asm(const std::string &gen11Asm,
         if ((op == "math.pow" || op == "math.pow.sat") && ops.size() == 3) {
             const bool isSat = (op == "math.pow.sat");
             const bool isHf = (ops[0].find(":hf") != std::string::npos);
-            const U32 sc = pickFreeGrfBlock(usedReg, mathScratchGrfCount(execSize, isHf), 122u);
+            const U32 mGrfs = mathScratchGrfCount(execSize, isHf);
+            U32 sc = pickFreeGrfBlock(usedReg, mGrfs, 122u);
+            if (!sc) canReuseDstAsMathScratch(ops[0], ops[2], mGrfs, sc);
             if (!sc) return false;
             const char *ty = isHf ? "hf" : "f";
             const char *stride = execStrideForMath(execSize);
@@ -1216,6 +1249,12 @@ struct RenderTranslateOptions {
     U32 hwElemMask = 0;
     bool allowA64 = false;
     bool psSimd16 = false;
+    U32 psBuf0Bti = 0x10u;
+    U32 psBuf1Bti = 0x11u;
+    U32 psBuf2Va = 0;
+    U32 psBuf3Va = 0;
+    U32 psBuf2Bti = 0;
+    U32 psBuf3Bti = 0;
 };
 
 // Translate a Gen11 3D VS or PS shader disassembly -> Tiger Lake 12p1 assembly.
@@ -1412,8 +1451,9 @@ inline bool translateGen11RenderShaderAsm(const std::string &gen11Asm, bool isVe
         if ((op == "math.fdiv" || op == "math.fdiv.sat") && ops.size() == 3) {
             const bool isSat = (op == "math.fdiv.sat");
             const bool isHf = (ops[0].find(":hf") != std::string::npos);
-            const U32 sc = pickFreeGrfBlock(usedReg, mathScratchGrfCount(execSize, isHf), 98u,
-                                            scratchA64, avoidA64Hi);
+            const U32 mGrfs = mathScratchGrfCount(execSize, isHf);
+            U32 sc = pickFreeGrfBlock(usedReg, mGrfs, 98u, scratchA64, avoidA64Hi);
+            if (!sc) canReuseDstAsMathScratch(ops[0], ops[1], mGrfs, sc);
             if (!sc) return false;
             const char *ty = isHf ? "hf" : "f";
             const char *stride = execStrideForMath(execSize);
@@ -1431,8 +1471,9 @@ inline bool translateGen11RenderShaderAsm(const std::string &gen11Asm, bool isVe
         if ((op == "math.pow" || op == "math.pow.sat") && ops.size() == 3) {
             const bool isSat = (op == "math.pow.sat");
             const bool isHf = (ops[0].find(":hf") != std::string::npos);
-            const U32 sc = pickFreeGrfBlock(usedReg, mathScratchGrfCount(execSize, isHf), 98u,
-                                            scratchA64, avoidA64Hi);
+            const U32 mGrfs = mathScratchGrfCount(execSize, isHf);
+            U32 sc = pickFreeGrfBlock(usedReg, mGrfs, 98u, scratchA64, avoidA64Hi);
+            if (!sc) canReuseDstAsMathScratch(ops[0], ops[2], mGrfs, sc);
             if (!sc) return false;
             const char *ty = isHf ? "hf" : "f";
             const char *stride = execStrideForMath(execSize);
@@ -1608,9 +1649,20 @@ inline bool translateGen11RenderShaderAsm(const std::string &gen11Asm, bool isVe
             if (sfidCode == 0xAu && !isSplit &&
                 (execSize == "(1|M0)" || execSize == "(2|M0)" || execSize == "(8|M0)")) {
                 const U32 bti = descVal & 0xFFu;
-                const U32 baseVa = isVertexShader
-                    ? ((bti == opts.vsBufBti) ? opts.vsBufBaseVa : 0u)
-                    : ((bti == 0x10u) ? opts.psBuf0Va : ((bti == 0x11u) ? opts.psBuf1Va : 0u));
+                const U32 psBti0 = opts.psBuf0Bti ? opts.psBuf0Bti : 0x10u;
+                const U32 psBti1 = opts.psBuf1Bti ? opts.psBuf1Bti : 0x11u;
+                U32 baseVa = 0u;
+                if (isVertexShader) {
+                    baseVa = (bti == opts.vsBufBti) ? opts.vsBufBaseVa : 0u;
+                } else if (opts.psBuf0Va && bti == psBti0) {
+                    baseVa = opts.psBuf0Va;
+                } else if (opts.psBuf1Va && bti == psBti1) {
+                    baseVa = opts.psBuf1Va;
+                } else if (opts.psBuf2Va && opts.psBuf2Bti && bti == opts.psBuf2Bti) {
+                    baseVa = opts.psBuf2Va;
+                } else if (opts.psBuf3Va && opts.psBuf3Bti && bti == opts.psBuf3Bti) {
+                    baseVa = opts.psBuf3Va;
+                }
                 if (baseVa && scratchA64) {
                     const U32 dataSz = (descVal >> 10) & 3u; // 0=8b, 1=16b, 2=32b
                     const U32 rlen = (descVal >> 20) & 0x1Fu;

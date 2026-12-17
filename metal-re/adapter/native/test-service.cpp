@@ -968,7 +968,7 @@ void testService(IntelGtNativeTest &test) {
                     dd.targetBpp=4; dd.targetGenFormat=GenFmtBGRA8Unorm; dd.passStart=(k==0u); dd.doClear=(k==0u);
                     dd.topology=4u; dd.vertexCount=3u; dd.instanceCount=1u;
                     dd.vsBufID=a64Id; dd.vsBufOffset=0u; dd.vsBufBytes=256u; dd.vsBufBti=1u;
-                    dd.psBufID[0]=drvId; dd.psBufOffset[0]=0u; dd.psBufBytes[0]=256u;
+                    dd.psBufID[0]=drvId; dd.psBufOffset[0]=0u; dd.psBufBytes[0]=256u; dd.psBufBti[0]=2u;
                     dd.psTexID=tex0Id; dd.psTexWidth=32; dd.psTexHeight=32; dd.psTexPitch=128;
                     dd.psTexBpp=4; dd.psTexGenFormat=GenFmtBGRA8Unorm; dd.psTexBti=1u;
                     dd.samplerFilter=1u; dd.samplerAddrMode=2u;
@@ -980,8 +980,9 @@ void testService(IntelGtNativeTest &test) {
                 dVsJ.vsBufBaseVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+0x100000u; dVsJ.vsBufBti=1u;
                 std::memcpy(dVsJ.gen11,drp->draws[0].vs,16u);
                 dPsJ.stage=IGGT_TRANS_STAGE_PS; dPsJ.gen11Bytes=16u; dPsJ.constGrfs=0u; dPsJ.sbeAttrs=2u;
-                dPsJ.psTexBti=1u; dPsJ.curbeDwords=2u;
+                dPsJ.psTexBti=1u; dPsJ.curbeDwords=8u;
                 dPsJ.curbe[0]=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+0x100100u; // deduped after 256B vsBuf!
+                dPsJ.curbe[4]=2u; // Wave 24b: custom psBuf0Bti forwarded in curbe[4] (4 PS buffer slots)!
                 std::memcpy(dPsJ.gen11,drp->draws[0].ps,16u);
                 seedCache(dVsJ,0u); seedCache(dPsJ,0u);
                 *test.renderPlan=*drp;
@@ -996,6 +997,42 @@ void testService(IntelGtNativeTest &test) {
                        captured->flushCodeBytes==128u && // 1 VS (64B aligned) + 1 PS (64B aligned), NOT 256B!
                        captured->draws[0].texOffset==0u && captured->draws[1].texOffset==0u &&
                        captured->flushTexBytes==4096u); // 32x32 BGRA8 staged ONCE, not twice!
+
+                // Wave 24b: >64-draw single pass (70 draws) chunks cleanly into 64 (CLEAR) + 6 (LOAD continuation)!
+                drp->drawCount=70u;
+                for (U32 k=2u;k<70u;++k) drp->draws[k]=drp->draws[1];
+                *test.renderPlan=*drp;
+                const U32 passesBefore70=test.render3DPasses;
+                test.gt->lastRenderReq=captured;
+                assert(test.executeRender(pool));
+                test.gt->lastRenderReq=nullptr;
+                assert(test.render3DPasses==passesBefore70+2u &&
+                       captured->drawCount==6u &&
+                       captured->loadAction==IGGT_LOAD_ACTION_LOAD &&
+                       (captured->flags & IGGT_FULL_FLAG_GPU_CLEAR)==0u);
+
+                // Wave 26: Sub-range A64 dedup: 20 draws slicing staggered offsets out of ONE 64 KiB buffer
+                // share a single 64 KiB arena block (never overflowing the 1 MiB DATA arena)!
+                const U32 bigLutId=allocBuf(BufferShape,ApplicationBuffer,65536u,0,0,0,0,0,0u);
+                drp->drawCount=20u;
+                for (U32 k=0;k<20u;++k) {
+                    drp->draws[k]=drp->draws[0];
+                    drp->draws[k].passStart=(k==0u);
+                    drp->draws[k].doClear=(k==0u);
+                    drp->draws[k].psBufID[0]=bigLutId;
+                    drp->draws[k].psBufOffset[0]=k*256u;
+                    drp->draws[k].psBufBytes[0]=65536u-k*256u;
+                    drp->draws[k].psBufBti[0]=2u;
+                    IgGtTranslateJob sj=dPsJ;
+                    sj.curbe[0]=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+0x100100u+k*256u;
+                    seedCache(sj,0u);
+                }
+                *test.renderPlan=*drp;
+                test.gt->lastRenderReq=captured;
+                assert(test.executeRender(pool));
+                test.gt->lastRenderReq=nullptr;
+                // Total DATA flush end is ~0x100100 + 65536 (~0x110100), NOT 20*64 KiB!
+                assert(captured->flushVertBytes<=0x110200u);
                 delete drp;
 
                 // Odd-width 13x5 R8Unorm subrect copy via executeTransferIO (rowBytes=13, non-4B multiple!)

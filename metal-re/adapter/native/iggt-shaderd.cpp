@@ -69,6 +69,17 @@ bool translateOne(const IgGtTranslateJob &job, IgGtTranslateReply &reply) {
         opts.hwElemMask      = isVs ? job.reserved[2] : 0u;
         opts.psBuf0Va        = (job.curbeDwords >= 1u) ? job.curbe[0] : 0u;
         opts.psBuf1Va        = (job.curbeDwords >= 2u) ? job.curbe[1] : 0u;
+        if (job.curbeDwords >= 8u) {
+            opts.psBuf2Va  = job.curbe[2];
+            opts.psBuf3Va  = job.curbe[3];
+            opts.psBuf0Bti = job.curbe[4] ? job.curbe[4] : 0x10u;
+            opts.psBuf1Bti = job.curbe[5] ? job.curbe[5] : 0x11u;
+            opts.psBuf2Bti = job.curbe[6];
+            opts.psBuf3Bti = job.curbe[7];
+        } else {
+            opts.psBuf0Bti = (job.curbeDwords >= 3u && job.curbe[2]) ? job.curbe[2] : 0x10u;
+            opts.psBuf1Bti = (job.curbeDwords >= 4u && job.curbe[3]) ? job.curbe[3] : 0x11u;
+        }
         ok = translateGen11RenderBinaryToGen12(job.gen11, job.gen11Bytes,
                                                isVs, opts, out, &err, &hasRtRead);
         if (ok && !isVs && hasRtRead) reply.reserved |= IGGT_TRANS_REPLY_FLAG_RT_READ;
@@ -76,9 +87,17 @@ bool translateOne(const IgGtTranslateJob &job, IgGtTranslateReply &reply) {
         err = "unknown stage";
     }
     if (!ok || out.size() < 16u || out.size() > IGGT_TRANS_MAX_SHADER_BYTES || (out.size() & 15u)) {
-        fprintf(stderr, "[iggt-shaderd] job %u stage=%u failed (%uB, texBti=%u, vsBti=%u, psBuf=%#x): %s\n",
+        const U32 b0 = (job.curbeDwords >= 8u) ? (job.curbe[4] ? job.curbe[4] : 0x10u) : ((job.curbeDwords >= 3u && job.curbe[2]) ? job.curbe[2] : 0x10u);
+        const U32 b1 = (job.curbeDwords >= 8u) ? (job.curbe[5] ? job.curbe[5] : 0x11u) : ((job.curbeDwords >= 4u && job.curbe[3]) ? job.curbe[3] : 0x11u);
+        const U32 b2 = (job.curbeDwords >= 8u) ? job.curbe[6] : 0u;
+        const U32 b3 = (job.curbeDwords >= 8u) ? job.curbe[7] : 0u;
+        fprintf(stderr, "[iggt-shaderd] job %u stage=%u failed (%uB, texBti=%#x, vsBti=%u, psBuf=%#x@%u,%#x@%u,%#x@%u,%#x@%u): %s\n",
                 job.jobId, job.stage, job.gen11Bytes, job.psTexBti, job.vsBufBti,
-                job.curbeDwords ? job.curbe[0] : 0u, err.c_str());
+                (job.curbeDwords >= 1u) ? job.curbe[0] : 0u, b0,
+                (job.curbeDwords >= 2u) ? job.curbe[1] : 0u, b1,
+                (job.curbeDwords >= 8u) ? job.curbe[2] : 0u, b2,
+                (job.curbeDwords >= 8u) ? job.curbe[3] : 0u, b3,
+                err.c_str());
         {
             mkdir("/var/tmp/iggt-fail", 0755);
             char dumpPath[128];

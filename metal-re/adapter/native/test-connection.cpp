@@ -854,6 +854,48 @@ static void testGen11Translate() {
         assert(ps16Out.find("L_IGGT_PS_PROLOGUE:")!=std::string::npos);
         assert(ps16Out.find("mov (8|M0) r5.0<1>:ud r7.0<8;8,1>:ud")!=std::string::npos); // const GRF 0: r7 -> r5
         assert(ps16Out.find("mov (8|M0) r7.0<1>:ud r9.0<8;8,1>:ud")!=std::string::npos); // attr GRF 0: r9 -> r7
+
+        // Wave 24: PS hdc.dc0 byte-gathering read at arbitrary BTI (576B BTI 2, 832B BTI 0x11) +
+        // zero-scratch in-place dst reuse for math.pow / math.fdiv when all GRFs 20..123 are occupied!
+        {
+            RenderTranslateOptions rb576Opts={};
+            rb576Opts.psBuf0Va=0x03510000u; rb576Opts.psBuf0Bti=2u;
+            const std::string rb576="L0:\n"
+                "send (8|M0) r7 r119:f 0xA 0x02110002\n"
+                "sendsc (8|M0) null:ud r122 r124 0x125 0x440B1401 {EOT}\n";
+            std::string rb576Out;
+            assert(translateGen11RenderShaderAsm(rb576,false,rb576Opts,rb576Out));
+            assert(rb576Out.find("0x03510000:ud")!=std::string::npos);
+            assert(rb576Out.find("send.dc1 (8|M0) r7")!=std::string::npos);
+            assert(rb576Out.find("0x041400ff")!=std::string::npos);
+            // Wrong BTI must reject!
+            RenderTranslateOptions rbBadBti=rb576Opts; rbBadBti.psBuf0Bti=0x10u;
+            assert(!translateGen11RenderShaderAsm(rb576,false,rbBadBti,rb576Out));
+
+            // Saturate every GRF r20..r123 so pickFreeGrfBlock returns 0; math.pow/fdiv must reuse dst in-place!
+            std::ostringstream fullCs;
+            fullCs << "L0:\n";
+            for (U32 r=20u; r<124u; ++r) fullCs << "mov (1|M0) r" << r << ".0<1>:f 1.0:f\n";
+            std::string srgbPow = fullCs.str() +
+                "math.pow (16|M0) r21.0<1>:f r9.0<8;8,1>:f 2.4:f\n"
+                "math.fdiv (16|M0) r24.0<1>:f r28.0<8;8,1>:f r24.0<8;8,1>:f\n"
+                "(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n";
+            std::string srgbOut;
+            assert(translateGen11ToGen12Asm(srgbPow,curbe,4,32,1,srgbOut,false,nullptr,nullptr,32u,true));
+            assert(srgbOut.find("math.log (16|M0) r21.0<1>:f r9.0<8;8,1>:f")!=std::string::npos);
+            assert(srgbOut.find("mul (16|M0) r21.0<1>:f r21.0<8;8,1>:f 2.4:f")!=std::string::npos);
+            assert(srgbOut.find("math.exp (16|M0) r21.0<1>:f r21.0<8;8,1>:f")!=std::string::npos);
+            assert(srgbOut.find("math.inv (16|M0) r24.0<1>:f r24.0<8;8,1>:f")!=std::string::npos);
+            // Negative control: dst overlaps src1 (pow exponent) / src0 (fdiv numerator) with 0 free GRFs -> reject!
+            std::string badPow = fullCs.str() +
+                "math.pow (16|M0) r22.0<1>:f r9.0<8;8,1>:f r23.0<8;8,1>:f\n"
+                "(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n";
+            assert(!translateGen11ToGen12Asm(badPow,curbe,4,32,1,srgbOut,false,nullptr,nullptr,32u,true));
+            std::string badFdiv = fullCs.str() +
+                "math.fdiv (16|M0) r24.0<1>:f r25.0<8;8,1>:f r9.0<8;8,1>:f\n"
+                "(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n";
+            assert(!translateGen11ToGen12Asm(badFdiv,curbe,4,32,1,srgbOut,false,nullptr,nullptr,32u,true));
+        }
     }
 
     std::puts("PASS Gen11->Gen12p1 EU ISA translation rules, 3D VS/PS/VB/Tex/QuartzCore/Blur/LiquidGlass/SceneKit/CoreImage-SIMD32/TileY, mach/pow/q lowering and legality negative controls");
@@ -1577,6 +1619,101 @@ int main() {
             writeU32(mc,mcp-40u+8u,mbo/4u); writeU32(mc,mcp-40u+12u,mbo/4u);
             assert(planRender(mSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u);
             assert(rplan->draws[0].psSimd16 && rplan->draws[0].psKillsPixel && rplan->draws[0].psAttrStartGrf==7u);
+
+            // Wave 24: PS buffers resolved from BOTH 0x1000c (BTI 0x10) & 0x1000d (BTI 2 & BTI 0x11, >4096B)!
+            {
+                const U32 lutBufID=addBuf(16384,false,true,false,0,0,0,0,0);
+                auto *rs=pool->buffers[rSurfID-1].map.buf.data()+Page;
+                // Set up PS binding table at 0x200: BTI 2 -> 0x300 (SURFTYPE_BUFFER), BTI 0x10 -> 0x340, BTI 0x11 -> 0x380
+                writeU32(rs,0x200+2u*4u,0x300u);
+                writeU32(rs,0x200+0x10u*4u,0x340u);
+                writeU32(rs,0x200+0x11u*4u,0x380u);
+                writeU32(rs,0x300u,(4u<<29)); // SURFTYPE_BUFFER
+                writeU32(rs,0x340u,(4u<<29));
+                writeU32(rs,0x380u,(4u<<29));
+                mbo=0u;
+                memit({0x78080007u, (0u<<26)|12u, 0,0,4096u, (1u<<26)|8u, 0,0,4096u});
+                memit({0x78090003u, (0u<<26)|(1u<<25)|(0x040u<<16)|0u, 0x11130000u,
+                                    (1u<<26)|(1u<<25)|(0x085u<<16)|0u, 0x11330000u});
+                memit({0x782a0000u, 0x200u}); // 3DSTATE_BINDING_TABLE_POINTERS_PS = 0x200
+                memit({0x781f0004u, (1u<<22), 0,0,0,0});
+                memit({0x78100007u, 0x00u, 0,0,0,0, 0,1u,0});
+                memit({0x7820000au, 0x40u, 0,0,0,0, 1u,(4u<<16), 0,0,0,0});
+                memit({0x784b0000u, 4u});
+                memit({0x7b000008u, 0u, 3u, 0u, 1u, 0u, 0u, 0,0,0});
+                memit({0x05000000u});
+                const U32 pSegID=addList(4096), pCmdID=addList(4096);
+                auto *ps2=pool->lists[pSegID-1].region.cpu, *pc2=pool->lists[pCmdID-1].region.cpu;
+                const U32 pRes[9]={mBatchID,wConstID,rInstID,rDynID,rSurfID,rRtID,rVbID,wA64ID,lutBufID};
+                const U32 pSubSz=24u+9u*88u;
+                writeU32(ps2,0,2u); writeU32(ps2,8,1u); writeU32(ps2,12,0x80000000u|(16u+pSubSz));
+                writeU32(ps2,16,3u); writeU32(ps2,24,0u);
+                for (U32 k=0;k<9u;++k) {
+                    writeU32(ps2,40+k*88,pRes[k]);
+                    writeU32(ps2,40+k*88+24,pool->buffers[pRes[k]-1].length);
+                    writeU32(ps2,40+k*88+72,(k==5) ? 0x03u : 0x01u);
+                }
+                // Case A (832B pattern): 0x1000c binds BTI 0x10 (wConstID) + 0x1000d binds BTI 0x11 (lutBufID, 16384B)
+                U32 pcp=0;
+                auto ptok=[&](std::initializer_list<U32> ws2) { for (U32 v : ws2) { writeU32(pc2,pcp,v); pcp+=4; } };
+                ptok({0x10000u,28u, 0,0,0,0,0});
+                ptok({0x10003u,32u, 0, 2*8, 3*8, 4*8, 0, 0});
+                ptok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0,0,0});
+                ptok({0x10005u,40u, 0u, 2u, 6*8, 0u, 4096u, 7*8, 0u, 4096u});
+                ptok({0x1000cu,32u, 0u, 0u, 1u, 1*8, 0x340u, 0u}); // BTI 0x10
+                ptok({0x1000du,32u, 0u, 0u, 1u, 8*8, 0x380u, 0u}); // BTI 0x11 via 0x1000d!
+                ptok({0x10001u,40u, mbo/4, mbo/4, 1,0,0,0,0,0});
+                writeU32(ps2,28,pcp); writeU32(ps2,32,9u); writeU32(ps2,36,9u);
+                Submission pSub={0,1,pCmdID,pSegID,91,92};
+                assert(planRender(pSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u);
+                assert(rplan->draws[0].psBufID[0]==wConstID && rplan->draws[0].psBufBti[0]==0x10u);
+                assert(rplan->draws[0].psBufID[1]==lutBufID && rplan->draws[0].psBufBti[1]==0x11u &&
+                       rplan->draws[0].psBufBytes[1]==16384u);
+                // Case B (576B pattern with 3 simultaneous PS buffers at BTIs 2, 8, 9!):
+                // Even when BTIs 8 & 9 appear later in 0x1000d, BTI 2 MUST be captured in psBuf[0..3]!
+                writeU32(rs,0x200+8u*4u,0x3c0u); writeU32(rs,0x3c0u,(4u<<29));
+                writeU32(rs,0x200+9u*4u,0x400u); writeU32(rs,0x400u,(4u<<29));
+                pcp=0;
+                ptok({0x10000u,28u, 0,0,0,0,0});
+                ptok({0x10003u,32u, 0, 2*8, 3*8, 4*8, 0, 0});
+                ptok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0,0,0});
+                ptok({0x10005u,40u, 0u, 2u, 6*8, 0u, 4096u, 7*8, 0u, 4096u});
+                ptok({0x1000du,56u, 0u, 0u, 3u, 8*8, 0x300u, 0u, 1*8, 0x3c0u, 0u, 7*8, 0x400u, 0u}); // BTI 2, 8, 9!
+                ptok({0x10001u,40u, mbo/4, mbo/4, 1,0,0,0,0,0});
+                writeU32(ps2,28,pcp);
+                assert(planRender(pSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u);
+                assert(rplan->draws[0].psBufID[0]==lutBufID && rplan->draws[0].psBufBti[0]==2u &&
+                       rplan->draws[0].psBufBytes[0]==16384u);
+                assert(rplan->draws[0].psBufBti[1]==9u && rplan->draws[0].psBufBti[2]==8u);
+                // Wave 26b: Aliased SURFACE_STATE in psBtOff (BOTH BTI 2 and BTI 0x11 pointing to 0x300,
+                // exact RenderBox 832B pattern!) must bind BOTH BTI 2 and BTI 0x11!
+                writeU32(rs,0x200+0x11u*4u,0x300u);
+                assert(planRender(pSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u);
+                bool sawBti2=false, sawBti17=false;
+                for (U32 k=0;k<RenderDrawPlan::MaxPsBufs;++k) {
+                    if (rplan->draws[0].psBufID[k]==lutBufID && rplan->draws[0].psBufBti[k]==2u) sawBti2=true;
+                    if (rplan->draws[0].psBufID[k]==lutBufID && rplan->draws[0].psBufBti[k]==0x11u) sawBti17=true;
+                }
+                assert(sawBti2 && sawBti17);
+                writeU32(rs,0x200+0x11u*4u,0x380u);
+                // Wave 26: Upper-16-bit flags on RT slotAcc (0x00010003) still validate as RT write (0x03)!
+                writeU32(ps2,40+5u*88+72,0x00010003u);
+                assert(planRender(pSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u);
+                // Read-only RT slotAcc (0x00010001) must still reject with reason=10!
+                writeU32(ps2,40+5u*88+72,0x00010001u);
+                assert(!planRender(pSub,*pool,*rplan) && rplan->rejectReason==10u);
+                writeU32(ps2,40+5u*88+72,0x03u);
+                // Reject reason telemetry check: unknown token sets rejectReason==3 and rejectDetail==(sz<<16)|tok!
+                pcp=0;
+                ptok({0x10000u,28u, 0,0,0,0,0});
+                ptok({0x10003u,32u, 0, 2*8, 3*8, 4*8, 0, 0});
+                ptok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0,0,0});
+                ptok({0x10099u,16u, 0u, 0u});
+                ptok({0x10001u,40u, mbo/4, mbo/4, 1,0,0,0,0,0});
+                writeU32(ps2,28,pcp);
+                assert(!planRender(pSub,*pool,*rplan) && rplan->rejectReason==3u &&
+                       rplan->rejectDetail==((16u<<16)|0x0099u));
+            }
         }
         delete rplan;
         pool->reset();

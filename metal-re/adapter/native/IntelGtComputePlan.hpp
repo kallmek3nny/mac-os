@@ -59,6 +59,10 @@ struct ComputePlan {
     bool samplerNearest;
     bool samplerBorder;
     U32  samplerAddrMode; // 0=WRAP, 1=MIRROR, 2=CLAMP, 4=CLAMP_BORDER (default 2=CLAMP)
+    U32  lastTexAcc;
+    U32  lastTexHint;
+    U32  rejectReason;
+    U32  rejectDetail;
     bool valid;
 };
 
@@ -95,16 +99,25 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     out.samplerUnorm = false;
     out.samplerNearest = false;
     out.samplerBorder = false;
-    if (s.count != 1 || !s.scheduled || !s.completed || s.scheduled == s.completed || s.commands == s.segments)
+    out.lastTexAcc = 0u;
+    out.lastTexHint = 0u;
+    out.rejectReason = 0u;
+    out.rejectDetail = 0u;
+    auto cfail = [&](U32 reason, U32 detail = 0u) -> bool {
+        out.rejectReason = reason;
+        out.rejectDetail = detail;
         return false;
+    };
+    if (s.count != 1 || !s.scheduled || !s.completed || s.scheduled == s.completed || s.commands == s.segments)
+        return cfail(1u, s.count);
     const auto *listReg = pool.list(s.segments);
     const auto *cmdReg  = pool.list(s.commands);
-    if (!listReg || !cmdReg || listReg->bytes < 40 || cmdReg->bytes < 92) return false;
+    if (!listReg || !cmdReg || listReg->bytes < 40 || cmdReg->bytes < 92) return cfail(1u, 1u);
     U32 segOff = 0u;
     if (listReg->bytes >= 64u && readWord(listReg->cpu + 12) == 0x40000001u) segOff = 24u;
     const unsigned char *header = listReg->cpu + segOff;
     const U32 segBytes = U32(listReg->bytes - segOff);
-    if (segBytes < 40u) return false;
+    if (segBytes < 40u) return cfail(1u, 2u);
     const U32 seq = readWord(header);
     const U32 nSub = readWord(header + 8);
     const U32 outerFlags = readWord(header + 12);
@@ -117,8 +130,8 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
         readWord(header + 16) != seq + 1u || readWord(header + 20) ||
         cmdStart > cmdEnd || cmdEnd > cmdReg->bytes || (cmdStart % 4) || (cmdEnd % 4) ||
         count < 7 || count > MaxResources || count != count2 || 16u + sub0Bytes > totalSegBytes)
-        return false;
-    if (nSub == 1u && 16u + sub0Bytes != totalSegBytes) return false;
+        return cfail(1u, nSub);
+    if (nSub == 1u && 16u + sub0Bytes != totalSegBytes) return cfail(1u, 3u);
     // If CoreImage appends an empty trailing render sub-segment (sub[1]: 0x10000 + 0x10001 only), validate it strictly.
     if (nSub == 2u) {
         const U32 sub1Off = 16u + sub0Bytes;
@@ -169,11 +182,11 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                 if (texTokCount < 8u) texToks[texTokCount++] = {ref / 8, btiVal};
             }
         } else if (tok == 0x40001u && sz == 28u) {
-            if (pos + sz != end) return false;
+            if (pos + sz != end) return cfail(2u, tok);
             batchEndDw = readWord(cmd + pos + 12);
             sawEnd = true;
         } else {
-            return false;
+            return cfail(2u, (tok & 0xFFFFu) | ((sz & 0xFFFFu) << 16));
         }
         pos += sz;
     }
@@ -395,12 +408,16 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                     if (matchSurf2d(cand, tm)) { bti = cand; btiOk = true; break; }
                 }
             }
-            if (!btiOk) return false;
+            if (!btiOk) return cfail(7u, (texToks[ti].surfOff << 16) | btCount);
             usedBtiMask |= (1u << bti);
             const U32 acc = slotAcc(texToks[ti].slot);
             // Output texture carries a direct BTI hint (>=minTexBti) and lacks bit 5 (0x20, sampled/read-only flag).
             const bool isWriteOut = ((acc & 1u) != 0u) && ((acc & 0x20u) == 0u || !out.texOut.resID) &&
                                     (texToks[ti].surfOff >= minTexBti || !out.texOut.resID);
+            if (ti == 0u) {
+                out.lastTexAcc = acc;
+                out.lastTexHint = ((texToks[ti].surfOff & 0xFFu) << 16) | ((bti & 0xFFu) << 8) | (isWriteOut ? 1u : 0u);
+            }
             if (isWriteOut && !out.texOut.resID) {
                 out.texOut = {tid, tm.width, tm.height, tm.pitch, tm.bpp, tm.genFormat, bti, tm.isTileY, true};
             } else if (!out.texIn.resID && bti != out.texOut.bti) {
@@ -415,7 +432,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     if (out.useRawIndirect) {
         if (ilen < 32u || ilen > ComputePlan::MaxIndirectBytes || (ilen & 31u) != 0u ||
             out.iddCurbeReadRegs > 32u || out.iddCrossThreadRegs > 32u)
-            return false;
+            return cfail(8u, ilen);
         __builtin_memcpy(out.indirectData, dyn + iaddr, ilen);
         const U32 copyCurbeBytes = (out.curbeDwords * 4u <= ilen) ? (out.curbeDwords * 4u) : ilen;
         __builtin_memcpy(out.indirectData, out.curbe, copyCurbeBytes);
@@ -425,14 +442,14 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
             const U64 va = U64(readWord(out.indirectData + q * 4u)) |
                            (U64(readWord(out.indirectData + (q + 1u) * 4u)) << 32);
             U64 newVA = va;
-            if (!rebaseOneVa(va, newVA)) return false;
+            if (!rebaseOneVa(va, newVA)) return cfail(6u, q);
             const U32 lo = U32(newVA & 0xffffffffu), hi = U32(newVA >> 32);
             __builtin_memcpy(out.indirectData + q * 4u, &lo, 4u);
             __builtin_memcpy(out.indirectData + (q + 1u) * 4u, &hi, 4u);
         }
         out.indirectBytes = ilen;
     }
-    if (!out.bindingCount && !out.texOut.resID) return false;
+    if (!out.bindingCount && !out.texOut.resID) return cfail(9u, texTokCount);
     out.groupCountX = gx;
     out.groupCountY = gy;
     out.threadsPerGroup = tpg;
