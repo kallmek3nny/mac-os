@@ -164,6 +164,8 @@ struct MetalHwSim {
     {
         auto &s = *static_cast<MetalHwSim *>(c);
         if (n == NV_CE_SUBMIT610_FENCED_COPY_DWORDS) s.targetPayload = dw[17];
+        else if (n == NV_C7C0_FENCED_INIT_PUSH_DWORDS) s.targetPayload = dw[20];
+        else if (n == NV_C7C0_QMD_DISPATCH_PUSH_DWORDS) s.targetPayload = dw[11];
         else if (n >= 7u) s.targetPayload = dw[n - 2u];
         return 0u;
     }
@@ -207,7 +209,7 @@ static void pinSlot(NVGa107GpuRuntime610 *rt, NVU32 slot, NVGspWprU64 va, NVGspW
 int main()
 {
     MetalRmSim rm;
-    MetalHwSim ceHw, gr3dHw;
+    MetalHwSim ceHw, compHw, gr3dHw;
     auto ws = std::make_unique<NVGspRmBootstrap610Workspace>();
     auto rt = std::make_unique<NVGa107GpuRuntime610>();
     auto vram = std::make_unique<NVGa107VramAllocator610>();
@@ -223,6 +225,14 @@ int main()
     rt->ceChannel.gpFifoEntries = 64u; rt->ceChannel.workSubmitToken = 0x501u; rt->ceChannel.readiness.submitReady = true;
     rt->ceChannelReady = true;
     nvGspCeSubmitStateInit610(&rt->ceSubmit, 1000ull);
+
+    rt->computeChannel.hClient = rt->core.hClient; rt->computeChannel.hComputeTsg = 0xcaf00031u;
+    rt->computeChannel.hChannel = 0xcaf00032u; rt->computeChannel.hComputeObj = 0xcaf00033u;
+    rt->computeChannel.tsgAllocated = rt->computeChannel.channelAllocated = rt->computeChannel.computeObjAllocated = true;
+    rt->computeChannel.channelBound = rt->computeChannel.channelScheduled = rt->computeChannel.workSubmitTokenReady = true;
+    rt->computeChannel.gpFifoEntries = 64u; rt->computeChannel.workSubmitToken = 0x502u; rt->computeChannel.readiness.submitReady = true;
+    rt->computeChannelReady = true;
+    nvGspCeSubmitStateInit610(&rt->computeSubmit, 1000ull);
 
     NVGspStaticInfo610 sInfo = {};
     sInfo.fbLength = 0x100000000ull; sInfo.numFbRegions = 1u;
@@ -242,13 +252,13 @@ int main()
         1920u, 1080u, 1920u * 4u, 4u, 0xabcdef1234567890ull, 1u, true
     };
     const auto rmIo = rm.io(); const auto rmTiming = rm.timing(); const auto rmBudget = MetalRmSim::budget();
-    const auto ceIo = ceHw.io(); const auto gr3dIo = gr3dHw.io();
-    const auto ceTiming = ceHw.timing(); const auto gr3dTiming = gr3dHw.timing();
+    const auto ceIo = ceHw.io(); const auto compIo = compHw.io(); const auto gr3dIo = gr3dHw.io();
+    const auto ceTiming = ceHw.timing(); const auto compTiming = compHw.timing(); const auto gr3dTiming = gr3dHw.timing();
     const auto hwBudget = MetalHwSim::budget();
 
     NVGa107UcFullDispatchContext610 ctx = {};
     ctx.ext.base = {rt.get(), &rmIo, &rmTiming, &rmBudget, rm.shared.data(), static_cast<NVU32>(rm.shared.size()),
-                    ws.get(), &ceIo, &ceTiming, nullptr, nullptr, &hwBudget, true};
+                    ws.get(), &ceIo, &ceTiming, &compIo, &compTiming, &hwBudget, true};
     ctx.ext.extState = &extState; ctx.ext.vram = vram.get();
     ctx.ext.gr3dChannel = &ch3d; ctx.ext.gr3dSubmit = &st3d;
     ctx.ext.gr3dIo = &gr3dIo; ctx.ext.gr3dTiming = &gr3dTiming;
@@ -425,6 +435,33 @@ int main()
               rtNoZ.valid &&
               noZEnc.drawIndexedAndCommit(NV_C797_BEGIN_OP_TRIANGLES, 0u, 6u, &subOut) == NV_GA107_UC_OK &&
               dev.destroyTexture(&rtNoZ) == NV_GA107_UC_OK && vram->allocatedBytes == 0ull);
+
+    // 18. NV3050StagingRing: 64B SPH + 256B QMD sub-allocations, overflow refusal, & frame reset!
+    std::vector<unsigned char> stageMem(1024u, 0u);
+    NV3050StagingRing ring;
+    NVU32 off1 = 0u, off2 = 0u; unsigned char *ptr1 = nullptr, *ptr2 = nullptr;
+    checkBool("NV3050StagingRing allocates aligned 64B/256B chunks, refuses overflow, & resets cleanly",
+              ring.init(7u, stageMem.data(), static_cast<NVU32>(stageMem.size())) &&
+              ring.allocate(48u, 64u, &off1, &ptr1) && off1 == 0u && ptr1 == stageMem.data() &&
+              ring.allocate(256u, 256u, &off2, &ptr2) && off2 == 256u && ptr2 == stageMem.data() + 256u &&
+              !ring.allocate(1024u, 256u, &off2, &ptr2) &&
+              ([&]() { ring.resetFrame(); return ring.usedBytes() == 0u && ring.remainingBytes() == 1024u; })());
+
+    // 19. NV3050BlitEncoder: Copy Engine (0xC7B5) buffer copy & zero-length refusal!
+    NV3050BlitEncoder blit(&dev);
+    checkBool("NV3050BlitEncoder executes fenced 0xC7B5 buffer copy and refuses 0-byte copy",
+              blit.copyBuffer(7u, 0ull, 8u, 0ull, 256u, &subOut) == NV_GA107_UC_OK &&
+              subOut.observedFenceValue >= 1ull &&
+              blit.copyBuffer(7u, 0ull, 8u, 0ull, 0u, &subOut) == NV_GA107_UC_ERR_ARGUMENT);
+
+    // 20. NV3050ComputeEncoder: SM 8.6 (0xC7C0) context init + QMD kernel dispatch!
+    NV3050ComputeEncoder comp(&dev);
+    checkBool("NV3050ComputeEncoder initializes SM 8.6 compute context & dispatches fenced 256B-aligned QMD",
+              comp.initializeContext(0x0002000000ull, 0x0003000000ull, 0x0004000000ull, 65536ull,
+                                     16u, NV_C7C0_SPA_VERSION_GA107_SM86, &subOut) == NV_GA107_UC_OK &&
+              subOut.observedFenceValue == 1ull &&
+              comp.dispatchQmd(5u, 0ull, &subOut) == NV_GA107_UC_OK &&
+              subOut.observedFenceValue == 2ull);
 
     std::printf("\n%d checks, %d failures\n", gChecks, gFailures);
     return gFailures ? 1 : 0;

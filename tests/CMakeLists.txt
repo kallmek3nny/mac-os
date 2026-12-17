@@ -854,3 +854,7 @@ add_kext_test(test_nv_ga107_user_client_shell test_nv_ga107_user_client_shell.cp
 target_include_directories(test_nv_ga107_user_client_shell PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/kextshim)
 add_kext_test(test_nv_ga107_metal_bridge test_nv_ga107_metal_bridge.cpp)
 target_include_directories(test_nv_ga107_metal_bridge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../tools)
+
+# 610.57.04 PCIe bus/BAR/PMUMON clock telemetry and unified macOS driver lifecycle state machine.
+add_kext_test(test_nv_ga107_bus_clock610 test_nv_ga107_bus_clock610.cpp)
+add_kext_test(test_nv_ga107_driver_lifecycle test_nv_ga107_driver_lifecycle.cpp)

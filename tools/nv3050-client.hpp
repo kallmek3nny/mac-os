@@ -109,6 +109,16 @@ public:
         return call(NV_GA107_UC_SEL_COPY_BUFFERS, &in, sizeof(in), out, sizeof(*out));
     }
 
+    NVGa107UcStatus initCompute(const NVGa107UcInitComputeIn &in, NVGa107UcSubmitOut *out) const
+    {
+        return call(NV_GA107_UC_SEL_INIT_COMPUTE, &in, sizeof(in), out, sizeof(*out));
+    }
+
+    NVGa107UcStatus dispatchCompute(const NVGa107UcDispatchComputeIn &in, NVGa107UcSubmitOut *out) const
+    {
+        return call(NV_GA107_UC_SEL_DISPATCH_COMPUTE, &in, sizeof(in), out, sizeof(*out));
+    }
+
     NVGa107UcStatus clear3d(const NVGa107Uc3dClearIn &in, NVGa107UcSubmitOut *out) const
     {
         return call(NV_GA107_UC_SEL_3D_CLEAR, &in, sizeof(in), out, sizeof(*out));

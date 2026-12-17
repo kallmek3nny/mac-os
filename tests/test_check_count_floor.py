@@ -2108,11 +2108,23 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_user_client_shell 20 checks, 0 failures
     "test_nv_ga107_user_client_shell": 20,
-    # Portable macOS Metal-style GPU Device, TIC/TSC descriptor pool manager, and RenderPassEncoder
+    # Portable macOS Metal-style GPU Device, TIC/TSC descriptor pool manager, StagingRing,
+    # BlitEncoder (0xC7B5), ComputeEncoder (0xC7C0), and RenderPassEncoder (0xC797)
     # (tools/nv3050-metal-bridge.hpp) driven end-to-end over NVGa107Client + 18-selector ABI.
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_metal_bridge 20 checks, 0 failures
-    "test_nv_ga107_metal_bridge": 20,
+    # Re-measured 2026-12-17 after adding StagingRing, BlitEncoder, and ComputeEncoder tests.
+    #   test_nv_ga107_metal_bridge 23 checks, 0 failures
+    "test_nv_ga107_metal_bridge": 23,
+    # 610.57.04 PCIe device/BAR0/BAR1/ReBAR/link discovery and PMUMON live clock sample parser.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_bus_clock610 20 checks, 0 failures
+    "test_nv_ga107_bus_clock610": 20,
+    # Unified macOS GA107 driver lifecycle state machine (BAR0 liveness, IRQ/link-loss
+    # isolation, UserClient admission gating, S3/S4 sleep quiesce, & wake verification).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_driver_lifecycle 20 checks, 0 failures
+    "test_nv_ga107_driver_lifecycle": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

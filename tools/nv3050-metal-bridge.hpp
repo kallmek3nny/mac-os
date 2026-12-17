@@ -273,4 +273,93 @@ private:
     NVGa107Uc3dTexturedPassIn fPass;
 };
 
+// Per-frame linear host DMA bump sub-allocator (256B CB/QMD, 64B SPH, 16B VB/IB).
+class NV3050StagingRing {
+public:
+    NV3050StagingRing() = default;
+
+    bool init(NVU32 slot, unsigned char *cpuBase, NVU32 capacityBytes)
+    {
+        if (!cpuBase || capacityBytes < 256u) return false;
+        fSlot = slot; fCpuBase = cpuBase; fCap = capacityBytes; fCursor = 0u;
+        return true;
+    }
+
+    void resetFrame() { fCursor = 0u; }
+    NVU32 slot() const { return fSlot; }
+    NVU32 usedBytes() const { return fCursor; }
+    NVU32 remainingBytes() const { return fCap - fCursor; }
+
+    bool allocate(NVU32 bytes, NVU32 alignBytes, NVU32 *offsetOut, unsigned char **cpuOut)
+    {
+        if (!fCpuBase || !bytes || !alignBytes || (alignBytes & (alignBytes - 1u)) != 0u ||
+            !offsetOut || !cpuOut)
+            return false;
+        const NVU32 aligned = (fCursor + alignBytes - 1u) & ~(alignBytes - 1u);
+        if (aligned < fCursor || aligned > fCap || bytes > fCap - aligned) return false;
+        fCursor = aligned + bytes;
+        *offsetOut = aligned;
+        *cpuOut = fCpuBase + aligned;
+        return true;
+    }
+
+private:
+    NVU32 fSlot = 0u, fCap = 0u, fCursor = 0u;
+    unsigned char *fCpuBase = nullptr;
+};
+
+// Copy-Engine (0xC7B5) blit encoder for host<->GDDR6 uploads, readbacks, & GPU copies.
+class NV3050BlitEncoder {
+public:
+    explicit NV3050BlitEncoder(NV3050MetalDevice *dev) : fDev(dev) {}
+
+    NVGa107UcStatus copyBuffer(NVU32 srcSlot, NVGspWprU64 srcOffset,
+                               NVU32 dstSlot, NVGspWprU64 dstOffset,
+                               NVU32 copyBytes, NVGa107UcSubmitOut *out) const
+    {
+        if (!fDev || !fDev->isInitialized() || !copyBytes || !out)
+            return NV_GA107_UC_ERR_ARGUMENT;
+        const NVGa107UcCopyBuffersIn cp = {
+            srcSlot, dstSlot, srcOffset, dstOffset, copyBytes,
+            fDev->pushSlot(), 0u, fDev->fenceSlot(), 0ull, 0u, 0u
+        };
+        return fDev->client().copyBuffers(cp, out);
+    }
+
+private:
+    NV3050MetalDevice *fDev;
+};
+
+// Compute-Engine (0xC7C0, SM 8.6) encoder for context init and QMD kernel dispatch.
+class NV3050ComputeEncoder {
+public:
+    explicit NV3050ComputeEncoder(NV3050MetalDevice *dev) : fDev(dev) {}
+
+    NVGa107UcStatus initializeContext(
+        NVGspWprU64 sharedWinVa, NVGspWprU64 localWinVa,
+        NVGspWprU64 localMemVa, NVGspWprU64 localMemBytes,
+        NVU32 maxSmCount, NVU32 spaVersion, NVGa107UcSubmitOut *out) const
+    {
+        if (!fDev || !fDev->isInitialized() || !out) return NV_GA107_UC_ERR_ARGUMENT;
+        const NVGa107UcInitComputeIn init = {
+            sharedWinVa, localWinVa, localMemVa, localMemBytes,
+            maxSmCount, spaVersion, fDev->pushSlot(), 0u, fDev->fenceSlot(), 0u, 0ull
+        };
+        return fDev->client().initCompute(init, out);
+    }
+
+    NVGa107UcStatus dispatchQmd(
+        NVU32 qmdSlot, NVGspWprU64 qmdOffset, NVGa107UcSubmitOut *out) const
+    {
+        if (!fDev || !fDev->isInitialized() || !out) return NV_GA107_UC_ERR_ARGUMENT;
+        const NVGa107UcDispatchComputeIn disp = {
+            qmdSlot, fDev->pushSlot(), qmdOffset, 0u, fDev->fenceSlot(), 0ull, 0u, 0u
+        };
+        return fDev->client().dispatchCompute(disp, out);
+    }
+
+private:
+    NV3050MetalDevice *fDev;
+};
+
 #endif // NV3050_METAL_BRIDGE_HPP
