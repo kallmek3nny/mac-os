@@ -437,6 +437,10 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107GpuRuntime610.hpp) else (echo
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107UserClientTransport.hpp) else (echo   ok   NVGa107UserClientTransport.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107SharedOffload610.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107SharedOffload610.hpp) else (echo   ok   NVGa107SharedOffload610.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107VramAllocator610.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107VramAllocator610.hpp) else (echo   ok   NVGa107VramAllocator610.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107CapsAndIntr610.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107CapsAndIntr610.hpp) else (echo   ok   NVGa107CapsAndIntr610.hpp)
 REM NVIDIA GSP family (26), dependency-free, added under t-1b120d.
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspCachedArgs.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspCachedArgs.hpp) else (echo   ok   NVGspCachedArgs.hpp)

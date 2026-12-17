@@ -2034,6 +2034,15 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_user_client_bridge 21 checks, 0 failures
     "test_nv_ga107_user_client_bridge": 21,
+    # Host-owned GA107 GDDR6 VRAM physical block allocator & NV01_MEMORY_LIST_FBMEM (0x82) bridge.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_vram_allocator610 21 checks, 0 failures
+    "test_nv_ga107_vram_allocator610": 21,
+    # 610.57.04 live capability discovery RPCs (GPU_GET_ENGINES_V2, GR_GET_INFO_V2, FB_GET_INFO_V2)
+    # and Ampere CPU interrupt tree controller (0x00B81000..0x00B81640).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_caps_and_intr610 21 checks, 0 failures
+    "test_nv_ga107_caps_and_intr610": 21,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

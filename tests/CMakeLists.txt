@@ -822,3 +822,7 @@ add_kext_test(test_nv_ga107_user_client_transport test_nv_ga107_user_client_tran
 add_kext_test(test_nv_ga107_shared_offload610 test_nv_ga107_shared_offload610.cpp)
 add_kext_test(test_nv_ga107_user_client_bridge test_nv_ga107_user_client_bridge.cpp)
 target_include_directories(test_nv_ga107_user_client_bridge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/kextshim)
+
+# Host-owned GA107 GDDR6 VRAM allocator and 610.57.04 live capability discovery + Ampere CPU interrupt tree.
+add_kext_test(test_nv_ga107_vram_allocator610 test_nv_ga107_vram_allocator610.cpp)
+add_kext_test(test_nv_ga107_caps_and_intr610 test_nv_ga107_caps_and_intr610.cpp)
