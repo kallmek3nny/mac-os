@@ -2236,6 +2236,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_pcie_link610 20 checks, 0 failures
     "test_nv_ga107_pcie_link610": 20,
+    # GA107 laptop RTD3/GC6 deep sleep entry/exit with active-client & quarantine fail-closed guards,
+    # live VBIOS revision/SKU/POST-time/UEFI summary, and ECC repair/unrepairable memory health.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_gc6_bios610 20 checks, 0 failures
+    "test_nv_ga107_gc6_bios610": 20,
+    # Ampere 0xC797 16-function Color Logic Ops, MSAA Alpha-To-Coverage dither/override, and atomic
+    # 0xC797 -> 0x902D PRIME Linear BGRA8 resolve composer with ROP WFI & L1/L2 cache invalidation.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ampere_3d_logic_a2c610 20 checks, 0 failures
+    "test_nv_ampere_3d_logic_a2c610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

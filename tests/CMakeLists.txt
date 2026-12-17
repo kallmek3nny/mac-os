@@ -904,3 +904,7 @@ add_kext_test(test_nv_ampere_raster_state610 test_nv_ampere_raster_state610.cpp)
 # Ampere 3D tessellation/stream-out/LMEM/clip encoders and GA107 PCIe speed/width/ASPM/LTR/atomics/BIF link controls.
 add_kext_test(test_nv_ampere_tess_stream_out610 test_nv_ampere_tess_stream_out610.cpp)
 add_kext_test(test_nv_ga107_pcie_link610 test_nv_ga107_pcie_link610.cpp)
+
+# GA107 laptop RTD3/GC6 deep sleep + VBIOS/ECC health and Ampere 3D LogicOp/A2C + atomic PRIME 2D resolve.
+add_kext_test(test_nv_ga107_gc6_bios610 test_nv_ga107_gc6_bios610.cpp)
+add_kext_test(test_nv_ampere_3d_logic_a2c610 test_nv_ampere_3d_logic_a2c610.cpp)
