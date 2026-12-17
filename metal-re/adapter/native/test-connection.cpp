@@ -845,6 +845,15 @@ static void testGen11Translate() {
         assert(w19CsOut.find("mul (8|M0) r122.0<1>:ud r52.0<16;8,2>:uw 3:uw")!=std::string::npos);
         assert(w19CsOut.find("mul (8|M0) r123.0<1>:ud r52.0<8;8,1>:ud 5:uw")!=std::string::npos);
         assert(w19CsOut.find("mad.sat (16|M0) r60.0<1>:f r62.0<1;1>:f r64.0<1;1>:f r66.0<1>:f")!=std::string::npos);
+
+        // Wave 22: SIMD16 PS prologue shifts push constants & SBE attrs from Stage 4 base GRF 7 -> targetConstGrf!
+        RenderTranslateOptions ps16Opts={2u,1u,0u,0u,0u,false,0u,5u,0u,0u,0u,false,true};
+        std::string ps16Out;
+        const std::string ps16Body="L0:\nsendc (16|M0) null:ud r120 0x25 0x08031000 {EOT}\n";
+        assert(translateGen11RenderShaderAsm(ps16Body,false,ps16Opts,ps16Out));
+        assert(ps16Out.find("L_IGGT_PS_PROLOGUE:")!=std::string::npos);
+        assert(ps16Out.find("mov (8|M0) r5.0<1>:ud r7.0<8;8,1>:ud")!=std::string::npos); // const GRF 0: r7 -> r5
+        assert(ps16Out.find("mov (8|M0) r7.0<1>:ud r9.0<8;8,1>:ud")!=std::string::npos); // attr GRF 0: r9 -> r7
     }
 
     std::puts("PASS Gen11->Gen12p1 EU ISA translation rules, 3D VS/PS/VB/Tex/QuartzCore/Blur/LiquidGlass/SceneKit/CoreImage-SIMD32/TileY, mach/pow/q lowering and legality negative controls");
@@ -1553,6 +1562,21 @@ int main() {
             // Enable SGVS InstanceIDEnable (bit 31) -> must reject instanced HW vertex fetch!
             writeU32(mb,(9u+5u+3u+1u)*4u,1u<<31);
             assert(!planRender(mSub,*pool,*rplan));
+            // Wave 22: SIMD16-only 3DSTATE_PS (DW6=2, StartGRF0=7) + 3DSTATE_PS_EXTRA PixelShaderKillsPixel (bit 25)!
+            mbo=0u;
+            memit({0x78080007u, (0u<<26)|12u, 0,0,4096u, (1u<<26)|8u, 0,0,4096u});
+            memit({0x78090003u, (0u<<26)|(1u<<25)|(0x040u<<16)|0u, 0x11130000u,
+                                (1u<<26)|(1u<<25)|(0x085u<<16)|0u, 0x11330000u});
+            memit({0x781f0004u, (1u<<22), 0,0,0,0});
+            memit({0x78100007u, 0x00u, 0,0,0,0, 0,1u,0});
+            memit({0x7820000au, 0x40u, 0,0,0,0, 2u,(7u<<16), 0,0,0,0}); // SIMD16-only (DW6=2), StartGRF0=7!
+            memit({0x784f0000u, (1u<<31)|(1u<<25)|(1u<<8)});            // PS_EXTRA PixelShaderKillsPixel=1!
+            memit({0x784b0000u, 4u});
+            memit({0x7b000008u, 0u, 3u, 0u, 1u, 0u, 0u, 0,0,0});
+            memit({0x05000000u});
+            writeU32(mc,mcp-40u+8u,mbo/4u); writeU32(mc,mcp-40u+12u,mbo/4u);
+            assert(planRender(mSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u);
+            assert(rplan->draws[0].psSimd16 && rplan->draws[0].psKillsPixel && rplan->draws[0].psAttrStartGrf==7u);
         }
         delete rplan;
         pool->reset();

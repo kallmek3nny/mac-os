@@ -1215,6 +1215,7 @@ struct RenderTranslateOptions {
     U32 psBuf1Va = 0;
     U32 hwElemMask = 0;
     bool allowA64 = false;
+    bool psSimd16 = false;
 };
 
 // Translate a Gen11 3D VS or PS shader disassembly -> Tiger Lake 12p1 assembly.
@@ -1291,23 +1292,24 @@ inline bool translateGen11RenderShaderAsm(const std::string &gen11Asm, bool isVe
             return false;
         }
     } else {
-        // PS GRF alignment: Stage 4 delivers exact constGrfs push constants at r4..r(4+stage4PushGrfs-1),
-        // and SBE attributes right after at r(4 + stage4PushGrfs).
+        // PS GRF alignment: Stage 4 delivers exact constGrfs push constants at r{base}..r{base+stage4PushGrfs-1}
+        // (base = 4 for SIMD8, 7 for SIMD16), and SBE attributes right after at r{base + stage4PushGrfs}.
+        const U32 stage4BaseGrf  = opts.psSimd16 ? 7u : 4u;
         const U32 stage4PushGrfs = (opts.constGrfs <= 16u) ? opts.constGrfs : 16u;
-        const U32 stage4AttrGrf  = 4u + stage4PushGrfs;
-        const U32 targetConstGrf = opts.psAttrStartGrf ? opts.psAttrStartGrf : 4u;
+        const U32 stage4AttrGrf  = stage4BaseGrf + stage4PushGrfs;
+        const U32 targetConstGrf = opts.psAttrStartGrf ? opts.psAttrStartGrf : stage4BaseGrf;
         const U32 targetAttrGrf  = targetConstGrf + opts.constGrfs;
         const U32 attrGrfs = (opts.sbeAttrs <= 16u) ? (opts.sbeAttrs * 2u) : 0u;
         const bool moveAttr  = (attrGrfs > 0u && targetAttrGrf != stage4AttrGrf);
-        const bool moveConst = (opts.constGrfs > 0u && targetConstGrf != 4u);
+        const bool moveConst = (opts.constGrfs > 0u && targetConstGrf != stage4BaseGrf);
         if (moveAttr || moveConst) {
             oss << "L_IGGT_PS_PROLOGUE:\n";
             const U32 cGrfs = opts.constGrfs <= 16u ? opts.constGrfs : 16u;
-            if (moveConst && targetConstGrf < 4u) {
+            if (moveConst && targetConstGrf < stage4BaseGrf) {
                 for (U32 k = 0u; k < cGrfs; ++k) {
                     std::snprintf(lineBuf, sizeof(lineBuf),
                                   "(W) mov (8|M0) r%u.0<1>:ud r%u.0<8;8,1>:ud\n",
-                                  targetConstGrf + k, 4u + k);
+                                  targetConstGrf + k, stage4BaseGrf + k);
                     oss << lineBuf;
                 }
             }
@@ -1328,11 +1330,11 @@ inline bool translateGen11RenderShaderAsm(const std::string &gen11Asm, bool isVe
                     }
                 }
             }
-            if (moveConst && targetConstGrf > 4u) {
+            if (moveConst && targetConstGrf > stage4BaseGrf) {
                 for (U32 k = cGrfs; k > 0u; --k) {
                     std::snprintf(lineBuf, sizeof(lineBuf),
                                   "(W) mov (8|M0) r%u.0<1>:ud r%u.0<8;8,1>:ud\n",
-                                  targetConstGrf + k - 1u, 4u + k - 1u);
+                                  targetConstGrf + k - 1u, stage4BaseGrf + k - 1u);
                     oss << lineBuf;
                 }
             }

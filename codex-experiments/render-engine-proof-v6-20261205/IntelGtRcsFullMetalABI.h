@@ -78,6 +78,8 @@
 #define IGGT_FULL_DRAW_USE_TEX           0x00000010u /* Bind BTI 1 sampled texture */
 #define IGGT_FULL_DRAW_PS_EXTRA_CONSTANTS 0x00000020u /* Push 4 GRFs (r4..r7): psParams + psParamsExtra */
 #define IGGT_FULL_DRAW_RT_READ           0x00000040u /* PS uses hdc.rc RT Read (0x044B4100); emit RT cache flush before draw */
+#define IGGT_FULL_DRAW_PS_SIMD16         0x00000080u /* Custom PS is SIMD16-only (3DSTATE_PS DW6 bit 1, StartGRF0 = 7) */
+#define IGGT_FULL_DRAW_PS_KILLS          0x00000100u /* PS uses discard_fragment() (3DSTATE_PS_EXTRA DW1 bit 25 PixelShaderKillsPixel) */
 
 /* Compute dispatch flags (strictly disjoint from IGGT_RENDER_FLAG_* and IGGT_FULL_FLAG_*) */
 #define IGGT_FULL_COMPUTE_SIMD16         0x00000100u

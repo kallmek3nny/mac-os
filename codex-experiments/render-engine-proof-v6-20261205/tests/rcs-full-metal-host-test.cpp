@@ -634,6 +634,31 @@ int main(int argc, char **argv) {
         tiOnly.flags |= IGGT_FULL_COMPUTE_SAMPLER_WRAP;
         check(!igGtRcsFullValidateComputeRequest(&tiOnly, codeHeap),
               "Reject mutually-exclusive Compute SAMPLER_WRAP | SAMPLER_MIRROR");
+
+        // Wave 22: Custom PS SIMD16 (3DSTATE_PS DW6 bit 1, StartGRF0=7) + PixelShaderKillsPixel (3DSTATE_PS_EXTRA bit 25)!
+        IgGtFullRenderRequest s16Req = cReq;
+        s16Req.draws[0].drawFlags = IGGT_FULL_DRAW_CUSTOM_VS | IGGT_FULL_DRAW_CUSTOM_PS |
+                                    IGGT_FULL_DRAW_PS_SIMD16 | IGGT_FULL_DRAW_PS_KILLS;
+        s16Req.draws[0].vsCodeOffset = 0x10000u; s16Req.draws[0].vsCodeBytes = sizeof(IG_GTR3D_MVP_VS);
+        s16Req.draws[0].psCodeOffset = 0x11000u; s16Req.draws[0].psCodeBytes = sizeof(IG_GTR3D_LIT_TEX_PS);
+        IGU32 s16Words = 0u;
+        check(igGtRcsFullWriteRenderImage(base.data(), IG_GTHR_BASE_BYTES, arena.data(), IGGT_FULL_ARENA_BYTES,
+                                          &s16Req, nullptr, 0x52435341u, 0xD0000020u, &s16Words),
+              "PS_SIMD16 + PS_KILLS validates and composes");
+        const IGU32 *s16B = arena.data() + IGGT_FULL_BATCH_OFFSET / 4u;
+        bool sawPs16 = false, sawKills = false;
+        for (IGU32 i = 0u; i + 7u < s16Words; ++i) {
+            if (s16B[i] == 0x7820000Au && s16B[i + 1u] == 0x11000u &&
+                (s16B[i + 6u] & 3u) == 2u && (s16B[i + 7u] >> 16) == 7u)
+                sawPs16 = true;
+            if (s16B[i] == 0x784F0000u && (s16B[i + 1u] & ((1u << 31) | (1u << 25))) == ((1u << 31) | (1u << 25)))
+                sawKills = true;
+        }
+        check(sawPs16, "IGGT_FULL_DRAW_PS_SIMD16 emits 3DSTATE_PS DW6=16-pixel dispatch and DW7 StartGRF0=7");
+        check(sawKills, "IGGT_FULL_DRAW_PS_KILLS emits 3DSTATE_PS_EXTRA PixelShaderKillsPixel (bit 25)");
+        s16Req.draws[0].drawFlags &= ~IGGT_FULL_DRAW_CUSTOM_PS;
+        check(!igGtRcsFullValidateRenderRequest(&s16Req, codeHeap),
+              "Reject PS_SIMD16 / PS_KILLS without CUSTOM_PS");
     }
 
     if (argc >= 3) {

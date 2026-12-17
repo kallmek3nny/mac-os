@@ -1007,6 +1007,27 @@ void IOAccelIntelGtUserClient::fireVblNow() {
     }
 }
 
+inline unsigned char f16BitsToUnorm8(U32 h) {
+    const U32 sign=(h>>15)&1u;
+    const U32 exp=(h>>10)&0x1Fu;
+    const U32 mant=h&0x3FFu;
+    if (sign || (exp==0u && mant==0u)) return 0u;
+    if (exp==31u) return mant ? 0u : 255u;
+    U32 f32Bits=0u;
+    if (exp==0u) {
+        U32 m=mant;
+        int e=-14;
+        while ((m&0x400u)==0u) { m<<=1; --e; }
+        m&=0x3FFu;
+        f32Bits=(U32(e+127)<<23)|(m<<13);
+    } else {
+        f32Bits=((exp+112u)<<23)|(mant<<13);
+    }
+    float v=0.0f;
+    __builtin_memcpy(&v,&f32Bits,4u);
+    return static_cast<unsigned char>(floatToUnorm8(v,false));
+}
+
 bool IntelGtNativeTest::presentDisplayPipeSurface(task_t task, U32 surfaceID) {
     if (!task || !surfaceID) return false;
     auto *root=IOSurfaceRoot::root();
@@ -1017,8 +1038,11 @@ bool IntelGtNativeTest::presentDisplayPipeSurface(task_t task, U32 surfaceID) {
     const U32 pitch=U32(surf->getBytesPerRow()), bpp=U32(surf->getBytesPerElement());
     const U32 alloc=U32(surf->getAllocSize()), planes=surf->getPlaneCount();
     auto *md=surf->getMemoryDescriptor();
+    const bool hdrConvert=(bpp==8u && U64(w)*8u>IGGT_FULL_PITCH_BYTES);
     if (!w || w>IGGT_FULL_MAX_WIDTH || !h || h>IGGT_FULL_MAX_HEIGHT ||
-        (bpp!=4u && bpp!=8u) || planes>1u || pitch<w*bpp || U64(w)*bpp>IGGT_FULL_PITCH_BYTES ||
+        (bpp!=4u && bpp!=8u) || planes>1u || pitch<w*bpp ||
+        (!hdrConvert && U64(w)*bpp>IGGT_FULL_PITCH_BYTES) ||
+        (hdrConvert && (U64(w)*4u>IGGT_FULL_PITCH_BYTES || U64(w)*8u>ExternalScratchBytes)) ||
         U64(h)*pitch>alloc || !md || md->getLength()<alloc || Mapping::mdIsPurged(md)) {
         surf->release();
         return false;
@@ -1034,7 +1058,23 @@ bool IntelGtNativeTest::presentDisplayPipeSurface(task_t task, U32 surfaceID) {
     if (ok) {
         if (md->prepare(kIODirectionOut)==kIOReturnSuccess) {
             const U32 rowBytes=w*bpp;
-            if (pitch==IGGT_FULL_PITCH_BYTES && rowBytes==IGGT_FULL_PITCH_BYTES) {
+            if (hdrConvert) {
+                for (U32 y=0;y<h;++y) {
+                    if (md->readBytes(U64(y)*pitch,externalScratch,rowBytes)!=rowBytes) { ok=false; break; }
+                    auto *dstRow=base+IGGT_FULL_COLOR_OFFSET+U64(y)*IGGT_FULL_PITCH_BYTES;
+                    for (U32 x=0;x<w;++x) {
+                        const auto *px=externalScratch+U64(x)*8u;
+                        const U32 rH=U32(px[0])|(U32(px[1])<<8);
+                        const U32 gH=U32(px[2])|(U32(px[3])<<8);
+                        const U32 bH=U32(px[4])|(U32(px[5])<<8);
+                        const U32 aH=U32(px[6])|(U32(px[7])<<8);
+                        dstRow[x*4u+0u]=f16BitsToUnorm8(bH);
+                        dstRow[x*4u+1u]=f16BitsToUnorm8(gH);
+                        dstRow[x*4u+2u]=f16BitsToUnorm8(rH);
+                        dstRow[x*4u+3u]=f16BitsToUnorm8(aH);
+                    }
+                }
+            } else if (pitch==IGGT_FULL_PITCH_BYTES && rowBytes==IGGT_FULL_PITCH_BYTES) {
                 const U64 total=U64(h)*rowBytes;
                 ok=(md->readBytes(0,base+IGGT_FULL_COLOR_OFFSET,total)==total);
             } else {
@@ -1060,7 +1100,7 @@ bool IntelGtNativeTest::presentDisplayPipeSurface(task_t task, U32 surfaceID) {
         bzero(renderReq,sizeof(IgGtFullRenderRequest));
         renderReq->width=w;
         renderReq->height=h;
-        renderReq->colorFormat=(bpp==8u) ? IGGT_SURF_FMT_RGBA16_FLOAT : IGGT_SURF_FMT_BGRA8_UNORM;
+        renderReq->colorFormat=(bpp==8u && !hdrConvert) ? IGGT_SURF_FMT_RGBA16_FLOAT : IGGT_SURF_FMT_BGRA8_UNORM;
         renderReq->loadAction=IGGT_LOAD_ACTION_LOAD;
         renderReq->flags=IGGT_HIGHRES_FLAG_PRESENT_SCANOUT |
                          ((w!=dstW || h!=dstH) ? IGGT_HIGHRES_FLAG_PRESENT_LINEAR : 0u);
@@ -1791,7 +1831,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         for (U32 et=0;et<src.psExtraTexCount && et<3u;++et)
             packedTexBti |= ((src.psExtraTex[et].bti & 0xFFu) << ((et + 1u) * 8u));
         scratchJob->psTexBti=packedTexBti;
-        scratchJob->reserved[0]=src.psA64Count ? 2u : 0u;
+        scratchJob->reserved[0]=(src.psA64Count ? 2u : 0u) | (src.psSimd16 ? 4u : 0u);
         scratchJob->reserved[2]=src.psAttrStartGrf;
         scratchJob->curbeDwords=2u;
         scratchJob->curbe[0]=psBufVa[0];
@@ -2148,7 +2188,9 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             dst.scissorMaxX=src.scissorMaxX;
             dst.scissorMaxY=src.scissorMaxY;
             dst.drawFlags=IGGT_FULL_DRAW_CUSTOM_VS | IGGT_FULL_DRAW_CUSTOM_PS |
-                          ((psReplyFlags[d] & IGGT_TRANS_REPLY_FLAG_RT_READ) ? IGGT_FULL_DRAW_RT_READ : 0u);
+                          ((psReplyFlags[d] & IGGT_TRANS_REPLY_FLAG_RT_READ) ? IGGT_FULL_DRAW_RT_READ : 0u) |
+                          (src.psSimd16 ? IGGT_FULL_DRAW_PS_SIMD16 : 0u) |
+                          (src.psKillsPixel ? IGGT_FULL_DRAW_PS_KILLS : 0u);
             dst.vsCodeOffset=vsOff;
             dst.vsCodeBytes=vsCodeLens[d];
             dst.psCodeOffset=psOff;

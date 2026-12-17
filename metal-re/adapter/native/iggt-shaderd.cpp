@@ -63,6 +63,7 @@ bool translateOne(const IgGtTranslateJob &job, IgGtTranslateReply &reply) {
         opts.psTexBti        = job.psTexBti;
         opts.isHwVertexFetch = (job.reserved[0] & 1u) != 0u;
         opts.allowA64        = (job.reserved[0] & 2u) != 0u;
+        opts.psSimd16        = !isVs && ((job.reserved[0] & 4u) != 0u);
         opts.hwElemCount     = job.reserved[1];
         opts.psAttrStartGrf  = isVs ? 0u : job.reserved[2];
         opts.hwElemMask      = isVs ? job.reserved[2] : 0u;

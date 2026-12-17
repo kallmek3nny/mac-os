@@ -57,6 +57,8 @@ struct RenderDrawPlan {
     U32 scissorMinX, scissorMinY, scissorMaxX, scissorMaxY;
     U32 sbeAttrs;
     U32 psAttrStartGrf;
+    bool psSimd16;
+    bool psKillsPixel;
     U32 vsConstGrfs, psConstGrfs;
     U32 vsConstBits[64];
     U32 psConstBits[128];
@@ -585,7 +587,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
 
         U32 vsKsp = 0, psKsp = 0, topo = 0, vsBtOff = 0, psBtOff = 0;
         U32 sfClipVpOff = ~0u, ccVpOff = ~0u, scissorOff = ~0u, blendStateOff = ~0u, ccStateOff = ~0u, psSamplerOff = ~0u;
-        bool vsEn = false, psSimd8 = false;
+        bool vsEn = false, psSimd8 = false, psSimd16 = false, psKillsPixel = false;
         U32 sbeAttrs = 1u, psAttrStartGrf = 4u;
         U32 cullMode = 1u, frontWinding = 0u, fillMode = 0u;
         bool curScissorEn = false, curDepthClamp = false;
@@ -640,8 +642,12 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                 vsEn  = (readWord(batch + o + 28) & 1u) != 0u;
             } else if (hdr == 0x7820000au && dwords >= 12u) {
                 psKsp          = readWord(batch + o + 4);
-                psSimd8        = (readWord(batch + o + 24) & 1u) != 0u;
+                const U32 psDw6 = readWord(batch + o + 24);
+                psSimd8        = (psDw6 & 1u) != 0u;
+                psSimd16       = !psSimd8 && ((psDw6 & 2u) != 0u);
                 psAttrStartGrf = (readWord(batch + o + 28) >> 16) & 0x7Fu;
+            } else if (hdr == 0x784f0000u && dwords >= 2u) {
+                psKillsPixel   = ((readWord(batch + o + 4) >> 25) & 1u) != 0u;
             } else if ((hdr & 0xFFFF00FFu) == 0x78150009u && dwords >= 11u) {
                 if (!readPushConstants(batch + o, 8u, curVsConst, curVsConstGrfs)) return false;
             } else if ((hdr & 0xFFFF00FFu) == 0x78170009u && dwords >= 11u) {
@@ -794,7 +800,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                         break;
                     }
                     if (!foundClear) return false;
-                } else if (vsEn && psSimd8 && vCount <= 65520u && topo >= 1u && topo <= 6u) {
+                } else if (vsEn && (psSimd8 || psSimd16) && vCount <= 65520u && topo >= 1u && topo <= 6u) {
                     if (out.drawCount >= RenderPlan::MaxDraws) return false;
                     U32 instID = curInstID, dynID = curDynID, surfID = curSurfID;
                     for (U32 sp = 0; sp < statePatchCount; ++sp) {
@@ -963,6 +969,8 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     }
                     dr.sbeAttrs       = sbeAttrs;
                     dr.psAttrStartGrf = psAttrStartGrf;
+                    dr.psSimd16       = psSimd16;
+                    dr.psKillsPixel   = psKillsPixel;
                     dr.vsConstGrfs    = curVsConstGrfs;
                     dr.psConstGrfs    = curPsConstGrfs;
                     __builtin_memcpy(dr.vsConstBits, curVsConst, sizeof(out.parseVsConst));

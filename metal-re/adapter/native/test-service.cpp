@@ -303,6 +303,7 @@ struct IntelGtBringup : IOService {
     IgGtFullRenderRequest *lastRenderReq=nullptr;
     U32 lastRenderVerts[32*8]={};
     U32 lastRenderA64Verts[16*16]={};
+    U32 lastPresentColor0=0u;
     IOReturn runFullRenderPass(const IgGtFullRenderRequest &req,IgGtFullRenderResponse &resp,int slot,bool) {
         assert(slot==1 && slotMask==2 && arena);
         ++calls;
@@ -310,6 +311,7 @@ struct IntelGtBringup : IOService {
         if (lastRenderReq) *lastRenderReq=req;
         std::memcpy(lastRenderVerts,arena+IGGT_FULL_DATA_OFFSET,sizeof(lastRenderVerts));
         std::memcpy(lastRenderA64Verts,arena+IGGT_FULL_DATA_OFFSET+0x100000u,sizeof(lastRenderA64Verts));
+        std::memcpy(&lastPresentColor0,arena+IGGT_FULL_COLOR_OFFSET,4u);
         lastCodeTailNonZero=0u;
         if (req.flushCodeBytes && req.flushCodeOffset+req.flushCodeBytes+128u<=IGGT_FULL_CODE_BYTES) {
             const unsigned char *tail=arena+IGGT_FULL_CODE_OFFSET+req.flushCodeOffset+req.flushCodeBytes;
@@ -622,10 +624,29 @@ void testService(IntelGtNativeTest &test) {
         std::memcpy(txArgs+0x20,&sId48,4);
         assert(method(dp,8,txArgs,sizeof(txArgs),nullptr,0)==kIOReturnSuccess);
         assert(test.properties["NativeDisplayPipeFlips"]==3 && test.properties["NativeDisplayPipePresented"]==2 && !dp1080->md->prepared);
+        // Wave 22: Wide HDR 1920x4 RGBA16Float (bpp=8, rowBytes=15360 > 7680) converts to BGRA8Unorm & presents!
+        auto *dpHdr=new IOSurface(1920,4,1920u*8u,8,1920u*4u*8u,caller);
+        {
+            auto *p=static_cast<unsigned char *>(dpHdr->md->getBytesNoCopy());
+            // Pixel (0,0): R=1.0(0x3C00), G=0.5(0x3800), B=0.0(0x0000), A=1.0(0x3C00) -> BGRA8 {0,128,255,255}
+            const unsigned short px[4]={0x3C00u,0x3800u,0x0000u,0x3C00u};
+            std::memcpy(p,px,sizeof(px));
+        }
+        dpRoot->table[49]=dpHdr;
+        U32 sId49=49u;
+        std::memcpy(txArgs+0x20,&sId49,4);
+        IgGtFullRenderRequest hdrCap={};
+        test.gt->lastRenderReq=&hdrCap;
+        assert(method(dp,8,txArgs,sizeof(txArgs),nullptr,0)==kIOReturnSuccess);
+        test.gt->lastRenderReq=nullptr;
+        assert(test.properties["NativeDisplayPipeFlips"]==4 && test.properties["NativeDisplayPipePresented"]==3 &&
+               hdrCap.colorFormat==IGGT_SURF_FMT_BGRA8_UNORM && hdrCap.width==1920u && hdrCap.height==4u &&
+               test.gt->lastPresentColor0==0xFFFF8000u && !dpHdr->md->prepared);
         // sel=9 transactionWait
         unsigned char wArgs[0x0c]={};
         assert(method(dp,9,wArgs,sizeof(wArgs),nullptr,0)==kIOReturnSuccess);
         IOSurfaceRoot::instance=nullptr;
+        dpHdr->release();
         dp1080->release();
         dpSurf->release();
         dpRoot->release();
@@ -889,7 +910,11 @@ void testService(IntelGtNativeTest &test) {
                 idr.hwElems[0]={0x040u,0u,0u,false,0u};
                 idr.hwElems[1]={0x085u,0u,1u,true,2u}; // per-instance, stepRate=2: inst 0,1->uv[1], inst 2,3->uv[2]!
                 idr.sbeAttrs=2u; idr.vsConstGrfs=2u; idr.psConstGrfs=0u;
+                idr.psSimd16=true; idr.psKillsPixel=true;
                 idr.vsBytes=16u; idr.psBytes=16u; idr.vs[0]=0xDE; idr.ps[0]=0xAD;
+                IgGtTranslateJob mPs16J=mPsJ;
+                mPs16J.reserved[0]=4u; // psSimd16!
+                seedCache(mPs16J,0u);
                 // Pre-fill code heap with 0xFF to verify executeRender zeroes 128B EU prefetch tail!
                 test.gt->dirtyCodeTail=true;
                 *test.renderPlan=*irp;
@@ -898,6 +923,8 @@ void testService(IntelGtNativeTest &test) {
                 test.gt->lastRenderReq=nullptr;
                 test.gt->dirtyCodeTail=false;
                 assert(captured->drawCount==1u && captured->draws[0].vertexCount==12u); // 3 verts x 4 instances!
+                assert((captured->draws[0].drawFlags & IGGT_FULL_DRAW_PS_SIMD16)!=0u &&
+                       (captured->draws[0].drawFlags & IGGT_FULL_DRAW_PS_KILLS)!=0u);
                 assert(test.gt->lastCodeTailNonZero==0u);
                 // Inst 0 vert 0 (outV=0) -> vb0[0] + uv[1] (0.3, 0.4); Inst 2 vert 1 (outV=7) -> vb0[1] + uv[2] (0.5, 0.6)!
                 assert(a64v[0*16+0]==f32u(1.0f) && a64v[0*16+4]==f32u(0.3f) && a64v[0*16+5]==f32u(0.4f));

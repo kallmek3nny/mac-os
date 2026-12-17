@@ -77,6 +77,17 @@ jobs:
             python3 "tests/$t"
           done
 
+  native-metal-tests:
+    name: native Metal + Stage 4 tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+
       - name: build & run Tiger Lake Stage 4 + native Metal host suites
         shell: bash
         run: |
