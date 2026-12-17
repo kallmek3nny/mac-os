@@ -2216,6 +2216,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_supervisor610 20 checks, 0 failures
     "test_nv_ga107_supervisor610": 20,
+    # Live GA107 Copy Engine (COPY0..9) caps + PCE mask discovery & optimal full-duplex async
+    # upload / PRIME readback / pipelined Blocklinear LCE selection (excluding DECOMP-only CEs).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_ce_topology610 20 checks, 0 failures
+    "test_nv_ga107_ce_topology610": 20,
+    # Ampere 0xC797 dynamic 3D rasterizer state encoders (polygon mode, depth bias/bounds, RGBA
+    # blend constants, MSAA sample mask, primitive restart, line/point size, viewport Z clip).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ampere_raster_state610 20 checks, 0 failures
+    "test_nv_ampere_raster_state610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on
