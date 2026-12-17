@@ -912,3 +912,7 @@ add_kext_test(test_nv_ampere_3d_logic_a2c610 test_nv_ampere_3d_logic_a2c610.cpp)
 # GA107 unified 9-stage live hardware probe orchestrator and full-system end-to-end integration suite.
 add_kext_test(test_nv_ga107_full_probe_report610 test_nv_ga107_full_probe_report610.cpp)
 add_kext_test(test_nv_ga107_full_system_e2e test_nv_ga107_full_system_e2e.cpp)
+
+# Ampere SM 8.6 compute aperture/occupancy encoders and GA107 fixed-width device/Metal/IORegistry export ABI.
+add_kext_test(test_nv_ampere_compute_sm86610 test_nv_ampere_compute_sm86610.cpp)
+add_kext_test(test_nv_ga107_device_export610 test_nv_ga107_device_export610.cpp)

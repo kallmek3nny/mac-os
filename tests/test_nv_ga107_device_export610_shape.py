@@ -1,0 +1,51 @@
+"""Structural shape gate for NVGa107DeviceExport610.hpp: enforces zero direct
+write32, ABI static_assert size lock (336 B), and complete-probe refusal guard."""
+from pathlib import Path
+import re
+import unittest
+
+import test_no_unguarded_writes as stock
+from test_nv_gsp_booter_sec2_runner_shape import compact
+
+ROOT = Path(__file__).resolve().parents[1]
+HEADER = ROOT / "phase0-kext" / "NVGa107DeviceExport610.hpp"
+
+
+def audit(text):
+    source = stock.strip_code(text)
+    errors = []
+    if re.search(r"(?:\.|->)\s*write32\s*\(", source):
+        errors.append("NVGa107DeviceExport610.hpp must never call write32 directly")
+    if "static_assert(sizeof(NVGa107DeviceDescriptor610) == 336u," not in text:
+        errors.append("NVGa107DeviceDescriptor610 must lock its 336-byte ABI with static_assert")
+
+    bld_span = stock.find_definition(source, "nvGa107BuildDeviceDescriptor610")
+    if bld_span is None:
+        return ["missing nvGa107BuildDeviceDescriptor610"]
+    body = compact(source[bld_span[0]:bld_span[1] + 1])
+
+    if "if(prof->completedStagesMask!=NV_PROBE_STAGE_ALL_MASK)returnfalse;" not in body:
+        errors.append("device descriptor builder must refuse incomplete (<9 stage) probes")
+    return errors
+
+
+class DeviceExport610ShapeTests(unittest.TestCase):
+    def setUp(self):
+        self.text = HEADER.read_text(encoding="utf-8")
+
+    def test_live_header_passes_all_shape_invariants(self):
+        self.assertEqual(audit(self.text), [])
+
+    def test_removed_static_assert_is_caught(self):
+        mut = self.text.replace("static_assert(sizeof(NVGa107DeviceDescriptor610) == 336u,", "// removed(", 1)
+        self.assertNotEqual(mut, self.text)
+        self.assertIn("NVGa107DeviceDescriptor610 must lock its 336-byte ABI with static_assert", audit(mut))
+
+    def test_removed_complete_stage_guard_is_caught(self):
+        mut = self.text.replace("if (prof->completedStagesMask != NV_PROBE_STAGE_ALL_MASK) return false;", "// skipped", 1)
+        self.assertNotEqual(mut, self.text)
+        self.assertIn("device descriptor builder must refuse incomplete (<9 stage) probes", audit(mut))
+
+
+if __name__ == "__main__":
+    unittest.main()

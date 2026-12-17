@@ -2256,6 +2256,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_full_system_e2e 20 checks, 0 failures
     "test_nv_ga107_full_system_e2e": 20,
+    # Ampere SM 8.6 (0xC7C0) Compute aperture init (SPA 0x0806, disjoint 49-bit Shared/Local
+    # windows, trap handler, valid-span overflow) & hardware launch/occupancy validator.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ampere_compute_sm86610 20 checks, 0 failures
+    "test_nv_ampere_compute_sm86610": 20,
+    # GA107 fixed-width 336-byte userspace DeviceDescriptor ABI, Metal 3/Vulkan limit table
+    # derivation, and zero-allocation 20-entry typed IORegistry property map exporter.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_device_export610 20 checks, 0 failures
+    "test_nv_ga107_device_export610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on
