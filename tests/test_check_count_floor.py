@@ -2246,6 +2246,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ampere_3d_logic_a2c610 20 checks, 0 failures
     "test_nv_ampere_3d_logic_a2c610": 20,
+    # Unified 9-stage GA107 live silicon discovery orchestrator (MC arch, identity/UUID, BIOS/ECC,
+    # GR floorplan, FB/LTC, MMU/DMA, PCIe BIF/atomics, full-duplex CE, IntrVectors -> GO/DEGRADED).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_full_probe_report610 20 checks, 0 failures
+    "test_nv_ga107_full_probe_report610": 20,
+    # Master 20-stage GA107 full-system end-to-end integration suite exercising all 610.57.04
+    # discovery, multi-client QoS, 3D+2D PRIME, Compute, fault isolation, RC+TLB recovery, & GC6.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_full_system_e2e 20 checks, 0 failures
+    "test_nv_ga107_full_system_e2e": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on
