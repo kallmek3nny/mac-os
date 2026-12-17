@@ -812,3 +812,8 @@ add_kext_test(test_nv_gsp_memory610 test_nv_gsp_memory610.cpp)
 add_kext_test(test_nv_ampere_compute610 test_nv_ampere_compute610.cpp)
 add_kext_test(test_nv_ga107_iokit_backing_pool test_nv_ga107_iokit_backing_pool.cpp)
 target_include_directories(test_nv_ga107_iokit_backing_pool PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/kextshim)
+
+# 610.57.04 GSP async event tracker, unified GA107 GPU engine runtime, and IOUserClient selector ABI transport.
+add_kext_test(test_nv_gsp_events610 test_nv_gsp_events610.cpp)
+add_kext_test(test_nv_ga107_gpu_runtime610 test_nv_ga107_gpu_runtime610.cpp)
+add_kext_test(test_nv_ga107_user_client_transport test_nv_ga107_user_client_transport.cpp)

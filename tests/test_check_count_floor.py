@@ -2011,6 +2011,19 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_iokit_backing_pool 26 checks, 0 failures
     "test_nv_ga107_iokit_backing_pool": 26,
+    # 610.57.04 GSP async event decoder & health/fault/lockdown/Xid tracker.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_gsp_events610 23 checks, 0 failures
+    "test_nv_gsp_events610": 23,
+    # Unified GA107 610.57.04 GPU engine runtime (core RM + virtual VA + 32-slot buffer table +
+    # Copy/Compute engines + async event gating + quarantine-safe reverse teardown).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_gpu_runtime610 22 checks, 0 failures
+    "test_nv_ga107_gpu_runtime610": 22,
+    # Fixed-width GA107 IOUserClient selector ABI and direct runtime transport dispatcher.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_user_client_transport 22 checks, 0 failures
+    "test_nv_ga107_user_client_transport": 22,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

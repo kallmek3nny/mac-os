@@ -429,6 +429,12 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspCeSubmitRunner610.hpp) else (ec
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspMemory610.hpp) else (echo   ok   NVGspMemory610.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVAmpereCompute610.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVAmpereCompute610.hpp) else (echo   ok   NVAmpereCompute610.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspEvents610.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspEvents610.hpp) else (echo   ok   NVGspEvents610.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107GpuRuntime610.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107GpuRuntime610.hpp) else (echo   ok   NVGa107GpuRuntime610.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107UserClientTransport.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107UserClientTransport.hpp) else (echo   ok   NVGa107UserClientTransport.hpp)
 REM NVIDIA GSP family (26), dependency-free, added under t-1b120d.
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspCachedArgs.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspCachedArgs.hpp) else (echo   ok   NVGspCachedArgs.hpp)
