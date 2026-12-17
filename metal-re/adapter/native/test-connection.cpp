@@ -288,6 +288,77 @@ static void testTransfers() {
     bcmd[28]=0x30000;
     assert(planBlitsEx(blist,sizeof(blist),bcmd,sizeof(bcmd),meta1080,driver1080,plan));
 
+    // Wave 21: TileY 2D blit copies (0x30001 TileY->Linear, 0x30003 Linear->TileY & TileY->TileY subrect,
+    // disjoint same-buffer 1D copy, and A8Unorm/R16Float/RG16Float clear packing + odd-width R8 clear)!
+    {
+        auto metaTileY1080=[](U32 id)->ResourceMeta {
+            if (id==8) return {7680u*1088u,1920,1080,7680,4,GenFmtBGRA8Unorm,true,false,true};
+            if (id==9) return {7680u*1080u,1920,1080,7680,4,GenFmtBGRA8Unorm,true,true,false};
+            return {};
+        };
+        blist[10+6*22+6]=7680u*1088u;
+        assert(planBlitsEx(blist,sizeof(blist),bcmd,sizeof(bcmd),metaTileY1080,driver1080,plan) &&
+               plan.count==1u && plan.ops[0].srcIsTileY && !plan.ops[0].dstIsTileY &&
+               plan.ops[0].rows==1080u && plan.ops[0].rowBytes==7680u);
+        blist[10+6*22+6]=7680u*1080u;
+
+        // 0x30003 mode 0x10000 (Linear buffer -> TileY subrect) and mode 0x30000 (TileY -> same TileY disjoint vs overlapping)
+        U32 tlist[10+4*22]={}, tcmd[45]={};
+        tlist[0]=2; tlist[2]=1; tlist[3]=0x80000000u|sizeof(tlist); tlist[4]=3; tlist[7]=sizeof(tcmd); tlist[8]=tlist[9]=4;
+        tlist[10+0*22]=1; tlist[10+1*22]=2;
+        tlist[10+2*22]=3; tlist[10+2*22+6]=64u*256u; tlist[10+2*22+18]=0x14;
+        tlist[10+3*22]=4; tlist[10+3*22+6]=64u*256u; tlist[10+3*22+18]=0x15;
+        auto metaTy=[](U32 id)->ResourceMeta {
+            if (id==3) return {64u*256u,0,0,0,0,0,true,false,false};
+            if (id==4) return {64u*256u,64,64,256,4,GenFmtBGRA8Unorm,true,false,true};
+            return {};
+        };
+        auto noDrv=[](U32,U32 &len)->const unsigned char * { len=0; return nullptr; };
+        tcmd[0]=0x10000; tcmd[1]=28;
+        tcmd[7]=0x30003; tcmd[8]=112;
+        tcmd[15]=16; tcmd[16]=24; // src=slot2(id3), dst=slot3(id4)
+        tcmd[17]=0; tcmd[18]=64; tcmd[19]=64; tcmd[20]=256; // src linear
+        tcmd[21]=0; tcmd[22]=64; tcmd[23]=64; tcmd[24]=256; // dst TileY
+        tcmd[25]=GenFmtBGRA8Unorm; tcmd[26]=(4u<<16); tcmd[27]=0x10000u;
+        tcmd[29]=3; tcmd[30]=5; tcmd[31]=7; tcmd[32]=9; tcmd[33]=19; tcmd[34]=11; // copyW=19, copyH=11
+        tcmd[35]=0x10001; tcmd[36]=40; tcmd[38]=56; tcmd[39]=1;
+        assert(planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),metaTy,noDrv,plan) && plan.count==1u);
+        assert(!plan.ops[0].srcIsTileY && plan.ops[0].dstIsTileY &&
+               plan.ops[0].dstTileX==7u*4u && plan.ops[0].dstTileY==9u &&
+               plan.ops[0].rowBytes==19u*4u && plan.ops[0].rows==11u);
+        // Same-TileY disjoint rect succeeds, overlapping rect refuses!
+        tcmd[15]=24; tcmd[16]=24; tcmd[27]=0x30000u;
+        tcmd[29]=0; tcmd[30]=0; tcmd[31]=20; tcmd[32]=0; tcmd[33]=16; tcmd[34]=16;
+        assert(planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),metaTy,noDrv,plan) &&
+               plan.ops[0].srcIsTileY && plan.ops[0].dstIsTileY);
+        tcmd[31]=10; // overlaps [0..16)
+        assert(!planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),metaTy,noDrv,plan));
+
+        // Disjoint same-buffer 1D copy succeeds, overlapping same-buffer 1D copy refuses!
+        U32 s1Cmd[45]={};
+        s1Cmd[0]=0x10000; s1Cmd[1]=28;
+        s1Cmd[7]=0x30003; s1Cmd[8]=112;
+        s1Cmd[15]=16; s1Cmd[16]=16; // src=dst=slot2(id3)
+        tlist[10+2*22+18]=0x15;
+        s1Cmd[17]=0; s1Cmd[18]=64; s1Cmd[19]=2; s1Cmd[20]=64;
+        s1Cmd[21]=64; s1Cmd[22]=64; s1Cmd[23]=2; s1Cmd[24]=64;
+        s1Cmd[25]=GenFmtR8Uint; s1Cmd[26]=(1u<<16); s1Cmd[27]=0u;
+        s1Cmd[33]=64; s1Cmd[34]=1;
+        s1Cmd[35]=0x10001; s1Cmd[36]=40; s1Cmd[38]=56; s1Cmd[39]=1;
+        assert(planBlitsEx(tlist,sizeof(tlist),s1Cmd,sizeof(s1Cmd),metaTy,noDrv,plan) &&
+               plan.ops[0].src.id==3u && plan.ops[0].dst.id==3u && plan.ops[0].dst.offset==64u);
+        s1Cmd[21]=32; // overlaps [0..64)
+        assert(!planBlitsEx(tlist,sizeof(tlist),s1Cmd,sizeof(s1Cmd),metaTy,noDrv,plan));
+
+        // packUniformClearDword: A8Unorm, R16Unorm, RG16Unorm, R16Float, RG16Float
+        U32 fDw=0u;
+        assert(packUniformClearDword(0.0f,0.0f,0.0f,0.5f,0,0,0,0x3F000000u,GenFmtA8Unorm,fDw) && fDw==0x80808080u);
+        assert(packUniformClearDword(1.0f,0.0f,0.0f,1.0f,0x3F800000u,0,0,0x3F800000u,GenFmtR16Unorm,fDw) && fDw==0xFFFFFFFFu);
+        assert(packUniformClearDword(1.0f,0.0f,0.0f,1.0f,0x3F800000u,0,0,0x3F800000u,GenFmtRG16Unorm,fDw) && fDw==0x0000FFFFu);
+        assert(packUniformClearDword(1.0f,0.0f,0.0f,1.0f,0x3F800000u,0,0,0x3F800000u,GenFmtR16Float,fDw) && fDw==0x3C003C00u);
+        assert(packUniformClearDword(1.0f,-0.5f,0.0f,1.0f,0x3F800000u,0xBF000000u,0,0x3F800000u,GenFmtRG16Float,fDw) && fDw==0xB8003C00u);
+    }
+
     // ResourceRequest + IOSurfaceResource parsing tests.
     unsigned char raw[IntelRequestBytes]={};
     ResourceRequest r{};
@@ -1393,6 +1464,29 @@ int main() {
             for (U32 y=0;y<tyH/2;++y)
                 for (U32 x=0;x<tyW/2;++x)
                     assert(!std::memcmp(dsOut.data()+(y*(tyW/2)+x)*4u,linSrc.data()+((y*2u)*tyW+(x*2u))*4u,4u));
+
+            // Wave 21: External TileY partial-tile subrect writeTileYRect + readTileYRect (RMW preserves border pixels!)
+            const U32 subX=13u*4u, subY=7u, subWBytes=29u*4u, subH=27u; // crosses both 128B X-tile and 32-row Y-band!
+            std::vector<unsigned char> subIn(subH*subWBytes), subOut(subH*subWBytes,0);
+            for (U32 i=0;i<subIn.size();++i) subIn[i]=static_cast<unsigned char>((i*37u+11u)&0xFFu);
+            assert(pool->writeTileYRect(extTyID,0u,tyPitch,subX,subY,subIn.data(),subWBytes,subWBytes,subH,
+                                        tileScratch.data(),U32(tileScratch.size())));
+            assert(pool->readTileYRect(extTyID,0u,tyPitch,subX,subY,subOut.data(),subWBytes,subWBytes,subH,
+                                       tileScratch.data(),U32(tileScratch.size())));
+            assert(subOut==subIn);
+            // Verify surrounding pixels outside subrect were preserved byte-for-byte by RMW!
+            assert(pool->readTileYToLinear(extTyID,0u,tyPitch,linOut.data(),tyW*tyBpp,tyW,tyH,tyBpp,
+                                           tileScratch.data(),U32(tileScratch.size())));
+            for (U32 y=0;y<tyH;++y) {
+                for (U32 x=0;x<tyW;++x) {
+                    const bool inside=(x>=13u && x<13u+29u && y>=subY && y<subY+subH);
+                    const unsigned char *got=linOut.data()+(y*tyW+x)*4u;
+                    const unsigned char *exp=inside
+                        ? (subIn.data()+((y-subY)*29u+(x-13u))*4u)
+                        : (linSrc.data()+(y*tyW+x)*4u);
+                    assert(!std::memcmp(got,exp,4u));
+                }
+            }
 
             // 4d) Wave 14e: Multi-VB hardware vertex fetch (vbi=0 stride=12 vec3 pos in rVbID, vbi=1 stride=8 vec2 UV in wA64ID)!
             const U32 mBatchID=addBuf(4096,true,false,false,0,0,0,0,0);

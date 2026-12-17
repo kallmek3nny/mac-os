@@ -17,6 +17,9 @@ struct Transfer {
     U32 length, fill;
     U32 rowBytes, rows;
     U32 srcPitch, dstPitch;
+    U32 srcTileX, srcTileY;
+    U32 dstTileX, dstTileY;
+    bool srcIsTileY, dstIsTileY;
 };
 struct BlitPlan {
     enum : U32 { Limit=32, MaxBytes=128*1024, MaxTransferBytes=16*1024*1024 };
@@ -85,6 +88,26 @@ inline U32 floatToUnormN(float v, U32 maxN) {
     return q>maxN ? maxN : q;
 }
 
+inline U32 f32BitsToF16(U32 bits) {
+    const U32 sign = (bits >> 16) & 0x8000u;
+    const int exp  = static_cast<int>((bits >> 23) & 0xFFu) - 127;
+    const U32 mant = bits & 0x7FFFFFu;
+    if (exp > 15) return sign | 0x7C00u;
+    if (exp < -24) return sign;
+    if (exp < -14) {
+        const U32 shift = static_cast<U32>(-14 - exp);
+        const U32 sig = 0x800000u | mant;
+        const U32 half = (sig >> (shift + 13u));
+        return sign | (half & 0x3FFu);
+    }
+    const U32 roundBit = 0x0FFFu + ((mant >> 13) & 1u);
+    const U32 mRounded = mant + roundBit;
+    const U32 carry = (mRounded >> 23) & 1u;
+    const U32 hExp = static_cast<U32>(exp + 15) + carry;
+    if (hExp >= 31u) return sign | 0x7C00u;
+    return sign | (hExp << 10) | ((mRounded >> 13) & 0x3FFu);
+}
+
 inline bool packUniformClearDword(float r, float g, float b, float a,
                                   U32 c0, U32 c1, U32 c2, U32 c3,
                                   U32 genFormat, U32 &outFill) {
@@ -99,10 +122,34 @@ inline bool packUniformClearDword(float r, float g, float b, float a,
         outFill=R|(R<<8)|(R<<16)|(R<<24);
         return true;
     }
+    if (genFormat==GenFmtA8Unorm) {
+        const U32 A=floatToUnorm8(a,false);
+        outFill=A|(A<<8)|(A<<16)|(A<<24);
+        return true;
+    }
     if (genFormat==GenFmtRG8Unorm) {
         const U32 R=floatToUnorm8(r,false), G=floatToUnorm8(g,false);
         const U32 rg=R|(G<<8);
         outFill=rg|(rg<<16);
+        return true;
+    }
+    if (genFormat==GenFmtR16Unorm) {
+        const U32 R=floatToUnormN(r,65535u);
+        outFill=R|(R<<16);
+        return true;
+    }
+    if (genFormat==GenFmtRG16Unorm) {
+        const U32 R=floatToUnormN(r,65535u), G=floatToUnormN(g,65535u);
+        outFill=R|(G<<16);
+        return true;
+    }
+    if (genFormat==GenFmtR16Float) {
+        const U32 R=f32BitsToF16(c0);
+        outFill=R|(R<<16);
+        return true;
+    }
+    if (genFormat==GenFmtRG16Float) {
+        outFill=f32BitsToF16(c0)|(f32BitsToF16(c1)<<16);
         return true;
     }
     if (genFormat==GenFmtRGB10A2Unorm || genFormat==GenFmtBGR10A2Unorm) {
@@ -215,9 +262,10 @@ bool planRenderClear(const unsigned char *header, U32 count, const unsigned char
         op.rowBytes=op.dstPitch=op.length=U32(total);
         op.rows=1u;
     } else {
-        const U64 rowBytes64=U64(meta.width)*meta.bpp;
+        const U64 rawRowBytes=U64(meta.width)*meta.bpp;
+        const U64 rowBytes64=(rawRowBytes+3u)&~U64(3u);
         const U64 total=rowBytes64*meta.height;
-        if (!rowBytes64 || rowBytes64>MaxTexturePitch || (rowBytes64%4u)!=0u ||
+        if (!rawRowBytes || rowBytes64>meta.pitch || rowBytes64>MaxTexturePitch ||
             total>BlitPlan::MaxTransferBytes) return false;
         const U32 rowBytes=U32(rowBytes64);
         op.rowBytes=rowBytes;
@@ -268,7 +316,7 @@ bool planBlit3dSurfaceCopy(const unsigned char *header, U32 count, const unsigne
         dstID==readWord(header+40) || dstID==readWord(header+128) ||
         (srcAcc!=0x04 && srcAcc!=0x05) || dstAcc!=0x05) return false;
     const ResourceMeta srcMeta=metaOf(srcID), dstMeta=metaOf(dstID);
-    if (!srcMeta.transferable || srcMeta.isTileY || !dstMeta.transferable || dstMeta.isTileY ||
+    if (!srcMeta.transferable || !dstMeta.transferable ||
         !srcMeta.width || !srcMeta.height || srcMeta.width!=dstMeta.width || srcMeta.height!=dstMeta.height ||
         srcMeta.bpp!=dstMeta.bpp || srcMeta.genFormat!=dstMeta.genFormat ||
         srcMeta.length!=readWord(srcEntry+24) || readWord(srcEntry+28) ||
@@ -276,8 +324,17 @@ bool planBlit3dSurfaceCopy(const unsigned char *header, U32 count, const unsigne
     const U64 rowBytes=U64(srcMeta.width)*srcMeta.bpp;
     const U64 total=rowBytes*srcMeta.height;
     if (!rowBytes || (rowBytes%4) || rowBytes>srcMeta.pitch || rowBytes>dstMeta.pitch ||
-        U64(srcMeta.height)*srcMeta.pitch>srcMeta.length || U64(dstMeta.height)*dstMeta.pitch>dstMeta.length ||
         total>BlitPlan::MaxTransferBytes) return false;
+    if (srcMeta.isTileY) {
+        if ((srcMeta.pitch & 127u) || U64((srcMeta.height+31u)&~31u)*srcMeta.pitch>srcMeta.length) return false;
+    } else if (U64(srcMeta.height)*srcMeta.pitch>srcMeta.length) {
+        return false;
+    }
+    if (dstMeta.isTileY) {
+        if ((dstMeta.pitch & 127u) || U64((dstMeta.height+31u)&~31u)*dstMeta.pitch>dstMeta.length) return false;
+    } else if (U64(dstMeta.height)*dstMeta.pitch>dstMeta.length) {
+        return false;
+    }
     // Validate batch buffer: 3DSTATE_VERTEX_BUFFERS at vbBatchDw, RECTLIST topology, single 3-vertex 3DPRIMITIVE.
     U32 batchBytes=0;
     const unsigned char *batch=driverOf(readWord(header+40),batchBytes);
@@ -316,7 +373,9 @@ bool planBlit3dSurfaceCopy(const unsigned char *header, U32 count, const unsigne
     op.src={srcID,0};
     op.dst={dstID,0};
     op.length=U32(total);
-    if (srcMeta.pitch==rowBytes && dstMeta.pitch==rowBytes && !(total%32)) {
+    op.srcIsTileY=srcMeta.isTileY;
+    op.dstIsTileY=dstMeta.isTileY;
+    if (!op.srcIsTileY && !op.dstIsTileY && srcMeta.pitch==rowBytes && dstMeta.pitch==rowBytes && !(total%32)) {
         op.rowBytes=op.srcPitch=op.dstPitch=U32(total);
         op.rows=1;
     } else {
@@ -380,14 +439,15 @@ bool planBlitsEx(const void *list, U64 listBytes, const void *commands,
     if (end==184 && readWord(cmd+28)==0x10003 && readWord(cmd+60)==0x30001)
         return planBlit3dSurfaceCopy(header,count,cmd,end,metaOf,driverOf,plan);
     if (count<3) return false;
-    auto resolveResource=[&](U32 ref, bool write, U32 &outID, ResourceMeta &outMeta) {
+    auto resolveResource=[&](U32 ref, bool write, bool allowTileY, U32 &outID, ResourceMeta &outMeta) {
         if (ref%8 || ref/8<2 || ref/8>=count) return false;
         const auto *entry=header+40+(ref/8)*88;
         const U32 id=readWord(entry), access=readWord(entry+72);
         if (!id || id==readWord(header+40) || id==readWord(header+128) ||
             (access!=0x15 && (write || access!=0x14))) return false;
         const ResourceMeta meta=metaOf(id);
-        if (!meta.transferable || meta.isTileY || !meta.length || meta.length!=readWord(entry+24) || readWord(entry+28))
+        if (!meta.transferable || (!allowTileY && meta.isTileY) || !meta.length ||
+            meta.length!=readWord(entry+24) || readWord(entry+28))
             return false;
         outID=id;
         outMeta=meta;
@@ -398,7 +458,7 @@ bool planBlitsEx(const void *list, U64 listBytes, const void *commands,
         ResourceMeta meta={};
         if (!length || length>BlitPlan::MaxTransferBytes ||
             (alignBytes>1u && ((length%alignBytes) || (offset%alignBytes))) ||
-            !resolveResource(ref,write,id,meta) || meta.isIOSurface ||
+            !resolveResource(ref,write,false,id,meta) || meta.isIOSurface ||
             offset>meta.length || length>meta.length-offset) return false;
         range={id,offset};
         return true;
@@ -449,10 +509,13 @@ bool planBlitsEx(const void *list, U64 listBytes, const void *commands,
                 op.length=op.rowBytes=op.srcPitch=op.dstPitch=U32(len);
                 op.rows=1;
                 if (!resolve(word(32),word(40),op.length,false,1u,op.src) ||
-                    !resolve(word(36),word(56),op.length,true,1u,op.dst) || op.src.id==op.dst.id) return false;
+                    !resolve(word(36),word(56),op.length,true,1u,op.dst)) return false;
+                if (op.src.id==op.dst.id &&
+                    !(U64(op.dst.offset)+op.length<=op.src.offset || U64(op.src.offset)+op.length<=op.dst.offset))
+                    return false;
             } else if (mode==0x10000u || mode==0x20000u || mode==0x30000u) {
-                // Linear 2D buffer<->texture and texture<->texture rectangle copy
-                // (IOSurface-backed textures and linear buffer-backed textures).
+                // 2D buffer<->texture and texture<->texture rectangle copy
+                // (Linear IOSurface/buffer textures AND hardware TileY textures!).
                 if (word(84)) return false;
                 const U32 genFmt=word(72), bpp=(word(76)>>16)&0xffu;
                 if (!supportedLinearFormat(genFmt,bpp)) return false;
@@ -473,25 +536,52 @@ bool planBlitsEx(const void *list, U64 listBytes, const void *commands,
                     dstPitch<U64(dstW)*bpp || dstPitch>MaxTexturePitch) return false;
                 U32 srcID=0, dstID=0;
                 ResourceMeta srcMeta={}, dstMeta={};
-                if (!resolveResource(word(32),false,srcID,srcMeta) ||
-                    !resolveResource(word(36),true,dstID,dstMeta)) return false;
-                if (srcMeta.isIOSurface &&
+                if (!resolveResource(word(32),false,true,srcID,srcMeta) ||
+                    !resolveResource(word(36),true,true,dstID,dstMeta)) return false;
+                if ((srcMeta.isIOSurface || srcMeta.isTileY) &&
                     (srcW!=srcMeta.width || srcH!=srcMeta.height || srcPitch!=srcMeta.pitch || bpp!=srcMeta.bpp))
                     return false;
-                if (dstMeta.isIOSurface &&
+                if ((dstMeta.isIOSurface || dstMeta.isTileY) &&
                     (dstW!=dstMeta.width || dstH!=dstMeta.height || dstPitch!=dstMeta.pitch || bpp!=dstMeta.bpp))
                     return false;
-                const U64 srcStart=U64(srcOff)+U64(srcY)*srcPitch+U64(srcX)*bpp;
-                const U64 srcEnd=srcStart+U64(copyH-1)*srcPitch+rowBytes;
-                const U64 dstStart=U64(dstOff)+U64(dstY)*dstPitch+U64(dstX)*bpp;
-                const U64 dstEnd=dstStart+U64(copyH-1)*dstPitch+rowBytes;
-                if (srcStart>srcMeta.length || srcEnd>srcMeta.length ||
-                    dstStart>dstMeta.length || dstEnd>dstMeta.length) return false;
-                if (srcID==dstID && !(dstEnd<=srcStart || srcEnd<=dstStart)) return false;
-                op.src={srcID,U32(srcStart)};
-                op.dst={dstID,U32(dstStart)};
+                U64 srcStart=0, srcEnd=0, dstStart=0, dstEnd=0;
+                if (srcMeta.isTileY) {
+                    if ((srcPitch & 127u) || (srcOff & 4095u) || srcOff>srcMeta.length ||
+                        U64((srcH+31u)&~31u)*srcPitch>srcMeta.length-srcOff) return false;
+                    op.src={srcID,srcOff};
+                    op.srcIsTileY=true;
+                    op.srcTileX=srcX*bpp;
+                    op.srcTileY=srcY;
+                } else {
+                    srcStart=U64(srcOff)+U64(srcY)*srcPitch+U64(srcX)*bpp;
+                    srcEnd=srcStart+U64(copyH-1)*srcPitch+rowBytes;
+                    if (srcStart>srcMeta.length || srcEnd>srcMeta.length) return false;
+                    op.src={srcID,U32(srcStart)};
+                }
+                if (dstMeta.isTileY) {
+                    if ((dstPitch & 127u) || (dstOff & 4095u) || dstOff>dstMeta.length ||
+                        U64((dstH+31u)&~31u)*dstPitch>dstMeta.length-dstOff) return false;
+                    op.dst={dstID,dstOff};
+                    op.dstIsTileY=true;
+                    op.dstTileX=dstX*bpp;
+                    op.dstTileY=dstY;
+                } else {
+                    dstStart=U64(dstOff)+U64(dstY)*dstPitch+U64(dstX)*bpp;
+                    dstEnd=dstStart+U64(copyH-1)*dstPitch+rowBytes;
+                    if (dstStart>dstMeta.length || dstEnd>dstMeta.length) return false;
+                    op.dst={dstID,U32(dstStart)};
+                }
+                if (srcID==dstID) {
+                    if (srcMeta.isTileY || dstMeta.isTileY) {
+                        const bool disjointRect=(dstX+copyW<=srcX || srcX+copyW<=dstX ||
+                                                 dstY+copyH<=srcY || srcY+copyH<=dstY);
+                        if (!disjointRect) return false;
+                    } else if (!(dstEnd<=srcStart || srcEnd<=dstStart)) {
+                        return false;
+                    }
+                }
                 op.length=U32(totalBytes);
-                if (srcPitch==rowBytes && dstPitch==rowBytes && !(totalBytes%32)) {
+                if (!op.srcIsTileY && !op.dstIsTileY && srcPitch==rowBytes && dstPitch==rowBytes && !(totalBytes%32)) {
                     op.rowBytes=op.srcPitch=op.dstPitch=U32(totalBytes);
                     op.rows=1;
                 } else {

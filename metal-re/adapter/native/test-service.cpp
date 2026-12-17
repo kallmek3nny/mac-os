@@ -979,13 +979,59 @@ void testService(IntelGtNativeTest &test) {
                 assert(pool.writeData(vb1Id,0u,oddDst,sizeof(oddDst)));
                 test.work->plan={};
                 test.work->plan.count=1u;
-                test.work->plan.ops[0]={{vb0Id,0u},{vb1Id,64u+5u},13u*5u,0u,13u,5u,16u,64u};
+                test.work->plan.ops[0]={{vb0Id,0u},{vb1Id,64u+5u},13u*5u,0u,13u,5u,16u,64u,0u,0u,0u,0u,false,false};
                 assert(test.execute(pool));
                 assert(pool.readData(vb1Id,0u,oddDst,sizeof(oddDst)));
                 for (U32 y=0;y<5;++y) {
                     assert(!std::memcmp(oddDst+(1u+y)*64u+5u,oddSrc+y*16u,13u));
                     assert(oddDst[(1u+y)*64u+4u]==0xEEu && oddDst[(1u+y)*64u+18u]==0xEEu);
                 }
+
+                // Wave 21: End-to-end GPU Linear -> TileY subrect -> Linear roundtrip via executeTransferIO
+                // AND SIMD8 2D multi-tpg (gy=4, tpg=4, useRawIndirect=true) via executeCompute!
+                const U32 tyTexId=allocBuf(ColorShape,DriverStorage,64u*256u,64,64,256,4,GenFmtBGRA8Unorm,0u);
+                pool.buffers[tyTexId-1].isTileY=true;
+                std::vector<unsigned char> tyInit(64u*256u,0x5Au);
+                assert(pool.writeData(tyTexId,0u,tyInit.data(),U32(tyInit.size())));
+                std::vector<unsigned char> patchIn(11u*19u*4u), patchOut(11u*19u*4u,0);
+                for (U32 i=0;i<patchIn.size();++i) patchIn[i]=static_cast<unsigned char>((i*13u+7u)&0xFFu);
+                assert(pool.writeData(vb0Id,0u,patchIn.data(),U32(patchIn.size())));
+                test.work->plan={};
+                test.work->plan.count=2u;
+                // op 0: Linear vb0 -> TileY tyTexId at (x=7px=28B, y=9) size 19x11
+                test.work->plan.ops[0]={{vb0Id,0u},{tyTexId,0u},U32(patchIn.size()),0u,19u*4u,11u,19u*4u,256u,0u,0u,7u*4u,9u,false,true};
+                // op 1: TileY tyTexId at (x=7px=28B, y=9) -> Linear vb1
+                test.work->plan.ops[1]={{tyTexId,0u},{vb1Id,0u},U32(patchIn.size()),0u,19u*4u,11u,256u,19u*4u,7u*4u,9u,0u,0u,true,false};
+                assert(test.execute(pool));
+                assert(pool.readData(vb1Id,0u,patchOut.data(),U32(patchOut.size())));
+                assert(patchOut==patchIn);
+                // Surrounding TileY sentinel bytes outside (7..26, 9..20) must remain untouched (0x5A)!
+                U32 borderPx=0u;
+                assert(pool.readTileYRect(tyTexId,0u,256u,6u*4u,9u,&borderPx,4u,4u,1u,nullptr,0u) && borderPx==0x5A5A5A5Au);
+                U64 tyId64=tyTexId;
+                assert(!method(shared,1,nullptr,0,nullptr,0,&tyId64));
+
+                // SIMD8 2D multi-tpg (gy=4, tpg=4, useRawIndirect=true) must succeed without fold1d!
+                auto &s8p=*test.computePlan;
+                std::memset(&s8p,0,sizeof(s8p));
+                s8p.valid=true; s8p.kernelBytes=16u; s8p.kernel[0]=0x88;
+                s8p.curbeDwords=8u; s8p.iddCurbeReadRegs=2u; s8p.iddCrossThreadRegs=2u;
+                s8p.useRawIndirect=true; s8p.indirectBytes=64u;
+                s8p.groupCountX=4u; s8p.groupCountY=4u; s8p.threadsPerGroup=4u;
+                s8p.simdWidth=8u; s8p.bindingCount=1u;
+                s8p.bindings[0]={a64Id,0u,256u,true,false};
+                IgGtTranslateJob s8J={};
+                s8J.stage=IGGT_TRANS_STAGE_COMPUTE; s8J.gen11Bytes=16u; s8J.curbeDwords=8u;
+                s8J.threadsPerGroup=4u; s8J.groupCountY=4u; s8J.simd16=0u; s8J.reserved[1]=1u;
+                std::memcpy(s8J.gen11,s8p.kernel,16u);
+                seedCache(s8J,0u);
+                IgGtFullComputeRequest capS8={};
+                test.gt->lastComputeReq=&capS8;
+                assert(test.executeCompute(pool));
+                test.gt->lastComputeReq=nullptr;
+                assert(capS8.groupCountX==4u && capS8.groupCountY==4u && capS8.threadsPerGroup==4u &&
+                       (capS8.flags & IGGT_FULL_COMPUTE_RAW_INDIRECT)!=0u &&
+                       (capS8.flags & (IGGT_FULL_COMPUTE_SIMD16 | IGGT_FULL_COMPUTE_SIMD32))==0u);
             }
             delete mrp;
             for (U32 rid : {vb0Id,vb1Id,ibId,hdCompTexId}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }

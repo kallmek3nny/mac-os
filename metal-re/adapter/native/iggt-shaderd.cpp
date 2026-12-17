@@ -100,11 +100,12 @@ bool translateOne(const IgGtTranslateJob &job, IgGtTranslateReply &reply) {
                 for (int ln = 0; *p && printed < 24; ++ln) {
                     const char *nl = std::strchr(p, '\n');
                     const size_t n = nl ? size_t(nl - p) : std::strlen(p);
-                    const char *s1 = std::strstr(p, "send");
-                    const char *s2 = std::strstr(p, "math.");
-                    const bool matchSend = s1 && (!nl || s1 < nl);
-                    const bool matchMath = s2 && (!nl || s2 < nl);
-                    if (ln < 12 || matchSend || matchMath) {
+                    auto hasKw = [&](const char *kw) -> bool {
+                        const char *m = std::strstr(p, kw);
+                        return m && (!nl || m < nl);
+                    };
+                    if (ln < 12 || hasKw("send") || hasKw("math.") || hasKw("lrp") ||
+                        hasKw("mach") || hasKw("mul") || hasKw(":q") || hasKw(":uq")) {
                         fprintf(stderr, "[iggt-shaderd]   g11[%d]: %.*s\n", ln, int(n), p);
                         ++printed;
                     }
@@ -127,6 +128,7 @@ bool translateOne(const IgGtTranslateJob &job, IgGtTranslateReply &reply) {
 int main() {
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
+    std::signal(SIGPIPE, SIG_IGN);
     setbuf(stdout, nullptr);
     setbuf(stderr, nullptr);
 

@@ -89,12 +89,14 @@ bool executeTransfer(const Transfer &op, const void *source, void *destination,
 
 template<class Mapping, class Submit>
 bool executeTransferIO(const Transfer &op, const Storage<Mapping> &pool,
-                       unsigned char *arena, U64 capacity, Submit submit) {
+                       unsigned char *arena, U64 capacity, Submit submit,
+                       unsigned char *scratch = nullptr, U32 scratchCap = 0u) {
     const U32 rowBytes=op.rowBytes ? op.rowBytes : op.length;
     const U32 rows=op.rows ? op.rows : 1u;
     const U32 srcPitch=op.srcPitch ? op.srcPitch : rowBytes;
     const U32 dstPitch=op.dstPitch ? op.dstPitch : rowBytes;
     const bool hasSrc=(op.src.id!=0u);
+    const bool anyTileY=(op.srcIsTileY || op.dstIsTileY);
     if (!arena || capacity!=IGGT_FULL_ARENA_BYTES || !op.dst.id || !rowBytes || !rows || (!hasSrc && (rowBytes%4)) ||
         dstPitch<rowBytes || (hasSrc && srcPitch<rowBytes)) return false;
     const U64 total=U64(rowBytes)*rows;
@@ -123,7 +125,7 @@ bool executeTransferIO(const Transfer &op, const Storage<Mapping> &pool,
                response.passIndex && response.fenceValue;
     };
 
-    if (rows==1 || (dstPitch==rowBytes && (!hasSrc || srcPitch==rowBytes))) {
+    if (!anyTileY && (rows==1 || (dstPitch==rowBytes && (!hasSrc || srcPitch==rowBytes)))) {
         for (U64 off=0;off<total;) {
             const U32 chunk=(total-off>BlitPlan::MaxBytes) ? U32(BlitPlan::MaxBytes) : U32(total-off);
             if (hasSrc && !pool.readData(op.src.id,U64(op.src.offset)+off,data,chunk)) return false;
@@ -140,13 +142,23 @@ bool executeTransferIO(const Transfer &op, const Storage<Mapping> &pool,
     for (U32 y=0;y<rows;) {
         const U32 batchRows=(rows-y>rowsPerChunk) ? rowsPerChunk : (rows-y);
         const U32 batchBytes=batchRows*rowBytes;
-        if (hasSrc && !pool.readRows(op.src.id,U64(op.src.offset)+U64(y)*srcPitch,srcPitch,data,rowBytes,rowBytes,batchRows))
-            return false;
+        if (hasSrc) {
+            const bool rdOk=op.srcIsTileY
+                ? pool.readTileYRect(op.src.id,op.src.offset,srcPitch,op.srcTileX,op.srcTileY+y,
+                                     data,rowBytes,rowBytes,batchRows,scratch,scratchCap)
+                : pool.readRows(op.src.id,U64(op.src.offset)+U64(y)*srcPitch,srcPitch,
+                                data,rowBytes,rowBytes,batchRows);
+            if (!rdOk) return false;
+        }
         if (!dispatchChunk(batchBytes)) return false;
         const U32 padded=(batchBytes+LaneBytes-1u)&~(LaneBytes-1u);
         const unsigned char *out=data+((padded+63u)&~63u);
-        if (!pool.writeRows(op.dst.id,U64(op.dst.offset)+U64(y)*dstPitch,dstPitch,out,rowBytes,rowBytes,batchRows))
-            return false;
+        const bool wrOk=op.dstIsTileY
+            ? pool.writeTileYRect(op.dst.id,op.dst.offset,dstPitch,op.dstTileX,op.dstTileY+y,
+                                  out,rowBytes,rowBytes,batchRows,scratch,scratchCap)
+            : pool.writeRows(op.dst.id,U64(op.dst.offset)+U64(y)*dstPitch,dstPitch,
+                             out,rowBytes,rowBytes,batchRows);
+        if (!wrOk) return false;
         y+=batchRows;
     }
     return true;

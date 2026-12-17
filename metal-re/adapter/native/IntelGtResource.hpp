@@ -675,6 +675,152 @@ template<class Mapping> struct Storage {
         }
         return true;
     }
+    bool readTileYRect(U32 id, U64 baseOff, U32 tyPitch, U32 srcByteX, U32 srcY,
+                       void *dst, U32 dstPitch, U32 rowBytes, U32 rows,
+                       unsigned char *scratch, U32 scratchCap) const {
+        if (!rowBytes || !rows) return true;
+        if (!id || id>bufferCount || !dst || !tyPitch || (tyPitch & 127u) || (baseOff & 4095u) ||
+            dstPitch<rowBytes || srcByteX>tyPitch || rowBytes>tyPitch-srcByteX) return false;
+        const auto &b=buffers[id-1];
+        if (!b.transferable || !b.map.region.cpu) return false;
+        const U32 endY=srcY+rows;
+        if (endY<srcY) return false;
+        const U32 alignedEndY=(endY+31u)&~31u;
+        const U64 needed=U64(alignedEndY)*tyPitch;
+        if (baseOff>b.length || needed>b.length-baseOff) return false;
+        auto *out=static_cast<unsigned char *>(dst);
+        const U32 endByteX=srcByteX+rowBytes;
+        if (!b.isExternal || b.externalData) {
+            const auto *tx=(b.isExternal ? b.externalData : (b.map.region.cpu+Page))+baseOff;
+            for (U32 r=0;r<rows;++r) {
+                const U32 y=srcY+r;
+                unsigned char *dstRow=out+U64(r)*dstPitch;
+                for (U32 bx=srcByteX;bx<endByteX;) {
+                    const U32 remOw=16u-(bx&15u);
+                    const U32 rem=endByteX-bx;
+                    const U32 chunk=(remOw<rem) ? remOw : rem;
+                    __builtin_memcpy(dstRow+(bx-srcByteX),tx+tileYOffset(bx,y,tyPitch),chunk);
+                    bx+=chunk;
+                }
+            }
+            return true;
+        }
+        if (!scratch || scratchCap<4096u) return false;
+        const U32 tilesPerRow=tyPitch>>7;
+        const U32 txFirst=srcByteX>>7;
+        const U32 txLast=(endByteX-1u)>>7;
+        const U32 usedTiles=txLast-txFirst+1u;
+        const U32 maxTiles=scratchCap>>12;
+        const U32 bandFirst=srcY>>5;
+        const U32 bandLast=(endY-1u)>>5;
+        for (U32 tyBand=bandFirst;tyBand<=bandLast;++tyBand) {
+            const U32 bandY0=tyBand<<5, bandY1=bandY0+32u;
+            const U32 yStart=(srcY>bandY0) ? srcY : bandY0;
+            const U32 yEnd=(endY<bandY1) ? endY : bandY1;
+            const U64 bandBase=baseOff+U64(tyBand)*tilesPerRow*4096u;
+            for (U32 tOff=0;tOff<usedTiles;tOff+=maxTiles) {
+                const U32 cnt=(usedTiles-tOff<maxTiles) ? (usedTiles-tOff) : maxTiles;
+                const U32 txBase=txFirst+tOff;
+                if (!readData(id,bandBase+U64(txBase)*4096u,scratch,cnt*4096u)) return false;
+                for (U32 y=yStart;y<yEnd;++y) {
+                    const U32 inTileRow=y&31u;
+                    unsigned char *dstRow=out+U64(y-srcY)*dstPitch;
+                    for (U32 t=0;t<cnt;++t) {
+                        const U32 tileX=(txBase+t)<<7;
+                        const U32 x0=(srcByteX>tileX) ? srcByteX : tileX;
+                        const U32 x1=(endByteX<tileX+128u) ? endByteX : (tileX+128u);
+                        const unsigned char *tilePtr=scratch+(U64(t)<<12);
+                        for (U32 bx=x0;bx<x1;) {
+                            const U32 inTileCol=(bx>>4)&7u;
+                            const U32 inOw=bx&15u;
+                            const U32 remOw=16u-inOw;
+                            const U32 rem=x1-bx;
+                            const U32 chunk=(remOw<rem) ? remOw : rem;
+                            __builtin_memcpy(dstRow+(bx-srcByteX),
+                                             tilePtr+(U64(inTileCol)<<9)+(U64(inTileRow)<<4)+inOw,chunk);
+                            bx+=chunk;
+                        }
+                    }
+                }
+            }
+        }
+        return true;
+    }
+    bool writeTileYRect(U32 id, U64 baseOff, U32 tyPitch, U32 dstByteX, U32 dstY,
+                        const void *src, U32 srcPitch, U32 rowBytes, U32 rows,
+                        unsigned char *scratch, U32 scratchCap) const {
+        if (!rowBytes || !rows) return true;
+        if (!id || id>bufferCount || !src || !tyPitch || (tyPitch & 127u) || (baseOff & 4095u) ||
+            srcPitch<rowBytes || dstByteX>tyPitch || rowBytes>tyPitch-dstByteX) return false;
+        const auto &b=buffers[id-1];
+        if (!b.transferable || !b.map.region.cpu) return false;
+        const U32 endY=dstY+rows;
+        if (endY<dstY) return false;
+        const U32 alignedEndY=(endY+31u)&~31u;
+        const U64 needed=U64(alignedEndY)*tyPitch;
+        if (baseOff>b.length || needed>b.length-baseOff) return false;
+        const auto *in=static_cast<const unsigned char *>(src);
+        const U32 endByteX=dstByteX+rowBytes;
+        if (!b.isExternal || b.externalData) {
+            auto *ty=(b.isExternal ? b.externalData : (b.map.region.cpu+Page))+baseOff;
+            for (U32 r=0;r<rows;++r) {
+                const U32 y=dstY+r;
+                const unsigned char *srcRow=in+U64(r)*srcPitch;
+                for (U32 bx=dstByteX;bx<endByteX;) {
+                    const U32 remOw=16u-(bx&15u);
+                    const U32 rem=endByteX-bx;
+                    const U32 chunk=(remOw<rem) ? remOw : rem;
+                    __builtin_memcpy(ty+tileYOffset(bx,y,tyPitch),srcRow+(bx-dstByteX),chunk);
+                    bx+=chunk;
+                }
+            }
+            return true;
+        }
+        if (!scratch || scratchCap<4096u) return false;
+        const U32 tilesPerRow=tyPitch>>7;
+        const U32 txFirst=dstByteX>>7;
+        const U32 txLast=(endByteX-1u)>>7;
+        const U32 usedTiles=txLast-txFirst+1u;
+        const U32 maxTiles=scratchCap>>12;
+        const U32 bandFirst=dstY>>5;
+        const U32 bandLast=(endY-1u)>>5;
+        for (U32 tyBand=bandFirst;tyBand<=bandLast;++tyBand) {
+            const U32 bandY0=tyBand<<5, bandY1=bandY0+32u;
+            const U32 yStart=(dstY>bandY0) ? dstY : bandY0;
+            const U32 yEnd=(endY<bandY1) ? endY : bandY1;
+            const bool partialY=(yStart>bandY0 || yEnd<bandY1);
+            const U64 bandBase=baseOff+U64(tyBand)*tilesPerRow*4096u;
+            for (U32 tOff=0;tOff<usedTiles;tOff+=maxTiles) {
+                const U32 cnt=(usedTiles-tOff<maxTiles) ? (usedTiles-tOff) : maxTiles;
+                const U32 txBase=txFirst+tOff;
+                const bool partialX=((txBase<<7)<dstByteX || ((txBase+cnt)<<7)>endByteX);
+                const U64 chunkOff=bandBase+U64(txBase)*4096u;
+                if ((partialY || partialX) && !readData(id,chunkOff,scratch,cnt*4096u)) return false;
+                for (U32 y=yStart;y<yEnd;++y) {
+                    const U32 inTileRow=y&31u;
+                    const unsigned char *srcRow=in+U64(y-dstY)*srcPitch;
+                    for (U32 t=0;t<cnt;++t) {
+                        const U32 tileX=(txBase+t)<<7;
+                        const U32 x0=(dstByteX>tileX) ? dstByteX : tileX;
+                        const U32 x1=(endByteX<tileX+128u) ? endByteX : (tileX+128u);
+                        unsigned char *tilePtr=scratch+(U64(t)<<12);
+                        for (U32 bx=x0;bx<x1;) {
+                            const U32 inTileCol=(bx>>4)&7u;
+                            const U32 inOw=bx&15u;
+                            const U32 remOw=16u-inOw;
+                            const U32 rem=x1-bx;
+                            const U32 chunk=(remOw<rem) ? remOw : rem;
+                            __builtin_memcpy(tilePtr+(U64(inTileCol)<<9)+(U64(inTileRow)<<4)+inOw,
+                                             srcRow+(bx-dstByteX),chunk);
+                            bx+=chunk;
+                        }
+                    }
+                }
+                if (!writeData(id,chunkOff,scratch,cnt*4096u)) return false;
+            }
+        }
+        return true;
+    }
     Result setPurgeable(U64 id, U64 newState, U64 &prevState) {
         if (!id || id>bufferCount || !buffers[id-1].map.region.cpu || newState<1u || newState>4u)
             return Result::Invalid;

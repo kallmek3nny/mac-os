@@ -1412,7 +1412,7 @@ bool IntelGtNativeTest::execute(const Storage<Mapping> &pool) {
                     setProperty("NativeLastPass",response.passIndex,32);
                     setProperty("NativeLastFence",response.fenceValue,32);
                     return true;
-                });
+                },externalScratch,ExternalScratchBytes);
         });
     gt->releaseClientArena(slot);
     arena->release();
@@ -1425,8 +1425,8 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool) {
         (!plan.bindingCount && !plan.texOut.resID)) return false;
     const U32 simd = plan.simdWidth ? plan.simdWidth : (plan.simd32 ? 32u : (plan.simd16 ? 16u : 8u));
     if (simd!=8u && simd!=16u && simd!=32u) return false;
-    if (simd==8u && plan.groupCountY>1u && plan.threadsPerGroup>1u) return false;
-    const bool fold1d=(simd==8u && plan.groupCountY==1u && plan.threadsPerGroup>1u);
+    if (simd==8u && plan.groupCountY>1u && plan.threadsPerGroup>1u && !plan.useRawIndirect) return false;
+    const bool fold1d=(!plan.useRawIndirect && simd==8u && plan.groupCountY==1u && plan.threadsPerGroup>1u);
     const U32 dispatchY=fold1d ? plan.threadsPerGroup : plan.groupCountY;
     const U32 dispatchTpg=fold1d ? 1u : plan.threadsPerGroup;
     if (!plan.groupCountX || plan.groupCountX>4096u || !dispatchY || dispatchY>2048u ||
