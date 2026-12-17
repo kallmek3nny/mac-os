@@ -1033,6 +1033,22 @@ void testService(IntelGtNativeTest &test) {
                 test.gt->lastRenderReq=nullptr;
                 // Total DATA flush end is ~0x100100 + 65536 (~0x110100), NOT 20*64 KiB!
                 assert(captured->flushVertBytes<=0x110200u);
+
+                // Wave 32: 0-draw clearOnly & isNoOp executeRender() paths!
+                std::memset(drp,0,sizeof(*drp));
+                drp->valid=true; drp->isNoOp=true; drp->drawCount=0u;
+                *test.renderPlan=*drp;
+                assert(test.executeRender(pool));
+                drp->isNoOp=false; drp->clearOnly=true; drp->doClear=true;
+                drp->targetID=rtId; drp->width=64; drp->height=32; drp->pitch=256;
+                drp->bpp=4; drp->genFormat=GenFmtBGRA8Unorm;
+                drp->clearBgra=0xff112233u;
+                float cRgba[4]={0.2f,0.4f,0.6f,1.0f};
+                std::memcpy(drp->clearRgbaBits,cRgba,16u);
+                *test.renderPlan=*drp;
+                assert(test.executeRender(pool));
+                U32 clrChk=0;
+                assert(pool.readData(rtId,0u,&clrChk,4u) && clrChk==packClearPixel(0.2f,0.4f,0.6f,1.0f,GenFmtBGRA8Unorm));
                 delete drp;
 
                 // Odd-width 13x5 R8Unorm subrect copy via executeTransferIO (rowBytes=13, non-4B multiple!)

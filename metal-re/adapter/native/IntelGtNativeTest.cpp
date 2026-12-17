@@ -1687,7 +1687,60 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         setProperty("NativeLastExecFailDetail",detail,32);
         return false;
     };
-    if (!plan.valid || !plan.drawCount || plan.drawCount>RenderPlan::MaxDraws) return rfail(1u,plan.drawCount);
+    if (!plan.valid || plan.drawCount>RenderPlan::MaxDraws) return rfail(1u,plan.drawCount);
+    if (!plan.drawCount) {
+        if (plan.isNoOp) return true;
+        if (!plan.clearOnly || !plan.targetID || !plan.width || !plan.height || !plan.pitch)
+            return rfail(1u,0u);
+        const U32 bpp=plan.bpp ? plan.bpp : 4u;
+        const U32 rowBytes=plan.width*bpp;
+        if (rowBytes>ExternalScratchBytes || rowBytes>plan.pitch) return rfail(1u,rowBytes);
+        float rgba[4]={0.0f,0.0f,0.0f,0.0f};
+        bcopy(plan.clearRgbaBits,rgba,16u);
+        if (plan.genFormat==GenFmtRGBA16Float) {
+            unsigned short px[4]={
+                static_cast<unsigned short>(f32BitsToF16(plan.clearRgbaBits[0])),
+                static_cast<unsigned short>(f32BitsToF16(plan.clearRgbaBits[1])),
+                static_cast<unsigned short>(f32BitsToF16(plan.clearRgbaBits[2])),
+                static_cast<unsigned short>(f32BitsToF16(plan.clearRgbaBits[3])),
+            };
+            for (U32 x=0;x<plan.width;++x) bcopy(px,externalScratch+U64(x)*8u,8u);
+        } else {
+            U32 fillDw=plan.clearBgra;
+            packUniformClearDword(rgba[0],rgba[1],rgba[2],rgba[3],
+                                  plan.clearRgbaBits[0],plan.clearRgbaBits[1],
+                                  plan.clearRgbaBits[2],plan.clearRgbaBits[3],
+                                  plan.genFormat,fillDw);
+            for (U32 off=0;off<rowBytes;off+=4u) {
+                const U32 n=(rowBytes-off>=4u) ? 4u : (rowBytes-off);
+                bcopy(&fillDw,externalScratch+off,n);
+            }
+        }
+        bool cok=true;
+        if (plan.targetIsTileY) {
+            // Write each row through 4 KiB TileY RMW (works uniformly for 1/2/4/8 bpp & RGBA16F!).
+            const U32 alignedH=(plan.height+31u)&~31u;
+            if (bpp<=4u && plan.pitch<=ExternalScratchBytes && (plan.pitch%4u)==0u) {
+                // Uniform 32-bit pattern is invariant under TileY swizzle — fast sequential write!
+                for (U32 off=rowBytes;off<plan.pitch;off+=4u) {
+                    const U32 n=(plan.pitch-off>=4u) ? 4u : (plan.pitch-off);
+                    bcopy(externalScratch,externalScratch+off,n);
+                }
+                for (U32 y=0;y<alignedH && cok;++y)
+                    cok=pool.writeData(plan.targetID,U64(y)*plan.pitch,externalScratch,plan.pitch);
+            } else {
+                for (U32 y=0;y<plan.height && cok;++y)
+                    cok=pool.writeTileYRect(plan.targetID,0u,plan.pitch,0u,y,
+                                            externalScratch,rowBytes,rowBytes,1u,
+                                            externalScratch+rowBytes,ExternalScratchBytes-rowBytes);
+            }
+        } else {
+            for (U32 y=0;y<plan.height && cok;++y)
+                cok=pool.writeData(plan.targetID,U64(y)*plan.pitch,externalScratch,rowBytes);
+        }
+        if (!cok) return rfail(16u,plan.targetID);
+        return true;
+    }
 
     constexpr U32 VsBufArenaStart=0x100000u;
     auto *vsBufArenaOffs=plan.execVsBufOffs;

@@ -97,10 +97,13 @@ struct RenderPlan {
     struct SurfBind   { U32 batchDw, slot, surfOff, resOff; };
     struct BufPatch   { U32 batchDw, slot, off, len, entryIdx; };
     U32 targetID;
-    U32 width, height, pitch, genFormat;
+    U32 width, height, pitch, bpp, genFormat;
     bool targetIsTileY;
     bool doClear;
+    bool clearOnly;
+    bool isNoOp;
     U32 clearBgra;
+    U32 clearRgbaBits[4];
     U32 drawCount;
     RenderDrawPlan draws[MaxDraws];
     // Heap-resident parser & execution scratch (keeps kernel stack frames well below 2 KiB):
@@ -344,9 +347,13 @@ template<class Mapping>
 bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &out) {
     out.valid = false;
     out.targetID = 0;
+    out.bpp = 0;
     out.targetIsTileY = false;
     out.doClear = false;
+    out.clearOnly = false;
+    out.isNoOp = false;
     out.clearBgra = 0;
+    __builtin_memset(out.clearRgbaBits, 0, sizeof(out.clearRgbaBits));
     out.drawCount = 0;
     out.rejectReason = 0u;
     out.rejectDetail = 0u;
@@ -415,6 +422,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
     bool curSgvsInstId = false;
     bool pendingClear = false;
     U32 pendingClearRtID = 0u, pendingClearBgra = 0u, pendingClearDepthBits = 0x3f800000u;
+    ResourceMeta pendingClearMeta = {};
     U32 pendingClearRgbaBits[4] = {};
     U32 curSubOff = 16u;
 
@@ -832,6 +840,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                                 if (posOk && isFiniteFloat(r) && isFiniteFloat(g) && isFiniteFloat(bl) && isFiniteFloat(a)) {
                                     pendingClear = true;
                                     pendingClearRtID = rtID;
+                                    pendingClearMeta = rtMeta;
                                     // Stage 4 GPU clear always expects linear BGRA8 (or exact linear f32 RGBA) and lets
                                     // Tiger Lake's RT hardware perform RGBA swizzle / sRGB encoding / FP16 conversion.
                                     pendingClearBgra = packClearPixel(r, g, bl, a, GenFmtBGRA8Unorm);
@@ -927,6 +936,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                             }
                             pendingClear = true;
                             pendingClearRtID = rtID;
+                            pendingClearMeta = rtMeta;
                             pendingClearBgra = packClearPixel(r, g, bl, a, GenFmtBGRA8Unorm);
                             pendingClearRgbaBits[0] = rBits; pendingClearRgbaBits[1] = gBits;
                             pendingClearRgbaBits[2] = bBits; pendingClearRgbaBits[3] = aBits;
@@ -1427,11 +1437,33 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
         curSubOff += subBytes;
     }
 
-    if (curSubOff != totalSegBytes || !out.drawCount) return fail(17u, out.drawCount);
+    if (curSubOff != totalSegBytes) return fail(17u, 0x10000u | out.drawCount);
+    if (!out.drawCount) {
+        if (pendingClear && pendingClearRtID && pendingClearMeta.width && pendingClearMeta.height) {
+            out.targetID      = pendingClearRtID;
+            out.width         = pendingClearMeta.width;
+            out.height        = pendingClearMeta.height;
+            out.pitch         = pendingClearMeta.pitch;
+            out.bpp           = pendingClearMeta.bpp;
+            out.genFormat     = pendingClearMeta.genFormat;
+            out.targetIsTileY = pendingClearMeta.isTileY;
+            out.doClear       = true;
+            out.clearOnly     = true;
+            out.clearBgra     = pendingClearBgra;
+            __builtin_memcpy(out.clearRgbaBits, pendingClearRgbaBits, 16u);
+            out.valid         = true;
+            return true;
+        }
+        // Valid 0-draw render pass (e.g. CCS/HiZ resolve-only, depth-only clear, or empty-scissored draws).
+        out.isNoOp = true;
+        out.valid  = true;
+        return true;
+    }
     out.targetID      = out.draws[0].targetID;
     out.width         = out.draws[0].targetWidth;
     out.height        = out.draws[0].targetHeight;
     out.pitch         = out.draws[0].targetPitch;
+    out.bpp           = out.draws[0].targetBpp;
     out.genFormat     = out.draws[0].targetGenFormat;
     out.targetIsTileY = out.draws[0].targetIsTileY;
     out.doClear       = out.draws[0].doClear;

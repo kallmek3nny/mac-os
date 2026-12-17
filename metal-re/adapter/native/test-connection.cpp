@@ -1472,9 +1472,10 @@ int main() {
             assert(!planRender(wSub,*pool,*rplan));
             writeU32(wConst,4u*8u,0u); writeU32(wConst,4u*8u+4u,0u);
 
-            // Empty scissor rect on rSub (minX=20 > maxX=10) skips draw -> 0 draws -> planRender returns false cleanly!
+            // Empty scissor rect on rSub (minX=20 > maxX=10) skips draw while preserving pending clear (clearOnly=true)!
             writeU32(rDyn,0xA0+4,(68u<<16)|10u);
-            assert(!planRender(rSub,*pool,*rplan));
+            assert(planRender(rSub,*pool,*rplan) && rplan->valid && rplan->drawCount==0u &&
+                   rplan->clearOnly && rplan->targetID==rRtID);
             writeU32(rDyn,0xA0+4,(68u<<16)|100u);
             // Sampler CLAMP_BORDER(4, clampToZero) & MIRROR(1) preserved verbatim by planRender!
             writeU32(rDyn,0x100+12,(4u<<6));
@@ -1903,6 +1904,32 @@ int main() {
                     writeU32(inhC,dccp-40u+8u,dcbo/4u); writeU32(inhC,dccp-40u+12u,dcbo/4u);
                     assert(planRender(inhSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u);
                     assert(rplan->draws[0].doClear && rplan->draws[0].clearBgra==0xffff8000u);
+
+                    // Wave 32: 0-draw clear-only render pass (8B fast clear, zero draws -> clearOnly=true!)
+                    // and 0-draw resolve-only render pass (CCS resolve only -> isNoOp=true!)
+                    dcbo=0;
+                    dcemit({0x782a0000u, 0x200u});
+                    dcemit({0x78080003u, (0u<<26)|8u, 0u, 0u, 24u});
+                    dcemit({0x78100007u, 0u,0,0,0,0, 0,0u,0});
+                    dcemit({0x7820000au, 0x40u, 0,0,0,0, (1u<<8), (4u<<16), 0,0,0,0}); // FastClearEnable=1
+                    dcemit({0x784b0000u, 0x0fu});
+                    dcemit({0x7b000008u, 0u, 3u, 0u, 1u, 0u, 0u, 0,0,0});
+                    dcemit({0x05000000u});
+                    writeU32(inhC,dccp-40u+8u,dcbo/4u); writeU32(inhC,dccp-40u+12u,dcbo/4u);
+                    assert(planRender(inhSub,*pool,*rplan) && rplan->valid && rplan->drawCount==0u &&
+                           rplan->clearOnly && !rplan->isNoOp && rplan->targetID==rRtID &&
+                           rplan->clearBgra==0xffff8000u);
+
+                    dcbo=0;
+                    dcemit({0x78080003u, (0u<<26)|8u, 0u, 0u, 24u});
+                    dcemit({0x78100007u, 0u,0,0,0,0, 0,0u,0});
+                    dcemit({0x7820000au, 0x40u, 0,0,0,0, (1u<<6), (4u<<16), 0,0,0,0}); // CCS resolve only!
+                    dcemit({0x784b0000u, 0x0fu});
+                    dcemit({0x7b000008u, 0u, 3u, 0u, 1u, 0u, 0u, 0,0,0});
+                    dcemit({0x05000000u});
+                    writeU32(inhC,dccp-40u+8u,dcbo/4u); writeU32(inhC,dccp-40u+12u,dcbo/4u);
+                    assert(planRender(inhSub,*pool,*rplan) && rplan->valid && rplan->drawCount==0u &&
+                           !rplan->clearOnly && rplan->isNoOp);
                 }
                 // Reject reason telemetry check: unknown token sets rejectReason==3 and rejectDetail==(sz<<16)|tok!
                 pcp=0;
