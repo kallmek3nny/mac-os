@@ -389,17 +389,19 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
         const U32 cmdEnd   = readWord(subHdr + 12);
         const U32 count    = readWord(subHdr + 16);
         const U32 count2   = readWord(subHdr + 20);
+        const U32 end = cmdEnd - cmdStart;
         const U32 subBytes = 24u + count * 88u;
+        const bool isEmptyTail = (nSub > 1u && sub > 0u && end == 68u && count >= 2u && count <= MaxResources);
         if (subSeq != seq + 1u + sub) return fail(2u, 0x10000u | (subSeq & 0xFFFFu));
         if (readWord(subHdr + 4)) return fail(2u, 0x20000u | (readWord(subHdr + 4) & 0xFFFFu));
         if (cmdStart > cmdEnd || cmdEnd > cmdReg->bytes || (cmdStart % 4) || (cmdEnd % 4))
             return fail(2u, 0x30000u | (cmdEnd & 0xFFFFu));
-        if (count < 7 || count > MaxResources) return fail(2u, 0x40000u | (count & 0xFFFFu));
+        if ((sub == 0u && count < 7u) || count < 2u || count > MaxResources)
+            return fail(2u, 0x40000u | (count & 0xFFFFu));
         if (count != count2) return fail(2u, 0x50000u | ((count & 0xFFu) << 8) | (count2 & 0xFFu));
         if (curSubOff + subBytes > totalSegBytes) return fail(2u, 0x60000u | (count & 0xFFFFu));
 
-        const U32 end = cmdEnd - cmdStart;
-        if (end < 128u) return fail(2u, end);
+        if (end < 68u) return fail(2u, end);
         const unsigned char *cmd = cmdReg->cpu + cmdStart;
         if (readWord(cmd) != 0x10000u || readWord(cmd + 4) != 28u) return fail(2u, readWord(cmd));
         if (readWord(cmd + 8) || readWord(cmd + 12) || readWord(cmd + 24)) return fail(2u, 0x10000u);
@@ -520,6 +522,13 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                 return fail(3u, (tok & 0xFFFFu) | ((sz & 0xFFFFu) << 16));
             }
             pos += sz;
+        }
+        if (isEmptyTail && sawEnd && !rtPatchCount) {
+            const U32 batchID = slotID(0);
+            if (batchID != prevBatchID) { batchCursorDw = 0u; prevBatchID = batchID; }
+            batchCursorDw += batchLenDw;
+            curSubOff += subBytes;
+            continue;
         }
         if (!curInstID || !curSurfID || !rtPatchCount || !sawEnd || !batchLenDw)
             return fail(4u, (curInstID?1u:0u)|(curSurfID?2u:0u)|(rtPatchCount?4u:0u)|(sawEnd?8u:0u)|(batchLenDw?16u:0u));

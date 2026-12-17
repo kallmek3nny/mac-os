@@ -1703,6 +1703,55 @@ int main() {
                 writeU32(ps2,40+5u*88+72,0x00010001u);
                 assert(!planRender(pSub,*pool,*rplan) && rplan->rejectReason==10u);
                 writeU32(ps2,40+5u*88+72,0x03u);
+                // Wave 27: Multi-subsegment render pass where sub[1] is 116B (0x10000+0x10004+0x10001,
+                // inheriting 0x10003 inst/dyn/surf from sub[0]) + sub[2] is empty 68B tail (0x10000+0x10001)!
+                {
+                    const U32 b2ID=addBuf(4096,true,false,false,0,0,0,0,0);
+                    auto *b2=pool->buffers[b2ID-1].map.buf.data()+Page;
+                    // Copy identical valid draw batch into both sub[0] (offset 0) and sub[1] (offset mbo)
+                    std::memcpy(b2,mb,mbo);
+                    std::memcpy(b2+mbo,mb,mbo);
+                    const U32 mpSegID=addList(4096), mpCmdID=addList(4096);
+                    auto *mps=pool->lists[mpSegID-1].region.cpu, *mpc=pool->lists[mpCmdID-1].region.cpu;
+                    U32 mpcp=0;
+                    auto mptok=[&](std::initializer_list<U32> ws2) { for (U32 v : ws2) { writeU32(mpc,mpcp,v); mpcp+=4; } };
+                    const U32 c0Start=mpcp;
+                    mptok({0x10000u,28u, 0,0,0,0,0});
+                    mptok({0x10003u,32u, 0, 2*8, 3*8, 4*8, 0, 0});
+                    mptok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0,0,0});
+                    mptok({0x10005u,40u, 0u, 2u, 6*8, 0u, 4096u, 7*8, 0u, 4096u});
+                    mptok({0x10001u,40u, mbo/4, mbo/4, 1,0,0,0,0,0});
+                    const U32 c0End=mpcp;
+                    const U32 c1Start=mpcp; // 116B sub-segment (NO 0x10003!)
+                    mptok({0x10000u,28u, 0,0,0,0,0});
+                    mptok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0,0,0});
+                    mptok({0x10001u,40u, mbo/4, mbo/4, 1,0,0,0,0,0});
+                    const U32 c1End=mpcp;
+                    assert(c1End-c1Start==116u);
+                    const U32 c2Start=mpcp; // 68B empty tail sub-segment
+                    mptok({0x10000u,28u, 0,0,0,0,0});
+                    mptok({0x10001u,40u, 0, 0, 0,0,0,0,0,0});
+                    const U32 c2End=mpcp;
+                    assert(c2End-c2Start==68u);
+                    const U32 mpRes[8]={b2ID,wConstID,rInstID,rDynID,rSurfID,rRtID,rVbID,wA64ID};
+                    const U32 sub0Sz=24u+8u*88u, sub1Sz=24u+8u*88u, sub2Sz=24u+2u*88u;
+                    const U32 totSz=16u+sub0Sz+sub1Sz+sub2Sz;
+                    writeU32(mps,0,2u); writeU32(mps,8,3u); writeU32(mps,12,0x80000000u|totSz);
+                    auto writeSub=[&](U32 off, U32 sseq, U32 cs, U32 ce, U32 nres) {
+                        writeU32(mps,off+0,sseq); writeU32(mps,off+8,cs); writeU32(mps,off+12,ce);
+                        writeU32(mps,off+16,nres); writeU32(mps,off+20,nres);
+                        for (U32 k=0;k<nres;++k) {
+                            writeU32(mps,off+24+k*88,mpRes[k]);
+                            writeU32(mps,off+24+k*88+24,pool->buffers[mpRes[k]-1].length);
+                            writeU32(mps,off+24+k*88+72,(k==5) ? 0x03u : 0x01u);
+                        }
+                    };
+                    writeSub(16u,3u,c0Start,c0End,8u);
+                    writeSub(16u+sub0Sz,4u,c1Start,c1End,8u);
+                    writeSub(16u+sub0Sz+sub1Sz,5u,c2Start,c2End,2u);
+                    Submission mpSub={0,1,mpCmdID,mpSegID,93,94};
+                    assert(planRender(mpSub,*pool,*rplan) && rplan->valid && rplan->drawCount==2u);
+                }
                 // Reject reason telemetry check: unknown token sets rejectReason==3 and rejectDetail==(sz<<16)|tok!
                 pcp=0;
                 ptok({0x10000u,28u, 0,0,0,0,0});
