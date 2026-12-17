@@ -888,3 +888,7 @@ add_kext_test(test_nv_ga107_xid_policy610 test_nv_ga107_xid_policy610.cpp)
 # FERMI_TWOD_A (0x902D) hardware 2D format-converting/stretch blit engine and live GA107 GPU identity/PTIMER/GR floorplan.
 add_kext_test(test_nv_fermi_2d_blit610 test_nv_fermi_2d_blit610.cpp)
 add_kext_test(test_nv_ga107_gpu_identity_timer610 test_nv_ga107_gpu_identity_timer610.cpp)
+
+# GA107 TSG QoS/preemption/FIFO fault-bit controls and GPU L2/FB cache flush + region/LTC topology.
+add_kext_test(test_nv_ga107_tsg_preempt610 test_nv_ga107_tsg_preempt610.cpp)
+add_kext_test(test_nv_ga107_fb_cache_flush610 test_nv_ga107_fb_cache_flush610.cpp)

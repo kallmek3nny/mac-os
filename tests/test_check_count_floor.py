@@ -2196,6 +2196,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_gpu_identity_timer610 20 checks, 0 failures
     "test_nv_ga107_gpu_identity_timer610": 20,
+    # GA107 TSG QoS (timeslice/interleave/preempt), FIFO preemptive channel removal & fault-bit
+    # clear, and GR context-switch preemption telemetry (WFI/CTA/CILP/GfxP).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_tsg_preempt610 20 checks, 0 failures
+    "test_nv_ga107_tsg_preempt610": 20,
+    # GA107 GPU L2/FB cache flush (full-cache & address-array via off-stack 4024B workspace),
+    # live L2 cache mode, GDDR6 FB region map, and FBP/LTC/LTS slice topology.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_fb_cache_flush610 20 checks, 0 failures
+    "test_nv_ga107_fb_cache_flush610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on
