@@ -429,6 +429,8 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspCeSubmitRunner610.hpp) else (ec
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspMemory610.hpp) else (echo   ok   NVGspMemory610.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVAmpereCompute610.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVAmpereCompute610.hpp) else (echo   ok   NVAmpereCompute610.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVAmpere3d610.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVAmpere3d610.hpp) else (echo   ok   NVAmpere3d610.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspEvents610.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspEvents610.hpp) else (echo   ok   NVGspEvents610.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107GpuRuntime610.hpp

@@ -2043,6 +2043,17 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_caps_and_intr610 21 checks, 0 failures
     "test_nv_ga107_caps_and_intr610": 21,
+    # 610.57.04 Ampere 3D Graphics Engine (AMPERE_B = 0xC797, SM 8.6) clear/draw pushbuffer
+    # encoders, GR0 channel bring-up/teardown, and fenced submission runner.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ampere_3d610 21 checks, 0 failures
+    "test_nv_ampere_3d610": 21,
+    # Master 12-stage GA107 end-to-end pipeline (IOKit 17-slot boot DMA -> CPU interrupt tree ->
+    # core RM -> live capabilities -> GDDR6 VRAM -> UserClientBridge -> Copy/Compute/3D ->
+    # 1080p PRIME Intel offload -> zero-leak reverse teardown).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_end_to_end_pipeline610 22 checks, 0 failures
+    "test_nv_ga107_end_to_end_pipeline610": 22,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on
