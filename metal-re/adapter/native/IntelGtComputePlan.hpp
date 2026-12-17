@@ -129,9 +129,9 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
         !(outerFlags >> 31) || totalSegBytes < 40u || totalSegBytes > segBytes ||
         readWord(header + 16) != seq + 1u || readWord(header + 20) ||
         cmdStart > cmdEnd || cmdEnd > cmdReg->bytes || (cmdStart % 4) || (cmdEnd % 4) ||
-        !groupCount || groupCount > MaxResources || totalRes < 7u ||
+        !groupCount || groupCount > MaxResources || totalRes < 4u ||
         totalRes < groupCount || totalRes > groupCount * 6u || 16u + sub0Bytes > totalSegBytes)
-        return cfail(1u, nSub);
+        return cfail(1u, (totalRes << 16) | (groupCount & 0xFFFFu));
     if (nSub == 1u && 16u + sub0Bytes != totalSegBytes) return cfail(1u, 3u);
     // If CoreImage appends an empty trailing render sub-segment (sub[1]: 0x10000 + 0x10001 only), validate it strictly.
     if (nSub == 2u) {

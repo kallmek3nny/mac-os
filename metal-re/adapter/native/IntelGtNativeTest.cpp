@@ -409,6 +409,7 @@ class IntelGtNativeTest final : public IOService {
     U32 clients=0, pools=0, passes=0, submissions=0, notifications=0;
     U32 computeShaders=0, render3DPasses=0, cacheHits=0, cacheMisses=0;
     U32 allocFails=0, submitRejects=0, execFails=0;
+    U32 lastExecFailSite=0, lastExecFailDetail=0;
     U32 displayPipeFlips=0, displayPipePresented=0, displayPipeVbls=0;
     U64 trace=0;
     bool online=false;
@@ -973,6 +974,17 @@ IOReturn IOAccelIntelGtUserClient::callShared(U32 selector, const IOExternalMeth
                 service->setProperty("NativeLastAllocFailTailFmt",readReqWord(args.structureInput,0xe80),32);
                 service->setProperty("NativeLastAllocFailTailPitch",readReqWord(args.structureInput,0xe78),32);
                 service->setProperty("NativeLastAllocFailSurfDiag",surfDiag,32);
+#ifndef IGGT_NATIVE_HOST_TEST
+                if (service->allocFails<=16u) {
+                    char pname[32]={};
+                    proc_selfname(pname,sizeof(pname));
+                    IOLog("IntelGtNativeTest: allocFail #%u proc=%s kind=%#x sh=%#x opt=%#x len=%llu dims=%#x pitch=%u fmt=%#x diag=%#x\n",
+                          service->allocFails,pname,kind,readReqWord(args.structureInput,0x20),
+                          readReqWord(args.structureInput,0x24),(unsigned long long)rlen,
+                          readReqWord(args.structureInput,0x008),readReqWord(args.structureInput,0x070),
+                          readReqWord(args.structureInput,0x084),surfDiag);
+                }
+#endif
                 service->publishCounts();
             }
             return status(res);
@@ -1683,6 +1695,8 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool) {
 bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
     auto &plan=*renderPlan;
     auto rfail=[&](U32 site, U32 detail=0u) -> bool {
+        lastExecFailSite=site;
+        lastExecFailDetail=detail;
         setProperty("NativeLastExecFailSite",site,32);
         setProperty("NativeLastExecFailDetail",detail,32);
         return false;
@@ -2533,6 +2547,16 @@ IOReturn IOAccelIntelGtUserClient::submit(const Submission &request) {
             service->setProperty("NativeLastRejectReason",service->renderPlan->rejectReason,32);
             service->setProperty("NativeLastRejectDetail",service->renderPlan->rejectDetail,32);
         }
+#ifndef IGGT_NATIVE_HOST_TEST
+        if (service->submitRejects<=32u) {
+            char pname[32]={};
+            proc_selfname(pname,sizeof(pname));
+            IOLog("IntelGtNativeTest: reject #%u proc=%s tok=%#x nSub=%u rReason=%u rDet=%#x cReason=%u cDet=%#x flags=%#x\n",
+                  service->submitRejects,pname,rFirstTok,rNSub,
+                  service->renderPlan->rejectReason,service->renderPlan->rejectDetail,
+                  service->computePlan->rejectReason,service->computePlan->rejectDetail,request.flags);
+        }
+#endif
         service->publishCounts();
         return kIOReturnUnsupported;
     }
@@ -2546,6 +2570,14 @@ IOReturn IOAccelIntelGtUserClient::submit(const Submission &request) {
     if (!ok) {
         ++service->execFails;
         service->setProperty("NativeLastExecFailMode",U32(mode),32);
+#ifndef IGGT_NATIVE_HOST_TEST
+        if (service->execFails<=32u) {
+            char pname[32]={};
+            proc_selfname(pname,sizeof(pname));
+            IOLog("IntelGtNativeTest: execFail #%u proc=%s mode=%u site=%u det=%#x\n",
+                  service->execFails,pname,U32(mode),service->lastExecFailSite,service->lastExecFailDetail);
+        }
+#endif
         service->publishCounts();
         return kIOReturnIOError;
     }
