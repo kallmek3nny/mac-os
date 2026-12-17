@@ -499,6 +499,10 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107FullProbeReport610.hpp) else 
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVAmpereComputeSm86610.hpp) else (echo   ok   NVAmpereComputeSm86610.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107DeviceExport610.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107DeviceExport610.hpp) else (echo   ok   NVGa107DeviceExport610.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107CommandRing610.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107CommandRing610.hpp) else (echo   ok   NVGa107CommandRing610.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107UserClientV2610.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107UserClientV2610.hpp) else (echo   ok   NVGa107UserClientV2610.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspEvents610.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspEvents610.hpp) else (echo   ok   NVGspEvents610.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107GpuRuntime610.hpp

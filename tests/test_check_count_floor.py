@@ -2266,6 +2266,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_device_export610 20 checks, 0 failures
     "test_nv_ga107_device_export610": 20,
+    # GA107 per-channel GPFIFO & contiguous pushbuffer wrap-around ring allocator with strict
+    # hardware-fence retirement reclamation, fault poisoning, and RC eviction reset gating.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_command_ring610 20 checks, 0 failures
+    "test_nv_ga107_command_ring610": 20,
+    # Complete 24-selector (0..23) GA107 IOUserClient v2 dispatcher (DeviceDescriptor, Metal limits,
+    # TSG QoS, L2 cache flush, PCIe ASPM/speed, and laptop RTD3/GC6 deep sleep with GC6 gating).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_user_client_v2610 20 checks, 0 failures
+    "test_nv_ga107_user_client_v2610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

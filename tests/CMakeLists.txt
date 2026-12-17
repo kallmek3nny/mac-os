@@ -916,3 +916,7 @@ add_kext_test(test_nv_ga107_full_system_e2e test_nv_ga107_full_system_e2e.cpp)
 # Ampere SM 8.6 compute aperture/occupancy encoders and GA107 fixed-width device/Metal/IORegistry export ABI.
 add_kext_test(test_nv_ampere_compute_sm86610 test_nv_ampere_compute_sm86610.cpp)
 add_kext_test(test_nv_ga107_device_export610 test_nv_ga107_device_export610.cpp)
+
+# GA107 per-channel GPFIFO/pushbuffer wrap-around ring allocator and 24-selector IOUserClient v2 dispatcher.
+add_kext_test(test_nv_ga107_command_ring610 test_nv_ga107_command_ring610.cpp)
+add_kext_test(test_nv_ga107_user_client_v2610 test_nv_ga107_user_client_v2610.cpp)
