@@ -24,7 +24,7 @@ bool executeTransfer(const Transfer &op, const void *source, void *destination,
     const U32 srcPitch=op.srcPitch ? op.srcPitch : rowBytes;
     const U32 dstPitch=op.dstPitch ? op.dstPitch : rowBytes;
     if (!arena || capacity!=IGGT_FULL_ARENA_BYTES || !destination || !op.dst.id ||
-        !!source!=!!op.src.id || !rowBytes || !rows || (rowBytes%4) ||
+        !!source!=!!op.src.id || !rowBytes || !rows || (!source && (rowBytes%4)) ||
         dstPitch<rowBytes || (source && srcPitch<rowBytes)) return false;
     const U64 total=U64(rowBytes)*rows;
     if (!total || total>BlitPlan::MaxTransferBytes) return false;
@@ -95,7 +95,7 @@ bool executeTransferIO(const Transfer &op, const Storage<Mapping> &pool,
     const U32 srcPitch=op.srcPitch ? op.srcPitch : rowBytes;
     const U32 dstPitch=op.dstPitch ? op.dstPitch : rowBytes;
     const bool hasSrc=(op.src.id!=0u);
-    if (!arena || capacity!=IGGT_FULL_ARENA_BYTES || !op.dst.id || !rowBytes || !rows || (rowBytes%4) ||
+    if (!arena || capacity!=IGGT_FULL_ARENA_BYTES || !op.dst.id || !rowBytes || !rows || (!hasSrc && (rowBytes%4)) ||
         dstPitch<rowBytes || (hasSrc && srcPitch<rowBytes)) return false;
     const U64 total=U64(rowBytes)*rows;
     if (!total || total>BlitPlan::MaxTransferBytes) return false;

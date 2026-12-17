@@ -393,10 +393,11 @@ bool planBlitsEx(const void *list, U64 listBytes, const void *commands,
         outMeta=meta;
         return true;
     };
-    auto resolve=[&](U32 ref, U32 offset, U32 length, bool write, Range &range) {
+    auto resolve=[&](U32 ref, U32 offset, U32 length, bool write, U32 alignBytes, Range &range) {
         U32 id=0;
         ResourceMeta meta={};
-        if (!length || length>BlitPlan::MaxTransferBytes || length%32 || offset%4 ||
+        if (!length || length>BlitPlan::MaxTransferBytes ||
+            (alignBytes>1u && ((length%alignBytes) || (offset%alignBytes))) ||
             !resolveResource(ref,write,id,meta) || meta.isIOSurface ||
             offset>meta.length || length>meta.length-offset) return false;
         range={id,offset};
@@ -428,7 +429,7 @@ bool planBlitsEx(const void *list, U64 listBytes, const void *commands,
             op.fill=word(16);
             op.length=op.rowBytes=op.dstPitch=U32(len);
             op.rows=1;
-            if (!resolve(word(12),word(24),op.length,true,op.dst)) return false;
+            if (!resolve(word(12),word(24),op.length,true,4u,op.dst)) return false;
         } else if (token==0x30003 && size==112) {
             // word(12) carries cross-engine cache-flush flags (0x01 after render, 0x10 after compute).
             if ((word(12)&~0x1fu) || word(16) || word(20) || word(28)) return false;
@@ -447,8 +448,8 @@ bool planBlitsEx(const void *list, U64 listBytes, const void *commands,
                 if (len>BlitPlan::MaxTransferBytes) return false;
                 op.length=op.rowBytes=op.srcPitch=op.dstPitch=U32(len);
                 op.rows=1;
-                if (!resolve(word(32),word(40),op.length,false,op.src) ||
-                    !resolve(word(36),word(56),op.length,true,op.dst) || op.src.id==op.dst.id) return false;
+                if (!resolve(word(32),word(40),op.length,false,1u,op.src) ||
+                    !resolve(word(36),word(56),op.length,true,1u,op.dst) || op.src.id==op.dst.id) return false;
             } else if (mode==0x10000u || mode==0x20000u || mode==0x30000u) {
                 // Linear 2D buffer<->texture and texture<->texture rectangle copy
                 // (IOSurface-backed textures and linear buffer-backed textures).
@@ -466,7 +467,7 @@ bool planBlitsEx(const void *list, U64 listBytes, const void *commands,
                     dstX>dstW || copyW>dstW-dstX || dstY>dstH || copyH>dstH-dstY) return false;
                 const U64 rowBytes=U64(copyW)*bpp;
                 const U64 totalBytes=rowBytes*copyH;
-                if (!rowBytes || rowBytes>MaxTexturePitch || (rowBytes%4) ||
+                if (!rowBytes || rowBytes>MaxTexturePitch ||
                     totalBytes>BlitPlan::MaxTransferBytes ||
                     srcPitch<U64(srcW)*bpp || srcPitch>MaxTexturePitch ||
                     dstPitch<U64(dstW)*bpp || dstPitch>MaxTexturePitch) return false;

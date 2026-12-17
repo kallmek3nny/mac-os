@@ -873,6 +873,62 @@ void testService(IntelGtNativeTest &test) {
             test.gt->lastComputeReq=nullptr;
             assert((capHdC.flags & IGGT_FULL_COMPUTE_TEX_EXTENDED)!=0u &&
                    capHdC.groupCountY==1080u && capHdC.texWidth==1920u && capHdC.texHeight==1080u);
+
+            // Wave 16: 2-draw executeRender() deduplicates shared sampled texture + shared vsBuf/psBuf,
+            // plus byte-granular odd-width 13x5 R8Unorm subrect GPU copy via executeTransferIO!
+            {
+                auto *drp=new RenderPlan();
+                std::memset(drp,0,sizeof(*drp));
+                drp->valid=true; drp->drawCount=2u;
+                for (U32 k=0;k<2u;++k) {
+                    auto &dd=drp->draws[k];
+                    dd.targetID=rtId; dd.targetWidth=64; dd.targetHeight=32; dd.targetPitch=256;
+                    dd.targetBpp=4; dd.targetGenFormat=GenFmtBGRA8Unorm; dd.passStart=(k==0u); dd.doClear=(k==0u);
+                    dd.topology=4u; dd.vertexCount=3u; dd.instanceCount=1u;
+                    dd.vsBufID=a64Id; dd.vsBufOffset=0u; dd.vsBufBytes=256u; dd.vsBufBti=1u;
+                    dd.psBufID[0]=drvId; dd.psBufOffset[0]=0u; dd.psBufBytes[0]=256u;
+                    dd.psTexID=tex0Id; dd.psTexWidth=32; dd.psTexHeight=32; dd.psTexPitch=128;
+                    dd.psTexBpp=4; dd.psTexGenFormat=GenFmtBGRA8Unorm; dd.psTexBti=1u;
+                    dd.samplerFilter=1u; dd.samplerAddrMode=2u;
+                    dd.sbeAttrs=2u; dd.vsConstGrfs=2u; dd.psConstGrfs=0u;
+                    dd.vsBytes=16u; dd.psBytes=16u; dd.vs[0]=0x71; dd.ps[0]=0x72;
+                }
+                IgGtTranslateJob dVsJ={}, dPsJ={};
+                dVsJ.stage=IGGT_TRANS_STAGE_VS; dVsJ.gen11Bytes=16u; dVsJ.constGrfs=2u; dVsJ.sbeAttrs=2u;
+                dVsJ.vsBufBaseVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+0x100000u; dVsJ.vsBufBti=1u;
+                std::memcpy(dVsJ.gen11,drp->draws[0].vs,16u);
+                dPsJ.stage=IGGT_TRANS_STAGE_PS; dPsJ.gen11Bytes=16u; dPsJ.constGrfs=0u; dPsJ.sbeAttrs=2u;
+                dPsJ.psTexBti=1u; dPsJ.curbeDwords=2u;
+                dPsJ.curbe[0]=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+0x100100u; // deduped after 256B vsBuf!
+                std::memcpy(dPsJ.gen11,drp->draws[0].ps,16u);
+                seedCache(dVsJ,0u); seedCache(dPsJ,0u);
+                *test.renderPlan=*drp;
+                const U32 hitsBefore=test.cacheHits;
+                test.gt->lastRenderReq=captured;
+                assert(test.executeRender(pool));
+                test.gt->lastRenderReq=nullptr;
+                assert(test.cacheHits==hitsBefore+4u); // BOTH draws hit exact same vsBufVa/psBufVa cache entries!
+                assert(captured->drawCount==2u &&
+                       captured->draws[0].texOffset==0u && captured->draws[1].texOffset==0u &&
+                       captured->flushTexBytes==4096u); // 32x32 BGRA8 staged ONCE, not twice!
+                delete drp;
+
+                // Odd-width 13x5 R8Unorm subrect copy via executeTransferIO (rowBytes=13, non-4B multiple!)
+                unsigned char oddSrc[5*16]={}, oddDst[64*8]={};
+                for (U32 y=0;y<5;++y) for (U32 x=0;x<13;++x) oddSrc[y*16+x]=static_cast<unsigned char>(0x20u+y*13u+x);
+                std::memset(oddDst,0xEE,sizeof(oddDst));
+                assert(pool.writeData(vb0Id,0u,oddSrc,sizeof(oddSrc)));
+                assert(pool.writeData(vb1Id,0u,oddDst,sizeof(oddDst)));
+                test.work->plan={};
+                test.work->plan.count=1u;
+                test.work->plan.ops[0]={{vb0Id,0u},{vb1Id,64u+5u},13u*5u,0u,13u,5u,16u,64u};
+                assert(test.execute(pool));
+                assert(pool.readData(vb1Id,0u,oddDst,sizeof(oddDst)));
+                for (U32 y=0;y<5;++y) {
+                    assert(!std::memcmp(oddDst+(1u+y)*64u+5u,oddSrc+y*16u,13u));
+                    assert(oddDst[(1u+y)*64u+4u]==0xEEu && oddDst[(1u+y)*64u+18u]==0xEEu);
+                }
+            }
             delete mrp;
             for (U32 rid : {vb0Id,vb1Id,ibId,hdCompTexId}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }
         }

@@ -118,6 +118,40 @@ static void testTransfers() {
     tcmd[27]=0x30000; tcmd[29]=8; tcmd[30]=4; tcmd[31]=16; tcmd[32]=8; tcmd[33]=32; tcmd[34]=16;
     assert(planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),metaOf,noDriver,plan) && plan.count==1);
     assert(plan.ops[0].src.offset==4*256+8*4 && plan.ops[0].dst.offset==8*256+16*4);
+    // Wave 16: small 16B buffer fill, 13B unaligned buffer copy, and odd-width 13x7 R8Unorm glyph atlas subrect blit!
+    {
+        U32 sFillCmd[]={
+            0x10000,28,0,0,0,0,0,
+            0x30002,48,0,16,0x12345678,16384,20,4,0,0,4,1, // 4 dwords = 16 bytes @ off=20!
+            0x30003,112,0,0,0,0,0,0,16,24, 3,13,2,13, 5,13,2,13, GenFmtR8Uint,0x10000,
+            0,0,0,0,0,0,13,1, // 13-byte unaligned buffer copy (off 3 -> off 5)!
+            0x10001,40,0,56,1,0,0,0,0,0
+        };
+        assert(planBlits(list,sizeof(list),sFillCmd,sizeof(sFillCmd),sizeOf,plan) && plan.count==2);
+        assert(plan.ops[0].length==16u && plan.ops[0].dst.offset==20u && plan.ops[0].fill==0x12345678u);
+        assert(plan.ops[1].length==13u && plan.ops[1].src.offset==3u && plan.ops[1].dst.offset==5u);
+        sFillCmd[13]=22; // unaligned 2-byte offset for 32-bit fill must still refuse!
+        assert(!planBlits(list,sizeof(list),sFillCmd,sizeof(sFillCmd),sizeOf,plan));
+        // Odd-width 13x7 R8Unorm glyph atlas subrect copy (rowBytes=13, bpp=1)
+        auto metaR8=[](U32 id)->ResourceMeta {
+            if (id==10) return {16384,0,0,0,0,0,true,false,false};
+            if (id==8)  return {4096,64,64,64,1,GenFmtR8Unorm,true,false,false};
+            return {};
+        };
+        U32 r8List[98]={4,0,1,0x80000188,5,0,0,180,4,4};
+        r8List[10]=11; r8List[32]=12; r8List[54]=10; r8List[76]=8;
+        r8List[60]=16384; r8List[82]=4096; r8List[72]=0x14; r8List[94]=0x15;
+        U32 r8Cmd[]={
+            0x10000,28,0,0,0,0,0,
+            0x30003,112,0,0,0,0,0,0,
+            16,24, 7,13,7,16, 0,64,64,64,
+            GenFmtR8Unorm,0x00010000,0x00010000,0, 0,0, 5,3, 13,7,
+            0x10001,40,0,56,1,0,0,0,0,0
+        };
+        assert(planBlitsEx(r8List,sizeof(r8List),r8Cmd,sizeof(r8Cmd),metaR8,noDriver,plan) && plan.count==1);
+        assert(plan.ops[0].rowBytes==13u && plan.ops[0].rows==7u &&
+               plan.ops[0].src.offset==7u && plan.ops[0].dst.offset==3u*64u+5u);
+    }
     // Same-surface overlap refused!
     tlist[76]=8;
     assert(!planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),metaOf,noDriver,plan));

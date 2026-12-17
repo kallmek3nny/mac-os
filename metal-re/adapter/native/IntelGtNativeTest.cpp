@@ -54,13 +54,15 @@ struct Guard {
 struct ShaderCacheEntry {
     bool valid;
     U64 hashLo, hashHi;
+    U64 lastUsed;
     U32 stage, gen11Bytes, gen12Bytes, replyFlags;
     unsigned char gen12[IGGT_TRANS_MAX_SHADER_BYTES];
 };
 
 struct ShaderCache {
-    enum : U32 { Slots = 128 };
+    enum : U32 { Slots = 256 };
     U32 nextVictim;
+    U64 lruClock;
     ShaderCacheEntry entries[Slots];
 };
 
@@ -1291,8 +1293,9 @@ bool IntelGtNativeTest::translateShader(const IgGtTranslateJob &job, unsigned ch
 
     Guard tguard(transGate);
     for (U32 i=0;i<ShaderCache::Slots;++i) {
-        const auto &e=shaderCache->entries[i];
+        auto &e=shaderCache->entries[i];
         if (e.valid && e.hashLo==hLo && e.hashHi==hHi && e.stage==job.stage && e.gen11Bytes==job.gen11Bytes) {
+            e.lastUsed=++shaderCache->lruClock;
             bcopy(e.gen12,outBin,e.gen12Bytes);
             outBytes=e.gen12Bytes;
             if (outReplyFlags) *outReplyFlags=e.replyFlags;
@@ -1334,10 +1337,17 @@ bool IntelGtNativeTest::translateShader(const IgGtTranslateJob &job, unsigned ch
     outBytes=jobOutBytes;
     if (outReplyFlags) *outReplyFlags=rFlags;
     ++cacheMisses;
-    auto &slot=shaderCache->entries[shaderCache->nextVictim++ % ShaderCache::Slots];
+    U32 victim=0u;
+    U64 oldest=~0ULL;
+    for (U32 i=0;i<ShaderCache::Slots;++i) {
+        if (!shaderCache->entries[i].valid) { victim=i; break; }
+        if (shaderCache->entries[i].lastUsed<oldest) { oldest=shaderCache->entries[i].lastUsed; victim=i; }
+    }
+    auto &slot=shaderCache->entries[victim];
     slot.valid=true;
     slot.hashLo=hLo;
     slot.hashHi=hHi;
+    slot.lastUsed=++shaderCache->lruClock;
     slot.stage=job.stage;
     slot.gen11Bytes=job.gen11Bytes;
     slot.gen12Bytes=outBytes;
@@ -1664,10 +1674,9 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             vsBufVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+vsBufCursor;
             vsBufCursor=(vsBufCursor+unpackedBytes+63u)&~63u;
         } else if (src.vsBufID && src.vsBufBytes) {
-            if (!pool.sizeOf(src.vsBufID) || vsBufCursor+src.vsBufBytes>IGGT_FULL_DATA_BYTES) return false;
-            vsBufArenaOffs[d]=vsBufCursor;
-            vsBufVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+vsBufCursor;
-            vsBufCursor=(vsBufCursor+src.vsBufBytes+63u)&~63u;
+            if (!pool.sizeOf(src.vsBufID) ||
+                !allocA64Arena(src.vsBufID,src.vsBufOffset,src.vsBufBytes,vsBufCursor,vsBufArenaOffs[d])) return false;
+            vsBufVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+vsBufArenaOffs[d];
         }
         for (U32 ai=0;ai<src.vsA64Count && ai<RenderDrawPlan::MaxA64Bufs;++ai) {
             if (!allocA64Arena(src.vsA64BufID[ai],src.vsA64BufOff[ai],src.vsA64BufBytes[ai],
@@ -1680,10 +1689,9 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         U32 psBufVa[2]={0u,0u};
         for (U32 pb=0;pb<2u;++pb) {
             if (src.psBufID[pb] && src.psBufBytes[pb]) {
-                if (vsBufCursor+src.psBufBytes[pb]>IGGT_FULL_DATA_BYTES) return false;
-                psBufArenaOffs[d][pb]=vsBufCursor;
-                psBufVa[pb]=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+vsBufCursor;
-                vsBufCursor=(vsBufCursor+src.psBufBytes[pb]+63u)&~63u;
+                if (!allocA64Arena(src.psBufID[pb],src.psBufOffset[pb],src.psBufBytes[pb],
+                                   vsBufCursor,psBufArenaOffs[d][pb])) return false;
+                psBufVa[pb]=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+psBufArenaOffs[d][pb];
             }
         }
         // Translate VS
@@ -1751,8 +1759,15 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 passDepth=true;
         bool useExtTex=false;
         if (!passDepth) {
+            struct EstKey { U32 tid, toff, tw, th, tfmt; };
+            EstKey seenEst[16]={};
+            U32 seenEstCnt=0;
             U64 estTex=0;
-            auto accTex=[&](U32 tw, U32 th, U32 tbppIn) {
+            auto accTex=[&](U32 tid, U32 toff, U32 tw, U32 th, U32 tbppIn, U32 tfmt) {
+                for (U32 k=0;k<seenEstCnt;++k)
+                    if (seenEst[k].tid==tid && seenEst[k].toff==toff &&
+                        seenEst[k].tw==tw && seenEst[k].th==th && seenEst[k].tfmt==tfmt) return;
+                if (seenEstCnt<16u) seenEst[seenEstCnt++]={tid,toff,tw,th,tfmt};
                 const U32 tbpp=tbppIn ? tbppIn : 4u;
                 const U32 ap=(tw*tbpp+63u)&~63u;
                 if (tw>IGGT_FULL_MAX_TEX_DIM || th>IGGT_FULL_MAX_TEX_DIM) useExtTex=true;
@@ -1760,9 +1775,11 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             };
             for (U32 d=pStart;d<pEnd;++d) {
                 const auto &s=plan.draws[d];
-                if (s.psTexID) accTex(s.psTexWidth,s.psTexHeight,s.psTexBpp);
-                for (U32 et=0;et<s.psExtraTexCount && et<3u;++et)
-                    accTex(s.psExtraTex[et].width,s.psExtraTex[et].height,s.psExtraTex[et].bpp);
+                if (s.psTexID) accTex(s.psTexID,s.psTexOffset,s.psTexWidth,s.psTexHeight,s.psTexBpp,s.psTexGenFormat);
+                for (U32 et=0;et<s.psExtraTexCount && et<3u;++et) {
+                    const auto &ex=s.psExtraTex[et];
+                    accTex(ex.id,ex.offset,ex.width,ex.height,ex.bpp,ex.genFormat);
+                }
             }
             if (estTex>IGGT_FULL_TEX_BYTES) useExtTex=true;
         }
@@ -1796,6 +1813,9 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         }
         U32 codeCursor=IGGT_FULL_CUSTOM_CODE_MIN;
         U32 texCursor=0;
+        struct StagedTex { U32 tid, toff, tw, th, tpitch, tbpp, tfmt; bool tTileY; U32 outOff, outW, outH, outPitch; };
+        StagedTex stagedTex[16]={};
+        U32 stagedTexCnt=0;
         U32 vertCursor=0;
         U32 maxVsBufEnd=VsBufArenaStart;
         auto *verts=reinterpret_cast<U32 *>(base+IGGT_FULL_DATA_OFFSET);
@@ -2104,8 +2124,16 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             }
             auto stageTex=[&](U32 tid, U32 toff, U32 tw, U32 th, U32 tpitch, U32 tbppIn, U32 tfmt, bool tTileY,
                               U32 &outOff, U32 &outW, U32 &outH, U32 &outPitch, U32 &outFmt) -> bool {
-                const U32 txLen=pool.sizeOf(tid);
                 const U32 tbpp=tbppIn ? tbppIn : 4u;
+                for (U32 k=0;k<stagedTexCnt;++k) {
+                    const auto &st=stagedTex[k];
+                    if (st.tid==tid && st.toff==toff && st.tw==tw && st.th==th &&
+                        st.tpitch==tpitch && st.tbpp==tbpp && st.tfmt==tfmt && st.tTileY==tTileY) {
+                        outOff=st.outOff; outW=st.outW; outH=st.outH; outPitch=st.outPitch; outFmt=tfmt;
+                        return true;
+                    }
+                }
+                const U32 txLen=pool.sizeOf(tid);
                 const U64 srcNeeded=tTileY
                     ? U64((th+31u)&~31u)*tpitch
                     : (U64(th-1u)*tpitch+U64(tw)*tbpp);
@@ -2144,6 +2172,8 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                                                   externalScratch,ExternalScratchBytes)) return false;
                 }
                 outOff=texCursor; outW=dstW; outH=dstH; outPitch=alignedPitch; outFmt=tfmt;
+                if (stagedTexCnt<16u)
+                    stagedTex[stagedTexCnt++]={tid,toff,tw,th,tpitch,tbpp,tfmt,tTileY,outOff,outW,outH,outPitch};
                 texCursor=(texCursor+U32(texBytes)+63u)&~63u;
                 return true;
             };
