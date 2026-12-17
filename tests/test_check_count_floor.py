@@ -2186,6 +2186,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_xid_policy610 20 checks, 0 failures
     "test_nv_ga107_xid_policy610": 20,
+    # FERMI_TWOD_A (0x902D) hardware 2D format-converting/Linear<->Blocklinear/32.32 fixed-point
+    # POINT & BILINEAR stretch blit, 2D clip, and solid rectangle fill engine on GR0 subchannel 3.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_fermi_2d_blit610 20 checks, 0 failures
+    "test_nv_fermi_2d_blit610": 20,
+    # Live GA107 GPU marketing/short name strings, 16B SHA-1 UUID, 64-bit PTIMER + lowest-jitter
+    # GPU<->CPU timestamp correlation, and SM 8.6 GPC/TPC/ROP floorplan queries.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_gpu_identity_timer610 20 checks, 0 failures
+    "test_nv_ga107_gpu_identity_timer610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

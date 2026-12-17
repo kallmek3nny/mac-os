@@ -469,6 +469,10 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107ContextManager610.hpp) else (
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107IntrVectors610.hpp) else (echo   ok   NVGa107IntrVectors610.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107XidPolicy610.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107XidPolicy610.hpp) else (echo   ok   NVGa107XidPolicy610.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVFermi2dBlit610.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVFermi2dBlit610.hpp) else (echo   ok   NVFermi2dBlit610.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107GpuIdentityTimer610.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107GpuIdentityTimer610.hpp) else (echo   ok   NVGa107GpuIdentityTimer610.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspEvents610.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspEvents610.hpp) else (echo   ok   NVGspEvents610.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107GpuRuntime610.hpp
