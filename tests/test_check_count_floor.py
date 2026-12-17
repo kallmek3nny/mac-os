@@ -2281,6 +2281,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_iokit_v2_end_to_end 20 checks, 0 failures
     "test_nv_ga107_iokit_v2_end_to_end": 20,
+    # Live GA107 supported hardware classlist audit (0x00800292), subdevice/brand discovery,
+    # FIFO caps V2 + GR context save props + latency buffers, and per-engine runlist stop/start.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_class_list_fifo610 20 checks, 0 failures
+    "test_nv_ga107_class_list_fifo610": 20,
+    # NV0041 per-allocation GPU L2 cache flush, backing page-size validation, GDDR6 framebuffer
+    # compression-tag coverage & acquire/release, and owner debug tagging (SET_TAG/GET_TAG).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_surface_mem_ctrl610 20 checks, 0 failures
+    "test_nv_ga107_surface_mem_ctrl610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on
