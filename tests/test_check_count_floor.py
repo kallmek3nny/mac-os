@@ -2077,6 +2077,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ampere_tex_sampler610 21 checks, 0 failures
     "test_nv_ampere_tex_sampler610": 21,
+    # 610.57.04 NV2080 Perf P-state, boost, AC/battery power source, aux power state, and
+    # THERMAL_SYSTEM_EXECUTE_V2 4-instruction batch GPU temperature telemetry controller.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_perf_thermal610 20 checks, 0 failures
+    "test_nv_ga107_perf_thermal610": 20,
+    # Ampere 0xC797 shader stage binding, shader local memory, inline 16-dword CB uniform
+    # upload, shader cache invalidation, and fenced textured 3D render-pass executor.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ampere_pipeline610 20 checks, 0 failures
+    "test_nv_ampere_pipeline610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on
