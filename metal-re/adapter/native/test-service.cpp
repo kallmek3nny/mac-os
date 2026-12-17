@@ -334,6 +334,10 @@ static int method(IOUserClient *p,U32 selector,const void *in,U32 bytes,void *ou
     args.scalarInput=scalar; args.scalarInputCount=!!scalar;
     return p->externalMethod(selector,&args);
 }
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wframe-larger-than"
+#endif
 void testService(IntelGtNativeTest &test) {
     openClient(test,0,false);
     for (int i : {1,2}) {
@@ -907,8 +911,11 @@ void testService(IntelGtNativeTest &test) {
                 test.gt->lastRenderReq=captured;
                 assert(test.executeRender(pool));
                 test.gt->lastRenderReq=nullptr;
-                assert(test.cacheHits==hitsBefore+4u); // BOTH draws hit exact same vsBufVa/psBufVa cache entries!
+                assert(test.cacheHits==hitsBefore+2u); // Draw 1 reuses Draw 0 via per-submission code-heap dedup!
                 assert(captured->drawCount==2u &&
+                       captured->draws[0].vsCodeOffset==captured->draws[1].vsCodeOffset &&
+                       captured->draws[0].psCodeOffset==captured->draws[1].psCodeOffset &&
+                       captured->flushCodeBytes==128u && // 1 VS (64B aligned) + 1 PS (64B aligned), NOT 256B!
                        captured->draws[0].texOffset==0u && captured->draws[1].texOffset==0u &&
                        captured->flushTexBytes==4096u); // 32x32 BGRA8 staged ONCE, not twice!
                 delete drp;
@@ -965,6 +972,9 @@ void testService(IntelGtNativeTest &test) {
     assert(!test.properties["NativeOpenClients"] && !test.properties["NativeStoragePools"]);
     assert(!mappings && !references && !readOnlyMaps && !slotMask && releases==3);
 }
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
 
 int main(int argc,char **argv) {
 #ifdef __APPLE__

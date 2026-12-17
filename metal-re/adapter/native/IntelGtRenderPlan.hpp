@@ -100,6 +100,10 @@ struct RenderPlan {
     U32 drawCount;
     RenderDrawPlan draws[MaxDraws];
     // Heap-resident parser & execution scratch (keeps kernel stack frames well below 2 KiB):
+    struct StagedA64  { U32 bid, boff, blen, arenaOff; };
+    struct StagedTex  { U32 tid, toff, tw, th, tpitch, tbpp, tfmt; bool tTileY; U32 outOff, outW, outH, outPitch; };
+    struct StagedCode { U64 hLo, hHi; U32 stage, localOff, arenaOff, len, rFlags; };
+    struct EstTexKey  { U32 tid, toff, tw, th, tfmt; };
     StatePatch statePatches[64];
     RtPatch    rtPatches[128];
     SurfBind   vsBufBinds[128];
@@ -108,13 +112,28 @@ struct RenderPlan {
     BufPatch   hwVbPatches[64];
     BufPatch   ibPatches[64];
     BufPatch   clearVbs[64];
+    U32        parseVsConst[64];
+    U32        parsePsConst[128];
+    U32        parseVbStrides[32];
+    U32        parseVbPatchSlot[32];
+    U32        parseVbPatchOff[32];
+    bool       parseVbHasPatch[32];
     U32        execVsBufOffs[MaxDraws];
     U32        execVsA64Offs[MaxDraws][RenderDrawPlan::MaxA64Bufs];
     U32        execPsA64Offs[MaxDraws][RenderDrawPlan::MaxA64Bufs];
     U32        execPsBufOffs[MaxDraws][2];
+    U32        execVsCodeIdx[MaxDraws];
+    U32        execPsCodeIdx[MaxDraws];
     U32        execVsCodeOffs[MaxDraws], execVsCodeLens[MaxDraws];
     U32        execPsCodeOffs[MaxDraws], execPsCodeLens[MaxDraws];
     U32        execPsReplyFlags[MaxDraws];
+    StagedA64  execStagedA64[32];
+    StagedTex  execStagedTex[32];
+    StagedCode execStagedCode[64];
+    EstTexKey  execEstTex[32];
+    U32        execVsConstRebased[64];
+    U32        execPsConstRebased[128];
+    unsigned char execVtxLocal[256];
     bool valid;
 };
 
@@ -573,10 +592,19 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
         bool curDepthTest = false, curDepthWrite = false;
         U32 curDepthCmp = 0u, curClearDepthBits = 0x3f800000u;
         U32 curVsConstGrfs = 0u, curPsConstGrfs = 0u;
-        U32 curVsConst[64] = {}, curPsConst[128] = {};
-        U32 curVbStride = 0u, curVbStrides[32] = {}, curIbFormat = 0u;
-        U32 curVbPatchSlot[32] = {}, curVbPatchOff[32] = {};
-        bool curVbHasPatch[32] = {};
+        auto *curVsConst = out.parseVsConst;
+        auto *curPsConst = out.parsePsConst;
+        __builtin_memset(curVsConst, 0, sizeof(out.parseVsConst));
+        __builtin_memset(curPsConst, 0, sizeof(out.parsePsConst));
+        U32 curVbStride = 0u, curIbFormat = 0u;
+        auto *curVbStrides = out.parseVbStrides;
+        auto *curVbPatchSlot = out.parseVbPatchSlot;
+        auto *curVbPatchOff = out.parseVbPatchOff;
+        auto *curVbHasPatch = out.parseVbHasPatch;
+        __builtin_memset(curVbStrides, 0, sizeof(out.parseVbStrides));
+        __builtin_memset(curVbPatchSlot, 0, sizeof(out.parseVbPatchSlot));
+        __builtin_memset(curVbPatchOff, 0, sizeof(out.parseVbPatchOff));
+        __builtin_memset(curVbHasPatch, 0, sizeof(out.parseVbHasPatch));
         U32 curVeCount = 0u, curVeVbIdx = 0u;
         U32 curVeVbIdxs[RenderDrawPlan::MaxHwElems] = {};
         HwVertexElem curVe[RenderDrawPlan::MaxHwElems] = {};
@@ -915,8 +943,8 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     dr.psAttrStartGrf = psAttrStartGrf;
                     dr.vsConstGrfs    = curVsConstGrfs;
                     dr.psConstGrfs    = curPsConstGrfs;
-                    __builtin_memcpy(dr.vsConstBits, curVsConst, sizeof(curVsConst));
-                    __builtin_memcpy(dr.psConstBits, curPsConst, sizeof(curPsConst));
+                    __builtin_memcpy(dr.vsConstBits, curVsConst, sizeof(out.parseVsConst));
+                    __builtin_memcpy(dr.psConstBits, curPsConst, sizeof(out.parsePsConst));
                     // Detect any 64-bit client GPU VAs embedded in vsConstBits or psConstBits!
                     auto scanA64Consts = [&](const U32 *words, U32 grfs,
                                              U32 *outID, U32 *outOff, U32 *outBytes, U32 *outQ, U32 &outCnt) -> bool {

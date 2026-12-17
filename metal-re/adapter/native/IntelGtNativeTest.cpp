@@ -1636,10 +1636,13 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         return true;
     };
 
-    // Pre-assign per-pass VS/PS buffer offsets & translate all VS/PS shaders BEFORE acquiring the GPU arena.
-    struct StagedA64 { U32 bid, boff, blen, arenaOff; };
-    StagedA64 stagedA64[32]={};
+    // Pre-assign per-pass VS/PS buffer offsets & translate all unique VS/PS shaders BEFORE acquiring the GPU arena.
+    auto *stagedA64=plan.execStagedA64;
     U32 stagedA64Cnt=0;
+    auto *stagedCode=plan.execStagedCode;
+    U32 stagedCodeCnt=0;
+    auto *vsCodeIdx=plan.execVsCodeIdx;
+    auto *psCodeIdx=plan.execPsCodeIdx;
     auto allocA64Arena=[&](U32 bid, U32 boff, U32 blen, U32 &vsCursor, U32 &outOff) -> bool {
         if (!bid || !blen) return false;
         for (U32 k=0;k<stagedA64Cnt;++k) {
@@ -1652,6 +1655,29 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         outOff=vsCursor;
         vsCursor=(vsCursor+blen+63u)&~63u;
         if (stagedA64Cnt<32u) stagedA64[stagedA64Cnt++]={bid,boff,blen,outOff};
+        return true;
+    };
+    auto translateDedup=[&](const IgGtTranslateJob &job, U32 &outCodeIdx, U32 &outOff, U32 &outLen, U32 &outFlags) -> bool {
+        U64 hLo=0, hHi=0;
+        hashTranslateJob(job,hLo,hHi);
+        for (U32 k=0;k<stagedCodeCnt;++k) {
+            const auto &sc=stagedCode[k];
+            if (sc.stage==job.stage && sc.hLo==hLo && sc.hHi==hHi) {
+                outCodeIdx=k; outOff=sc.localOff; outLen=sc.len; outFlags=sc.rFlags;
+                return true;
+            }
+        }
+        U32 len=0, rf=0;
+        if (localCodeCursor+IGGT_TRANS_MAX_SHADER_BYTES>RenderCodeBufBytes ||
+            !translateShader(job,renderCodeBuf+localCodeCursor,len,&rf)) return false;
+        outOff=localCodeCursor; outLen=len; outFlags=rf;
+        localCodeCursor=(localCodeCursor+len+63u)&~63u;
+        if (stagedCodeCnt<64u) {
+            outCodeIdx=stagedCodeCnt;
+            stagedCode[stagedCodeCnt++]={hLo,hHi,job.stage,outOff,0u,outLen,outFlags};
+        } else {
+            outCodeIdx=~0u;
+        }
         return true;
     };
     U32 vsBufCursor=VsBufArenaStart;
@@ -1694,7 +1720,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 psBufVa[pb]=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+psBufArenaOffs[d][pb];
             }
         }
-        // Translate VS
+        // Translate VS (deduplicated within submission)
         bzero(scratchJob,sizeof(IgGtTranslateJob));
         scratchJob->stage=IGGT_TRANS_STAGE_VS;
         scratchJob->gen11Bytes=src.vsBytes;
@@ -1706,14 +1732,10 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         scratchJob->reserved[1]=src.hwElemCount;
         scratchJob->reserved[2]=src.hwElemMask;
         bcopy(src.vs,scratchJob->gen11,src.vsBytes);
-        U32 vsLen=0;
-        if (localCodeCursor+IGGT_TRANS_MAX_SHADER_BYTES>RenderCodeBufBytes ||
-            !translateShader(*scratchJob,renderCodeBuf+localCodeCursor,vsLen)) return false;
-        vsCodeOffs[d]=localCodeCursor;
-        vsCodeLens[d]=vsLen;
-        localCodeCursor=(localCodeCursor+vsLen+63u)&~63u;
+        U32 vsFlagsUnused=0;
+        if (!translateDedup(*scratchJob,vsCodeIdx[d],vsCodeOffs[d],vsCodeLens[d],vsFlagsUnused)) return false;
 
-        // Translate PS (pack up to 4 Apple texture BTIs into scratchJob->psTexBti!)
+        // Translate PS (pack up to 4 Apple texture BTIs into scratchJob->psTexBti; deduplicated within submission)
         bzero(scratchJob,sizeof(IgGtTranslateJob));
         scratchJob->stage=IGGT_TRANS_STAGE_PS;
         scratchJob->gen11Bytes=src.psBytes;
@@ -1729,13 +1751,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         scratchJob->curbe[0]=psBufVa[0];
         scratchJob->curbe[1]=psBufVa[1];
         bcopy(src.ps,scratchJob->gen11,src.psBytes);
-        U32 psLen=0, rFlags=0;
-        if (localCodeCursor+IGGT_TRANS_MAX_SHADER_BYTES>RenderCodeBufBytes ||
-            !translateShader(*scratchJob,renderCodeBuf+localCodeCursor,psLen,&rFlags)) return false;
-        psCodeOffs[d]=localCodeCursor;
-        psCodeLens[d]=psLen;
-        psReplyFlags[d]=rFlags;
-        localCodeCursor=(localCodeCursor+psLen+63u)&~63u;
+        if (!translateDedup(*scratchJob,psCodeIdx[d],psCodeOffs[d],psCodeLens[d],psReplyFlags[d])) return false;
     }
 
     SInt32 slot=-1;
@@ -1759,15 +1775,14 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 passDepth=true;
         bool useExtTex=false;
         if (!passDepth) {
-            struct EstKey { U32 tid, toff, tw, th, tfmt; };
-            EstKey seenEst[16]={};
+            auto *seenEst=plan.execEstTex;
             U32 seenEstCnt=0;
             U64 estTex=0;
             auto accTex=[&](U32 tid, U32 toff, U32 tw, U32 th, U32 tbppIn, U32 tfmt) {
                 for (U32 k=0;k<seenEstCnt;++k)
                     if (seenEst[k].tid==tid && seenEst[k].toff==toff &&
                         seenEst[k].tw==tw && seenEst[k].th==th && seenEst[k].tfmt==tfmt) return;
-                if (seenEstCnt<16u) seenEst[seenEstCnt++]={tid,toff,tw,th,tfmt};
+                if (seenEstCnt<32u) seenEst[seenEstCnt++]={tid,toff,tw,th,tfmt};
                 const U32 tbpp=tbppIn ? tbppIn : 4u;
                 const U32 ap=(tw*tbpp+63u)&~63u;
                 if (tw>IGGT_FULL_MAX_TEX_DIM || th>IGGT_FULL_MAX_TEX_DIM) useExtTex=true;
@@ -1812,22 +1827,33 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             }
         }
         U32 codeCursor=IGGT_FULL_CUSTOM_CODE_MIN;
+        for (U32 k=0;k<stagedCodeCnt;++k) stagedCode[k].arenaOff=0u;
         U32 texCursor=0;
-        struct StagedTex { U32 tid, toff, tw, th, tpitch, tbpp, tfmt; bool tTileY; U32 outOff, outW, outH, outPitch; };
-        StagedTex stagedTex[16]={};
+        auto *stagedTex=plan.execStagedTex;
         U32 stagedTexCnt=0;
         U32 vertCursor=0;
         U32 maxVsBufEnd=VsBufArenaStart;
         auto *verts=reinterpret_cast<U32 *>(base+IGGT_FULL_DATA_OFFSET);
         renderReq->drawCount=pEnd-pStart;
 
+        auto stageArenaCode=[&](U32 codeIdx, U32 localOff, U32 len, U32 &outArenaOff) -> bool {
+            if (codeIdx<stagedCodeCnt && stagedCode[codeIdx].arenaOff) {
+                outArenaOff=stagedCode[codeIdx].arenaOff;
+                return true;
+            }
+            const U32 aligned=(len+63u)&~63u;
+            if (codeCursor+aligned>IGGT_FULL_CODE_BYTES) return false;
+            outArenaOff=codeCursor;
+            bcopy(renderCodeBuf+localOff,base+IGGT_FULL_CODE_OFFSET+outArenaOff,len);
+            codeCursor+=aligned;
+            if (codeIdx<stagedCodeCnt) stagedCode[codeIdx].arenaOff=outArenaOff;
+            return true;
+        };
+
         for (U32 d=pStart;d<pEnd && ok;++d) {
             const auto &src=plan.draws[d];
             const U32 localIdx=d-pStart;
-            const U32 vsOff=codeCursor;
-            const U32 vsAligned=(vsCodeLens[d]+63u)&~63u;
-            const U32 psOff=vsOff+vsAligned;
-            const U32 psAligned=(psCodeLens[d]+63u)&~63u;
+            U32 vsOff=0u, psOff=0u;
             const U32 instCnt=src.instanceCount ? src.instanceCount : 1u;
             bool hasRestart=false; U32 stripTris=0u;
             if (!inspectStrip(src,hasRestart,stripTris)) { ok=false; break; }
@@ -1836,12 +1862,11 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             const U64 emitted64=U64(perInstVerts)*instCnt;
             const U32 emittedVerts=(emitted64<=IGGT_FULL_MAX_VERTICES) ? U32(emitted64) : 0u;
             const U32 outTopo=unrollStrip ? 4u : src.topology;
-            if (!emittedVerts || psOff+psAligned>IGGT_FULL_CODE_BYTES ||
+            if (!emittedVerts ||
+                !stageArenaCode(vsCodeIdx[d],vsCodeOffs[d],vsCodeLens[d],vsOff) ||
+                !stageArenaCode(psCodeIdx[d],psCodeOffs[d],psCodeLens[d],psOff) ||
                 vertCursor>IGGT_FULL_MAX_VERTICES || emittedVerts>IGGT_FULL_MAX_VERTICES-vertCursor ||
                 (vertCursor+emittedVerts)*32u>VsBufArenaStart) { ok=false; break; }
-            bcopy(renderCodeBuf+vsCodeOffs[d],base+IGGT_FULL_CODE_OFFSET+vsOff,vsCodeLens[d]);
-            bcopy(renderCodeBuf+psCodeOffs[d],base+IGGT_FULL_CODE_OFFSET+psOff,psCodeLens[d]);
-            codeCursor=psOff+psAligned;
 
             const unsigned char *ibPtr=nullptr;
             const U32 restartVal=(src.ibFormat==2u) ? 0xFFFFFFFFu : 0xFFFFu;
@@ -1906,12 +1931,12 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 const U32 vs=(el.vbSlot<activeVbCount) ? el.vbSlot : 0u;
                 const auto &vb=activeVbs[vs];
                 if (!vb.stride || U64(idx+1u)*vb.stride>vb.bytes) return false;
-                unsigned char vtxLocal[256];
+                auto *vtxLocal=plan.execVtxLocal;
                 const unsigned char *vtx=nullptr;
                 if (vbPtrs[vs]) {
                     vtx=vbPtrs[vs]+U64(idx)*vb.stride;
                 } else {
-                    if (vb.stride>sizeof(vtxLocal) ||
+                    if (vb.stride>sizeof(plan.execVtxLocal) ||
                         !pool.readData(vb.id,U64(vb.offset)+U64(idx)*vb.stride,vtxLocal,vb.stride))
                         return false;
                     vtx=vtxLocal;
@@ -2075,8 +2100,8 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             dst.psCodeOffset=psOff;
             dst.psCodeBytes=psCodeLens[d];
             if (src.vsConstGrfs) {
-                U32 vsConstRebased[64]={};
-                bcopy(src.vsConstBits,vsConstRebased,sizeof(vsConstRebased));
+                auto *vsConstRebased=plan.execVsConstRebased;
+                bcopy(src.vsConstBits,vsConstRebased,sizeof(plan.execVsConstRebased));
                 for (U32 ai=0;ai<src.vsA64Count && ai<RenderDrawPlan::MaxA64Bufs;++ai) {
                     const U32 q=src.vsA64ConstQ[ai];
                     if (q*2u+1u>=64u) continue;
@@ -2099,8 +2124,8 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             }
             dst.sbeAttrs=src.sbeAttrs;
             if (src.psConstGrfs) {
-                U32 psConstRebased[128]={};
-                bcopy(src.psConstBits,psConstRebased,sizeof(psConstRebased));
+                auto *psConstRebased=plan.execPsConstRebased;
+                bcopy(src.psConstBits,psConstRebased,sizeof(plan.execPsConstRebased));
                 for (U32 ai=0;ai<src.psA64Count && ai<RenderDrawPlan::MaxA64Bufs;++ai) {
                     const U32 q=src.psA64ConstQ[ai];
                     if (q*2u+1u>=128u) continue;
@@ -2172,7 +2197,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                                                   externalScratch,ExternalScratchBytes)) return false;
                 }
                 outOff=texCursor; outW=dstW; outH=dstH; outPitch=alignedPitch; outFmt=tfmt;
-                if (stagedTexCnt<16u)
+                if (stagedTexCnt<32u)
                     stagedTex[stagedTexCnt++]={tid,toff,tw,th,tpitch,tbpp,tfmt,tTileY,outOff,outW,outH,outPitch};
                 texCursor=(texCursor+U32(texBytes)+63u)&~63u;
                 return true;

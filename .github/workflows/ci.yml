@@ -104,7 +104,7 @@ jobs:
           ./build/native/test-connection
 
           if [ "${RUNNER_OS}" = "Linux" ]; then
-            clang++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread \
+            clang++ -std=c++17 -O2 -Wall -Wextra -Werror -Wframe-larger-than=2048 -pthread \
               -I build/native/stub \
               -I metal-re/adapter/native \
               -I codex-experiments/render-engine-proof-v6-20261205 \
