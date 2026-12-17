@@ -95,6 +95,15 @@
 /* Extended Gen12 SAMPLER_STATE address mode (WRAP=0, MIRROR=1, CLAMP=2 live in IntelGtRcs3dRenderABI.h) */
 #define IGGT_ADDR_CLAMP_BORDER           4u
 
+/* Extended 3D SAMPLER_STATE flags (0 preserves legacy mag==min, tcY==tcX, normalized coords) */
+#define IGGT_SAMPLER_FLAG_NON_NORM       0x00000001u /* DW3 bit 10 NonNormalizedCoordinateEnable (coord::pixel) */
+#define IGGT_SAMPLER_FLAG_MIN_SET        0x00000002u /* Use IGGT_SAMPLER_FLAG_MIN_LINEAR for minFilter instead of samplerFilter */
+#define IGGT_SAMPLER_FLAG_MIN_LINEAR     0x00000004u /* minFilter = LINEAR (else NEAREST) when MIN_SET */
+#define IGGT_SAMPLER_FLAG_ADDR_V_SET     0x00000008u /* Use bits [6:4] for tcY (tAddressMode) instead of samplerAddrMode */
+#define IGGT_SAMPLER_ADDR_V_SHIFT        4u
+#define IGGT_SAMPLER_ADDR_V_MASK         0x00000070u
+#define IGGT_SAMPLER_FLAG_OVERRIDE       0x00000100u /* On extraTex[et]: emit SAMPLER_STATE[1+et] even when extraTex[et].enabled==0 */
+
 /* Extended Gen12 3D_Color_Buffer_Blend_Factor values (constant blend color, alpha-saturate, dual-source) */
 #define IGGT_BLEND_SRC_ALPHA_SATURATE    6u
 #define IGGT_BLEND_CONST_COLOR           7u
@@ -146,6 +155,7 @@ struct IgGtFullExtraTex {
     unsigned int texFormat;
     unsigned int samplerFilter;
     unsigned int samplerAddrMode;
+    unsigned int samplerFlags; /* IGGT_SAMPLER_FLAG_* */
 };
 
 struct IgGtFullDrawCmd {
@@ -187,6 +197,7 @@ struct IgGtFullDrawCmd {
     unsigned int scissorMaxY;
     unsigned int samplerFilter;
     unsigned int samplerAddrMode;
+    unsigned int samplerFlags; /* IGGT_SAMPLER_FLAG_* (excluding OVERRIDE) */
     unsigned int psMode;       /* IGGT_PS_MODE_RGB/TEX/LIT_TEX when !CUSTOM_PS */
     unsigned int drawFlags;    /* IGGT_FULL_DRAW_* */
     unsigned int vsCodeOffset; /* Offset inside IGGT_FULL_CODE_OFFSET [0x10000..0xFFFF0] */

@@ -2251,6 +2251,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 dst.drawFlags|=IGGT_FULL_DRAW_USE_TEX;
                 dst.samplerFilter=src.samplerFilter;
                 dst.samplerAddrMode=src.samplerAddrMode;
+                dst.samplerFlags=src.samplerFlags;
             }
             for (U32 et=0;et<src.psExtraTexCount && et<3u;++et) {
                 const auto &ex=src.psExtraTex[et];
@@ -2262,6 +2263,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 dex.enabled=1u;
                 dex.samplerFilter=ex.samplerFilter;
                 dex.samplerAddrMode=ex.samplerAddrMode;
+                dex.samplerFlags=ex.samplerFlags;
             }
             if (!ok) break;
             vertCursor+=emittedVerts;

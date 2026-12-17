@@ -684,8 +684,10 @@ void testService(IntelGtNativeTest &test) {
         dr.psA64Count=1u; dr.psA64BufID[0]=drvId; dr.psA64BufOff[0]=0u; dr.psA64BufBytes[0]=4096u; dr.psA64ConstQ[0]=2u;
         dr.psTexID=tex0Id; dr.psTexWidth=32; dr.psTexHeight=32; dr.psTexPitch=128; dr.psTexBpp=4;
         dr.psTexGenFormat=GenFmtBGRA8Unorm; dr.psTexBti=2u; dr.samplerFilter=1u; dr.samplerAddrMode=2u;
+        dr.samplerFlags=IGGT_SAMPLER_FLAG_NON_NORM;
         dr.psExtraTexCount=1u;
-        dr.psExtraTex[0]={tex1Id,0u,32u,32u,64u,1u,GenFmtR8Unorm,25u,false,0u,0u};
+        dr.psExtraTex[0]={tex1Id,0u,32u,32u,64u,1u,GenFmtR8Unorm,25u,false,0u,0u,
+                          IGGT_SAMPLER_FLAG_ADDR_V_SET | (IGGT_ADDR_CLAMP_BORDER << IGGT_SAMPLER_ADDR_V_SHIFT)};
         dr.vsBytes=16u; dr.psBytes=16u; dr.vs[0]=0xAA; dr.ps[0]=0xBB;
         // Pre-populate ShaderCache entries matching VS and PS jobs (with IGGT_TRANS_REPLY_FLAG_RT_READ on PS!)
         auto seedCache=[&](const IgGtTranslateJob &j, U32 rFlags) {
@@ -721,7 +723,9 @@ void testService(IntelGtNativeTest &test) {
         assert((cd.drawFlags & IGGT_FULL_DRAW_RT_READ)!=0u); // RT_READ propagated from ShaderCache!
         assert(cd.sbeAttrs==6u && cd.vsConstGrfs==6u && cd.vsParamsExtBits[8]==0x40A00000u &&
                cd.psConstGrfs==11u && cd.psParamsExtBits[48]==0x3F800000u);
+        assert(cd.samplerFlags==IGGT_SAMPLER_FLAG_NON_NORM);
         assert(cd.extraTex[0].enabled==1u && cd.extraTex[0].texFormat==GenFmtR8Unorm &&
+               cd.extraTex[0].samplerFlags==(IGGT_SAMPLER_FLAG_ADDR_V_SET | (IGGT_ADDR_CLAMP_BORDER << IGGT_SAMPLER_ADDR_V_SHIFT)) &&
                cd.extraTex[0].samplerFilter==0u && cd.extraTex[0].samplerAddrMode==0u);
         // Verify vsA64 deduplication (both pointers into a64Id share 0x100000) & psA64 driver buffer @0x101000!
         assert(cd.vsMvpBits[2]==IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+0x100000u+32u && cd.vsMvpBits[3]==0u);

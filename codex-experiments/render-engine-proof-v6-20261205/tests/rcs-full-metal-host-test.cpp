@@ -583,6 +583,38 @@ int main(int argc, char **argv) {
               "SF_CLIP_VIEWPORT m22/m32 carries exact Reverse-Z vpScaleZBits/vpTransZBits");
         cReq.draws[0].blendConstRgbaBits[0] = 0x7FC00000u; // NaN
         check(!igGtRcsFullValidateRenderRequest(&cReq, codeHeap), "reject NaN blendConstRgbaBits");
+
+        // Wave 19: 3D SAMPLER_STATE fidelity (NON_NORMALIZED_COORDINATES, asymmetric min/mag, tcX/tcY, OVERRIDE)
+        cReq.draws[0].blendConstRgbaBits[0] = 0x3E800000u;
+        cReq.draws[0].samplerFilter = IGGT_FILTER_LINEAR;
+        cReq.draws[0].samplerAddrMode = IGGT_ADDR_WRAP;
+        cReq.draws[0].samplerFlags = IGGT_SAMPLER_FLAG_NON_NORM | IGGT_SAMPLER_FLAG_MIN_SET |
+                                     IGGT_SAMPLER_FLAG_ADDR_V_SET | (IGGT_ADDR_CLAMP_BORDER << IGGT_SAMPLER_ADDR_V_SHIFT);
+        cReq.draws[0].extraTex[0].enabled = 0u;
+        cReq.draws[0].extraTex[0].samplerFilter = IGGT_FILTER_NEAREST;
+        cReq.draws[0].extraTex[0].samplerAddrMode = IGGT_ADDR_MIRROR;
+        cReq.draws[0].extraTex[0].samplerFlags = IGGT_SAMPLER_FLAG_OVERRIDE | IGGT_SAMPLER_FLAG_NON_NORM;
+        IGU32 spWords = 0u;
+        check(igGtRcsFullWriteRenderImage(base.data(), IG_GTHR_BASE_BYTES, arena.data(), IGGT_FULL_ARENA_BYTES,
+                                          &cReq, nullptr, 0x5243533Eu, 0xD0000020u, &spWords),
+              "3D SAMPLER_STATE NON_NORM + asymmetric min/mag + tcX/tcY + OVERRIDE validates and composes");
+        const IGU32 *s0W = dW + IG_GTFM_SAMPLER4_BASE / 4u;
+        const IGU32 *s1W = s0W + 4u;
+        check(((s0W[0] >> 17) & 7u) == IGGT_FILTER_LINEAR && ((s0W[0] >> 14) & 7u) == IGGT_FILTER_NEAREST &&
+              ((s0W[3] >> 10) & 1u) == 1u && ((s0W[3] >> 6) & 7u) == IGGT_ADDR_WRAP &&
+              ((s0W[3] >> 3) & 7u) == IGGT_ADDR_CLAMP_BORDER,
+              "SAMPLER[0] encodes mag=LINEAR, min=NEAREST, NON_NORM=1, tcX=WRAP, tcY=CLAMP_BORDER");
+        check(((s1W[0] >> 17) & 7u) == IGGT_FILTER_NEAREST && ((s1W[3] >> 10) & 1u) == 1u &&
+              ((s1W[3] >> 6) & 7u) == IGGT_ADDR_MIRROR,
+              "SAMPLER[1] emits independent OVERRIDE sampler even when extraTex[0].enabled==0");
+        cReq.draws[0].samplerFlags = IGGT_SAMPLER_FLAG_OVERRIDE;
+        check(!igGtRcsFullValidateRenderRequest(&cReq, codeHeap), "reject OVERRIDE flag on primary sampler[0]");
+        cReq.draws[0].samplerFlags = IGGT_SAMPLER_FLAG_ADDR_V_SET | (3u << IGGT_SAMPLER_ADDR_V_SHIFT);
+        check(!igGtRcsFullValidateRenderRequest(&cReq, codeHeap), "reject invalid tcY address mode 3 in samplerFlags");
+        cReq.draws[0].samplerFlags = IGGT_SAMPLER_FLAG_MIN_LINEAR; // missing MIN_SET
+        check(!igGtRcsFullValidateRenderRequest(&cReq, codeHeap), "reject MIN_LINEAR without MIN_SET");
+        cReq.draws[0].samplerFlags = 0u;
+        cReq.draws[0].extraTex[0].samplerFlags = 0u;
     }
 
     if (argc >= 3) {

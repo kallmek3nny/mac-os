@@ -355,7 +355,10 @@ static void testGen11Translate() {
     assert(out.find("add (1|M0) r3.0<1>:ud r122.1<0;1,0>:ud r122.0<0;1,0>:ud")!=std::string::npos);
     assert(out.find("mov (1|M0) r8.0<1>:ud r4.6<0;1,0>:ud")!=std::string::npos);
     assert(out.find("mov (1|M0) r8.1<1>:ud r4.7<0;1,0>:ud")!=std::string::npos);
-    assert(out.find("add (8|M0) r9.0<2>:ud r4.0<0;1,0>:ud r5.0<8;8,1>:ud")!=std::string::npos);
+    assert(out.find("add (4|M0) r9.0<2>:ud r4.0<0;1,0>:ud r5.0<4;4,1>:ud")!=std::string::npos);
+    assert(out.find("mov (4|M0) r9.1<2>:ud r4.1<0;1,0>:ud")!=std::string::npos);
+    assert(out.find("add (4|M4) r10.0<2>:ud r4.0<0;1,0>:ud r5.4<4;4,1>:ud")!=std::string::npos);
+    assert(out.find("mov (4|M4) r10.1<2>:ud r4.1<0;1,0>:ud")!=std::string::npos);
     assert(out.find("send.dc1 (8|M0) r11 r9 null 0x0 0x041401FF")!=std::string::npos);
     assert(out.find("send.dc1 (8|M0) null r7 r11 0x40 0x040681FF")!=std::string::npos);
     assert(out.find("send.ts (8|M0) null r127 null 0x0 0x02000010 {EOT}")!=std::string::npos);
@@ -367,14 +370,15 @@ static void testGen11Translate() {
     assert(translateGen11ToGen12Asm(mulMach,curbe,24,1,32,out));
     assert(out.find("mach")==std::string::npos);
     assert(out.find("mul (8|M0) acc0.0<1>:ud r12.0<0;1,0>:ud r7.0<16;8,2>:uw")!=std::string::npos);
-    assert(out.find("mul (8|M0) r126.0<1>:ud r12.0<0;1,0>:uw r7.1<16;8,2>:uw")!=std::string::npos);
-    assert(out.find("shl (8|M0) r126.0<1>:ud r126.0<8;8,1>:ud 16:uw")!=std::string::npos);
-    assert(out.find("add (8|M0) r13.0<1>:ud acc0.0<8;8,1>:ud r126.0<8;8,1>:ud")!=std::string::npos);
-    // Negative controls: missing EOT, unknown SFID, standalone mach, unhandled :q, 32x32 SIMD8 mul must refuse.
+    assert(out.find("mul (8|M0) r122.0<1>:ud r12.0<0;1,0>:uw r7.1<16;8,2>:uw")!=std::string::npos);
+    assert(out.find("shl (8|M0) r122.0<1>:ud r122.0<8;8,1>:ud 16:uw")!=std::string::npos);
+    assert(out.find("add (8|M0) r13.0<1>:ud acc0.0<8;8,1>:ud r122.0<8;8,1>:ud")!=std::string::npos);
+    // Negative controls: missing EOT, unknown SFID, standalone mach, flagged 32x32 mul, out-of-SIMD width must refuse.
     assert(!translateGen11ToGen12Asm("(W) mov (8|M0) r2.0<1>:ud r0.0<1;1,0>:ud\n",curbe,24,1,1,out));
     assert(!translateGen11ToGen12Asm("(W) send (8|M0) null r127:f 0x2F 0x02000010 {EOT}\n",curbe,24,1,1,out));
     assert(!translateGen11ToGen12Asm("mach (8|M0) r13.0<1>:d r12.0<0;1,0>:d r7.0<8;8,1>:d\n(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n",curbe,24,1,1,out));
-    assert(!translateGen11ToGen12Asm("mul (8|M0) r13.0<1>:d r12.0<8;8,1>:d r7.0<8;8,1>:d\n(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n",curbe,24,1,1,out));
+    assert(!translateGen11ToGen12Asm("mul (8|M0) (lt)f0.0 r13.0<1>:d r12.0<8;8,1>:d r7.0<8;8,1>:d\n(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n",curbe,24,1,1,out));
+    assert(!translateGen11ToGen12Asm("mul (8|M0) (lt)f0.0 r13.0<1>:ud r12.0<8;8,1>:ud 0x00030005:ud\n(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n",curbe,24,1,1,out));
     assert(!translateGen11ToGen12Asm("add (16|M0) r10.0<1>:d r6.0<0;1,0>:d r1.0<16;16,1>:uw\n(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n",curbe,24,1,1,out));
     assert(!translateGen11ToGen12Asm("add (8|M16) r37.0<1>:d r37.0<8;8,1>:d r12.0<8;8,1>:d\n(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n",curbe,24,1,1,out));
     // SIMD16 control-flow translation (jmpi/break/while + M8 mach lowering) succeeds when simd16=true.
@@ -689,7 +693,8 @@ static void testGen11Translate() {
         assert(cwOut.find("math.inv (32|M0) r120.0<1>:f")!=std::string::npos); // 4-GRF block r120..r123, never touches r126/r127!
         assert(cwOut.find("f0.0<1>:ud 0xFFFFFFFF:ud")!=std::string::npos);
         assert(cwOut.find("add (16|M0) r122.0<1>:f")!=std::string::npos); // 2-GRF even block r122..r123!
-        assert(cwOut.find("add (8|M0) r60.0<2>:d r4.0<0;1,0>:d -16:d")!=std::string::npos);
+        assert(cwOut.find("add (4|M0) r60.0<2>:d r4.0<0;1,0>:d -16:d")!=std::string::npos);
+        assert(cwOut.find("add (4|M4) r61.0<2>:d r4.0<0;1,0>:d -16:d")!=std::string::npos);
 
         // VS HW A64 prologue must dodge r100 and r102 when the shader body uses them!
         const std::string vsCollide=
@@ -728,6 +733,47 @@ static void testGen11Translate() {
         assert(qoOut.find("add (1|M0) r30.0<1>:ud r4.0<0;1,0>:ud r22.0<0;1,0>:ud")!=std::string::npos);
         // Negative control: shl :uq by >16 must refuse cleanly!
         assert(!translateGen11RenderShaderAsm("L0:\nshl (8|M0) r26.0<1>:uq r24.0<4;4,1>:uq 24:uw\nsendc (8|M0) null:ud r124 0x25 0x08031000 {EOT}\n",false,lrOpts,qoOut));
+
+        // Wave 19: mad.sat/csel.sat Gen12 ternary normalization, SIMD16 Render math.fdiv/pow multi-GRF scratch
+        // (never clobbering live r99!), Compute SIMD16 vector :uq mov/add (<8;4,2>:ud 4-lane chunks, zero <4;4,1>:ud!),
+        // and Compute SIMD8/16 32x32 mul (reg + 32-bit imm)!
+        const std::string w19Ps=
+            "L0:\n"
+            "mov (8|M0) r99.0<1>:f r10.0<8;8,1>:f\n"
+            "math.fdiv (16|M0) r40.0<1>:f r42.0<8;8,1>:f r44.0<8;8,1>:f\n"
+            "math.pow.sat (16|M0) r46.0<1>:f r40.0<8;8,1>:f 2.2:f\n"
+            "mad.sat (8|M0) r50.0<1>:f r10.0<2;1>:f r11.0<2;1>:f r12.0<8;1>:f\n"
+            "csel.sat (8|M0) r51.0<1>:f r10.0<2;1>:f r11.0<2;1>:f r12.0<8;1>:f\n"
+            "sendc (8|M0) null:ud r124 0x25 0x08031000 {EOT}\n";
+        std::string w19PsOut;
+        assert(translateGen11RenderShaderAsm(w19Ps,false,lrOpts,w19PsOut));
+        assert(w19PsOut.find("math.inv (16|M0) r98") == std::string::npos); // r99 is live -> MUST dodge r98..r99!
+        assert(w19PsOut.find("math.inv (16|M0) r122.0<1>:f") != std::string::npos); // even-aligned free pair r122..r123!
+        assert(w19PsOut.find("math.log (16|M0) r122.0<1>:f") != std::string::npos);
+        assert(w19PsOut.find("mad.sat (8|M0) r50.0<1>:f r10.0<1;1>:f r11.0<1;1>:f r12.0<1>:f") != std::string::npos);
+        assert(w19PsOut.find("csel.sat (8|M0) r51.0<1>:f r10.0<1;1>:f r11.0<1;1>:f r12.0<1>:f") != std::string::npos);
+
+        const std::string w19Cs=
+            "L0:\n"
+            "mov (16|M0) r30.0<1>:uq r20.0<4;4,1>:uq\n"
+            "add (16|M0) r34.0<1>:uq r30.0<4;4,1>:uq r16.0<8;8,1>:ud\n"
+            "mul (16|M0) r50.0<1>:ud r52.0<8;8,1>:ud r54.0<8;8,1>:ud\n"
+            "mul (8|M0) r56.0<1>:ud r52.0<8;8,1>:ud 0x00030005:ud\n"
+            "mad.sat (16|M0) r60.0<1>:f r62.0<2;1>:f r64.0<2;1>:f r66.0<8;1>:f\n"
+            "(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n";
+        std::string w19CsOut;
+        assert(translateGen11ToGen12Asm(w19Cs,curbe,24,1,1,w19CsOut,true,nullptr,nullptr,16u,true));
+        assert(w19CsOut.find(":q")==std::string::npos && w19CsOut.find(":uq")==std::string::npos);
+        assert(w19CsOut.find("<4;4,1>:ud")==std::string::npos || w19CsOut.find("r20.0<4;4,1>:ud")==std::string::npos);
+        assert(w19CsOut.find("mov (4|M0) r30.0<2>:ud r20.0<8;4,2>:ud")!=std::string::npos);
+        assert(w19CsOut.find("mov (4|M12) r33.1<2>:ud r23.1<8;4,2>:ud")!=std::string::npos);
+        assert(w19CsOut.find("add (4|M8) r36.0<2>:ud r32.0<8;4,2>:ud r17.0<4;4,1>:ud")!=std::string::npos);
+        assert(w19CsOut.find("add (4|M12) r37.0<2>:ud r33.0<8;4,2>:ud r17.4<4;4,1>:ud")!=std::string::npos);
+        assert(w19CsOut.find("mul (8|M0) r122.0<1>:ud r52.0<16;8,2>:uw r54.1<16;8,2>:uw")!=std::string::npos);
+        assert(w19CsOut.find("mul (8|M8) r122.0<1>:ud r53.0<16;8,2>:uw r55.1<16;8,2>:uw")!=std::string::npos);
+        assert(w19CsOut.find("mul (8|M0) r122.0<1>:ud r52.0<16;8,2>:uw 3:uw")!=std::string::npos);
+        assert(w19CsOut.find("mul (8|M0) r123.0<1>:ud r52.0<8;8,1>:ud 5:uw")!=std::string::npos);
+        assert(w19CsOut.find("mad.sat (16|M0) r60.0<1>:f r62.0<1;1>:f r64.0<1;1>:f r66.0<1>:f")!=std::string::npos);
     }
 
     std::puts("PASS Gen11->Gen12p1 EU ISA translation rules, 3D VS/PS/VB/Tex/QuartzCore/Blur/LiquidGlass/SceneKit/CoreImage-SIMD32/TileY, mach/pow/q lowering and legality negative controls");
@@ -1093,7 +1139,7 @@ int main() {
         writeF32(rDyn,0x80+0,0.1f);   writeF32(rDyn,0x80+4,0.9f);
         writeU32(rDyn,0xA0+0,(12u<<16)|20u); writeU32(rDyn,0xA0+4,(68u<<16)|100u);
         writeU32(rDyn,0xC0+4,0x8u | (1u<<18) | (2u<<5));
-        writeU32(rDyn,0x100+0,0u); writeU32(rDyn,0x100+12,(2u<<6)); // Mag=NEAREST(0), TCX=CLAMP(2)
+        writeU32(rDyn,0x100+0,(1u<<14)); writeU32(rDyn,0x100+12,(1u<<10)|(2u<<6)|(4u<<3)); // Mag=NEAREST(0), Min=LINEAR(1), NON_NORM=1, TCX=CLAMP(2), TCY=CLAMP_BORDER(4)
         writeF32(rDyn,0x140+8,0.25f); writeF32(rDyn,0x140+12,0.5f);
         writeF32(rDyn,0x140+16,0.75f); writeF32(rDyn,0x140+20,0.8f);
         // Binding table at surf+0x100: BTI 0x11 -> 0x10040
@@ -1177,7 +1223,8 @@ int main() {
         assert(dr.scissorEnable && dr.scissorMinX==20u && dr.scissorMinY==12u && dr.scissorMaxX==100u && dr.scissorMaxY==68u);
         assert(dr.colorBlendOp==1u && dr.alphaBlendOp==2u && dr.colorWriteDisableMask==0x8u);
         assert(dr.psTexID==rTexID && dr.psTexGenFormat==GenFmtR8Unorm && dr.psTexBpp==1u);
-        assert(dr.samplerFilter==0u && dr.samplerAddrMode==2u);
+        assert(dr.samplerFilter==0u && dr.samplerAddrMode==2u &&
+               dr.samplerFlags==(0x01u | 0x02u | 0x04u | 0x08u | (4u << 4u)));
         assert(dr.isHwVertexFetch && dr.hwElemCount==2u && dr.hwElemMask==0x43u && dr.hwVbStride==20u && dr.isIndexed);
 
         // 4b) Wave 13/14 planRender: wide sbeAttrs=6 + psConstGrfs=11 (CATextLayer), vsA64/psA64 client VA detection,

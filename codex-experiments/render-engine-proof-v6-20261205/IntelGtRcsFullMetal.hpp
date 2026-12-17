@@ -144,6 +144,38 @@ static inline bool igGtRcsFullAddrModeValid(IGU32 mode) {
            mode == IGGT_ADDR_CLAMP || mode == IGGT_ADDR_CLAMP_BORDER;
 }
 
+static inline bool igGtRcsFullSamplerFlagsValid(IGU32 flags, bool allowOverride) {
+    const IGU32 allowed = IGGT_SAMPLER_FLAG_NON_NORM | IGGT_SAMPLER_FLAG_MIN_SET |
+                          IGGT_SAMPLER_FLAG_MIN_LINEAR | IGGT_SAMPLER_FLAG_ADDR_V_SET |
+                          IGGT_SAMPLER_ADDR_V_MASK |
+                          (allowOverride ? IGGT_SAMPLER_FLAG_OVERRIDE : 0u);
+    if ((flags & ~allowed) != 0u) return false;
+    if ((flags & IGGT_SAMPLER_FLAG_ADDR_V_SET) != 0u) {
+        const IGU32 addrV = (flags & IGGT_SAMPLER_ADDR_V_MASK) >> IGGT_SAMPLER_ADDR_V_SHIFT;
+        if (!igGtRcsFullAddrModeValid(addrV)) return false;
+    } else if ((flags & IGGT_SAMPLER_ADDR_V_MASK) != 0u) {
+        return false;
+    }
+    if ((flags & IGGT_SAMPLER_FLAG_MIN_SET) == 0u && (flags & IGGT_SAMPLER_FLAG_MIN_LINEAR) != 0u)
+        return false;
+    return true;
+}
+
+static inline void igGtRcsFullBuildSampler(IGU32 magFilt, IGU32 addrU, IGU32 flags, IGU32 out[4]) {
+    const IGU32 minFilt = (flags & IGGT_SAMPLER_FLAG_MIN_SET)
+        ? ((flags & IGGT_SAMPLER_FLAG_MIN_LINEAR) ? IGGT_FILTER_LINEAR : IGGT_FILTER_NEAREST)
+        : magFilt;
+    const IGU32 addrV = (flags & IGGT_SAMPLER_FLAG_ADDR_V_SET)
+        ? ((flags & IGGT_SAMPLER_ADDR_V_MASK) >> IGGT_SAMPLER_ADDR_V_SHIFT)
+        : addrU;
+    const IGU32 linearRound = (magFilt == IGGT_FILTER_LINEAR || minFilt == IGGT_FILTER_LINEAR) ? (0x3Fu << 13) : 0u;
+    const IGU32 unormBit = (flags & IGGT_SAMPLER_FLAG_NON_NORM) ? (1u << 10) : 0u;
+    out[0] = (2u << 27) | (magFilt << 17) | (minFilt << 14);
+    out[1] = 0u;
+    out[2] = 0u;
+    out[3] = linearRound | unormBit | (addrU << 6) | (addrV << 3) | addrU;
+}
+
 static inline bool igGtRcsFullBlendFactorValid(IGU32 factor) {
     return igGtRcsBlendFactorValid(factor) ||
            factor == IGGT_BLEND_SRC_ALPHA_SATURATE ||
@@ -248,7 +280,8 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
                 return false;
         }
         if ((cmd.samplerFilter != IGGT_FILTER_NEAREST && cmd.samplerFilter != IGGT_FILTER_LINEAR) ||
-            !igGtRcsFullAddrModeValid(cmd.samplerAddrMode))
+            !igGtRcsFullAddrModeValid(cmd.samplerAddrMode) ||
+            !igGtRcsFullSamplerFlagsValid(cmd.samplerFlags, false))
             return false;
         const bool customVs = (cmd.drawFlags & IGGT_FULL_DRAW_CUSTOM_VS) != 0u;
         const bool customPs = (cmd.drawFlags & IGGT_FULL_DRAW_CUSTOM_PS) != 0u;
@@ -279,7 +312,17 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
         for (IGU32 et = 0u; et < 3u; ++et) {
             const IgGtFullExtraTex &ex = cmd.extraTex[et];
             if (ex.enabled > 1u) return false;
-            if (!ex.enabled) continue;
+            if (!igGtRcsFullSamplerFlagsValid(ex.samplerFlags, true)) return false;
+            const bool sampOverride = (ex.samplerFlags & IGGT_SAMPLER_FLAG_OVERRIDE) != 0u;
+            if (!ex.enabled) {
+                if (sampOverride) {
+                    if (!customPs) return false;
+                    if ((ex.samplerFilter != IGGT_FILTER_NEAREST && ex.samplerFilter != IGGT_FILTER_LINEAR) ||
+                        !igGtRcsFullAddrModeValid(ex.samplerAddrMode))
+                        return false;
+                }
+                continue;
+            }
             if (!customPs) return false;
             if ((ex.samplerFilter != IGGT_FILTER_NEAREST && ex.samplerFilter != IGGT_FILTER_LINEAR) ||
                 !igGtRcsFullAddrModeValid(ex.samplerAddrMode))
@@ -548,24 +591,16 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
         };
         igGtRcsTriangleCopyRecord(dynPtr, IG_GTHR_BLEND_BASE_OFFSET + d * 64u, blendState);
 
-        const IGU32 linearRound = (cmd.samplerFilter == IGGT_FILTER_LINEAR) ? (0x3Fu << 13) : 0u;
-        const IGU32 sampler[4] = {
-            (2u << 27) | (cmd.samplerFilter << 17) | (cmd.samplerFilter << 14),
-            0u, 0u,
-            linearRound | (cmd.samplerAddrMode << 6) | (cmd.samplerAddrMode << 3) | cmd.samplerAddrMode,
-        };
+        IGU32 sampler[4] = {};
+        igGtRcsFullBuildSampler(cmd.samplerFilter, cmd.samplerAddrMode, cmd.samplerFlags, sampler);
         igGtRcsTriangleCopyRecord(dynPtr, IG_GTHR_SAMPLER_BASE_OFFSET + d * 32u, sampler);
         igGtRcsTriangleCopyRecord(dynPtr, IG_GTFM_SAMPLER4_BASE + d * 64u + 0u, sampler);
         for (IGU32 et = 0u; et < 3u; ++et) {
-            if (cmd.extraTex[et].enabled) {
-                const IGU32 eFilt = cmd.extraTex[et].samplerFilter;
-                const IGU32 eAddr = cmd.extraTex[et].samplerAddrMode;
-                const IGU32 eRnd  = (eFilt == IGGT_FILTER_LINEAR) ? (0x3Fu << 13) : 0u;
-                const IGU32 eSamp[4] = {
-                    (2u << 27) | (eFilt << 17) | (eFilt << 14),
-                    0u, 0u,
-                    eRnd | (eAddr << 6) | (eAddr << 3) | eAddr,
-                };
+            if (cmd.extraTex[et].enabled || (cmd.extraTex[et].samplerFlags & IGGT_SAMPLER_FLAG_OVERRIDE)) {
+                IGU32 eSamp[4] = {};
+                igGtRcsFullBuildSampler(cmd.extraTex[et].samplerFilter,
+                                        cmd.extraTex[et].samplerAddrMode,
+                                        cmd.extraTex[et].samplerFlags, eSamp);
                 igGtRcsTriangleCopyRecord(dynPtr, IG_GTFM_SAMPLER4_BASE + d * 64u + (1u + et) * 16u, eSamp);
             } else {
                 igGtRcsTriangleCopyRecord(dynPtr, IG_GTFM_SAMPLER4_BASE + d * 64u + (1u + et) * 16u, sampler);

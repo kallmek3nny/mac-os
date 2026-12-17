@@ -113,6 +113,8 @@ jobs:
             ./build/native/test-service
           fi
 
+          python3 metal-re/adapter/display-link/test-display-link.py
+
   macos-kext:
     name: macOS kext + userspace build
     runs-on: macos-latest
@@ -150,6 +152,7 @@ jobs:
           #define IGA_CONTEXT_OPTIONS_INIT(g) { sizeof(iga_context_options_t), (g) }
           typedef struct { size_t cb; uint32_t formatting_opts; } iga_disassemble_options_t;
           typedef struct { size_t cb; uint32_t encoder_opts; } iga_assemble_options_t;
+          #define IGA_ASSEMBLE_OPTIONS_INIT() { sizeof(iga_assemble_options_t), 0u }
           #define IGA_ENCODER_OPT_AUTO_DEPENDENCIES 1u
           typedef struct { const char *message; int line; int column; } iga_diagnostic_t;
           iga_status_t iga_context_create(const iga_context_options_t *, iga_context_t *);
@@ -161,3 +164,50 @@ jobs:
           xcrun clang++ -std=c++17 -fsyntax-only -Wall -Wextra -Werror \
             -DIGGT_HAS_IGA -I build/iga-stub -I metal-re/adapter/native \
             metal-re/adapter/native/iggt-shaderd.cpp
+
+      - name: compile IntelGtNativeTest.o with Apple Clang (-mkernel -Wframe-larger-than=2048)
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK=$(xcrun --sdk macosx --show-sdk-path)
+          mkdir -p build/ci-native-stub
+          cat > build/ci-native-stub/IntelGtFixedKernels.hpp <<'EOF'
+          #pragma once
+          #include "IntelGtConnection.hpp"
+          namespace IntelGtConnection {
+          static constexpr unsigned char CopyKernel[16] = {};
+          static constexpr unsigned char FillKernel[16] = {};
+          static constexpr U32 CopyKernelBytes = sizeof(CopyKernel);
+          static constexpr U32 FillKernelBytes = sizeof(FillKernel);
+          }
+          EOF
+          cat > build/ci-native-stub/IntelGtBringup.hpp <<'EOF'
+          #pragma once
+          #include <IOKit/IOMemoryDescriptor.h>
+          #include <IOKit/IOService.h>
+          #include <IOKit/IOUserClient.h>
+          #include "IntelGtRcsFullMetalABI.h"
+          class IntelGtBringup : public IOService {
+              OSDeclareDefaultStructors(IntelGtBringup)
+          public:
+              bool fullMetalMultiClientMode() const;
+              bool triangleClientMode() const;
+              IOMemoryDescriptor *acquireClientArena(SInt32 *outSlot);
+              void releaseClientArena(SInt32 slot);
+              IOReturn runFullCompute(const IgGtFullComputeRequest &req, IgGtFullComputeResponse &resp, SInt32 slot);
+              IOReturn runFullRenderPass(const IgGtFullRenderRequest &req, IgGtFullRenderResponse &resp, SInt32 slot, bool isAdmin);
+              IOReturn scanoutPlaneSize32(UInt32 *outW, UInt32 *outH);
+          };
+          EOF
+          xcrun clang++ -arch x86_64 -isysroot "$SDK" -mkernel -fapple-kext \
+            -fno-builtin -fno-common -fno-exceptions -fno-rtti -fno-stack-protector \
+            -nostdinc -nostdinc++ -DKERNEL -DKERNEL_PRIVATE -DDRIVER_PRIVATE -DAPPLE -DNeXT \
+            -isystem "$SDK/System/Library/Frameworks/Kernel.framework/Headers" \
+            -I build/ci-native-stub \
+            -I metal-re/adapter/native \
+            -I codex-experiments/render-engine-proof-v6-20261205 \
+            -std=c++17 -O2 -Wall -Wextra -Werror -Wno-error=deprecated-declarations \
+            -Wframe-larger-than=2048 \
+            -c metal-re/adapter/native/IntelGtNativeTest.cpp \
+            -o build/ci-native-stub/IntelGtNativeTest.o
+          nm -ju build/ci-native-stub/IntelGtNativeTest.o | head -n 40

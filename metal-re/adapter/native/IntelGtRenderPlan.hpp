@@ -77,11 +77,11 @@ struct RenderDrawPlan {
     struct ExtraTex {
         U32 id, offset, width, height, pitch, bpp, genFormat, bti;
         bool isTileY;
-        U32 samplerFilter, samplerAddrMode;
+        U32 samplerFilter, samplerAddrMode, samplerFlags;
     };
     U32 psTexID, psTexOffset, psTexWidth, psTexHeight, psTexPitch, psTexBpp, psTexGenFormat, psTexBti;
     bool psTexIsTileY;
-    U32 samplerFilter, samplerAddrMode;
+    U32 samplerFilter, samplerAddrMode, samplerFlags;
     U32 psExtraTexCount;
     ExtraTex psExtraTex[3];
 };
@@ -1158,18 +1158,28 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                                 } else {
                                     continue;
                                 }
-                                U32 sFilt = 1u, sAddr = 0u;
+                                U32 sFilt = 1u, sAddr = 0u, sFlags = 0u;
                                 const U32 sOff = (psSamplerOff != ~0u) ? (psSamplerOff + totalTexFound * 16u) : ~0u;
                                 if (dyn && sOff != ~0u && sOff + 16u <= dynBytes) {
                                     const U32 sm0 = readWord(dyn + sOff + 0u);
                                     const U32 sm3 = readWord(dyn + sOff + 12u);
                                     const U32 mag = (sm0 >> 17) & 7u;
+                                    const U32 min = (sm0 >> 14) & 7u;
                                     const U32 tcx = (sm3 >> 6) & 7u;
+                                    const U32 tcy = (sm3 >> 3) & 7u;
                                     sFilt = (mag == 0u) ? 0u : 1u;
+                                    const U32 minFilt = (min == 0u) ? 0u : 1u;
                                     sAddr = (tcx == 0u || tcx == 1u || tcx == 2u || tcx == 4u) ? tcx : 2u;
+                                    const U32 sAddrV = (tcy == 0u || tcy == 1u || tcy == 2u || tcy == 4u) ? tcy : sAddr;
+                                    if ((sm3 & (1u << 10)) != 0u) sFlags |= 0x01u; // IGGT_SAMPLER_FLAG_NON_NORM
+                                    if (minFilt != sFilt)
+                                        sFlags |= 0x02u | (minFilt ? 0x04u : 0u); // MIN_SET | MIN_LINEAR
+                                    if (sAddrV != sAddr)
+                                        sFlags |= 0x08u | (sAddrV << 4u); // ADDR_V_SET | addrV
                                 } else if (totalTexFound > 0u) {
                                     sFilt = dr.samplerFilter;
                                     sAddr = dr.samplerAddrMode;
+                                    sFlags = dr.samplerFlags;
                                 }
                                 usedTexBtiMask |= (1u << bti);
                                 if (totalTexFound == 0u) {
@@ -1184,6 +1194,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                                     dr.psTexIsTileY    = tTileY;
                                     dr.samplerFilter   = sFilt;
                                     dr.samplerAddrMode = sAddr;
+                                    dr.samplerFlags    = sFlags;
                                 } else {
                                     auto &ex = dr.psExtraTex[dr.psExtraTexCount++];
                                     ex.id              = tid;
@@ -1197,6 +1208,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                                     ex.isTileY         = tTileY;
                                     ex.samplerFilter   = sFilt;
                                     ex.samplerAddrMode = sAddr;
+                                    ex.samplerFlags    = sFlags;
                                 }
                                 ++totalTexFound;
                             }
