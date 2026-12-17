@@ -28,7 +28,12 @@ jobs:
         uses: actions/checkout@v4
 
       - name: verify hardware register constants
-        run: python3 tools/check-registers.py
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/NVIDIA/open-gpu-kernel-modules reference/open-gpu-kernel-modules
+          git -C reference/open-gpu-kernel-modules sparse-checkout set src/common/inc/swref/published
+          python3 tools/check-registers.py
 
       - name: build & run core C++ suites
         run: |
