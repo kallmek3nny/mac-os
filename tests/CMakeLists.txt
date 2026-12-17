@@ -900,3 +900,7 @@ add_kext_test(test_nv_ga107_supervisor610 test_nv_ga107_supervisor610.cpp)
 # GA107 Copy Engine PCE/LCE hardware topology selector and Ampere 3D dynamic rasterizer state encoders.
 add_kext_test(test_nv_ga107_ce_topology610 test_nv_ga107_ce_topology610.cpp)
 add_kext_test(test_nv_ampere_raster_state610 test_nv_ampere_raster_state610.cpp)
+
+# Ampere 3D tessellation/stream-out/LMEM/clip encoders and GA107 PCIe speed/width/ASPM/LTR/atomics/BIF link controls.
+add_kext_test(test_nv_ampere_tess_stream_out610 test_nv_ampere_tess_stream_out610.cpp)
+add_kext_test(test_nv_ga107_pcie_link610 test_nv_ga107_pcie_link610.cpp)

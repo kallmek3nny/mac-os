@@ -2226,6 +2226,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ampere_raster_state610 20 checks, 0 failures
     "test_nv_ampere_raster_state610": 20,
+    # Ampere 0xC797 hardware tessellation, Transform Feedback/Stream-Out buffers 0..3, 3D Shader
+    # Local Memory, 8 user clip/cull planes (bit i*4), and provoking vertex encoders.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ampere_tess_stream_out610 20 checks, 0 failures
+    "test_nv_ampere_tess_stream_out610": 20,
+    # Live GA107 PCIe Gen1..Gen4 speed & width training, ASPM toggle, LTR latency, PEX utilization
+    # counters, PCIe REQ/CPL atomics discovery, and BIF FN0 link cap/status register decode.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_pcie_link610 20 checks, 0 failures
+    "test_nv_ga107_pcie_link610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on
