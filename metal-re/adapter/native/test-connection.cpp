@@ -1021,6 +1021,32 @@ int main() {
         assert(!planCompute(ciSub,*pool,*cplan));
         writeU32(cc,148,0x10000u);
 
+        // Wave 20: SIMD8 2D multi-tpg (tpg=4, gy=16) + wide CURBE (crossThreadRegs=10) + BTI 0 texture + SAMPLER_STATE@dyn+0 WRAP!
+        {
+            writeU32(ciDyn,0x00u+0u,0u);              // Mag=NEAREST at dyn+0
+            writeU32(ciDyn,0x00u+12u,(0u<<6)|(1u<<10)); // TCX=WRAP(0), NON_NORM=1 at dyn+0!
+            writeU32(ciDyn,0x20c0+12u,(1u<<2));       // sampOff=0, sampCnt=1!
+            writeU32(ciDyn,0x20c0+20u,(10u<<16));     // curbeReadRegs=10
+            writeU32(ciDyn,0x20c0+28u,10u);           // crossThreadRegs=10 (>8!)
+            writeU32(ciBatch,24+8,320u);              // ilen=10 GRFs
+            writeU32(ciBatch,24+16,(0u<<30)|3u);      // SIMD8 (0), tpg=4, gy=16!
+            writeU32(ciSurf,0x100+0*4,0x00C0u);       // BTI 0 -> SURFTYPE_2D @0xC0
+            writeU32(ciSurf,0x00C0u+0u,(1u<<29)|(GenFmtBGRA8Unorm<<18)|(1u<<16)|(1u<<14)|(3u<<12));
+            writeU32(ciSurf,0x00C0u+8u,(127u<<16)|127u);
+            writeU32(cc,64+44,(0u<<16)|6u);           // hint BTI 0!
+            assert(planCompute(ciSub,*pool,*cplan) && cplan->valid);
+            assert(cplan->simdWidth==8u && cplan->threadsPerGroup==4u && cplan->groupCountY==16u);
+            assert(cplan->useRawIndirect && cplan->texOut.bti==0u);
+            assert(cplan->samplerNearest && cplan->samplerUnorm && cplan->samplerAddrMode==0u && !cplan->samplerBorder);
+            // Restore original ciSub state
+            writeU32(ciDyn,0x20c0+12u,0u);
+            writeU32(ciDyn,0x20c0+20u,(2u<<16));
+            writeU32(ciDyn,0x20c0+28u,2u);
+            writeU32(ciBatch,24+8,64u);
+            writeU32(ciBatch,24+16,(2u<<30)|31u);
+            writeU32(cc,64+44,(4u<<16)|6u);
+        }
+
         // 3b) 2-texture CoreImage 0x40004(88) (32-byte entry stride: BTI 4 BGRA8 out + BTI 5 RGBA8 sampled CGImage in)!
         const U32 ciInTexID=addBuf(512*128,false,true,true,128,128,512,4,GenFmtRGBA8Unorm);
         writeU32(ciSurf,0x100+5*4,0x0100u);
@@ -1410,6 +1436,29 @@ int main() {
             assert(mdr.hwVbs[0].id==rVbID && mdr.hwVbs[0].stride==12u && mdr.hwVbs[0].offset==0u);
             assert(mdr.hwVbs[1].id==wA64ID && mdr.hwVbs[1].stride==8u && mdr.hwVbs[1].offset==16u);
             assert(mdr.hwElems[0].vbSlot==0u && mdr.hwElems[1].vbSlot==1u);
+
+            // Wave 20: Instanced Multi-VB hardware vertex fetch (3DSTATE_VF_INSTANCING el 1 perInstance=1, stepRate=2)
+            // + negative control when 3DSTATE_VF_SGVS enables InstanceIDEnable (bit 31)!
+            mbo=0u;
+            memit({0x78080007u, (0u<<26)|12u, 0,0,4096u, (1u<<26)|8u, 0,0,4096u});
+            memit({0x78090003u, (0u<<26)|(1u<<25)|(0x040u<<16)|0u, 0x11130000u,
+                                (1u<<26)|(1u<<25)|(0x085u<<16)|0u, 0x11330000u});
+            memit({0x78490001u, (1u<<8)|1u, 2u}); // el 1 per-instance, stepRate=2!
+            memit({0x784a0000u, 0u});             // SGVS InstanceIDEnable=0
+            memit({0x781f0004u, (1u<<22), 0,0,0,0});
+            memit({0x78100007u, 0x00u, 0,0,0,0, 0,1u,0});
+            memit({0x7820000au, 0x40u, 0,0,0,0, 1u,(4u<<16), 0,0,0,0});
+            memit({0x784b0000u, 4u});
+            memit({0x7b000008u, 0u, 3u, 0u, 4u, 1u, 0u, 0,0,0}); // 3 verts x 4 instances, startInstance=1!
+            memit({0x05000000u});
+            writeU32(mc,mcp-40u+8u,mbo/4u); writeU32(mc,mcp-40u+12u,mbo/4u);
+            assert(planRender(mSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u);
+            assert(rplan->draws[0].isHwVertexFetch && rplan->draws[0].instanceCount==4u && rplan->draws[0].startInstance==1u);
+            assert(!rplan->draws[0].hwElems[0].perInstance &&
+                   rplan->draws[0].hwElems[1].perInstance && rplan->draws[0].hwElems[1].stepRate==2u);
+            // Enable SGVS InstanceIDEnable (bit 31) -> must reject instanced HW vertex fetch!
+            writeU32(mb,(9u+5u+3u+1u)*4u,1u<<31);
+            assert(!planRender(mSub,*pool,*rplan));
         }
         delete rplan;
         pool->reset();

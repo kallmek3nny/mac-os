@@ -58,6 +58,7 @@ struct ComputePlan {
     bool samplerUnorm;
     bool samplerNearest;
     bool samplerBorder;
+    U32  samplerAddrMode; // 0=WRAP, 1=MIRROR, 2=CLAMP, 4=CLAMP_BORDER (default 2=CLAMP)
     bool valid;
 };
 
@@ -207,13 +208,18 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     if (!hasIdd || walkerCount != 1 || iddOff + 32 > dynBytes) return false;
 
     const U32 ksp = readWord(dyn + iddOff);
-    const U32 sampOff = readWord(dyn + iddOff + 12) & ~0x1Fu;
-    if (sampOff && sampOff + 16u <= dynBytes) {
+    const U32 sampDw3 = readWord(dyn + iddOff + 12);
+    const U32 sampOff = sampDw3 & ~0x1Fu;
+    const U32 sampCnt = (sampDw3 >> 2) & 7u;
+    out.samplerAddrMode = 2u; // default CLAMP
+    if ((sampOff || sampCnt) && sampOff + 16u <= dynBytes) {
         const U32 sm0 = readWord(dyn + sampOff + 0u);
         const U32 sm3 = readWord(dyn + sampOff + 12u);
-        out.samplerUnorm   = ((sm3 >> 10) & 1u) != 0u;
-        out.samplerNearest = (((sm0 >> 17) & 7u) == 0u);
-        out.samplerBorder  = (((sm3 >> 6) & 7u) == 4u);
+        const U32 tcx = (sm3 >> 6) & 7u;
+        out.samplerUnorm    = ((sm3 >> 10) & 1u) != 0u;
+        out.samplerNearest  = (((sm0 >> 17) & 7u) == 0u);
+        out.samplerAddrMode = (tcx == 0u || tcx == 1u || tcx == 2u || tcx == 4u) ? tcx : 2u;
+        out.samplerBorder   = (out.samplerAddrMode == 4u);
     }
     const U32 btRaw = readWord(dyn + iddOff + 16);
     const U32 btOff = btRaw & ~0x1Fu;
@@ -229,8 +235,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     const U32 gy = readWord(batch + walkerOff + 40);
     const U32 gz = readWord(batch + walkerOff + 48);
     if (simdMode > 2u || !gx || gx > 4096u || !gy || gy > 2048u || gz != 1u ||
-        !tpg || tpg > 32u || (simdMode == 0u && tpg > 1u && gy > 1u) ||
-        iaddr + ilen > dynBytes || ilen < 32u) return false;
+        !tpg || tpg > 32u || iaddr + ilen > dynBytes || ilen < 32u) return false;
 
     // Extract Gen11 EU kernel binary from inst[ksp..] up through its EOT instruction
     // (advancing 8 bytes for compacted instructions, 16 bytes for uncompressed).
@@ -346,7 +351,8 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     // Resolve optional 0x40004 2D texture bindings (e.g. CoreImage typed surface write BTI 4
     // and sampled CGImage 2D input texture BTI 5, or standalone MSL texture(0) at BTI 0/1
     // when useRawIndirect uses A64 stateless pointers for buffers rather than BTI 0/1!).
-    const bool useRawIndir = (simdMode > 0u) || (tpg > 1u && gy > 1u);
+    const U32 fullCrossRegs = crossThreadRegs ? crossThreadRegs : (curbeReadRegs ? curbeReadRegs : 3u);
+    const bool useRawIndir = (simdMode > 0u) || (tpg > 1u && gy > 1u) || (fullCrossRegs > ComputePlan::MaxCurbeDwords / 8u);
     const U32 minTexBti = useRawIndir ? 0u : 2u;
     if (texTokCount && surf) {
         U32 usedBtiMask = 0u;
@@ -405,8 +411,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
 
     out.iddCurbeReadRegs   = curbeReadRegs ? curbeReadRegs : cRegs;
     out.iddCrossThreadRegs = crossThreadRegs;
-    const U32 fullCrossRegs = crossThreadRegs ? crossThreadRegs : (curbeReadRegs ? curbeReadRegs : 3u);
-    out.useRawIndirect     = (simdMode > 0u) || (tpg > 1u && gy > 1u) || (fullCrossRegs > ComputePlan::MaxCurbeDwords / 8u);
+    out.useRawIndirect     = useRawIndir;
     if (out.useRawIndirect) {
         if (ilen < 32u || ilen > ComputePlan::MaxIndirectBytes || (ilen & 31u) != 0u ||
             out.iddCurbeReadRegs > 32u || out.iddCrossThreadRegs > 32u)

@@ -1014,13 +1014,15 @@ static inline bool igGtRcsFullValidateComputeRequest(const IgGtFullComputeReques
                    IGGT_FULL_COMPUTE_BIND_TEX + IGGT_FULL_COMPUTE_RAW_INDIRECT +
                    IGGT_FULL_COMPUTE_TEX_TILEY + IGGT_FULL_COMPUTE_SAMPLER_UNORM +
                    IGGT_FULL_COMPUTE_SAMPLER_NEAREST + IGGT_FULL_COMPUTE_SAMPLER_BORDER +
-                   IGGT_FULL_COMPUTE_TEX_EXTENDED) ==
+                   IGGT_FULL_COMPUTE_TEX_EXTENDED +
+                   IGGT_FULL_COMPUTE_SAMPLER_WRAP + IGGT_FULL_COMPUTE_SAMPLER_MIRROR) ==
                   (IGGT_RENDER_FLAG_RELEASE_AFTER | IGGT_FULL_FLAG_FLUSH_CODE |
                    IGGT_FULL_COMPUTE_SIMD16 | IGGT_FULL_COMPUTE_SIMD32 |
                    IGGT_FULL_COMPUTE_BIND_TEX | IGGT_FULL_COMPUTE_RAW_INDIRECT |
                    IGGT_FULL_COMPUTE_TEX_TILEY | IGGT_FULL_COMPUTE_SAMPLER_UNORM |
                    IGGT_FULL_COMPUTE_SAMPLER_NEAREST | IGGT_FULL_COMPUTE_SAMPLER_BORDER |
-                   IGGT_FULL_COMPUTE_TEX_EXTENDED),
+                   IGGT_FULL_COMPUTE_TEX_EXTENDED |
+                   IGGT_FULL_COMPUTE_SAMPLER_WRAP | IGGT_FULL_COMPUTE_SAMPLER_MIRROR),
                   "Compute dispatch flag bits must be pairwise disjoint");
     if (!req) return false;
     const IGU32 allowed = IGGT_RENDER_FLAG_RELEASE_AFTER | IGGT_FULL_FLAG_FLUSH_CODE |
@@ -1028,8 +1030,13 @@ static inline bool igGtRcsFullValidateComputeRequest(const IgGtFullComputeReques
                           IGGT_FULL_COMPUTE_BIND_TEX | IGGT_FULL_COMPUTE_RAW_INDIRECT |
                           IGGT_FULL_COMPUTE_TEX_TILEY | IGGT_FULL_COMPUTE_SAMPLER_UNORM |
                           IGGT_FULL_COMPUTE_SAMPLER_NEAREST | IGGT_FULL_COMPUTE_SAMPLER_BORDER |
-                          IGGT_FULL_COMPUTE_TEX_EXTENDED;
+                          IGGT_FULL_COMPUTE_TEX_EXTENDED |
+                          IGGT_FULL_COMPUTE_SAMPLER_WRAP | IGGT_FULL_COMPUTE_SAMPLER_MIRROR;
     if ((req->flags & ~allowed) != 0u) return false;
+    const IGU32 addrFlags = req->flags & (IGGT_FULL_COMPUTE_SAMPLER_BORDER |
+                                          IGGT_FULL_COMPUTE_SAMPLER_WRAP |
+                                          IGGT_FULL_COMPUTE_SAMPLER_MIRROR);
+    if ((addrFlags & (addrFlags - 1u)) != 0u) return false; // mutually exclusive sampler address modes
     if ((req->flags & (IGGT_FULL_COMPUTE_SIMD16 | IGGT_FULL_COMPUTE_SIMD32)) ==
         (IGGT_FULL_COMPUTE_SIMD16 | IGGT_FULL_COMPUTE_SIMD32))
         return false;
@@ -1188,9 +1195,13 @@ static inline bool igGtRcsFullWriteComputeImage(IGU32 *basePool, IGU32 baseBytes
     if (hasComputeSampler) {
         const bool cNearest = (req->flags & IGGT_FULL_COMPUTE_SAMPLER_NEAREST) != 0u;
         const bool cBorder = (req->flags & IGGT_FULL_COMPUTE_SAMPLER_BORDER) != 0u;
+        const bool cWrap = (req->flags & IGGT_FULL_COMPUTE_SAMPLER_WRAP) != 0u;
+        const bool cMirror = (req->flags & IGGT_FULL_COMPUTE_SAMPLER_MIRROR) != 0u;
         const IGU32 cFilt = cNearest ? IGGT_FILTER_NEAREST : IGGT_FILTER_LINEAR;
         const IGU32 cRound = cNearest ? 0u : (0x3Fu << 13);
-        const IGU32 cAddr = cBorder ? IGGT_ADDR_CLAMP_BORDER : IGGT_ADDR_CLAMP;
+        const IGU32 cAddr = cBorder ? IGGT_ADDR_CLAMP_BORDER
+                          : (cWrap ? IGGT_ADDR_WRAP
+                          : (cMirror ? IGGT_ADDR_MIRROR : IGGT_ADDR_CLAMP));
         const IGU32 unormBit = (req->flags & IGGT_FULL_COMPUTE_SAMPLER_UNORM) ? (1u << 10) : 0u;
         // DW2 = 0x80u points to zeroed 64B transparent-black SAMPLER_BORDER_COLOR_STATE at DYN_VA + 0x80.
         const IGU32 compSampler[4] = {

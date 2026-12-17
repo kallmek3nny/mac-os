@@ -655,8 +655,9 @@ IOReturn IntelGtBringup::runFullRenderPass(const IgGtFullRenderRequest &request,
     if ((request.flags & IGGT_FULL_FLAG_FLUSH_CODE)!=0u && request.flushCodeBytes!=0u &&
         request.flushCodeOffset<=IGGT_FULL_CODE_BYTES &&
         request.flushCodeBytes<=IGGT_FULL_CODE_BYTES-request.flushCodeOffset) {
-        igGtHighResFlushCpuRange(arenaCpu+IGGT_FULL_CODE_OFFSET+request.flushCodeOffset,
-                                 request.flushCodeBytes);
+        const UInt32 codeAvail=IGGT_FULL_CODE_BYTES-request.flushCodeOffset;
+        const UInt32 codeFlush=(request.flushCodeBytes+128u<=codeAvail) ? (request.flushCodeBytes+128u) : codeAvail;
+        igGtHighResFlushCpuRange(arenaCpu+IGGT_FULL_CODE_OFFSET+request.flushCodeOffset,codeFlush);
     }
     const IGU32 *codeHeap=reinterpret_cast<const IGU32 *>(arenaCpu+IGGT_FULL_CODE_OFFSET);
     if (!igGtRcsFullValidateRenderRequest(&request,codeHeap)) {

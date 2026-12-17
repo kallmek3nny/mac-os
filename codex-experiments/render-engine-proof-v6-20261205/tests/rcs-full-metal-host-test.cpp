@@ -615,6 +615,25 @@ int main(int argc, char **argv) {
         check(!igGtRcsFullValidateRenderRequest(&cReq, codeHeap), "reject MIN_LINEAR without MIN_SET");
         cReq.draws[0].samplerFlags = 0u;
         cReq.draws[0].extraTex[0].samplerFlags = 0u;
+
+        // Wave 20: Compute SAMPLER_WRAP / SAMPLER_MIRROR + mutually-exclusive address-mode rejection!
+        tiOnly.texInWidth = 64u; tiOnly.texInHeight = 64u;
+        tiOnly.flags = (tiOnly.flags & ~IGGT_FULL_COMPUTE_SAMPLER_BORDER) | IGGT_FULL_COMPUTE_SAMPLER_WRAP;
+        IGU32 swWords = 0u;
+        check(igGtRcsFullWriteComputeImage(base.data(), IG_GTHR_BASE_BYTES, arena.data(), IGGT_FULL_ARENA_BYTES,
+                                           &tiOnly, 0x5243533Fu, &swWords),
+              "Compute SAMPLER_WRAP validates and composes");
+        check(((cDyn[0x40u / 4u + 3u] >> 6) & 7u) == IGGT_ADDR_WRAP && cDyn[0x40u / 4u + 2u] == 0u,
+              "Compute SAMPLER_WRAP encodes TCX/Y/Z=WRAP(0)");
+        tiOnly.flags = (tiOnly.flags & ~IGGT_FULL_COMPUTE_SAMPLER_WRAP) | IGGT_FULL_COMPUTE_SAMPLER_MIRROR;
+        check(igGtRcsFullWriteComputeImage(base.data(), IG_GTHR_BASE_BYTES, arena.data(), IGGT_FULL_ARENA_BYTES,
+                                           &tiOnly, 0x52435340u, &swWords),
+              "Compute SAMPLER_MIRROR validates and composes");
+        check(((cDyn[0x40u / 4u + 3u] >> 6) & 7u) == IGGT_ADDR_MIRROR,
+              "Compute SAMPLER_MIRROR encodes TCX/Y/Z=MIRROR(1)");
+        tiOnly.flags |= IGGT_FULL_COMPUTE_SAMPLER_WRAP;
+        check(!igGtRcsFullValidateComputeRequest(&tiOnly, codeHeap),
+              "Reject mutually-exclusive Compute SAMPLER_WRAP | SAMPLER_MIRROR");
     }
 
     if (argc >= 3) {

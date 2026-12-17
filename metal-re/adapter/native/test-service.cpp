@@ -244,13 +244,18 @@ struct IntelGtBringup : IOService {
     }
     bool fullMetalMultiClientMode() { return true; }
     bool triangleClientMode() { return true; }
+    bool dirtyCodeTail=false;
+    U32 lastCodeTailNonZero=0u;
     IOMemoryDescriptor *acquireClientArena(int *slot) {
         *slot=(slotMask&1) ? 1 : 0;
         if (*slot && failArena) { *slot=-1; return nullptr; }
         assert(!(slotMask&(1<<*slot)));
         slotMask|=1<<*slot;
         auto *p=new IOBufferMemoryDescriptor(*slot ? IGGT_FULL_ARENA_BYTES : Page);
-        if (*slot) arena=static_cast<unsigned char *>(p->getBytesNoCopy());
+        if (*slot) {
+            arena=static_cast<unsigned char *>(p->getBytesNoCopy());
+            if (dirtyCodeTail) std::memset(arena+IGGT_FULL_CODE_OFFSET+IGGT_FULL_CUSTOM_CODE_MIN,0xFF,512u);
+        }
         return p;
     }
     void releaseClientArena(int slot) {
@@ -297,7 +302,7 @@ struct IntelGtBringup : IOService {
     }
     IgGtFullRenderRequest *lastRenderReq=nullptr;
     U32 lastRenderVerts[32*8]={};
-    U32 lastRenderA64Verts[6*16]={};
+    U32 lastRenderA64Verts[16*16]={};
     IOReturn runFullRenderPass(const IgGtFullRenderRequest &req,IgGtFullRenderResponse &resp,int slot,bool) {
         assert(slot==1 && slotMask==2 && arena);
         ++calls;
@@ -305,6 +310,11 @@ struct IntelGtBringup : IOService {
         if (lastRenderReq) *lastRenderReq=req;
         std::memcpy(lastRenderVerts,arena+IGGT_FULL_DATA_OFFSET,sizeof(lastRenderVerts));
         std::memcpy(lastRenderA64Verts,arena+IGGT_FULL_DATA_OFFSET+0x100000u,sizeof(lastRenderA64Verts));
+        lastCodeTailNonZero=0u;
+        if (req.flushCodeBytes && req.flushCodeOffset+req.flushCodeBytes+128u<=IGGT_FULL_CODE_BYTES) {
+            const unsigned char *tail=arena+IGGT_FULL_CODE_OFFSET+req.flushCodeOffset+req.flushCodeBytes;
+            for (U32 b=0;b<128u;++b) if (tail[b]!=0u) ++lastCodeTailNonZero;
+        }
         if (req.drawCount && (req.flags & IGGT_FULL_FLAG_READBACK_COLOR)) {
             auto *col=reinterpret_cast<U32 *>(arena+IGGT_FULL_COLOR_OFFSET);
             col[0]=0xFF112233u;
@@ -860,6 +870,41 @@ void testService(IntelGtNativeTest &test) {
             assert(a64v[3*16+0]==f32u(10.0f) && a64v[3*16+2]==f32u(12.0f) &&
                    a64v[3*16+4]==f32u(0.7f) && a64v[3*16+5]==f32u(0.8f));
             assert(a64v[5*16+0]==f32u(16.0f) && a64v[5*16+4]==f32u(1.1f));
+
+            // Wave 20: Instanced Multi-VB HW vertex fetch (perInstance=true, stepRate=2, startInstance=1, 4 instances)
+            // + verify 128B EU prefetch tail past codeCursor is zeroed!
+            {
+                auto *irp=new RenderPlan();
+                std::memset(irp,0,sizeof(*irp));
+                irp->valid=true; irp->drawCount=1u;
+                auto &idr=irp->draws[0];
+                idr.targetID=rtId; idr.targetWidth=64; idr.targetHeight=32; idr.targetPitch=256;
+                idr.targetBpp=4; idr.targetGenFormat=GenFmtBGRA8Unorm; idr.passStart=true; idr.doClear=true;
+                idr.topology=4u; idr.vertexStart=0u; idr.vertexCount=3u; idr.instanceCount=4u; idr.startInstance=1u;
+                idr.isHwVertexFetch=true; idr.hwVbCount=2u;
+                idr.hwVbs[0]={vb0Id,0u,4096u,12u};
+                idr.hwVbs[1]={vb1Id,0u,4096u,8u};
+                idr.hwVbID=vb0Id; idr.hwVbBytes=4096u; idr.hwVbStride=12u;
+                idr.hwElemCount=2u; idr.hwElemMask=0x23u;
+                idr.hwElems[0]={0x040u,0u,0u,false,0u};
+                idr.hwElems[1]={0x085u,0u,1u,true,2u}; // per-instance, stepRate=2: inst 0,1->uv[1], inst 2,3->uv[2]!
+                idr.sbeAttrs=2u; idr.vsConstGrfs=2u; idr.psConstGrfs=0u;
+                idr.vsBytes=16u; idr.psBytes=16u; idr.vs[0]=0xDE; idr.ps[0]=0xAD;
+                // Pre-fill code heap with 0xFF to verify executeRender zeroes 128B EU prefetch tail!
+                test.gt->dirtyCodeTail=true;
+                *test.renderPlan=*irp;
+                test.gt->lastRenderReq=captured;
+                assert(test.executeRender(pool));
+                test.gt->lastRenderReq=nullptr;
+                test.gt->dirtyCodeTail=false;
+                assert(captured->drawCount==1u && captured->draws[0].vertexCount==12u); // 3 verts x 4 instances!
+                assert(test.gt->lastCodeTailNonZero==0u);
+                // Inst 0 vert 0 (outV=0) -> vb0[0] + uv[1] (0.3, 0.4); Inst 2 vert 1 (outV=7) -> vb0[1] + uv[2] (0.5, 0.6)!
+                assert(a64v[0*16+0]==f32u(1.0f) && a64v[0*16+4]==f32u(0.3f) && a64v[0*16+5]==f32u(0.4f));
+                assert(a64v[3*16+0]==f32u(1.0f) && a64v[3*16+4]==f32u(0.3f) && a64v[3*16+5]==f32u(0.4f));
+                assert(a64v[7*16+0]==f32u(4.0f) && a64v[7*16+4]==f32u(0.5f) && a64v[7*16+5]==f32u(0.6f));
+                delete irp;
+            }
             // Wave 15: verify 1920x1080 compute automatically enables IGGT_FULL_COMPUTE_TEX_EXTENDED + gy=1080!
             const U32 hdCompTexId=allocBuf(ColorShape,DriverStorage,1920u*1080u*4u,1920,1080,7680,4,GenFmtBGRA8Unorm,0u);
             auto &hcp=*test.computePlan;
@@ -869,6 +914,7 @@ void testService(IntelGtNativeTest &test) {
             hcp.useRawIndirect=true; hcp.indirectBytes=64u;
             hcp.groupCountX=240u; hcp.groupCountY=1080u; hcp.threadsPerGroup=1u;
             hcp.simdWidth=16u; hcp.simd16=true;
+            hcp.samplerAddrMode=0u; // WRAP
             hcp.texOut={hdCompTexId,1920u,1080u,7680u,4u,GenFmtBGRA8Unorm,4u,false,true};
             IgGtTranslateJob hdCsJ={};
             hdCsJ.stage=IGGT_TRANS_STAGE_COMPUTE; hdCsJ.gen11Bytes=16u; hdCsJ.curbeDwords=8u;
@@ -880,6 +926,7 @@ void testService(IntelGtNativeTest &test) {
             assert(test.executeCompute(pool));
             test.gt->lastComputeReq=nullptr;
             assert((capHdC.flags & IGGT_FULL_COMPUTE_TEX_EXTENDED)!=0u &&
+                   (capHdC.flags & IGGT_FULL_COMPUTE_SAMPLER_WRAP)!=0u &&
                    capHdC.groupCountY==1080u && capHdC.texWidth==1920u && capHdC.texHeight==1080u);
 
             // Wave 16: 2-draw executeRender() deduplicates shared sampled texture + shared vsBuf/psBuf,

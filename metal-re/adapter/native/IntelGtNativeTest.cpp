@@ -1553,7 +1553,9 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool) {
                   (plan.useRawIndirect ? IGGT_FULL_COMPUTE_RAW_INDIRECT : 0u) |
                   (plan.samplerUnorm ? IGGT_FULL_COMPUTE_SAMPLER_UNORM : 0u) |
                   (plan.samplerNearest ? IGGT_FULL_COMPUTE_SAMPLER_NEAREST : 0u) |
-                  (plan.samplerBorder ? IGGT_FULL_COMPUTE_SAMPLER_BORDER : 0u);
+                  ((plan.samplerBorder || plan.samplerAddrMode==4u) ? IGGT_FULL_COMPUTE_SAMPLER_BORDER :
+                   (plan.samplerAddrMode==0u ? IGGT_FULL_COMPUTE_SAMPLER_WRAP :
+                    (plan.samplerAddrMode==1u ? IGGT_FULL_COMPUTE_SAMPLER_MIRROR : 0u)));
         if (plan.useRawIndirect) {
             if (!plan.indirectBytes || plan.indirectBytes>ComputePlan::MaxIndirectBytes) {
                 ok=false;
@@ -1733,9 +1735,13 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         if (needHwA64) {
             bool hasRestart=false; U32 stripTris=0u;
             if (!inspectStrip(src,hasRestart,stripTris)) return false;
-            const U32 hwEmitVerts=(src.topology==5u && hasRestart) ? (stripTris*3u) : src.vertexCount;
-            const U32 unpackedBytes=hwEmitVerts*64u;
-            if (!unpackedBytes || vsBufCursor+unpackedBytes>IGGT_FULL_DATA_BYTES) return false;
+            const U32 instCnt=src.instanceCount ? src.instanceCount : 1u;
+            const bool unroll=(src.topology==5u && (instCnt>1u || hasRestart));
+            const U32 perInstVerts=unroll ? (stripTris*3u) : src.vertexCount;
+            const U64 totalVerts64=U64(perInstVerts)*instCnt;
+            if (!totalVerts64 || totalVerts64>IGGT_FULL_MAX_VERTICES ||
+                totalVerts64*64ull>U64(IGGT_FULL_DATA_BYTES-vsBufCursor)) return false;
+            const U32 unpackedBytes=U32(totalVerts64*64ull);
             vsBufArenaOffs[d]=vsBufCursor;
             vsBufVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+vsBufCursor;
             vsBufCursor=(vsBufCursor+unpackedBytes+63u)&~63u;
@@ -1871,10 +1877,19 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         U32 texCursor=0;
         auto *stagedTex=plan.execStagedTex;
         U32 stagedTexCnt=0;
+        auto *copiedDataOffs=plan.execCopiedDataOffs;
+        U32 copiedDataCnt=0;
         U32 vertCursor=0;
         U32 maxVsBufEnd=VsBufArenaStart;
         auto *verts=reinterpret_cast<U32 *>(base+IGGT_FULL_DATA_OFFSET);
         renderReq->drawCount=pEnd-pStart;
+
+        auto dataAlreadyCopied=[&](U32 arenaOff) -> bool {
+            for (U32 k=0;k<copiedDataCnt;++k)
+                if (copiedDataOffs[k]==arenaOff) return true;
+            if (copiedDataCnt<32u) copiedDataOffs[copiedDataCnt++]=arenaOff;
+            return false;
+        };
 
         auto stageArenaCode=[&](U32 codeIdx, U32 localOff, U32 len, U32 &outArenaOff) -> bool {
             if (codeIdx<stagedCodeCnt && stagedCode[codeIdx].arenaOff) {
@@ -1967,17 +1982,20 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 }
                 if (!ok) break;
             }
-            auto unpackElemFromVb=[&](U32 idx, const HwVertexElem &el, U32 outBits[4]) -> bool {
+            auto unpackElemFromVb=[&](U32 idx, U32 inst, const HwVertexElem &el, U32 outBits[4]) -> bool {
                 const U32 vs=(el.vbSlot<activeVbCount) ? el.vbSlot : 0u;
                 const auto &vb=activeVbs[vs];
-                if (!vb.stride || U64(idx+1u)*vb.stride>vb.bytes) return false;
+                const U32 fetchIdx=el.perInstance
+                    ? (el.stepRate ? (src.startInstance+inst/el.stepRate) : src.startInstance)
+                    : idx;
+                if (!vb.stride || U64(fetchIdx+1u)*vb.stride>vb.bytes) return false;
                 auto *vtxLocal=plan.execVtxLocal;
                 const unsigned char *vtx=nullptr;
                 if (vbPtrs[vs]) {
-                    vtx=vbPtrs[vs]+U64(idx)*vb.stride;
+                    vtx=vbPtrs[vs]+U64(fetchIdx)*vb.stride;
                 } else {
                     if (vb.stride>sizeof(plan.execVtxLocal) ||
-                        !pool.readData(vb.id,U64(vb.offset)+U64(idx)*vb.stride,vtxLocal,vb.stride))
+                        !pool.readData(vb.id,U64(vb.offset)+U64(fetchIdx)*vb.stride,vtxLocal,vb.stride))
                         return false;
                     vtx=vtxLocal;
                 }
@@ -1993,8 +2011,8 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 }
                 if (!useA64) {
                     U32 e0[4], e1[4]={};
-                    if (!unpackElemFromVb(idx,src.hwElems[0],e0) ||
-                        (src.hwElemCount>=2u && !unpackElemFromVb(idx,src.hwElems[1],e1))) return false;
+                    if (!unpackElemFromVb(idx,inst,src.hwElems[0],e0) ||
+                        (src.hwElemCount>=2u && !unpackElemFromVb(idx,inst,src.hwElems[1],e1))) return false;
                     bcopy(e0,verts+(vertCursor+outV)*8u,16);
                     bcopy(e1,verts+(vertCursor+outV)*8u+4u,16);
                     return true;
@@ -2005,7 +2023,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 bzero(rec,64);
                 for (U32 ei=0u;ei<src.hwElemCount;++ei) {
                     U32 el[4]={};
-                    if (!unpackElemFromVb(idx,src.hwElems[ei],el)) return false;
+                    if (!unpackElemFromVb(idx,inst,src.hwElems[ei],el)) return false;
                     bcopy(el,rec+ei*4u,16);
                 }
                 return true;
@@ -2048,12 +2066,14 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                     if (endOff>maxVsBufEnd) maxVsBufEnd=endOff;
                 }
             } else if (src.vsBufID && src.vsBufBytes) {
-                if (!pool.readData(src.vsBufID,src.vsBufOffset,
+                if (!dataAlreadyCopied(vsBufArenaOffs[d]) &&
+                    !pool.readData(src.vsBufID,src.vsBufOffset,
                                    base+IGGT_FULL_DATA_OFFSET+vsBufArenaOffs[d],src.vsBufBytes)) { ok=false; break; }
                 const U32 endOff=vsBufArenaOffs[d]+src.vsBufBytes;
                 if (endOff>maxVsBufEnd) maxVsBufEnd=endOff;
             }
             auto copyA64Buf=[&](U32 bid, U32 boff, U32 arenaOff, U32 blen) -> bool {
+                if (dataAlreadyCopied(arenaOff)) return true;
                 U32 dLen=0;
                 const auto *dSrc=pool.driverBytesOf(bid,dLen);
                 if (dSrc) {
@@ -2081,13 +2101,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             if (!ok) break;
             for (U32 pb=0;pb<2u;++pb) {
                 if (src.psBufID[pb] && src.psBufBytes[pb]) {
-                    U32 dLen=0;
-                    const auto *pSrc=pool.driverBytesOf(src.psBufID[pb],dLen);
-                    if (pSrc) {
-                        if (src.psBufOffset[pb]+src.psBufBytes[pb]>dLen) { ok=false; break; }
-                        bcopy(pSrc+src.psBufOffset[pb],base+IGGT_FULL_DATA_OFFSET+psBufArenaOffs[d][pb],src.psBufBytes[pb]);
-                    } else if (!pool.readData(src.psBufID[pb],src.psBufOffset[pb],
-                                              base+IGGT_FULL_DATA_OFFSET+psBufArenaOffs[d][pb],src.psBufBytes[pb])) {
+                    if (!copyA64Buf(src.psBufID[pb],src.psBufOffset[pb],psBufArenaOffs[d][pb],src.psBufBytes[pb])) {
                         ok=false; break;
                     }
                     const U32 endOff=psBufArenaOffs[d][pb]+src.psBufBytes[pb];
@@ -2275,6 +2289,11 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             renderReq->flags|=IGGT_FULL_FLAG_FLUSH_TEX;
             renderReq->flushTexOffset=0;
             renderReq->flushTexBytes=texCursor;
+        }
+        if (ok && codeCursor<IGGT_FULL_CODE_BYTES) {
+            const U32 tailAvail=IGGT_FULL_CODE_BYTES-codeCursor;
+            const U32 tailPad=(tailAvail>=128u) ? 128u : tailAvail;
+            bzero(base+IGGT_FULL_CODE_OFFSET+codeCursor,tailPad);
         }
         renderReq->flushCodeOffset=IGGT_FULL_CUSTOM_CODE_MIN;
         renderReq->flushCodeBytes=codeCursor-IGGT_FULL_CUSTOM_CODE_MIN;

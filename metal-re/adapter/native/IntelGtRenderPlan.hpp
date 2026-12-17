@@ -14,6 +14,8 @@ struct HwVertexElem {
     U32 format = 0u;
     U32 offset = 0u;
     U32 vbSlot = 0u;
+    bool perInstance = false;
+    U32 stepRate = 0u;
 };
 
 struct HwVertexBuf {
@@ -131,6 +133,7 @@ struct RenderPlan {
     StagedTex  execStagedTex[32];
     StagedCode execStagedCode[64];
     EstTexKey  execEstTex[32];
+    U32        execCopiedDataOffs[32];
     U32        execVsConstRebased[64];
     U32        execPsConstRebased[128];
     unsigned char execVtxLocal[256];
@@ -608,6 +611,9 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
         U32 curVeCount = 0u, curVeVbIdx = 0u;
         U32 curVeVbIdxs[RenderDrawPlan::MaxHwElems] = {};
         HwVertexElem curVe[RenderDrawPlan::MaxHwElems] = {};
+        bool curVfInstEn[RenderDrawPlan::MaxHwElems] = {};
+        U32  curVfStepRate[RenderDrawPlan::MaxHwElems] = {};
+        bool curSgvsInstId = false;
         bool pendingClear = false;
         U32 pendingClearRtID = 0u, pendingClearBgra = 0u, pendingClearDepthBits = 0x3f800000u;
         U32 pendingClearRgbaBits[4] = {};
@@ -670,9 +676,25 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                         const U32 evbi = (ve0 >> 26) & 0x1Fu;
                         if (curVeCount == 0u) curVeVbIdx = evbi;
                         curVeVbIdxs[curVeCount] = evbi;
-                        curVe[curVeCount++] = {(ve0 >> 16) & 0x1FFu, ve0 & 0xFFFu, 0u};
+                        curVe[curVeCount] = {(ve0 >> 16) & 0x1FFu, ve0 & 0xFFFu, 0u,
+                                             curVfInstEn[curVeCount], curVfStepRate[curVeCount]};
+                        ++curVeCount;
                     }
                 }
+            } else if (hdr == 0x78490001u && dwords >= 3u) {
+                const U32 dw1 = readWord(batch + o + 4);
+                const U32 dw2 = readWord(batch + o + 8);
+                const U32 elIdx = dw1 & 0x3Fu;
+                if (elIdx < RenderDrawPlan::MaxHwElems) {
+                    curVfInstEn[elIdx]   = ((dw1 >> 8) & 1u) != 0u;
+                    curVfStepRate[elIdx] = dw2;
+                    if (elIdx < curVeCount) {
+                        curVe[elIdx].perInstance = curVfInstEn[elIdx];
+                        curVe[elIdx].stepRate    = curVfStepRate[elIdx];
+                    }
+                }
+            } else if (hdr == 0x784a0000u && dwords >= 2u) {
+                curSgvsInstId = ((readWord(batch + o + 4) >> 31) & 1u) != 0u;
             } else if (hdr == 0x78040001u && dwords >= 3u) {
                 curClearDepthBits = readWord(batch + o + 4);
             } else if (hdr == 0x784e0002u && dwords >= 4u) {
@@ -1000,7 +1022,8 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                                 uniqueVbis[uniqueVbCnt] = evbi;
                                 tmpVbs[uniqueVbCnt++] = {bid, boff, bsz - boff, estr};
                             }
-                            tmpElems[ei] = {curVe[ei].format, curVe[ei].offset, slotIdx};
+                            tmpElems[ei] = {curVe[ei].format, curVe[ei].offset, slotIdx,
+                                            curVfInstEn[ei], curVfStepRate[ei]};
                         }
                         if (exactPerVb && uniqueVbCnt >= 1u) {
                             dr.isHwVertexFetch = true;
@@ -1049,7 +1072,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                             }
                         }
                     }
-                    if (dr.isHwVertexFetch && iCount != 1u) return false;
+                    if (dr.isHwVertexFetch && iCount != 1u && curSgvsInstId) return false;
                     if (iCount > 1u) {
                         if (topo != 1u && topo != 2u && topo != 4u && topo != 5u) return false;
                         const U64 perInst = (topo == 5u) ? ((vCount >= 3u) ? U64(vCount - 2u) * 3u : 0ull) : U64(vCount);
