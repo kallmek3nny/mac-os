@@ -76,7 +76,7 @@ struct IOService : OSObject {
     IOService *getProvider() { return parent; }
     const char *getName() { return name.c_str(); }
     bool getPath(char *b, int *n, void *plane) {
-        assert(plane==gIOServicePlane && *n>30); strcpy(b,"IOService:/IGPU/GT/bridge"); return true;
+        assert(plane==gIOServicePlane && *n>30); memcpy(b,"IOService:/IGPU/GT/bridge",26); return true;
     }
     static IOService *fromPath(const char *p, void *plane) {
         if (plane || strcmp(p,"IOService:/IGPU/GT/bridge") || !resolved) return nullptr;
@@ -163,9 +163,8 @@ int main() {
     assert(fb.props.size()==1 && dynamic_cast<OSString *>(fb.getProperty(kIOAccelTypesKey))->value=="other-owner");
     assert(!callbacks[0] && !callbacks[1] && !callbacks[2] && pci.refs==1 && fb.refs==1 && bridge.refs==1);
     fb.removeProperty(kIOAccelTypesKey);
-    // The first notification fires synchronously before IOBootNDRV sets
-    // the name. Only the later child publication can complete the link.
-    fb.name="IONDRVFramebuffer";
+    // An early framebuffer with an unrecognized name waits for rename + IODisplayConnect.
+    fb.name="PendingFramebuffer";
     IOService child("IODisplayConnect",&fb), otherChild("IODisplayConnect",&foreign);
     IOService orphan("IODisplayConnect"), wrongParent("IODisplayConnect",&gt);
     IntelGtDisplayLink renamed;
@@ -184,6 +183,13 @@ int main() {
     callbacks[gIOTerminatedNotification]->send(&fb);
     assert(fb.refs==1 && fb.props.empty());
     renamed.stop(&bridge);
+    // Tahoe early-boot IONDRVFramebuffer (before .Display_boot rename) also links immediately.
+    fb.name="IONDRVFramebuffer";
+    IntelGtDisplayLink earlyNdrv;
+    assert(earlyNdrv.start(&bridge) && fb.refs==2 && fb.props.size()==2);
+    earlyNdrv.stop(&bridge);
+    assert(fb.refs==1 && fb.props.empty());
+    fb.name=".Display_boot";
     existing=nullptr;
     IOService panel("IntelGtPanel",&pci), unrelated("OtherFramebuffer",&pci,".Display_boot");
     IntelGtDisplayLink native;
@@ -252,7 +258,7 @@ if __name__ == '__main__':
             raise SystemExit('Neither clang++ nor g++ found on PATH')
         exe = work / ('test-link.exe' if sys.platform == 'win32' else 'test-link')
         flags = [cxx, '-std=c++17', '-Wall', '-Wextra', '-Werror']
-        if Path(cxx).stem.lower().startswith('clang'):
+        if Path(cxx).stem.lower().startswith('clang') and sys.platform != 'win32':
             flags += ['-fsanitize=address,undefined']
         flags += ['-I', str(work), '-I', str(ROOT), '-x', 'c++', '-', '-o', str(exe)]
         subprocess.run(flags, input=FIXTURE, text=True, check=True, cwd=work)

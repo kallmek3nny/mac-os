@@ -173,12 +173,9 @@ jobs:
           mkdir -p build/ci-native-stub
           cat > build/ci-native-stub/IntelGtFixedKernels.hpp <<'EOF'
           #pragma once
-          #include "IntelGtConnection.hpp"
-          namespace IntelGtConnection {
-          static constexpr unsigned char CopyKernel[16] = {};
-          static constexpr unsigned char FillKernel[16] = {};
-          static constexpr U32 CopyKernelBytes = sizeof(CopyKernel);
-          static constexpr U32 FillKernelBytes = sizeof(FillKernel);
+          namespace IntelGtKernels {
+          inline constexpr unsigned char transfer[32] = {0};
+          inline constexpr unsigned char paint[32] = {0};
           }
           EOF
           cat > build/ci-native-stub/IntelGtBringup.hpp <<'EOF'
