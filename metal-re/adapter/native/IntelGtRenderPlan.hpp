@@ -383,7 +383,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
     ResourceMeta prevSubRtMeta = {};
     U32 vsKsp = 0, psKsp = 0, topo = 0, vsBtOff = 0, psBtOff = 0;
     U32 sfClipVpOff = ~0u, ccVpOff = ~0u, scissorOff = ~0u, blendStateOff = ~0u, ccStateOff = ~0u, psSamplerOff = ~0u;
-    bool vsEn = false, psSimd8 = false, psSimd16 = false, psKillsPixel = false;
+    bool vsEn = false, psSimd8 = false, psSimd16 = false, psKillsPixel = false, psFastClearEn = false;
     U32 sbeAttrs = 1u, psAttrStartGrf = 4u;
     U32 cullMode = 1u, frontWinding = 0u, fillMode = 0u;
     bool curScissorEn = false, curDepthClamp = false;
@@ -688,6 +688,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                 const U32 psDw6 = readWord(batch + o + 24);
                 psSimd8        = (psDw6 & 1u) != 0u;
                 psSimd16       = !psSimd8 && ((psDw6 & 2u) != 0u);
+                psFastClearEn  = ((psDw6 >> 8) & 1u) != 0u;
                 psAttrStartGrf = (readWord(batch + o + 28) >> 16) & 0x7Fu;
             } else if (hdr == 0x784f0000u && dwords >= 2u) {
                 psKillsPixel   = ((readWord(batch + o + 4) >> 25) & 1u) != 0u;
@@ -882,19 +883,56 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                         if (vb && off < vbBytes && tryClearVerts(vb + off, U32(vbBytes - off))) foundClear = true;
                     }
                     if (!foundClear && curVbVa0 >= ScratchVA + Page && curVbVa0 < ScratchVA + PoolBytes) {
+                        auto tryVaId = [&](U32 id) -> bool {
+                            const U64 bva = pool.vaOf(id);
+                            U32 vbBytes = 0;
+                            const unsigned char *vb = pool.driverBytesOf(id, vbBytes);
+                            if (bva && vb && curVbVa0 >= bva) {
+                                const U64 off = (curVbVa0 - bva) + U64(vStart) * vStride;
+                                if (off < vbBytes && tryClearVerts(vb + off, U32(vbBytes - off))) return true;
+                            }
+                            return false;
+                        };
+                        if (curDynID && tryVaId(curDynID)) foundClear = true;
                         for (U32 g = 0; g < groupCount && !foundClear; ++g) {
                             const U32 lanes = resGroupLaneCount(entries, g);
                             for (U32 lane = 0; lane < lanes && !foundClear; ++lane) {
-                                const U32 id = slotID((g << 3) | lane);
-                                const U64 bva = pool.vaOf(id);
-                                U32 vbBytes = 0;
-                                const unsigned char *vb = pool.driverBytesOf(id, vbBytes);
-                                if (bva && vb && curVbVa0 >= bva) {
-                                    const U64 off = (curVbVa0 - bva) + U64(vStart) * vStride;
-                                    if (off < vbBytes && tryClearVerts(vb + off, U32(vbBytes - off))) foundClear = true;
-                                }
+                                if (tryVaId(slotID((g << 3) | lane))) foundClear = true;
                             }
                         }
+                    }
+                    if (!foundClear && curVbStride == 8u) {
+                        // Intel Gen11 8B-stride (x,y) RECTLIST: either CCS Fast Color Clear (3DSTATE_PS DW6 bit 8,
+                        // clear RGBA in RT SURFACE_STATE DW12..DW15) or CCS/HiZ/stencil resolve (no-op on Stage 4
+                        // uncompressed linear RT)!
+                        if (psFastClearEn) {
+                            float r = 0.0f, g = 0.0f, bl = 0.0f, a = 0.0f;
+                            U32 rBits = 0u, gBits = 0u, bBits = 0u, aBits = 0u;
+                            U32 surfID = curSurfID;
+                            for (U32 sp = 0; sp < statePatchCount; ++sp)
+                                if (statePatches[sp].batchDw <= drawDw) surfID = statePatches[sp].surfID;
+                            U32 surfBytes = 0;
+                            const unsigned char *surf = surfID ? pool.driverBytesOf(surfID, surfBytes) : nullptr;
+                            if (surf && psBtOff + 4u <= surfBytes) {
+                                const U32 rtSs = readWord(surf + psBtOff);
+                                if ((rtSs & 63u) == 0u && rtSs + 64u <= surfBytes) {
+                                    const float fr = readFloat(surf + rtSs + 48u), fg = readFloat(surf + rtSs + 52u);
+                                    const float fb = readFloat(surf + rtSs + 56u), fa = readFloat(surf + rtSs + 60u);
+                                    if (isFiniteFloat(fr) && isFiniteFloat(fg) && isFiniteFloat(fb) && isFiniteFloat(fa)) {
+                                        r = fr; g = fg; bl = fb; a = fa;
+                                        rBits = readWord(surf + rtSs + 48u); gBits = readWord(surf + rtSs + 52u);
+                                        bBits = readWord(surf + rtSs + 56u); aBits = readWord(surf + rtSs + 60u);
+                                    }
+                                }
+                            }
+                            pendingClear = true;
+                            pendingClearRtID = rtID;
+                            pendingClearBgra = packClearPixel(r, g, bl, a, GenFmtBGRA8Unorm);
+                            pendingClearRgbaBits[0] = rBits; pendingClearRgbaBits[1] = gBits;
+                            pendingClearRgbaBits[2] = bBits; pendingClearRgbaBits[3] = aBits;
+                            pendingClearDepthBits = curClearDepthBits;
+                        }
+                        foundClear = true;
                     }
                     if (!foundClear) return fail(11u, (curVbStride << 16) | (hwVbPatchCount & 0xFFu) | ((vStart & 0xFFu) << 8));
                 } else if (vsEn && (psSimd8 || psSimd16) && vCount <= 65520u && topo >= 1u && topo <= 6u) {

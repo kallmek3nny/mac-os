@@ -1880,6 +1880,29 @@ int main() {
                     }
                     assert(planRender(inhSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u);
                     assert(!rplan->draws[0].doClear && rplan->draws[0].clearDepthBits==0x3f000000u);
+
+                    // Wave 31: 8B-stride Gen11 RECTLIST fast color clear (psFastClearEn=1, clear RGBA in RT SURFACE_STATE DW12..15)
+                    // + 8B-stride CCS/HiZ resolve (psFastClearEn=0, no-op on linear Stage 4 RT)!
+                    writeU32(rs,0x200u,0x440u); // psBtOff[0] -> RT SURFACE_STATE at 0x440
+                    U32 f1=0x3f800000u, f0=0x00000000u, fHalf=0x3f000000u;
+                    writeU32(rs,0x440u+48u,f1); writeU32(rs,0x440u+52u,fHalf); writeU32(rs,0x440u+56u,f0); writeU32(rs,0x440u+60u,f1);
+                    dcbo=0;
+                    dcemit({0x782a0000u, 0x200u});                                  // psBtOff=0x200
+                    dcemit({0x78080003u, (0u<<26)|8u, 0u, 0u, 24u});                // 8B stride!
+                    dcemit({0x78100007u, 0u,0,0,0,0, 0,0u,0});                      // vsEn=0
+                    dcemit({0x7820000au, 0x40u, 0,0,0,0, (1u<<8), (4u<<16), 0,0,0,0}); // FastClearEnable=1!
+                    dcemit({0x784b0000u, 0x0fu});
+                    dcemit({0x7b000008u, 0u, 3u, 0u, 1u, 0u, 0u, 0,0,0});           // 8B fast clear!
+                    dcemit({0x7820000au, 0x40u, 0,0,0,0, (1u<<6), (4u<<16), 0,0,0,0}); // CCS resolve (FastClearEnable=0)!
+                    dcemit({0x7b000008u, 0u, 3u, 0u, 1u, 0u, 0u, 0,0,0});           // 8B resolve no-op!
+                    dcemit({0x78100007u, 0x00u, 0,0,0,0, 0,1u,0});                  // vsEn=1
+                    dcemit({0x7820000au, 0x40u, 0,0,0,0, 1u,(4u<<16), 0,0,0,0});
+                    dcemit({0x784b0000u, 4u});
+                    dcemit({0x7b000008u, 0u, 3u, 0u, 1u, 0u, 0u, 0,0,0});
+                    dcemit({0x05000000u});
+                    writeU32(inhC,dccp-40u+8u,dcbo/4u); writeU32(inhC,dccp-40u+12u,dcbo/4u);
+                    assert(planRender(inhSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u);
+                    assert(rplan->draws[0].doClear && rplan->draws[0].clearBgra==0xffff8000u);
                 }
                 // Reject reason telemetry check: unknown token sets rejectReason==3 and rejectDetail==(sz<<16)|tok!
                 pcp=0;
