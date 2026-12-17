@@ -892,3 +892,7 @@ add_kext_test(test_nv_ga107_gpu_identity_timer610 test_nv_ga107_gpu_identity_tim
 # GA107 TSG QoS/preemption/FIFO fault-bit controls and GPU L2/FB cache flush + region/LTC topology.
 add_kext_test(test_nv_ga107_tsg_preempt610 test_nv_ga107_tsg_preempt610.cpp)
 add_kext_test(test_nv_ga107_fb_cache_flush610 test_nv_ga107_fb_cache_flush610.cpp)
+
+# GA107 GPU MMU VA caps/TLB invalidation/DMA flush and unified top-level driver supervisor.
+add_kext_test(test_nv_ga107_mmu_tlb610 test_nv_ga107_mmu_tlb610.cpp)
+add_kext_test(test_nv_ga107_supervisor610 test_nv_ga107_supervisor610.cpp)

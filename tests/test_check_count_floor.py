@@ -2206,6 +2206,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_fb_cache_flush610 20 checks, 0 failures
     "test_nv_ga107_fb_cache_flush610": 20,
+    # GA107 GPU MMU VA capabilities (49-bit VA, 64K big page), device/subdevice TLB invalidation,
+    # lightweight device DMA flush, DMA caps, and system DMA physical address bit-width query.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_mmu_tlb610 20 checks, 0 failures
+    "test_nv_ga107_mmu_tlb610": 20,
+    # Unified top-level GA107 driver supervisor unifying IRQ demux, Xid policy, lifecycle,
+    # per-client isolation, dual RC+TLB recovery confirmation, and fail-closed S3/S4 sleep/wake.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_supervisor610 20 checks, 0 failures
+    "test_nv_ga107_supervisor610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

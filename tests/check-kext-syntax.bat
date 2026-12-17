@@ -477,6 +477,10 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107GpuIdentityTimer610.hpp) else
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107TsgPreempt610.hpp) else (echo   ok   NVGa107TsgPreempt610.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107FbCacheFlush610.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107FbCacheFlush610.hpp) else (echo   ok   NVGa107FbCacheFlush610.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107MmuTlb610.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107MmuTlb610.hpp) else (echo   ok   NVGa107MmuTlb610.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107Supervisor610.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107Supervisor610.hpp) else (echo   ok   NVGa107Supervisor610.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspEvents610.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspEvents610.hpp) else (echo   ok   NVGspEvents610.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107GpuRuntime610.hpp
