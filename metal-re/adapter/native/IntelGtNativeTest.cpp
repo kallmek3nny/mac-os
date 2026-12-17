@@ -414,10 +414,9 @@ class IntelGtNativeTest final : public IOService {
 #ifndef IGGT_NATIVE_HOST_TEST
     U32 rejectLogLen=0;
     char rejectLog[1024]={};
+    // Caller must already hold service->gate (non-recursive IOLock).
     void appendRejectLog(const char *msg) {
-        if (!msg || !gate) return;
-        Guard g(gate);
-        if (rejectLogLen>=sizeof(rejectLog)-2u) return;
+        if (!msg || rejectLogLen>=sizeof(rejectLog)-2u) return;
         const size_t n=strlen(msg);
         const size_t avail=(sizeof(rejectLog)-1u)-rejectLogLen;
         const size_t cp=(n<avail) ? n : avail;
