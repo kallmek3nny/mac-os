@@ -2145,6 +2145,17 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_prime_swapchain610 20 checks, 0 failures
     "test_nv_ga107_prime_swapchain610": 20,
+    # Ampere 0xC797 hardware GPU timestamp (GPUStartTime/GPUEndTime), 64-bit occlusion queries,
+    # pipeline statistics counters, conditional rendering, and 16-byte report record decoder.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ampere_query610 22 checks, 0 failures
+    "test_nv_ampere_query610": 22,
+    # Master 20-stage full-stack macOS GA107 driver integration suite exercising IOService PCI/BAR0/PM,
+    # Bus/ReBAR/PCIe, 40-bit VA, GDDR6 VRAM, IOUserClient, MetalDevice (Blit+Compute+3D), Queries,
+    # Triple-Buffered PRIME Swapchain, live 3D hang + RC recovery, S3 sleep/wake, & 0-leak detach.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_master_runtime_e2e 20 checks, 0 failures
+    "test_nv_ga107_master_runtime_e2e": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

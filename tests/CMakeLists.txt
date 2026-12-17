@@ -867,3 +867,8 @@ target_include_directories(test_nv_ga107_service_shell PRIVATE ${CMAKE_CURRENT_S
 # Ampere 0xC797 MRT/stencil/MSAA/viewport/instanced encoders and triple-buffered async PRIME swapchain.
 add_kext_test(test_nv_ampere_3d_ext610 test_nv_ampere_3d_ext610.cpp)
 add_kext_test(test_nv_ga107_prime_swapchain610 test_nv_ga107_prime_swapchain610.cpp)
+
+# Ampere 0xC797 hardware timestamp/occlusion/conditional queries and 20-stage full-stack master runtime E2E.
+add_kext_test(test_nv_ampere_query610 test_nv_ampere_query610.cpp)
+add_kext_test(test_nv_ga107_master_runtime_e2e test_nv_ga107_master_runtime_e2e.cpp)
+target_include_directories(test_nv_ga107_master_runtime_e2e PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/kextshim ${CMAKE_CURRENT_SOURCE_DIR}/../tools)
