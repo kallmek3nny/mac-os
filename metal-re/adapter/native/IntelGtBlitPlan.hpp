@@ -226,7 +226,8 @@ bool planRenderClear(const unsigned char *entries, U32 groupCount, const unsigne
         word(56,0)!=0x10003 || word(56,4)!=32 ||
         word(88,0)!=0x10004 || word(88,4)!=48 ||
         word(136,0)!=0x10001 || word(136,4)!=40) return false;
-    for (U32 i=8;i<28;i+=4) if (word(0,i)) return false;
+    for (U32 i=8;i<16;i+=4) if (word(0,i)) return false;
+    if (word(0,24)) return false;
     const U32 vbBatchDw=word(28,8), vbCount=word(28,12), vbRef=word(28,16), vbOff=word(28,20), vbLen=word(28,24);
     const U32 rtCount=word(88,16), rtRef=word(88,32);
     const U32 drawEndDw=word(136,8), batchEndDw=word(136,12);
@@ -334,10 +335,10 @@ bool planBlit3dSurfaceCopy(const unsigned char *entries, U32 groupCount, const u
     // Exact 5-token sequence: 0x10000(28), 0x10003(32), 0x30001(56), 0x10005(28), 0x10001(40).
     if (word(0,0)!=0x10000 || word(0,4)!=28 ||
         word(28,0)!=0x10003 || word(28,4)!=32 ||
-        word(60,0)!=0x30001 || word(60,4)!=56 ||
-        word(116,0)!=0x10005 || word(116,4)!=28 ||
-        word(144,0)!=0x10001 || word(144,4)!=40) return bfail(2u);
-    for (U32 i=8;i<28;i+=4) if (word(0,i)) return bfail(2u);
+        word(60,0)!=0x30001 || word(60,4)!=56) return bfail(2u);
+    if (word(116,0)!=0x10005 || word(116,4)!=28 ||
+        word(144,0)!=0x10001 || word(144,4)!=40) return bfail(13u);
+    if (word(0,8) || word(0,12) || word(0,24)) return bfail(14u);
     if (word(60,52)!=0x00030000u) return bfail(3u); // tex -> tex only
     const U32 srcRef=word(60,32), dstRef=word(60,36);
     const U32 vbBatchDw=word(116,8), vbCount=word(116,12), vbRef=word(116,16), vbOff=word(116,20), vbLen=word(116,24);
@@ -500,7 +501,7 @@ bool planBlitsSubSegment(const unsigned char *entries, U32 groupCount, U32 total
     };
     // The supported blit path has no inline Gen11 batch outside the blit tokens.
     if (readWord(cmd)!=0x10000 || readWord(cmd+4)!=28) return false;
-    for (unsigned i=8;i<28;i+=4) if (readWord(cmd+i)) return false;
+    if (readWord(cmd+8) || readWord(cmd+12) || readWord(cmd+24)) return false;
     U32 n=0, pos=28;
     while (end-pos>=8) {
         auto word=[&](U32 offset) { return readWord(cmd+pos+offset); };

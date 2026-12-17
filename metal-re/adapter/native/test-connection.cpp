@@ -315,6 +315,7 @@ static void testTransfers() {
         };
         U32 subCmd[46]; std::memcpy(subCmd,bcmd,sizeof(bcmd));
         subCmd[34]=64u; subCmd[35]=160u; // vbOff=64, vbLen=160 (vbLen-vbOff == 96!)
+        subCmd[4]=0x10u; subCmd[5]=0x01u; // Wave 37: cross-engine dependency flags at 0x10000 +16/+20!
         assert(planBlitsEx(blist,sizeof(blist),subCmd,sizeof(subCmd),meta1080,drvSub,plan) &&
                plan.count==1u && plan.ops[0].rowBytes==64u*4u && plan.ops[0].rows==32u &&
                plan.ops[0].src.offset==8u*7680u+16u*4u && plan.ops[0].dst.offset==12u*7680u+32u*4u);
@@ -2001,6 +2002,15 @@ int main() {
                     writeU32(inhC,dccp-40u+8u,dcbo/4u); writeU32(inhC,dccp-40u+12u,dcbo/4u);
                     assert(planRender(inhSub,*pool,*rplan) && rplan->valid && rplan->drawCount==0u &&
                            !rplan->clearOnly && rplan->isNoOp);
+
+                    // Wave 37: Extended 88B (0x58) 0x10001 end-of-batch token (SecurityAgent/QuartzCore timestamp tail)!
+                    U32 extEnd=dccp+48u;
+                    writeU32(inhC,dccp-40u+4u,88u); // extend 0x10001 size 40 -> 88 bytes!
+                    std::memset(inhC+dccp,0,48u);
+                    writeU32(inhS,28,extEnd);
+                    assert(planRender(inhSub,*pool,*rplan) && rplan->valid && rplan->isNoOp);
+                    writeU32(inhC,dccp-40u+4u,40u);
+                    writeU32(inhS,28,dccp);
                 }
                 // Reject reason telemetry check: unknown token sets rejectReason==3 and rejectDetail==(sz<<16)|tok!
                 pcp=0;

@@ -560,7 +560,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                 if (!validRef(dRef)) return fail(3u, 0x1018u);
             } else if (tok == 0x1001eu && sz == 48u) {
                 // QuartzCore multi-pass barrier / synchronization hint token.
-            } else if (tok == 0x10001u && sz == 40u) {
+            } else if (tok == 0x10001u && sz >= 40u && sz <= 128u) {
                 if (pos + sz != end) return fail(3u, tok);
                 batchLenDw = readWord(cmd + pos + 12);
                 sawEnd = true;
