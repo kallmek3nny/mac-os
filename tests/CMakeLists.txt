@@ -872,3 +872,7 @@ add_kext_test(test_nv_ga107_prime_swapchain610 test_nv_ga107_prime_swapchain610.
 add_kext_test(test_nv_ampere_query610 test_nv_ampere_query610.cpp)
 add_kext_test(test_nv_ga107_master_runtime_e2e test_nv_ga107_master_runtime_e2e.cpp)
 target_include_directories(test_nv_ga107_master_runtime_e2e PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/kextshim ${CMAKE_CURRENT_SOURCE_DIR}/../tools)
+
+# Ampere GOB/blocklinear surface layout + 0xC7B5 2D tiled copy encoders and GA107 bring-up doctor.
+add_kext_test(test_nv_ampere_blocklinear610 test_nv_ampere_blocklinear610.cpp)
+add_kext_test(test_nv_ga107_bringup_doctor610 test_nv_ga107_bringup_doctor610.cpp)

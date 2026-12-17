@@ -2156,6 +2156,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_master_runtime_e2e 20 checks, 0 failures
     "test_nv_ga107_master_runtime_e2e": 20,
+    # Ampere 512B GOB/blocklinear surface & mipmap layout calculator, bijective GOB swizzle,
+    # and clc7b5.h 0xC7B5 Pitch <-> Blocklinear 2D tiled upload/detile copy encoders.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ampere_blocklinear610 20 checks, 0 failures
+    "test_nv_ampere_blocklinear610": 20,
+    # GA107 live bring-up readiness doctor evaluating PCI/BAR0/silicon/GSP/events/VRAM/SM86/
+    # thermal/PRIME health into a priority-ordered 10-verdict diagnostic report.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_bringup_doctor610 20 checks, 0 failures
+    "test_nv_ga107_bringup_doctor610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

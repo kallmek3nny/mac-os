@@ -457,6 +457,10 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL NVAmpere3dExt610.hpp) else (echo   o
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107PrimeSwapchain610.hpp) else (echo   ok   NVGa107PrimeSwapchain610.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVAmpereQuery610.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVAmpereQuery610.hpp) else (echo   ok   NVAmpereQuery610.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVAmpereBlocklinear610.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVAmpereBlocklinear610.hpp) else (echo   ok   NVAmpereBlocklinear610.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107BringupDoctor610.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107BringupDoctor610.hpp) else (echo   ok   NVGa107BringupDoctor610.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspEvents610.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspEvents610.hpp) else (echo   ok   NVGspEvents610.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107GpuRuntime610.hpp
