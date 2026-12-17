@@ -2176,6 +2176,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_context_manager610 20 checks, 0 failures
     "test_nv_ga107_context_manager610": 20,
+    # GA107 live GSP MC interrupt vector table discovery (0x20801701/0d/0e/0f), TOP0/LEAF enable
+    # plan synthesis, and live hardware IRQ leaf demultiplexer.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_intr_vectors610 20 checks, 0 failures
+    "test_nv_ga107_intr_vectors610": 20,
+    # Official NVIDIA nverror.h Xid error decoder (GR/MMU/PBDMA/CE0..9/GSP/PMU/DRAM/Xid 79) and
+    # highest-severity automated recovery policy engine over NVGspEventTracker610.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_xid_policy610 20 checks, 0 failures
+    "test_nv_ga107_xid_policy610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

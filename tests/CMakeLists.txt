@@ -880,3 +880,7 @@ add_kext_test(test_nv_ga107_bringup_doctor610 test_nv_ga107_bringup_doctor610.cp
 # Ampere 0xC7C0 inline QMD/bindless compute stream encoders and multi-client isolated GPU context manager.
 add_kext_test(test_nv_ampere_compute_ext610 test_nv_ampere_compute_ext610.cpp)
 add_kext_test(test_nv_ga107_context_manager610 test_nv_ga107_context_manager610.cpp)
+
+# GA107 live GSP MC interrupt vector table discovery/demuxer and official nverror.h Xid policy engine.
+add_kext_test(test_nv_ga107_intr_vectors610 test_nv_ga107_intr_vectors610.cpp)
+add_kext_test(test_nv_ga107_xid_policy610 test_nv_ga107_xid_policy610.cpp)
