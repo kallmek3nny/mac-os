@@ -9,6 +9,7 @@
 #include <libkern/c++/OSData.h>
 
 #include "NVGa107MappedDma.hpp"
+#include "NVGa107ServiceShell.hpp"
 #include "NVGa107UserClientShell.hpp"
 #include "NVGspRmImage.hpp"
 

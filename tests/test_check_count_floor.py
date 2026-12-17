@@ -2125,6 +2125,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_driver_lifecycle 20 checks, 0 failures
     "test_nv_ga107_driver_lifecycle": 20,
+    # Ampere clc56f 64-bit hardware timeline semaphore encoders (ACQ_STRICT_GEQ, RELEASE+WFI+TIMESTAMP,
+    # REDUCTION_INC) and pipelined multi-in-flight async GPFIFO ring scheduler.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_timeline_sched610 20 checks, 0 failures
+    "test_nv_ga107_timeline_sched610": 20,
+    # Executable host-mock verification of shipping Apple IOKit NVGa107ServiceShell.hpp
+    # (IOPCIDevice vendor/BAR0>=16MiB mapping, 2-state IOPMPowerState, IRQ/link-loss, sleep/wake).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_service_shell 21 checks, 0 failures
+    "test_nv_ga107_service_shell": 21,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

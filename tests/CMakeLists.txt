@@ -858,3 +858,8 @@ target_include_directories(test_nv_ga107_metal_bridge PRIVATE ${CMAKE_CURRENT_SO
 # 610.57.04 PCIe bus/BAR/PMUMON clock telemetry and unified macOS driver lifecycle state machine.
 add_kext_test(test_nv_ga107_bus_clock610 test_nv_ga107_bus_clock610.cpp)
 add_kext_test(test_nv_ga107_driver_lifecycle test_nv_ga107_driver_lifecycle.cpp)
+
+# Ampere clc56f 64-bit hardware timeline semaphore ring scheduler and Apple IOService PCI/BAR0/PM shell.
+add_kext_test(test_nv_ga107_timeline_sched610 test_nv_ga107_timeline_sched610.cpp)
+add_kext_test(test_nv_ga107_service_shell test_nv_ga107_service_shell.cpp)
+target_include_directories(test_nv_ga107_service_shell PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/kextshim)
