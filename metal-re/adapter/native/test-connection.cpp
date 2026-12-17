@@ -301,6 +301,25 @@ static void testTransfers() {
     bcmd[28]=0x30000;
     assert(planBlitsEx(blist,sizeof(blist),bcmd,sizeof(bcmd),meta1080,driver1080,plan));
 
+    // Wave 36: 0x30001 3D copy with non-zero vbOff (vbOff=64, vbLen=160) and 2D sub-rect copy (16,8)+64x32 -> (32,12)!
+    {
+        float subVb[40]={};
+        // v0=(dx1,dy1,..,sx1,sy1), v1=(dx0,dy1,..,sx0,sy1), v2=(dx0,dy0,..,sx0,sy0) starting at float[16] (byte offset 64)!
+        subVb[16+0]=96.0f; subVb[16+1]=44.0f; subVb[16+6]=80.0f; subVb[16+7]=40.0f;
+        subVb[16+8]=32.0f; subVb[16+9]=44.0f; subVb[16+14]=16.0f; subVb[16+15]=40.0f;
+        subVb[16+16]=32.0f; subVb[16+17]=12.0f; subVb[16+22]=16.0f; subVb[16+23]=8.0f;
+        auto drvSub=[&](U32 id, U32 &len)->const unsigned char * {
+            if (id==11) { len=sizeof(batchBuf); return reinterpret_cast<const unsigned char *>(batchBuf); }
+            if (id==12) { len=sizeof(subVb); return reinterpret_cast<const unsigned char *>(subVb); }
+            len=0; return nullptr;
+        };
+        U32 subCmd[46]; std::memcpy(subCmd,bcmd,sizeof(bcmd));
+        subCmd[34]=64u; subCmd[35]=160u; // vbOff=64, vbLen=160 (vbLen-vbOff == 96!)
+        assert(planBlitsEx(blist,sizeof(blist),subCmd,sizeof(subCmd),meta1080,drvSub,plan) &&
+               plan.count==1u && plan.ops[0].rowBytes==64u*4u && plan.ops[0].rows==32u &&
+               plan.ops[0].src.offset==8u*7680u+16u*4u && plan.ops[0].dst.offset==12u*7680u+32u*4u);
+    }
+
     // Wave 21: TileY 2D blit copies (0x30001 TileY->Linear, 0x30003 Linear->TileY & TileY->TileY subrect,
     // disjoint same-buffer 1D copy, and A8Unorm/R16Float/RG16Float clear packing + odd-width R8 clear)!
     {

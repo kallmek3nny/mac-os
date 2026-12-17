@@ -156,12 +156,13 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                 readWord(c1 + 28) != 0x10001u || readWord(c1 + 32) != 40u)
                 return cfail(1u, 0x20003u);
         } else if (s1Len >= 68u && readWord(c1) == 0x10000u) {
+            U32 bStep = 0u;
             if (!planBlitsSubSegment(s1 + 24u, s1Grp, s1Total, c1, s1Len,
                                      [&](U32 id) { return pool.metaOf(id); },
                                      [&](U32 id, U32 &len) { return pool.driverBytesOf(id, len); },
-                                     out.postBlit)) {
-                const U32 tok2 = (s1Len >= 32u) ? readWord(c1 + 28) : 0u;
-                return cfail(1u, 0x20000u | ((tok2 & 0xFFu) << 8) | (s1Len & 0xFFu));
+                                     out.postBlit, &bStep)) {
+                const U32 tok3 = (s1Len >= 64u) ? (readWord(c1 + 60) & 0xFFu) : 0u;
+                return cfail(1u, 0x20000u | ((bStep & 0xFu) << 12) | (tok3 << 8) | (s1Len & 0xFFu));
             }
             out.hasPostBlit = (!out.postBlit.isNoOp && out.postBlit.count > 0u);
         } else {
