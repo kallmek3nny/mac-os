@@ -334,7 +334,7 @@ static int method(IOUserClient *p,U32 selector,const void *in,U32 bytes,void *ou
     args.scalarInput=scalar; args.scalarInputCount=!!scalar;
     return p->externalMethod(selector,&args);
 }
-static void testService(IntelGtNativeTest &test) {
+void testService(IntelGtNativeTest &test) {
     openClient(test,0,false);
     for (int i : {1,2}) {
         faultMap=i;
