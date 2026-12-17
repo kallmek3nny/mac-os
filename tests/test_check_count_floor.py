@@ -2033,7 +2033,10 @@ MEASURED = {
     # (REGISTER/UNREGISTER/COPY/COMPUTE + clientMemoryForType + quarantined clientClose).
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_user_client_bridge 21 checks, 0 failures
-    "test_nv_ga107_user_client_bridge": 21,
+    # Re-measured 2026-12-17 after adding 14-selector handleExtendedMethod, cross-ownership VRAM refusal,
+    # and quarantine-guarded S3 sleep quiesceForSleepOrUnload.
+    #   test_nv_ga107_user_client_bridge 27 checks, 0 failures
+    "test_nv_ga107_user_client_bridge": 27,
     # Host-owned GA107 GDDR6 VRAM physical block allocator & NV01_MEMORY_LIST_FBMEM (0x82) bridge.
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_vram_allocator610 21 checks, 0 failures
@@ -2069,6 +2072,11 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_user_client_ext610 22 checks, 0 failures
     "test_nv_ga107_user_client_ext610": 22,
+    # Ampere TIC/TSC 32-byte hardware texture & sampler descriptor encoders (clc597tex.h:
+    # pitch BGRA8, blocklinear 2D/BC7/ZF32/cubemap, linear/16x aniso/depth-compare samplers).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ampere_tex_sampler610 21 checks, 0 failures
+    "test_nv_ampere_tex_sampler610": 21,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

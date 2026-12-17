@@ -836,3 +836,6 @@ target_include_directories(test_nv_ga107_end_to_end_pipeline610 PRIVATE ${CMAKE_
 # 610.57.04 graceful GSP unload/sleep quiesce controller and extended UserClient selectors 8..13.
 add_kext_test(test_nv_ga107_power_quiesce610 test_nv_ga107_power_quiesce610.cpp)
 add_kext_test(test_nv_ga107_user_client_ext610 test_nv_ga107_user_client_ext610.cpp)
+
+# Ampere TIC/TSC hardware texture & sampler 32-byte descriptor encoders (clc597tex.h).
+add_kext_test(test_nv_ampere_tex_sampler610 test_nv_ampere_tex_sampler610.cpp)

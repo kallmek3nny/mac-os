@@ -354,6 +354,8 @@ struct BridgeRmSim {
                 std::vector<unsigned char> r = pl;
                 put32(r.data() + 12u, 0u);
                 enqueueRx(buildWire(fn, seq, rxNextTransport++, 0u, r));
+            } else if (fn == NV_GSP_RPC610_FN_UNLOADING_GUEST_DRIVER) {
+                enqueueRx(buildWire(fn, seq, rxNextTransport++, 0u, {}));
             }
         }
     }
@@ -384,6 +386,7 @@ struct BridgeHwSim {
         if (n == NV_CE_SUBMIT610_FENCED_COPY_DWORDS) s.targetPayload = dw[17];
         else if (n == NV_C7C0_FENCED_INIT_PUSH_DWORDS) s.targetPayload = dw[20];
         else if (n == NV_C7C0_QMD_DISPATCH_PUSH_DWORDS) s.targetPayload = dw[11];
+        else if (n == NV_C797_CLEAR_PUSH_DWORDS) s.targetPayload = dw[31];
         return 0u;
     }
     static NVU32 writeGp(void *, NVU32, NVGspWprU64) { return 0u; }
@@ -664,10 +667,198 @@ static void testBridgeQuarantinePinnedAcrossClientClose()
               })());
 }
 
+static void testBridgeExtendedMethodsAndSleepQuiesce()
+{
+    gMock.reset();
+    MockPciDevice pci;
+    BridgeRmSim rm;
+    BridgeHwSim ceHw, gr3dHw;
+    auto rmWs = std::make_unique<NVGspRmBootstrap610Workspace>();
+    auto ucWs = std::make_unique<NVGa107UcBridgeWorkspace>();
+    auto rt = std::make_unique<NVGa107GpuRuntime610>();
+    auto bridge = std::make_unique<NVGa107UserClientBridge>();
+    auto vram = std::make_unique<NVGa107VramAllocator610>();
+    NVGa107UcExtState610 extState = {};
+    setupReadyRuntime(rt.get(), rm.initSess);
+
+    NVGspStaticInfo610 sInfo = {};
+    sInfo.fbLength = 0x100000000ull; sInfo.numFbRegions = 1u;
+    sInfo.fbRegions[0] = {0x00100000ull, 0xefffffffull, 100u, 1u, true, true, false};
+    nvGa107VramInitFromStaticInfo610(vram.get(), &sInfo);
+
+    NVAmpere3dChannelState610 ch3d = {};
+    ch3d.hClient = rt->core.hClient; ch3d.h3dTsg = 0xcaf00041u; ch3d.hChannel = 0xcaf00042u; ch3d.h3dObj = 0xcaf00043u;
+    ch3d.tsgAllocated = ch3d.channelAllocated = ch3d.obj3dAllocated = true;
+    ch3d.channelBound = ch3d.channelScheduled = ch3d.workSubmitTokenReady = true;
+    ch3d.gpFifoEntries = 64u; ch3d.workSubmitToken = 0x503u; ch3d.readiness.submitReady = true;
+    NVGspCeSubmitState610 st3d = {};
+    nvGspCeSubmitStateInit610(&st3d, 99000ull);
+
+    const NVGa107SharedSinkTarget610 intelSink = {
+        0x0000000280000000ull, 8ull * 1024ull * 1024ull,
+        1920u, 1080u, 1920u * 4u, 4u, 0xabcdef1234567890ull, 1u, true
+    };
+    const auto rmIo = rm.io();
+    const auto rmTiming = rm.timing();
+    const auto rmBudget = BridgeRmSim::budget();
+    const auto ceIo = ceHw.io(), gr3dIo = gr3dHw.io();
+    const auto ceTiming = ceHw.timing(), gr3dTiming = gr3dHw.timing();
+    const auto hwBudget = BridgeHwSim::budget();
+
+    NVGa107UcExtDispatchContext610 extCtx = {};
+    extCtx.base = {rt.get(), &rmIo, &rmTiming, &rmBudget, rm.shared.data(), static_cast<NVU32>(rm.shared.size()),
+                   rmWs.get(), &ceIo, &ceTiming, nullptr, nullptr, &hwBudget, true};
+    extCtx.extState = &extState;
+    extCtx.vram = vram.get();
+    extCtx.gr3dChannel = &ch3d;
+    extCtx.gr3dSubmit = &st3d;
+    extCtx.gr3dIo = &gr3dIo;
+    extCtx.gr3dTiming = &gr3dTiming;
+    extCtx.kernelIntelSink = &intelSink;
+
+    // 1. Allocate 8 MiB GDDR6 VRAM RT (slot 0) + 2 host DMA buffers (push slot 1, fence slot 2) via handleExtendedMethod!
+    const NVGa107UcAllocVidmemIn allocRt = {8ull * 1024ull * 1024ull, 0x100000ull, NV_GSP_OS02_COH_UNCACHED, 0u};
+    const NVGa107UcRegisterBufferIn reg4k = {4096ull, (NV_GSP_OS02_COH_CACHED << 2), 0u};
+    NVGa107UcAllocVidmemOut rtOut = {};
+    NVGa107UcRegisterBufferOut pushOut = {}, fenceOut = {};
+    checkBool("handleExtendedMethod allocates GDDR6 VRAM RT (slot 0) + host DMA push/fence (slots 1..2)",
+              bridge->handleExtendedMethod(&pci, &extCtx, ucWs.get(), NV_GA107_UC_SEL_ALLOC_VIDMEM, &allocRt, sizeof(allocRt), &rtOut, sizeof(rtOut)) == NV_GA107_UC_OK &&
+              bridge->handleExtendedMethod(&pci, &extCtx, ucWs.get(), NV_GA107_UC_SEL_REGISTER_BUFFER, &reg4k, sizeof(reg4k), &pushOut, sizeof(pushOut)) == NV_GA107_UC_OK &&
+              bridge->handleExtendedMethod(&pci, &extCtx, ucWs.get(), NV_GA107_UC_SEL_REGISTER_BUFFER, &reg4k, sizeof(reg4k), &fenceOut, sizeof(fenceOut)) == NV_GA107_UC_OK &&
+              rtOut.slot == 0u && pushOut.slot == 1u && fenceOut.slot == 2u &&
+              gMock.liveBuffers == 2 && vram->allocatedBytes == 8ull * 1024ull * 1024ull);
+
+    // 1b. Cross-ownership refusal: SEL_UNREGISTER_BUFFER on a VRAM slot MUST fail (must use SEL_FREE_VIDMEM)!
+    const NVGa107UcUnregisterBufferIn badUnreg = {rtOut.slot, 0u};
+    checkBool("handleExtendedMethod refuses SEL_UNREGISTER_BUFFER on GDDR6 VRAM slot (prevents VRAM leak)",
+              bridge->handleExtendedMethod(&pci, &extCtx, ucWs.get(), NV_GA107_UC_SEL_UNREGISTER_BUFFER,
+                                           &badUnreg, sizeof(badUnreg), nullptr, 0u) == NV_GA107_UC_ERR_ARGUMENT &&
+              vram->allocatedBytes == 8ull * 1024ull * 1024ull && extState.isVidmemSlot[0]);
+
+    // 2. SEL_3D_CLEAR via handleExtendedMethod syncs ONLY host push/fence (not VRAM RT!) & retires fence 1!
+    const NVGa107Uc3dClearIn clrIn = {
+        rtOut.slot, 1920u, 1080u, 1920u * 4u, NV_C797_COLOR_FORMAT_A8R8G8B8,
+        pushOut.slot, 0u, fenceOut.slot, 0ull, {0u, 0u, 0x3f800000u, 0x3f800000u}, 0u, 0u
+    };
+    NVGa107UcSubmitOut subOut = {};
+    checkBool("handleExtendedMethod SEL_3D_CLEAR syncs host push/fence (skipping VRAM RT) & completes fence 1",
+              bridge->handleExtendedMethod(&pci, &extCtx, ucWs.get(), NV_GA107_UC_SEL_3D_CLEAR, &clrIn, sizeof(clrIn), &subOut, sizeof(subOut)) == NV_GA107_UC_OK &&
+              subOut.observedFenceValue == 1ull && gMock.syncOutCalls == 2 && gMock.syncInCalls == 1);
+
+    // 3. SEL_OFFLOAD_TO_INTEL via handleExtendedMethod copies GDDR6 RT0 -> Tiger Lake sink & authorizes flip!
+    const NVGa107UcOffloadIn offIn = {rtOut.slot, pushOut.slot, 0ull, 0x200u, fenceOut.slot, 0x100ull, 1ull, 0u, 0u};
+    NVGa107UcOffloadOut offOut = {};
+    checkBool("handleExtendedMethod SEL_OFFLOAD_TO_INTEL authorizes Tiger Lake scanout flip",
+              bridge->handleExtendedMethod(&pci, &extCtx, ucWs.get(), NV_GA107_UC_SEL_OFFLOAD_TO_INTEL, &offIn, sizeof(offIn), &offOut, sizeof(offOut)) == NV_GA107_UC_OK &&
+              offOut.intelFlipAuthorized == 1u && gMock.syncOutCalls == 4 && gMock.syncInCalls == 2);
+
+    // 4. quiesceForSleepOrUnload returns GDDR6 VRAM, tears down 3D+runtime, masks interrupts,
+    //    sends UNLOADING_GUEST_DRIVER(S3), observes GSP suspend, & releases all host IOKit DMA objects!
+    struct Bar0SuspendMock {
+        static NVU32 rd(void *, NVU32 reg, NVU32 *v) { *v = (reg == NV_PGSP_FALCON_MAILBOX0_REG) ? NV_GSP_LIBOS_PROCESSOR_SUSPENDED_BIT : 0u; return 0u; }
+        static NVU32 wr(void *, NVU32, NVU32) { return 0u; }
+    };
+    const NVGa107IntrIo610 bar0Io = {Bar0SuspendMock::rd, Bar0SuspendMock::wr, nullptr, true};
+    const NVGa107QuiesceBudget610 qBudget = {100u, 1000u, 16u, 10000000ull};
+    NVGa107BootObligations bootOb = {};
+    bootOb.retainWprReferencedBacking = bootOb.retainLibosList =
+        bootOb.retainLibosReferencedBacking = bootOb.retainQueueBacking = true;
+    NVGa107QuiesceResult610 qRes = {};
+    checkBool("quiesceForSleepOrUnload returns GDDR6 VRAM, suspends GSP, & leaves 0 leaked IOKit objects",
+              bridge->quiesceForSleepOrUnload(&extCtx, &ch3d, &st3d, &bar0Io, &qBudget,
+                                              NV_GSP_UNLOAD_SUSPEND_S3, &bootOb, &qRes) == kIOReturnSuccess &&
+              qRes.gspSuspendObserved && qRes.gspBootBackingReleaseAuthorized &&
+              vram->allocatedBytes == 0ull && !extState.isVidmemSlot[0] &&
+              bridge->activeBackingCount() == 0u &&
+              gMock.liveBuffers == 0 && gMock.liveDmaCommands == 0 && gMock.activeDmaBindings == 0);
+}
+
+static void testBridgeQuarantined3dQuiescePinsVramAndDma()
+{
+    gMock.reset();
+    MockPciDevice pci;
+    BridgeRmSim rm;
+    BridgeHwSim gr3dHw;
+    auto rmWs = std::make_unique<NVGspRmBootstrap610Workspace>();
+    auto ucWs = std::make_unique<NVGa107UcBridgeWorkspace>();
+    auto rt = std::make_unique<NVGa107GpuRuntime610>();
+    auto bridge = std::make_unique<NVGa107UserClientBridge>();
+    auto vram = std::make_unique<NVGa107VramAllocator610>();
+    NVGa107UcExtState610 extState = {};
+    setupReadyRuntime(rt.get(), rm.initSess);
+
+    NVGspStaticInfo610 sInfo = {};
+    sInfo.fbLength = 0x100000000ull; sInfo.numFbRegions = 1u;
+    sInfo.fbRegions[0] = {0x00100000ull, 0xefffffffull, 100u, 1u, true, true, false};
+    nvGa107VramInitFromStaticInfo610(vram.get(), &sInfo);
+
+    NVAmpere3dChannelState610 ch3d = {};
+    ch3d.hClient = rt->core.hClient; ch3d.h3dTsg = 0xcaf00051u; ch3d.hChannel = 0xcaf00052u; ch3d.h3dObj = 0xcaf00053u;
+    ch3d.tsgAllocated = ch3d.channelAllocated = ch3d.obj3dAllocated = true;
+    ch3d.channelBound = ch3d.channelScheduled = ch3d.workSubmitTokenReady = true;
+    ch3d.gpFifoEntries = 64u; ch3d.workSubmitToken = 0x504u; ch3d.readiness.submitReady = true;
+    NVGspCeSubmitState610 st3d = {};
+    nvGspCeSubmitStateInit610(&st3d, 1000ull);
+    gr3dHw.stall = true;
+
+    const auto rmIo = rm.io();
+    const auto rmTiming = rm.timing();
+    const auto rmBudget = BridgeRmSim::budget();
+    const auto gr3dIo = gr3dHw.io();
+    const auto gr3dTiming = gr3dHw.timing();
+    const auto hwBudget = BridgeHwSim::budget();
+    NVGa107UcExtDispatchContext610 extCtx = {};
+    extCtx.base = {rt.get(), &rmIo, &rmTiming, &rmBudget, rm.shared.data(), static_cast<NVU32>(rm.shared.size()),
+                   rmWs.get(), nullptr, nullptr, nullptr, nullptr, &hwBudget, true};
+    extCtx.extState = &extState;
+    extCtx.vram = vram.get();
+    extCtx.gr3dChannel = &ch3d;
+    extCtx.gr3dSubmit = &st3d;
+    extCtx.gr3dIo = &gr3dIo;
+    extCtx.gr3dTiming = &gr3dTiming;
+
+    const NVGa107UcAllocVidmemIn allocRt = {4ull * 1024ull * 1024ull, 0x100000ull, NV_GSP_OS02_COH_UNCACHED, 0u};
+    const NVGa107UcRegisterBufferIn reg4k = {4096ull, (NV_GSP_OS02_COH_CACHED << 2), 0u};
+    NVGa107UcAllocVidmemOut rtOut = {};
+    NVGa107UcRegisterBufferOut pushOut = {}, fenceOut = {};
+    bridge->handleExtendedMethod(&pci, &extCtx, ucWs.get(), NV_GA107_UC_SEL_ALLOC_VIDMEM, &allocRt, sizeof(allocRt), &rtOut, sizeof(rtOut));
+    bridge->handleExtendedMethod(&pci, &extCtx, ucWs.get(), NV_GA107_UC_SEL_REGISTER_BUFFER, &reg4k, sizeof(reg4k), &pushOut, sizeof(pushOut));
+    bridge->handleExtendedMethod(&pci, &extCtx, ucWs.get(), NV_GA107_UC_SEL_REGISTER_BUFFER, &reg4k, sizeof(reg4k), &fenceOut, sizeof(fenceOut));
+
+    // Real 3D timeout poisons st3d and quarantines RT + push + fence slots!
+    const NVGa107Uc3dClearIn clrIn = {
+        rtOut.slot, 640u, 480u, 640u * 4u, NV_C797_COLOR_FORMAT_A8R8G8B8,
+        pushOut.slot, 0u, fenceOut.slot, 0ull, {0u, 0u, 0u, 0x3f800000u}, 0u, 0u
+    };
+    NVGa107UcSubmitOut subOut = {};
+    bridge->handleExtendedMethod(&pci, &extCtx, ucWs.get(), NV_GA107_UC_SEL_3D_CLEAR, &clrIn, sizeof(clrIn), &subOut, sizeof(subOut));
+
+    struct Bar0SuspendMock {
+        static NVU32 rd(void *, NVU32 reg, NVU32 *v) { *v = (reg == NV_PGSP_FALCON_MAILBOX0_REG) ? NV_GSP_LIBOS_PROCESSOR_SUSPENDED_BIT : 0u; return 0u; }
+        static NVU32 wr(void *, NVU32, NVU32) { return 0u; }
+    };
+    const NVGa107IntrIo610 bar0Io = {Bar0SuspendMock::rd, Bar0SuspendMock::wr, nullptr, true};
+    const NVGa107QuiesceBudget610 qBudget = {100u, 1000u, 16u, 10000000ull};
+    NVGa107BootObligations bootOb = {};
+    bootOb.retainWprReferencedBacking = bootOb.retainLibosList =
+        bootOb.retainLibosReferencedBacking = bootOb.retainQueueBacking = true;
+    NVGa107QuiesceResult610 qQuar = {};
+    checkBool("quiesceForSleepOrUnload after real 3D timeout returns Busy, pins GDDR6 VRAM + host DMA, & retains boot obligations",
+              st3d.faulted &&
+              bridge->quiesceForSleepOrUnload(&extCtx, &ch3d, &st3d, &bar0Io, &qBudget,
+                                              NV_GSP_UNLOAD_SUSPEND_S3, &bootOb, &qQuar) == kIOReturnBusy &&
+              vram->allocatedBytes == 4ull * 1024ull * 1024ull &&
+              extState.isVidmemSlot[0] && rt->buffers[0].active &&
+              bridge->activeBackingCount() == 2u && gMock.liveBuffers == 2 &&
+              !qQuar.gspBootBackingReleaseAuthorized);
+}
+
 int main()
 {
     testBridgeEndToEndAndRollback();
     testBridgeQuarantinePinnedAcrossClientClose();
+    testBridgeExtendedMethodsAndSleepQuiesce();
+    testBridgeQuarantined3dQuiescePinsVramAndDma();
     std::printf("\n%d checks, %d failures\n", gChecks, gFailures);
     return gFailures ? 1 : 0;
 }

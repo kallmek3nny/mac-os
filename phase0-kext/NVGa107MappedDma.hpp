@@ -9,6 +9,8 @@
 #include <mach/task.h>
 
 #include "NVGa107BootBacking.hpp"
+#include "NVGa107PowerQuiesce610.hpp"
+#include "NVGa107UserClientExt610.hpp"
 #include "NVGa107UserClientTransport.hpp"
 
 // Owns one kernel buffer and its GA107 device-domain mapping. Serialize calls
@@ -498,6 +500,128 @@ public:
         }
 
         return nvGa107UcDispatchRuntimeCall610(ctx, selector, inBuf, inBytes, outBuf, outBytes);
+    }
+
+    // Full 14-selector handler (0..7 via handleExternalMethod, 8..13 via
+    // NVGa107UserClientExt610 with automatic host DMA cache synchronization).
+    NVGa107UcStatus handleExtendedMethod(
+        IOPCIDevice *pci,
+        const NVGa107UcExtDispatchContext610 *extCtx,
+        NVGa107UcBridgeWorkspace *ws,
+        NVU32 selector,
+        const void *inBuf, NVU32 inBytes,
+        void *outBuf, NVU32 outBytes)
+    {
+        if (!extCtx || !extCtx->base.rt) return NV_GA107_UC_ERR_ARGUMENT;
+        if (selector == NV_GA107_UC_SEL_UNREGISTER_BUFFER && extCtx->extState &&
+            inBuf && inBytes == sizeof(NVGa107UcUnregisterBufferIn)) {
+            const auto *in = static_cast<const NVGa107UcUnregisterBufferIn *>(inBuf);
+            if (in->slot < kMaxSlots && extCtx->extState->isVidmemSlot[in->slot])
+                return NV_GA107_UC_ERR_ARGUMENT;
+        }
+        if (selector < NV_GA107_UC_SELECTOR_COUNT) {
+            return handleExternalMethod(pci, &extCtx->base, ws, selector,
+                                        inBuf, inBytes, outBuf, outBytes);
+        }
+        const auto valid = nvGa107UcValidateExtCall(
+            selector, inBuf, inBytes, outBuf, outBytes, extCtx->base.callerMayWrite);
+        if (valid != NV_GA107_UC_OK) return valid;
+
+        if (selector == NV_GA107_UC_SEL_3D_CLEAR) {
+            const auto *in = static_cast<const NVGa107Uc3dClearIn *>(inBuf);
+            if (in->reserved0 != 0u || in->reserved1 != 0u) return NV_GA107_UC_ERR_RESERVED;
+            if (!syncSlots(kIODirectionOut, in->pushSlot, in->fenceSlot, kMaxSlots, kMaxSlots))
+                return NV_GA107_UC_ERR_RUNTIME;
+            const auto st = nvGa107UcDispatchExtendedCall610(extCtx, selector, inBuf, inBytes, outBuf, outBytes);
+            if (st == NV_GA107_UC_OK)
+                syncSlots(kIODirectionIn, in->rtSlot, in->fenceSlot, kMaxSlots, kMaxSlots);
+            return st;
+        }
+        if (selector == NV_GA107_UC_SEL_3D_DRAW_INDEXED) {
+            const auto *in = static_cast<const NVGa107Uc3dDrawIndexedIn *>(inBuf);
+            if (in->reserved0 != 0u || in->reserved1 != 0u) return NV_GA107_UC_ERR_RESERVED;
+            if (!syncSlots(kIODirectionOut, in->vbSlot, in->ibSlot, in->pushSlot, in->fenceSlot) ||
+                !syncSlots(kIODirectionOut, in->cbVsSlot, in->cbPsSlot, kMaxSlots, kMaxSlots))
+                return NV_GA107_UC_ERR_RUNTIME;
+            const auto st = nvGa107UcDispatchExtendedCall610(extCtx, selector, inBuf, inBytes, outBuf, outBytes);
+            if (st == NV_GA107_UC_OK)
+                syncSlots(kIODirectionIn, in->rtSlot, in->fenceSlot, kMaxSlots, kMaxSlots);
+            return st;
+        }
+        if (selector == NV_GA107_UC_SEL_OFFLOAD_TO_INTEL) {
+            const auto *in = static_cast<const NVGa107UcOffloadIn *>(inBuf);
+            if (in->reserved0 != 0u || in->reserved1 != 0u) return NV_GA107_UC_ERR_RESERVED;
+            if (!syncSlots(kIODirectionOut, in->srcSlot, in->pushSlot, in->fenceSlot, kMaxSlots))
+                return NV_GA107_UC_ERR_RUNTIME;
+            const auto st = nvGa107UcDispatchExtendedCall610(extCtx, selector, inBuf, inBytes, outBuf, outBytes);
+            if (st == NV_GA107_UC_OK)
+                syncSlots(kIODirectionIn, in->fenceSlot, kMaxSlots, kMaxSlots, kMaxSlots);
+            return st;
+        }
+        return nvGa107UcDispatchExtendedCall610(extCtx, selector, inBuf, inBytes, outBuf, outBytes);
+    }
+
+    // For IOService::stop() / setPowerState(sleep): returns all non-quarantined
+    // GDDR6 VRAM blocks to extCtx->vram, executes nvGa107GracefulUnloadAndQuiesce610,
+    // and releases IOKit DMA backing ONLY for slots freed by runtime teardown!
+    IOReturn quiesceForSleepOrUnload(
+        const NVGa107UcExtDispatchContext610 *extCtx,
+        NVAmpere3dChannelState610 *opt3dChannel,
+        const NVGspCeSubmitState610 *opt3dSubmit,
+        const NVGa107IntrIo610 *bar0Io,
+        const NVGa107QuiesceBudget610 *qBudget,
+        NVGa107UnloadMode610 mode,
+        const NVGa107BootObligations *currentBootOb,
+        NVGa107QuiesceResult610 *quiesceOut)
+    {
+        if (!extCtx || !extCtx->base.rt || !extCtx->base.rmIo || !extCtx->base.rmTiming ||
+            !extCtx->base.rmBudget || !extCtx->base.shared || !extCtx->base.workspace ||
+            !bar0Io || !qBudget || !quiesceOut)
+            return kIOReturnBadArgument;
+
+        // Free any non-quarantined GDDR6 VRAM slots first so physical blocks return cleanly.
+        // Never free GDDR6 backing if 3D, CE, compute, or the GSP session is faulted/quarantined!
+        const bool anyQuarantined =
+            extCtx->base.rt->session.faulted ||
+            extCtx->base.rt->ceSubmit.faulted || extCtx->base.rt->ceSubmit.obligations.quarantineChannel ||
+            extCtx->base.rt->computeSubmit.faulted || extCtx->base.rt->computeSubmit.obligations.quarantineChannel ||
+            (opt3dSubmit && (opt3dSubmit->faulted || opt3dSubmit->obligations.quarantineChannel));
+        if (anyQuarantined && extCtx->extState) {
+            for (UInt32 i = 0u; i < kMaxSlots; ++i) {
+                if (extCtx->extState->isVidmemSlot[i] && extCtx->base.rt->buffers[i].active)
+                    extCtx->base.rt->buffers[i].quarantined = true;
+            }
+        } else if (!anyQuarantined && extCtx->extState && extCtx->vram &&
+                   extCtx->base.rmIo->allowWrites && bar0Io->allowWrites) {
+            for (UInt32 idx = kMaxSlots; idx > 0u; --idx) {
+                const UInt32 i = idx - 1u;
+                if (!extCtx->extState->isVidmemSlot[i] || !extCtx->base.rt->buffers[i].active ||
+                    extCtx->base.rt->buffers[i].quarantined) continue;
+                NVGspRmTeardown610Result td = {};
+                if (nvGa107RuntimeFreeVidmem610(
+                        extCtx->base.rt, extCtx->vram, extCtx->base.rmIo, extCtx->base.rmTiming,
+                        extCtx->base.rmBudget, extCtx->base.shared, extCtx->base.sharedCapacity,
+                        extCtx->base.workspace, i, extCtx->extState->slotFbBase[i], &td) == NV_RT610_OK) {
+                    extCtx->extState->isVidmemSlot[i] = false;
+                    extCtx->extState->slotFbBase[i] = 0ull;
+                }
+            }
+        }
+
+        const auto qSt = nvGa107GracefulUnloadAndQuiesce610(
+            extCtx->base.rt, opt3dChannel, opt3dSubmit,
+            extCtx->base.rmIo, extCtx->base.rmTiming, extCtx->base.rmBudget,
+            bar0Io, qBudget, extCtx->base.shared, extCtx->base.sharedCapacity,
+            extCtx->base.workspace, mode, currentBootOb, quiesceOut);
+
+        for (UInt32 i = 0u; i < kMaxSlots; ++i) {
+            if (fSlots[i].inUse && !extCtx->base.rt->buffers[i].active)
+                releaseSlotBacking(i);
+        }
+
+        if (qSt == NV_QUIESCE610_OK) return kIOReturnSuccess;
+        if (qSt == NV_QUIESCE610_ERR_QUARANTINED) return kIOReturnBusy;
+        return kIOReturnIOError;
     }
 
     // For IOUserClient::clientMemoryForType(type = slot, ...): retains the

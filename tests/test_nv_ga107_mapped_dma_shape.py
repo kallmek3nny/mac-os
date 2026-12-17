@@ -45,9 +45,13 @@ def audit(text):
         if token not in source:
             errors.append("missing backing pool wiring: " + token)
 
-    # UserClient bridge must retain descriptors for clientMemoryForType and keep
-    # quarantined IOKit DMA slots pinned across closeClientAndTeardown.
+    # UserClient bridge must retain descriptors for clientMemoryForType, refuse
+    # SEL_UNREGISTER_BUFFER on VRAM slots, guard VRAM free against quarantine,
+    # and keep quarantined IOKit DMA slots pinned across closeClientAndTeardown and quiesce.
     for token in ("desc->retain();",
+                  "if(in->slot<kMaxSlots&&extCtx->extState->isVidmemSlot[in->slot])returnNV_GA107_UC_ERR_ARGUMENT;",
+                  "if(!anyQuarantined&&extCtx->extState&&extCtx->vram",
+                  "if(fSlots[i].inUse&&!extCtx->base.rt->buffers[i].active)releaseSlotBacking(i);",
                   "if(fSlots[i].inUse&&!ctx->rt->buffers[i].active)releaseSlotBacking(i);",
                   "releaseSlotBacking(targetSlot);"):
         if token not in comp:
@@ -89,6 +93,30 @@ class MappedDmaShapeTests(unittest.TestCase):
         self.assertNotEqual(mut, self.text)
         self.assertIn(
             "missing UserClient bridge safety invariant: if(fSlots[i].inUse&&!ctx->rt->buffers[i].active)releaseSlotBacking(i);",
+            audit(mut),
+        )
+
+    def test_unconditional_quiesce_release_is_caught(self):
+        mut = self.text.replace(
+            "if (fSlots[i].inUse && !extCtx->base.rt->buffers[i].active)",
+            "if (fSlots[i].inUse)",
+            1,
+        )
+        self.assertNotEqual(mut, self.text)
+        self.assertIn(
+            "missing UserClient bridge safety invariant: if(fSlots[i].inUse&&!extCtx->base.rt->buffers[i].active)releaseSlotBacking(i);",
+            audit(mut),
+        )
+
+    def test_missing_vram_quarantine_guard_is_caught(self):
+        mut = self.text.replace(
+            "if (!anyQuarantined && extCtx->extState && extCtx->vram",
+            "if (extCtx->extState && extCtx->vram",
+            1,
+        )
+        self.assertNotEqual(mut, self.text)
+        self.assertIn(
+            "missing UserClient bridge safety invariant: if(!anyQuarantined&&extCtx->extState&&extCtx->vram",
             audit(mut),
         )
 
