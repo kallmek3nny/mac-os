@@ -1971,6 +1971,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_normal_boot_session 45 checks, 0 failures
     "test_nv_ga107_normal_boot_session": 45,
+    # Post-GSP_INIT_DONE 610.57.04 GspStaticConfigInfo parser, RM alloc/control/free
+    # wire codecs, core RM bootstrap (Root/Device/Subdevice/VASpace/CE/TSG), and teardown.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_gsp_rm_bootstrap610 34 checks, 0 failures
+    "test_nv_gsp_rm_bootstrap610": 34,
+    # Single-owner provider-bound DMA backing manager (15 contiguous + 2 paged slots),
+    # rollback, LibOS/mapping binding, and obligation-gated teardown.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_boot_backing 33 checks, 0 failures
+    "test_nv_ga107_boot_backing": 33,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

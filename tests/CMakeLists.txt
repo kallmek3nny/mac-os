@@ -797,3 +797,7 @@ add_kext_test(test_nv_vbios_acquire test_nv_vbios_acquire.cpp)
 # Post-GSP_INIT_DONE 610.57.04 live RPC transport and unified GA107 normal-boot session.
 add_kext_test(test_nv_gsp_rpc610_session test_nv_gsp_rpc610_session.cpp)
 add_kext_test(test_nv_ga107_normal_boot_session test_nv_ga107_normal_boot_session.cpp)
+
+# Post-GSP_INIT_DONE 610.57.04 RM bootstrap codecs and single-owner DMA backing.
+add_kext_test(test_nv_gsp_rm_bootstrap610 test_nv_gsp_rm_bootstrap610.cpp)
+add_kext_test(test_nv_ga107_boot_backing test_nv_ga107_boot_backing.cpp)

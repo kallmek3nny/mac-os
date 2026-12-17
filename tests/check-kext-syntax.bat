@@ -411,12 +411,16 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspBootPrefixOwnerResult.hpp) else
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107NormalBootOwner.hpp) else (echo   ok   NVGa107NormalBootOwner.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107NormalBootSession.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107NormalBootSession.hpp) else (echo   ok   NVGa107NormalBootSession.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107BootBacking.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107BootBacking.hpp) else (echo   ok   NVGa107BootBacking.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVSha256.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVSha256.hpp) else (echo   ok   NVSha256.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspBootCompletionRunner.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspBootCompletionRunner.hpp) else (echo   ok   NVGspBootCompletionRunner.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspRpc610Session.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspRpc610Session.hpp) else (echo   ok   NVGspRpc610Session.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspRmBootstrap610.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspRmBootstrap610.hpp) else (echo   ok   NVGspRmBootstrap610.hpp)
 REM NVIDIA GSP family (26), dependency-free, added under t-1b120d.
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspCachedArgs.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspCachedArgs.hpp) else (echo   ok   NVGspCachedArgs.hpp)
