@@ -136,26 +136,26 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     // If CoreImage appends an empty trailing render sub-segment (sub[1]: 0x10000 + 0x10001 only), validate it strictly.
     if (nSub == 2u) {
         const U32 sub1Off = 16u + sub0Bytes;
-        if (sub1Off + 24u > totalSegBytes) return false;
+        if (sub1Off + 24u > totalSegBytes) return cfail(1u, 0x20001u);
         const unsigned char *s1 = header + sub1Off;
         const U32 s1Start = readWord(s1 + 8), s1End = readWord(s1 + 12);
         const U32 s1Total = readWord(s1 + 16), s1Grp = readWord(s1 + 20);
         if (readWord(s1) != seq + 2u || readWord(s1 + 4) || !s1Grp || s1Total < s1Grp || s1Total > s1Grp * 6u ||
             sub1Off + 24u + s1Grp * 88u != totalSegBytes ||
             s1Start > s1End || s1End > cmdReg->bytes || (s1End - s1Start) != 68u)
-            return false;
+            return cfail(1u, 0x20000u | ((s1End - s1Start) & 0xFFFFu));
         const unsigned char *c1 = cmdReg->cpu + s1Start;
         if (readWord(c1) != 0x10000u || readWord(c1 + 4) != 28u ||
             readWord(c1 + 28) != 0x10001u || readWord(c1 + 32) != 40u)
-            return false;
+            return cfail(1u, 0x20003u);
     }
 
     const U32 end = cmdEnd - cmdStart;
-    if (end < 92u) return false;
+    if (end < 92u) return cfail(2u, end);
     const unsigned char *cmd = cmdReg->cpu + cmdStart;
     const unsigned char *entries = header + 40u;
-    if (readWord(cmd) != 0x40000u || readWord(cmd + 4) != 28u) return false;
-    for (U32 i = 8; i < 28; i += 4) if (readWord(cmd + i)) return false;
+    if (readWord(cmd) != 0x40000u || readWord(cmd + 4) != 28u) return cfail(2u, readWord(cmd));
+    for (U32 i = 8; i < 28; i += 4) if (readWord(cmd + i)) return cfail(2u, 0x40000u | i);
 
     U32 dynRef = ~0u, instRef = ~0u, surfRef = ~0u, batchEndDw = 0u;
     bool sawEnd = false;
@@ -164,7 +164,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     U32 texTokCount = 0u;
     for (U32 pos = 28u; pos + 8u <= end; ) {
         const U32 tok = readWord(cmd + pos), sz = readWord(cmd + pos + 4);
-        if (sz < 12u || pos + sz > end || (sz % 4)) return false;
+        if (sz < 12u || pos + sz > end || (sz % 4)) return cfail(2u, sz);
         if (tok == 0x40002u && sz == 36u) {
             dynRef  = readWord(cmd + pos + 12);
             surfRef = readWord(cmd + pos + 16);
@@ -175,13 +175,13 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
             const U32 cnt = readWord(cmd + pos + 16) & 0xFFFFu;
             const U32 stride = (cnt && 24u + cnt * 32u == sz) ? 32u :
                                ((cnt && 32u + cnt * 24u == sz) ? 24u : 0u);
-            if (!cnt || !stride) return false;
+            if (!cnt || !stride) return cfail(2u, 0x40004u | (cnt << 16));
             for (U32 k = 0u; k < cnt; ++k) {
                 const U32 eOff = pos + 32u + k * stride;
-                if (eOff + 16u > pos + sz) return false;
+                if (eOff + 16u > pos + sz) return cfail(2u, 0x40005u);
                 const U32 ref    = readWord(cmd + eOff);
                 const U32 btiVal = readWord(cmd + eOff + 12u) >> 16;
-                if (!validResRef(entries, groupCount, ref)) return false;
+                if (!validResRef(entries, groupCount, ref)) return cfail(2u, 0x40006u);
                 if (texTokCount < 8u) texToks[texTokCount++] = {ref, btiVal};
             }
         } else if (tok == 0x40001u && sz == 28u) {
@@ -196,7 +196,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     if (!sawEnd || dynRef == ~0u || instRef == ~0u ||
         !validResRef(entries, groupCount, dynRef) || !validResRef(entries, groupCount, instRef) ||
         (surfRef != ~0u && !validResRef(entries, groupCount, surfRef)) || !batchEndDw)
-        return false;
+        return cfail(3u, (sawEnd?1u:0u)|((dynRef!=~0u)?2u:0u)|((instRef!=~0u)?4u:0u));
 
     auto refID  = [&](U32 ref) -> U32 { return resRefID(entries, ref); };
     auto refAcc = [&](U32 ref) -> U32 { return resRefFlags(entries, ref); };
@@ -221,7 +221,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
             ++walkerCount;
         }
     }
-    if (!hasIdd || walkerCount != 1 || iddOff + 32 > dynBytes) return false;
+    if (!hasIdd || walkerCount != 1 || iddOff + 32 > dynBytes) return cfail(3u, (walkerCount << 16) | (hasIdd?1u:0u));
 
     const U32 ksp = readWord(dyn + iddOff);
     const U32 sampDw3 = readWord(dyn + iddOff + 12);
@@ -251,7 +251,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     const U32 gy = readWord(batch + walkerOff + 40);
     const U32 gz = readWord(batch + walkerOff + 48);
     if (simdMode > 2u || !gx || gx > 4096u || !gy || gy > 2048u || gz != 1u ||
-        !tpg || tpg > 32u || iaddr + ilen > dynBytes || ilen < 32u) return false;
+        !tpg || tpg > 32u || iaddr + ilen > dynBytes || ilen < 32u) return cfail(4u, (tpg << 16) | (gz << 8) | simdMode);
 
     // Extract Gen11 EU kernel binary from inst[ksp..] up through its EOT instruction
     // (advancing 8 bytes for compacted instructions, 16 bytes for uncompressed).
@@ -272,7 +272,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
         }
         klen += 16;
     }
-    if (!foundEot || klen < 32u || klen > ComputePlan::MaxKernelBytes) return false;
+    if (!foundEot || klen < 32u || klen > ComputePlan::MaxKernelBytes) return cfail(5u, klen);
     __builtin_memcpy(out.kernel, inst + ksp, klen);
     out.kernelBytes = klen;
 
@@ -363,7 +363,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     for (U32 q = 0; q + 1 < out.curbeDwords; q += 2) {
         const U64 va = U64(out.curbe[q]) | (U64(out.curbe[q + 1]) << 32);
         U64 newVA = va;
-        if (!rebaseOneVa(va, newVA)) return false;
+        if (!rebaseOneVa(va, newVA)) return cfail(6u, q);
         out.curbe[q]     = U32(newVA & 0xffffffffu);
         out.curbe[q + 1] = U32(newVA >> 32);
     }
@@ -397,11 +397,11 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                 !tm.width || !tm.height || tm.width > 1920u || tm.height > 1080u ||
                 !isComputeTexFormatSupported(tm.genFormat, tm.bpp) ||
                 U64(tm.width) * tm.bpp > tm.pitch)
-                return false;
+                return cfail(7u, 0x10000u | ((tm.genFormat & 0x1FFu) << 7) | (tm.bpp & 0x7Fu));
             if (tm.isTileY) {
-                if ((tm.pitch & 127u) || U64((tm.height + 31u) & ~31u) * tm.pitch > tm.length) return false;
+                if ((tm.pitch & 127u) || U64((tm.height + 31u) & ~31u) * tm.pitch > tm.length) return cfail(7u, 0x20001u);
             } else {
-                if (U64(tm.height) * tm.pitch > tm.length) return false;
+                if (U64(tm.height) * tm.pitch > tm.length) return cfail(7u, 0x20002u);
             }
             U32 bti = texToks[ti].surfOff;
             const U32 maxBti = (btCount && btCount < 8u) ? btCount : 8u;

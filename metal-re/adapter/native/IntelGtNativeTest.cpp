@@ -411,6 +411,24 @@ class IntelGtNativeTest final : public IOService {
     U32 allocFails=0, submitRejects=0, execFails=0;
     U32 lastExecFailSite=0, lastExecFailDetail=0;
     U32 displayPipeFlips=0, displayPipePresented=0, displayPipeVbls=0;
+#ifndef IGGT_NATIVE_HOST_TEST
+    U32 rejectLogLen=0;
+    char rejectLog[1024]={};
+    void appendRejectLog(const char *msg) {
+        if (!msg || !gate) return;
+        Guard g(gate);
+        if (rejectLogLen>=sizeof(rejectLog)-2u) return;
+        const size_t n=strlen(msg);
+        const size_t avail=(sizeof(rejectLog)-1u)-rejectLogLen;
+        const size_t cp=(n<avail) ? n : avail;
+        if (cp) {
+            bcopy(msg,rejectLog+rejectLogLen,cp);
+            rejectLogLen+=U32(cp);
+            rejectLog[rejectLogLen]='\0';
+            setProperty("NativeRejectLog",rejectLog);
+        }
+    }
+#endif
     U64 trace=0;
     bool online=false;
 
@@ -976,13 +994,13 @@ IOReturn IOAccelIntelGtUserClient::callShared(U32 selector, const IOExternalMeth
                 service->setProperty("NativeLastAllocFailSurfDiag",surfDiag,32);
 #ifndef IGGT_NATIVE_HOST_TEST
                 if (service->allocFails<=16u) {
-                    char pname[32]={};
+                    char pname[24]={};
                     proc_selfname(pname,sizeof(pname));
-                    IOLog("IntelGtNativeTest: allocFail #%u proc=%s kind=%#x sh=%#x opt=%#x len=%llu dims=%#x pitch=%u fmt=%#x diag=%#x\n",
-                          service->allocFails,pname,kind,readReqWord(args.structureInput,0x20),
-                          readReqWord(args.structureInput,0x24),(unsigned long long)rlen,
-                          readReqWord(args.structureInput,0x008),readReqWord(args.structureInput,0x070),
-                          readReqWord(args.structureInput,0x084),surfDiag);
+                    char line[128]={};
+                    snprintf(line,sizeof(line),"A#%u %s k=%#x s=%#x d=%#x f=%#x dg=%#x|",
+                             service->allocFails,pname,kind,readReqWord(args.structureInput,0x20),
+                             readReqWord(args.structureInput,0x008),readReqWord(args.structureInput,0x084),surfDiag);
+                    service->appendRejectLog(line);
                 }
 #endif
                 service->publishCounts();
@@ -2549,12 +2567,14 @@ IOReturn IOAccelIntelGtUserClient::submit(const Submission &request) {
         }
 #ifndef IGGT_NATIVE_HOST_TEST
         if (service->submitRejects<=32u) {
-            char pname[32]={};
+            char pname[24]={};
             proc_selfname(pname,sizeof(pname));
-            IOLog("IntelGtNativeTest: reject #%u proc=%s tok=%#x nSub=%u rReason=%u rDet=%#x cReason=%u cDet=%#x flags=%#x\n",
-                  service->submitRejects,pname,rFirstTok,rNSub,
-                  service->renderPlan->rejectReason,service->renderPlan->rejectDetail,
-                  service->computePlan->rejectReason,service->computePlan->rejectDetail,request.flags);
+            char line[128]={};
+            snprintf(line,sizeof(line),"R#%u %s t=%#x n=%u rr=%u/%#x cr=%u/%#x|",
+                     service->submitRejects,pname,rFirstTok,rNSub,
+                     service->renderPlan->rejectReason,service->renderPlan->rejectDetail,
+                     service->computePlan->rejectReason,service->computePlan->rejectDetail);
+            service->appendRejectLog(line);
         }
 #endif
         service->publishCounts();
@@ -2572,10 +2592,12 @@ IOReturn IOAccelIntelGtUserClient::submit(const Submission &request) {
         service->setProperty("NativeLastExecFailMode",U32(mode),32);
 #ifndef IGGT_NATIVE_HOST_TEST
         if (service->execFails<=32u) {
-            char pname[32]={};
+            char pname[24]={};
             proc_selfname(pname,sizeof(pname));
-            IOLog("IntelGtNativeTest: execFail #%u proc=%s mode=%u site=%u det=%#x\n",
-                  service->execFails,pname,U32(mode),service->lastExecFailSite,service->lastExecFailDetail);
+            char line[128]={};
+            snprintf(line,sizeof(line),"E#%u %s m=%u s=%u/%#x|",
+                     service->execFails,pname,U32(mode),service->lastExecFailSite,service->lastExecFailDetail);
+            service->appendRejectLog(line);
         }
 #endif
         service->publishCounts();
