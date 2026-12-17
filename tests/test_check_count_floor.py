@@ -2087,6 +2087,17 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ampere_pipeline610 20 checks, 0 failures
     "test_nv_ampere_pipeline610": 20,
+    # 610.57.04 Robust-Channel MMU fault diagnostics, STOP_CHANNEL/RESET_CHANNEL hardware
+    # eviction, and fail-closed multi-engine quarantine recovery orchestrator.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_channel_recovery610 20 checks, 0 failures
+    "test_nv_ga107_channel_recovery610": 20,
+    # Full 18-selector GA107 IOUserClient ABI (selectors 0..17) driven end-to-end through
+    # portable userspace C++ SDK (tools/nv3050-client.hpp) including textured 3D render pass,
+    # live GPU 3D hang -> RC recovery -> GDDR6 VRAM unquarantine -> S3 sleep quiesce.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_user_client_full610 20 checks, 0 failures
+    "test_nv_ga107_user_client_full610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

@@ -11,6 +11,7 @@
 #include "NVGa107BootBacking.hpp"
 #include "NVGa107PowerQuiesce610.hpp"
 #include "NVGa107UserClientExt610.hpp"
+#include "NVGa107UserClientFull610.hpp"
 #include "NVGa107UserClientTransport.hpp"
 
 // Owns one kernel buffer and its GA107 device-domain mapping. Serialize calls
@@ -559,6 +560,41 @@ public:
             return st;
         }
         return nvGa107UcDispatchExtendedCall610(extCtx, selector, inBuf, inBytes, outBuf, outBytes);
+    }
+
+    // Complete 18-selector handler (0..13 via handleExtendedMethod, 14..17 via
+    // NVGa107UserClientFull610 with automatic host DMA cache synchronization
+    // for shader-driven textured 3D render passes).
+    NVGa107UcStatus handleFullMethod(
+        IOPCIDevice *pci,
+        const NVGa107UcFullDispatchContext610 *fullCtx,
+        NVGa107UcBridgeWorkspace *ws,
+        NVU32 selector,
+        const void *inBuf, NVU32 inBytes,
+        void *outBuf, NVU32 outBytes)
+    {
+        if (!fullCtx || !fullCtx->ext.base.rt) return NV_GA107_UC_ERR_ARGUMENT;
+        if (selector < NV_GA107_UC_EXT_SELECTOR_COUNT) {
+            return handleExtendedMethod(pci, &fullCtx->ext, ws, selector,
+                                        inBuf, inBytes, outBuf, outBytes);
+        }
+        const auto valid = nvGa107UcValidateFullCall(
+            selector, inBuf, inBytes, outBuf, outBytes, fullCtx->ext.base.callerMayWrite);
+        if (valid != NV_GA107_UC_OK) return valid;
+
+        if (selector == NV_GA107_UC_SEL_3D_TEXTURED_PASS) {
+            const auto *in = static_cast<const NVGa107Uc3dTexturedPassIn *>(inBuf);
+            if (in->reserved0 != 0u) return NV_GA107_UC_ERR_RESERVED;
+            if (!syncSlots(kIODirectionOut, in->vsSphSlot, in->psSphSlot, in->ticPoolSlot, in->tscPoolSlot) ||
+                !syncSlots(kIODirectionOut, in->vsCbSlot, in->psCbSlot, in->vbSlot, in->ibSlot) ||
+                !syncSlots(kIODirectionOut, in->pushSlot, in->fenceSlot, kMaxSlots, kMaxSlots))
+                return NV_GA107_UC_ERR_RUNTIME;
+            const auto st = nvGa107UcDispatchFullCall610(fullCtx, selector, inBuf, inBytes, outBuf, outBytes);
+            if (st == NV_GA107_UC_OK)
+                syncSlots(kIODirectionIn, in->rtSlot, in->fenceSlot, kMaxSlots, kMaxSlots);
+            return st;
+        }
+        return nvGa107UcDispatchFullCall610(fullCtx, selector, inBuf, inBytes, outBuf, outBytes);
     }
 
     // For IOService::stop() / setPowerState(sleep): returns all non-quarantined

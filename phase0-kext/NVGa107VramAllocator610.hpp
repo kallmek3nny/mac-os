@@ -251,6 +251,26 @@ static inline NVGa107VramStatus610 nvGa107VramQuarantineBlock610(
     return NV_VRAM610_ERR_NOT_FOUND;
 }
 
+// Restore a quarantined physical GDDR6 block back to ALLOCATED ONLY after
+// GSP-RM confirms hardware channel eviction/reset via STOP_CHANNEL + RESET_CHANNEL.
+static inline NVGa107VramStatus610 nvGa107VramUnquarantineBlock610(
+    NVGa107VramAllocator610 *vram, NVGspWprU64 fbBase)
+{
+    if (!vram) return NV_VRAM610_ERR_ARGUMENT;
+    if (!vram->initialized) return NV_VRAM610_ERR_STATE;
+    for (NVU32 i = 0u; i < vram->blockCount; ++i) {
+        if (vram->blocks[i].base == fbBase) {
+            if (vram->blocks[i].state == NV_VRAM_BLK_ALLOCATED) return NV_VRAM610_OK;
+            if (vram->blocks[i].state != NV_VRAM_BLK_QUARANTINED) return NV_VRAM610_ERR_NOT_FOUND;
+            vram->blocks[i].state = NV_VRAM_BLK_ALLOCATED;
+            vram->quarantinedBytes -= vram->blocks[i].size;
+            vram->allocatedBytes += vram->blocks[i].size;
+            return NV_VRAM610_OK;
+        }
+    }
+    return NV_VRAM610_ERR_NOT_FOUND;
+}
+
 static inline NVGa107VramStatus610 nvGa107VramFreeBlock610(
     NVGa107VramAllocator610 *vram, NVGspWprU64 fbBase)
 {

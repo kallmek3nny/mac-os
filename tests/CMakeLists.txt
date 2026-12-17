@@ -843,3 +843,7 @@ add_kext_test(test_nv_ampere_tex_sampler610 test_nv_ampere_tex_sampler610.cpp)
 # 610.57.04 perf P-state/boost/power-source & thermal telemetry + Ampere 3D shader pipeline pass.
 add_kext_test(test_nv_ga107_perf_thermal610 test_nv_ga107_perf_thermal610.cpp)
 add_kext_test(test_nv_ampere_pipeline610 test_nv_ampere_pipeline610.cpp)
+
+# 610.57.04 Robust-Channel hardware stop/reset recovery and full 18-selector UserClient + SDK.
+add_kext_test(test_nv_ga107_channel_recovery610 test_nv_ga107_channel_recovery610.cpp)
+add_kext_test(test_nv_ga107_user_client_full610 test_nv_ga107_user_client_full610.cpp)
