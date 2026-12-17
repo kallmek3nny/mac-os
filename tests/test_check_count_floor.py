@@ -2166,6 +2166,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_bringup_doctor610 20 checks, 0 failures
     "test_nv_ga107_bringup_doctor610": 20,
+    # Ampere 0xC7C0 extended Compute stream encoders (inline 256B QMD upload+PCAS2, 49-bit TIC/TSC
+    # bindless texture pools, 0x1698 shader cache invalidation, 16B PTIMER timestamps, fenced submit).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ampere_compute_ext610 21 checks, 0 failures
+    "test_nv_ampere_compute_ext610": 21,
+    # Multi-client isolated GA107 GPU context manager (8 concurrent processes, disjoint RM handle
+    # spaces, per-process 40-bit VA spaces, GDDR6 VRAM quotas, & isolated fault/RC recovery).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_context_manager610 20 checks, 0 failures
+    "test_nv_ga107_context_manager610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

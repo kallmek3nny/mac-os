@@ -876,3 +876,7 @@ target_include_directories(test_nv_ga107_master_runtime_e2e PRIVATE ${CMAKE_CURR
 # Ampere GOB/blocklinear surface layout + 0xC7B5 2D tiled copy encoders and GA107 bring-up doctor.
 add_kext_test(test_nv_ampere_blocklinear610 test_nv_ampere_blocklinear610.cpp)
 add_kext_test(test_nv_ga107_bringup_doctor610 test_nv_ga107_bringup_doctor610.cpp)
+
+# Ampere 0xC7C0 inline QMD/bindless compute stream encoders and multi-client isolated GPU context manager.
+add_kext_test(test_nv_ampere_compute_ext610 test_nv_ampere_compute_ext610.cpp)
+add_kext_test(test_nv_ga107_context_manager610 test_nv_ga107_context_manager610.cpp)
