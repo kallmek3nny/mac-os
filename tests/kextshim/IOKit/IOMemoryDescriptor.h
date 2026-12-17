@@ -38,6 +38,9 @@ enum {
 class IOMemoryDescriptor : public OSObject {
 public:
     virtual IOMemoryMap *map(IOOptionBits options = 0);
+    IOMemoryMap *createMappingInTask(task_t task, mach_vm_address_t address,
+                                    IOOptionBits options, mach_vm_size_t offset = 0,
+                                    mach_vm_size_t length = 0);
     virtual IOByteCount  getLength() const;
 
     // xnu-11417.140.69: prepared descriptor byte transfers, with the request

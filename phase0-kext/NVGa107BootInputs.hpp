@@ -74,6 +74,7 @@ struct NVGa107NormalBootPrefixSources {
     NVGspWprU64 wprMetadataMappingBytes;
     NVGspWprU64 libosListDmaAddress;
     NVGspWprU64 libosListMappingBytes;
+    NVGspWprBootloaderBacking bootloader;
 };
 
 enum NVGa107NormalBootPlanVerdict {
@@ -417,7 +418,9 @@ static inline NVGa107NormalBootPrefixVerdict nvGa107BuildNormalBootPrefixInput(
         return NV_GA107_NORMAL_BOOT_PREFIX_ERR_INPUT;
     if (nvFwsecFrtsAliases(out, sizeof(*out), inputs, sizeof(*inputs)) ||
         nvFwsecFrtsAliases(out, sizeof(*out), sources, sizeof(*sources)) ||
-        nvGa107AliasesBootSource(out, sizeof(*out), inputs->fwsec, sources->planSources))
+        nvGa107AliasesBootSource(out, sizeof(*out), inputs->fwsec, sources->planSources) ||
+        nvFwsecFrtsAliases(out, sizeof(*out), sources->bootloader.container, sources->bootloader.containerBytes) ||
+        nvFwsecFrtsAliases(out, sizeof(*out), sources->bootloader.mapped, sources->bootloader.mappedBytes))
         return NV_GA107_NORMAL_BOOT_PREFIX_ERR_ALIAS;
     if (!inputs->valid || !inputs->fwsec.vbios || !inputs->fwsec.vbiosBytes ||
         !inputs->fwsec.wprMeta)
@@ -462,7 +465,8 @@ static inline NVGa107NormalBootPrefixVerdict nvGa107BuildNormalBootPrefixInput(
         sources->wprMetadataDmaAddress,
         sources->wprMetadataMappingBytes,
         sources->libosListDmaAddress,
-        sources->libosListMappingBytes
+        sources->libosListMappingBytes,
+        sources->bootloader
     };
     const NVGspBootPrefixInput staged = {plans.fwsec, gsp, plans.sec2, bindings};
     switch (nvGspBootPrefixValidateBindings(staged)) {

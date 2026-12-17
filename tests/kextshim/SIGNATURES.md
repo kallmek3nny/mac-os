@@ -77,6 +77,7 @@ reference table is how the next reader learns to skim it.
 | `terminate` | `virtual bool (IOOptionBits = 0)` | same | MATCHES |
 | `waitForMatchingService` | `static OSPtr<IOService> (OSDictionary*, uint64_t = UINT64_MAX)` | `static IOService* (OSDictionary*, UInt64 = ~(UInt64)0)` | MATCHES |
 | `serviceMatching` | `static OSPtr<OSDictionary> (const char*, OSDictionary* = NULL)` | `static OSDictionary* (const char*, OSDictionary* = nullptr)` | MATCHES |
+| `getMatchingServices` | `static OSIterator* (OSDictionary* matching)` (caller releases; `OSPtr<OSIterator>` in newer SDKs; added 2026-12-03, transcribed from the Kernel framework header shipped in acidanthera/MacKernelSDK) | `static OSIterator* (OSDictionary*)` | MATCHES |
 | `serviceMatching` other overloads | also `OSString*` and two `OSSharedPtr<OSDictionary>` forms | the `const char*` form only | NARROWER |
 | `getProvider` | `virtual IOService* () const` | same | MATCHES |
 | `waitForService`, `kIOService*` option enum | declared | not declared | NARROWER |
@@ -108,6 +109,7 @@ fetched for t-54e66a.
 | `kIOClientPrivilegeAdministrator` | `#define kIOClientPrivilegeAdministrator "root"` (file scope, include guard only) | same | MATCHES |
 | `clientHasPrivilege` | `static IOReturn (void* securityToken, const char* privilegeName)` (public, no annotations) | same | MATCHES |
 | other privilege keys / authorization | also `kIOClientPrivilegeLocalUser`, `kIOClientPrivilegeForeground`, `clientHasAuthorization`, `copyClientEntitlement` | not declared | NARROWER |
+| `clientMemoryForType` | `virtual IOReturn (UInt32 type, IOOptionBits* options, IOMemoryDescriptor** memory)` (public; added 2026-12-03 for the shadow back buffer, transcribed from the Kernel framework header shipped in acidanthera/MacKernelSDK, which the same day's Linux cross-compile parses `IntelGtBlitUserClient.cpp` against) | same | MATCHES |
 
 ### `IOKit/pci/IOPCIDevice.h`
 

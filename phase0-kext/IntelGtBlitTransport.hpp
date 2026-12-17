@@ -58,6 +58,18 @@ static inline bool igGtBlitMethodShape(unsigned int selector, IGGtBlitMethodShap
     case IGGT_SCANOUT_COPY32_SELECTOR:
         shape = {sizeof(IgGtScanoutCopy32Request), sizeof(IgGtScanoutCopy32Response)};
         break;
+    case IGGT_SCANOUT_SCROLL32_SELECTOR:
+        shape = {sizeof(IgGtScanoutScroll32Request), sizeof(IgGtScanoutScroll32Response)};
+        break;
+    case IGGT_BACKBUFFER_OPEN_SELECTOR:
+        shape = {sizeof(IgGtBackbufferOpenRequest), sizeof(IgGtBackbufferOpenResponse)};
+        break;
+    case IGGT_BACKBUFFER_FLUSH32_SELECTOR:
+        shape = {sizeof(IgGtBackbufferFlush32Request), sizeof(IgGtBackbufferFlush32Response)};
+        break;
+    case IGGT_BACKBUFFER_CLOSE_SELECTOR:
+        shape = {sizeof(IgGtBackbufferCloseRequest), sizeof(IgGtBackbufferCloseResponse)};
+        break;
     default:
         return false;
     }

@@ -90,11 +90,18 @@ static inline IGU32 igGtScanoutUpload32(const IGGtScanoutUploadInput *input,
         out->detail=igGtScanoutFillRect32(&target->plan,target->width,target->height,
             target->pitch,4u,input->x,input->y+out->rowsCompleted,input->width,chunk.rows,&band);
         if (!igGtScanoutFillSucceeded(out->detail)) return finish(IG_GTSU_PLAN_FAILED);
-        const GTBlitSurface32 dest={band.gpuAddress,band.bytes,band.pitch};
+        // 2026-12-03: the band above stays the bounds judgement, but its
+        // rebased address is no longer the blit base. The destination is the
+        // page-aligned window with the band's real (x, y): a linear base must
+        // be cacheline aligned on Gen8+, and gpuBase + y*stride + x*4 was
+        // aligned only when x was a multiple of 16.
+        const GTBlitSurface32 dest={target->plan.gpuBase,target->plan.mappedBytes,band.pitch};
         IGU32 sequence=*storage->sequence+1u;
         if (!sequence) sequence=1u;
         IGU32 batch[16]={};
-        if (!gtEncodeCopy32(batch,16u,source,dest,input->width,chunk.rows,storage->fenceAddress,sequence))
+        if (!gtEncodeCopy32(batch,16u,source,dest,input->width,chunk.rows,
+                            storage->fenceAddress,sequence,
+                            input->x,input->y+out->rowsCompleted))
             return finish(IG_GTSU_ENCODE_FAILED);
         if (!io->mappingCurrent(io->context)) return finish(IG_GTSU_MAPPING_CHANGED);
 

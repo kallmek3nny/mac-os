@@ -129,7 +129,20 @@ typedef unsigned long long uintptr_t;
 #define kIOReturnNotReady     0x2d8
 #define kIOReturnNotPermitted 0x2e2
 
+// Added 2026-12-03 for IntelGtPresent.cpp and the back-buffer selectors in
+// IntelGtBlitUserClient.cpp, same convention: the bare low code, because only
+// the name has to resolve. Apple's lines, transcribed from the Kernel
+// framework header (IOKit/IOReturn.h, as shipped in acidanthera/MacKernelSDK,
+// which the 2026-12-03 Linux cross-compile parses these files against):
+//   104: #define kIOReturnExclusiveAccess iokit_common_err(0x2c5) // exclusive access and
+//   121: #define kIOReturnDMAError        iokit_common_err(0x2d4) // DMA failure
+//   122: #define kIOReturnBusy            iokit_common_err(0x2d5) // Device Busy
+#define kIOReturnExclusiveAccess 0x2c5
+#define kIOReturnDMAError        0x2d4
+#define kIOReturnBusy            0x2d5
+
 #define kIOMapInhibitCache         0x100
+#define kIOMapReadOnly             0x1000
 #define kIOMapAnywhere             0x1
 #define kIOMapDefaultCache         0x0
 #define kIOMapCopybackCache        0x200

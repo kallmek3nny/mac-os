@@ -180,8 +180,12 @@ static void testColdBoot610Backing(void) {
     wrongArgs.queueTableAddress = pages[1];
     refuses("RMARGS cannot name a different queue table", wrongArgs, backing, NV_GSP_LIBOS_610_ERR_QUEUE);
     wrongArgs = args;
-    wrongArgs.profiler = {0x1000, 0};
-    refuses("invalid optional pair leaves all destinations untouched", wrongArgs, backing, NV_GSP_LIBOS_610_ERR_RMARGS);
+    for (auto field : {&NVGspCachedArgs610Input::profiler, &NVGspCachedArgs610Input::stateMonitor,
+                       &NVGspCachedArgs610Input::bindata}) {
+        wrongArgs.*field = {pages.back(), pageBytes};
+        refuses("optional mapping without ownership is refused", wrongArgs, backing, NV_GSP_LIBOS_610_ERR_RMARGS);
+        wrongArgs.*field = {};
+    }
     auto wrongBacking = backing;
     wrongBacking.rmArgs = shared.data() + pageBytes;
     refuses("aliased CPU pages refused", args, wrongBacking, NV_GSP_LIBOS_610_ERR_ALIAS);
@@ -191,6 +195,8 @@ static void testColdBoot610Backing(void) {
     wrongBacking = backing;
     wrongBacking.sharedBytes--;
     refuses("truncated queue backing refused", args, wrongBacking, NV_GSP_LIBOS_610_ERR_QUEUE);
+    wrongBacking.sharedBytes += 2;
+    refuses("queue backing must cover exactly the mapped pages", args, wrongBacking, NV_GSP_LIBOS_610_ERR_QUEUE);
     wrongBacking = backing;
     wrongBacking.logs[0].address = pages[1];
     refuses("log extent cannot overlap the queue", args, wrongBacking, NV_GSP_LIBOS_610_ERR_LOG);
@@ -227,6 +233,12 @@ static void testColdBoot610Backing(void) {
     check("padding and status queue start cleared", rmArgs[pageBytes - 1] == 0 &&
           shared[pageBytes - 1] == 0 && shared[args.queue.statusQueueOffset] == 0 && shared[shared.size() - 2] == 0);
     check("bytes past mapped spans preserved", rmArgs.back() == 0xa5 && shared.back() == 0xa5);
+    check("canonical backing matches", nvGspLibos610BackingMatches(args.queue, backing));
+    for (unsigned offset : {88u, 104u, 120u, 136u}) {
+        rmArgs[offset] = 1;
+        check("changed optional mapping is refused", !nvGspLibos610BackingMatches(args.queue, backing));
+        rmArgs[offset] = 0;
+    }
 }
 
 int main(void) {

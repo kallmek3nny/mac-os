@@ -38,6 +38,8 @@
 #include "NVGspWprGa107.hpp"
 #include "NVGspWprImage.hpp"
 #include "NVGspWprSysmem.hpp"
+#include "NVGspWprBootUcode.hpp"
+#include "NVGspWprBootDma.hpp"
 
 enum NVGspPrepareRunStatus {
     NV_GSP_PREP_RUN_NOT_ATTEMPTED, NV_GSP_PREP_RUN_ACTIVE, NV_GSP_PREP_RUN_ISSUED,
@@ -250,11 +252,22 @@ static inline NVGspPrepareRunStatus nvGspRunBootPrepare(const NVGspBootPreparePl
     return r.status;
 }
 
+// Owner-held views. Both remain stable, and the mapped view and IOVA must
+// come from one retained allocation.
+struct NVGspWprBootloaderBacking {
+    const unsigned char *container;
+    NVU32 containerBytes;
+    const unsigned char *mapped;
+    NVU32 mappedBytes;
+    NVGspWprU64 iova;
+};
+
 struct NVGspBootPrefixBindings {
     NVGspWprImageInput wprImageInput;
     NVGspWprMetaV1 wprMetadata; // initial cold-page snapshot, not a verified GPU result
     NVGspWprU64 wprMetadataDmaAddress, wprMetadataMappingBytes;
     NVGspWprU64 libosListDmaAddress, libosListMappingBytes;
+    NVGspWprBootloaderBacking bootloader;
 };
 struct NVGspBootPrefixInput {
     NVFwsecFrtsExecPlan fwsec;
@@ -356,6 +369,8 @@ struct NVGspBootPrefixResult {
     // replacement under mask; the full word requires a fresh register read.
     NVU32 firstPlannedFwsecWriteIndex;
     NVFwsecFrtsExecStep firstPlannedFwsecWrite;
+    const unsigned char *bootloaderContainer; // Held by the owner through completion.
+    NVU32 bootloaderContainerBytes;
 };
 
 struct NVGspBootPrefixSpan { NVGspWprU64 address, bytes; };
@@ -366,6 +381,28 @@ static inline bool nvGspBootPrefixSpanValid(const NVGspBootPrefixSpan &s)
 static inline bool nvGspBootPrefixSpansOverlap(const NVGspBootPrefixSpan &a, const NVGspBootPrefixSpan &b)
 {
     return a.address <= b.address ? b.address - a.address < a.bytes : a.address - b.address < b.bytes;
+}
+
+static inline NVGspBootPrefixStatus nvGspBootPrefixValidateBootloader(const NVGspBootPrefixBindings &b)
+{
+    const auto &loader = b.bootloader;
+    const auto &meta = b.wprMetadata;
+    NVGspWprBootUcodePlan plan = {};
+    if (!nvGspIsGa107Bootloader610(loader.container, loader.containerBytes) ||
+        nvGspPlanWprBootUcode(loader.container, loader.containerBytes, &plan) != NV_GSP_WPR_BOOT_OK ||
+        meta.sizeOfBootloader != plan.sourceBytes || meta.bootloaderCodeOffset != plan.monitorCodeOffset ||
+        meta.bootloaderDataOffset != plan.monitorDataOffset || meta.bootloaderManifestOffset != plan.manifestOffset)
+        return NV_GSP_PREFIX_ERR_METADATA;
+    NVGspWprBootDmaPlan dma = {};
+    if (!loader.mapped || loader.iova != meta.sysmemAddrOfBootloader ||
+        nvGspPlanWprBootDma(loader.iova, loader.mappedBytes, plan.sourceBytes, plan.allocationBytes, &dma) != NV_GSP_WPR_BOOT_DMA_OK ||
+        nvFwsecFrtsAliases(loader.mapped, loader.mappedBytes, loader.container, loader.containerBytes))
+        return NV_GSP_PREFIX_ERR_MAPPING;
+    for (NVU32 i = 0; i < plan.sourceBytes; ++i)
+        if (loader.mapped[i] != loader.container[plan.sourceOffset + i]) return NV_GSP_PREFIX_ERR_METADATA;
+    for (NVU32 i = plan.sourceBytes; i < loader.mappedBytes; ++i)
+        if (loader.mapped[i]) return NV_GSP_PREFIX_ERR_METADATA;
+    return NV_GSP_PREFIX_ACTIVE;
 }
 
 // The composer and the runner must agree on which GPU mappings can coexist.
@@ -398,6 +435,8 @@ static inline NVGspBootPrefixStatus nvGspBootPrefixValidateBindings(const NVGspB
     const unsigned char *expectedBytes = (const unsigned char *)&expectedGa107Metadata;
     for (NVU32 i = 0; i < sizeof(m); ++i)
         if (have[i] != expectedBytes[i]) return NV_GSP_PREFIX_ERR_METADATA;
+    const auto bootloader = nvGspBootPrefixValidateBootloader(b);
+    if (bootloader != NV_GSP_PREFIX_ACTIVE) return bootloader;
     const NVGspWprU64 sec2Argument = ((NVGspWprU64)in.sec2.sequence.mailbox1Input << 32) | in.sec2.sequence.mailbox0Input;
     if (in.fwsec.runtime.chipId0 != in.gsp.chipId0 || in.gsp.chipId0 != in.sec2.inputs.chipId0 ||
         m.frtsOffset != in.fwsec.frtsOffset || m.frtsSize != NV_GSP_GA107_FRTS_BYTES ||
@@ -419,7 +458,7 @@ static inline NVGspBootPrefixStatus nvGspBootPrefixValidateBindings(const NVGspB
         {in.sec2.inputs.firmwareDmaAddress, in.sec2.inputs.firmwareDmaBytes},
         {b.wprMetadataDmaAddress, b.wprMetadataMappingBytes},
         {b.libosListDmaAddress, b.libosListMappingBytes},
-        {m.sysmemAddrOfBootloader, m.sizeOfBootloader},
+        {b.bootloader.iova, b.bootloader.mappedBytes},
         {m.sysmemAddrOfRadix3Elf, NV_GSP_WPR_SYSMEM_PAGE_BYTES},
         {m.sysmemAddrOfSignature, m.sizeOfSignature},
         {m.sysmemAddrOfCrashReportQueue, m.sizeOfCrashReportQueue}
@@ -500,7 +539,10 @@ static inline NVGspBootPrefixStatus nvGspRunNormalBootPrefix(const NVGspBootPref
     if (nvFwsecFrtsAliases(out, sizeof(*out), input, sizeof(*input)) ||
         nvFwsecFrtsAliases(out, sizeof(*out), inputIo, sizeof(*inputIo)) ||
         nvFwsecFrtsAliases(out, sizeof(*out), inputTiming, sizeof(*inputTiming)) ||
-        nvFwsecFrtsAliases(out, sizeof(*out), inputBudget, sizeof(*inputBudget))) return NV_GSP_PREFIX_ERR_ALIAS;
+        nvFwsecFrtsAliases(out, sizeof(*out), inputBudget, sizeof(*inputBudget)) ||
+        nvFwsecFrtsAliases(out, sizeof(*out), input->bindings.bootloader.container, input->bindings.bootloader.containerBytes) ||
+        nvFwsecFrtsAliases(out, sizeof(*out), input->bindings.bootloader.mapped, input->bindings.bootloader.mappedBytes))
+        return NV_GSP_PREFIX_ERR_ALIAS;
     const NVGspBootPrefixInput p = *input;
     const NVGspBootIo io = *inputIo; const NVGspRunTiming timing = *inputTiming;
     const NVGspBootPrefixBudget budget = *inputBudget;
@@ -551,6 +593,8 @@ static inline NVGspBootPrefixStatus nvGspRunNormalBootPrefix(const NVGspBootPref
         }
         if (!nvGspBootPrefixNow(&clock, &boundary)) break;
         r.status = NV_GSP_PREFIX_OBSERVED_SEC2_COMPLETION; r.stage = NV_GSP_PREFIX_END;
+        r.bootloaderContainer = p.bindings.bootloader.container;
+        r.bootloaderContainerBytes = p.bindings.bootloader.containerBytes;
     } while (false);
     nvGspBootPrefixFinish(r, clock);
     *out = r;

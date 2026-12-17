@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <vector>
 #include "IntelGtMocs.hpp"
+#include "IntelGtExperimentalCache.hpp"
 #include "IntelGtDispatch.hpp"
 #include "IntelGtRegSemantics.hpp"
 
@@ -301,6 +302,43 @@ static void dispatch()
         check("ring remainder and guard preserved", rest);
     }
     check("composing DMA does not itself mark BLIT executed", !f.state.blitMayHaveRun && f.ops.empty());
+
+    //  The live path's layout (2026-12-03). submitBatch() used to carry the
+    //  tail, which is the start == 4088 shape above generalised: with a real
+    //  4096-byte ring and this 144-byte packet, the 29th consecutive
+    //  submission is the first whose packet does not fit before the ring end.
+    //  That arithmetic is pinned here from bare literals, then the policy that
+    //  replaces it: every submission composed at offset 0 is contiguous.
+    {
+        IGU32 carried = 0u, firstSplit = 0u;
+        for (IGU32 n = 1u; n <= 64u && firstSplit == 0u; ++n) {
+            if (!igGtdPacketContiguous(4096u, carried, 144u)) firstSplit = n;
+            carried = (carried + 144u) % 4096u;
+        }
+        checkU32("a carried tail first splits a packet on submission 29", firstSplit, 29u);
+        check("28 packets end at byte 4032", igGtdPacketContiguous(4096u, 27u * 144u, 144u));
+        check("the 29th would start at 4032 and need 4176", !igGtdPacketContiguous(4096u, 4032u, 144u));
+        check("a packet ending exactly at the ring end is contiguous", igGtdPacketContiguous(4096u, 3952u, 144u));
+        check("one byte past is not", !igGtdPacketContiguous(4096u, 3956u, 144u));
+        check("an empty packet is not a packet", !igGtdPacketContiguous(4096u, 0u, 0u));
+        check("a start at the ring end is refused", !igGtdPacketContiguous(4096u, 4096u, 8u));
+        check("a packet larger than the ring is refused", !igGtdPacketContiguous(4096u, 0u, 4104u));
+        check("start + length cannot wrap 32 bits", !igGtdPacketContiguous(4096u, 4088u, 0xFFFFFFF8u));
+        checkU32("the policy start is offset 0", IG_GTD_SUBMIT_RING_START_POLICY_0, 0u);
+        bool every = true;
+        for (IGU32 n = 0u; n < 100u; ++n) {
+            poison(ring);
+            IGU32 c2 = 99u, b2 = 99u, t2 = 99u;
+            every = every && igGtdWriteBcs0MocsBatchStartToRing(ring, 1024u,
+                IG_GTD_SUBMIT_RING_START_POLICY_0, IG_GTD_SUBMIT_RING_START_POLICY_0,
+                0x18000ull, &f.state, &c2, &b2, &t2) == IG_GTR_RING_OK;
+            every = every && t2 == 144u &&
+                    igGtdPacketContiguous(4096u, IG_GTD_SUBMIT_RING_START_POLICY_0, t2);
+            for (IGU32 i = 0u; i < 36u; ++i) every = every && ring[i] == expected[i];
+            for (IGU32 i = 36u; i < 1040u; ++i) every = every && ring[i] == 0xA5A5A5A5u;
+        }
+        check("100 submissions at the policy start: same 36 dwords at 0, tail 144, nothing else written", every);
+    }
     IGU32 cache, batch, tail;
     poison(ring);
     checkU32("exact free capacity accepted", igGtdWriteBcs0MocsBatchStartToRing(ring, 1024u, 208u, 0u,
@@ -394,9 +432,83 @@ static void restoration()
     }
 }
 
+static void experimentalBootstrap()
+{
+    std::printf("\n7. experimental cache profile and ownership prerequisites\n");
+    for (IGU32 stage=1; stage<=5; ++stage) {
+        check("headless mode is stage 2 only",igGtExperimentalCacheAllowed(stage,1)==(stage==2));
+        check("firmware-display mode is stages 2 through 4",
+              igGtExperimentalCacheAllowed(stage,2)==(stage>=2 && stage<=4));
+        check("unknown modes are refused",!igGtExperimentalCacheAllowed(stage,3));
+    }
+    checkU32("PAT 3 UC",IG_GTEX_CACHE_TARGET[0],0u);
+    checkU32("MOCS 3 UC",IG_GTEX_CACHE_TARGET[1],0x05u);
+    checkU32("L3 MOCS 3 UC preserves neighboring lane",IG_GTEX_CACHE_TARGET[2],0x00100013u);
+    check("GuC must be in reset",igGtExperimentalGucInReset(1u));
+    check("live GuC refused",!igGtExperimentalGucInReset(0x80000000u));
+    check("unreadable GuC refused",!igGtExperimentalGucInReset(~0u));
+    check("initial cold ring accepted",igGtExperimentalColdRing(0,0x200,0,0,0,0));
+    check("configured ring refused",!igGtExperimentalColdRing(1,0x200,0,0,0,0));
+    check("busy engine refused",!igGtExperimentalColdRing(0,0,0,0,0,0));
+    check("ring mode configured refused",!igGtExperimentalColdRing(0,0x200,8,0,0,0));
+    check("queued work refused even when idle",!igGtExperimentalColdRing(0,0x200,0,0,8,0));
+    check("active execlist refused even with empty ring",!igGtExperimentalColdRing(0,0x200,0,0,0,0x4000));
+    check("all-ones MMIO samples refused",!igGtExperimentalColdRing(0,0x200,0,0,0,~0u));
+}
+
+static void experimentalTransaction()
+{
+    std::printf("\n8. experimental cache transaction journals partial writes\n");
+    struct Fixture {
+        IGU32 words[3] = {3u,0x31u,0x00170013u};
+        IGU32 refuseAfterStore = 3u;
+        std::vector<IGU32> stores;
+    } f;
+    const IGGtExperimentalCacheIo io={&f,
+        [](void *context, IGU32 offset)->IGU32 {
+            auto &state=*static_cast<Fixture *>(context);
+            for (IGU32 i=0; i<IG_GTEX_CACHE_COUNT; ++i)
+                if (IG_GTEX_CACHE_REGS[i]==offset) return state.words[i];
+            return ~0u;
+        },
+        [](void *context, IGU32 index, bool restore)->bool {
+            auto &state=*static_cast<Fixture *>(context);
+            state.stores.push_back(index+(restore ? 16u : 0u));
+            state.words[index]=restore ? IG_GTEX_FIRMWARE[index] : IG_GTEX_CACHE_TARGET[index];
+            return index!=state.refuseAfterStore || restore;
+        }};
+    IGU32 pending=0;
+    f.refuseAfterStore=1;
+    check("failed issued store is journaled",igGtExperimentalCacheApply(io,pending)==
+          IGGtExperimentalCacheVerdict::writeUnverified && pending==3);
+    check("partial apply restores both attempted words",igGtExperimentalCacheRestore(io,pending));
+    check("partial apply leaves third word alone and restores in reverse",
+          f.stores==std::vector<IGU32>({0,1,17,16}));
+
+    f=Fixture{};
+    check("complete apply records all three words",igGtExperimentalCacheApply(io,pending)==
+          IGGtExperimentalCacheVerdict::applied && pending==7);
+    f.words[1]=0x777u;
+    check("foreign cache word prevents verified restore",!igGtExperimentalCacheRestore(io,pending));
+    check("foreign cache word stays intact while others restore",
+          f.words[1]==0x777u && pending==2 && f.stores==std::vector<IGU32>({0,1,2,18,16}));
+    f.words[1]=IG_GTEX_FIRMWARE[1];
+    check("already-restored word consumes obligation without a store",
+          igGtExperimentalCacheRestore(io,pending) && f.stores.size()==5);
+
+    f=Fixture{};
+    f.words[1]=0x777u;
+    check("snapshot drift refuses before touching changed word",igGtExperimentalCacheApply(io,pending)==
+          IGGtExperimentalCacheVerdict::snapshotChanged && pending==1);
+    check("snapshot-drift rollback",igGtExperimentalCacheRestore(io,pending) &&
+          f.stores==std::vector<IGU32>({0,16}));
+}
+
 int main()
 {
     geometry(); preparation(); captureRefusals(); application(); dispatch(); restoration();
+    experimentalBootstrap();
+    experimentalTransaction();
     std::printf("\n%d checks, %d failures\n", gChecks, gFailures);
     return gFailures ? 1 : 0;
 }

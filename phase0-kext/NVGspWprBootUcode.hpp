@@ -4,6 +4,7 @@
 #define NV_GSP_WPR_BOOT_UCODE_HPP
 
 #include "NVRiscvUcode.hpp"
+#include "NVSha256.hpp"
 
 #define NV_GSP_WPR_BOOT_NOT_ATTEMPTED  0u
 #define NV_GSP_WPR_BOOT_OK             1u
@@ -130,6 +131,23 @@ static inline NVU32 nvGspPlanWprBootUcode(const unsigned char *blob,
 
     *out = staged;
     return NV_GSP_WPR_BOOT_OK;
+}
+
+// Exact production GA102-shared bootloader from 610.57.04. See the release
+// reference report for the digest and the byte-identical historical fixture.
+static inline bool nvGspIsGa107Bootloader610(const unsigned char *container, NVU32 bytes)
+{
+    static constexpr unsigned char expected[NV_SHA256_DIGEST_BYTES] = {
+        0x82, 0x42, 0x8f, 0x53, 0x22, 0x40, 0x72, 0x7e,
+        0x95, 0xbb, 0x30, 0x83, 0xfb, 0xaa, 0xba, 0x9b,
+        0x2c, 0xc7, 0xb9, 0x37, 0x31, 0x43, 0x23, 0xf2,
+        0xd5, 0x46, 0xce, 0x72, 0x45, 0xf2, 0x7f, 0xad,
+    };
+    unsigned char digest[NV_SHA256_DIGEST_BYTES];
+    if (bytes != 24684u || !nvSha256(container, bytes, digest)) return false;
+    for (unsigned i = 0; i < sizeof(digest); ++i)
+        if (digest[i] != expected[i]) return false;
+    return true;
 }
 
 #endif // NV_GSP_WPR_BOOT_UCODE_HPP

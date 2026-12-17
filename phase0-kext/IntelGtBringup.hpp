@@ -11,14 +11,18 @@
 #include <IOKit/IOUserClient.h>
 #include "IntelGtSurfaceHandles.hpp"
 #include "IntelGtMocs.hpp"
+#include "IntelGtExperimentalCache.hpp"
 
 struct IntelGtSurfaceRuntimeState;
 struct IntelGtScanoutRuntimeState;
+struct IntelGtPresentRuntimeState;
+struct IGGtPresentTarget; // IntelGtPresent.hpp
 struct IGGtScanoutPlaneSample;
 struct IGGtTeardownState; // IntelGtTeardown.hpp
 // GT-2 (t-b13634), iggt-bringup=5 only. Forward declarations keep this header
 // free of the event-source headers; IntelGtBringup.cpp includes them.
 class IOWorkLoop;
+class IOTimerEventSource;
 class IOInterruptEventSource;
 class IOFilterInterruptEventSource;
 
@@ -63,6 +67,26 @@ public:
     // check (IntelGtScanoutRect.hpp). kIOReturnNotReady unless iggt-bringup>=4
     // mapped a sample whose igPresentVerdict() was IG_PRESENT_OK (t-619d61).
     IOReturn scanoutPlaneSize32(UInt32 *outWidth, UInt32 *outHeight);
+
+    // GPU present path, iggt-bringup=4 only (IntelGtPresent.cpp). Nothing here
+    // runs unless an administrator client asks.
+    //  scrollScanoutRect32   one XY_SRC_COPY_BLT moving a rectangle of the
+    //                        inherited scanout; *outOverlapped reports whether
+    //                        the rectangles shared pixels (the unwitnessed form)
+    //  openBackbuffer32      allocate a shadow buffer of the scanout's exact
+    //                        geometry and hang it from private pd[33..]
+    //  flushBackbufferRect32 CLFLUSH the rectangle, then one batch copying it
+    //                        to the same rectangle of the scanout
+    //  closeBackbuffer       clear pd[33..] and free, only while retired
+    //  copyBackbufferMemory  the descriptor the opening client maps (retained)
+    // No GPU address crosses any of them.
+    IOReturn scrollScanoutRect32(UInt32 srcX, UInt32 srcY, UInt32 dstX, UInt32 dstY,
+                                 UInt32 w, UInt32 h, bool *outOverlapped);
+    IOReturn openBackbuffer32(UInt32 *outWidth, UInt32 *outHeight,
+                              UInt32 *outPitch, UInt32 *outBytes);
+    IOReturn flushBackbufferRect32(UInt32 x, UInt32 y, UInt32 w, UInt32 h);
+    IOReturn closeBackbuffer(void);
+    IOMemoryDescriptor *copyBackbufferMemory(void);
 private:
     enum { PoolBytes = 128 * 1024, PoolPages = PoolBytes / 4096 };
     IOLock *fQueueLock;
@@ -72,8 +96,19 @@ private:
     IODMACommand *fDMA;
     IntelGtSurfaceRuntimeState *fSurfaceRuntime;
     IntelGtScanoutRuntimeState *fScanoutRuntime;
+    IntelGtPresentRuntimeState *fPresentRuntime;
     IGGtSurfaceHandleArena fSurfaceHandles = {};
     IGGtMocsState fMocs = {};
+    UInt32 fExperimentalCacheMode = 0;
+    bool fScanoutPixelProof = false;
+    bool fRuntimeRequested = false;
+    bool fRuntimeWindowOpen = false;
+    bool fPowerRegistered = false;
+    UInt64 fRuntimeDeadline = 0;
+    UInt32 fRuntimeSubmissions = 0;
+    IOWorkLoop *fRuntimeLoop = nullptr;
+    IOTimerEventSource *fRuntimeTimer = nullptr;
+    UInt32 fBootstrapTouched = 0;
     IGGtMocsIo mocsIo(void);
     volatile UInt8 *fMMIO;
     UInt8 *fCPU;
@@ -84,6 +119,7 @@ private:
     bool fRetired, fFaulted;
     UInt16 fOldPCICommand;
     bool fOpened, fPrepared, fDMABound, fPCIChanged;
+    bool fWakeReleaseVerified = false;
     bool fRenderWake, fGTWake, fEngineChanged;
     bool fSubmissionPending, fCompleted, fQuarantined;
     // t-5110bd (INTEL-PM) teardown facts, read into IGGtTeardownState:
@@ -140,6 +176,16 @@ private:
     void observeMcr(UInt32 vendorId, UInt32 deviceId);
     void releaseWake(void);
     bool claimEngine(void);
+    bool bootstrapExperimentalCache(void);
+    bool restoreExperimentalCache(void);
+    bool writeExperimentalCacheWord(UInt32 index, bool restore);
+    IGGtExperimentalCacheIo experimentalCacheIo(void);
+    bool experimentalGtIdle(void);
+    bool armRuntimeWindow(void);
+    void removeRuntimeTimer(void);
+    static void expireRuntimeWindow(OSObject *owner, IOTimerEventSource *timer);
+    // False, with GTBringupError set, while an AppleVTD mapper is active.
+    bool dmaAddressSpaceProven(void);
     bool allocateMemory(void);
     bool stagePersistentSurface(void);
     bool releasePersistentSurface(void);
@@ -148,7 +194,15 @@ private:
     void sampleScanout(IGGtScanoutPlaneSample *sample);
     bool validateScanoutMapping(void);
     bool drawScanoutProbe(void);
+    IOReturn proveScanoutPixels(void);
     bool releaseScanout(void);
+    // Shadow back buffer (IntelGtPresent.cpp): private leaf tables hung from
+    // pd[33..]. scanoutPresentTarget() is the one place the present path reads
+    // the borrowed scanout's geometry; it refuses unless every stage-4 fill
+    // precondition holds.
+    bool scanoutPresentTarget(IGGtPresentTarget *out);
+    IOReturn installBackbuffer(void);
+    bool releaseBackbuffer(void);
     bool installGGTT(void);
     bool buildContext(void);
     bool submitCopy(void);
@@ -159,5 +213,7 @@ private:
     bool restoreGGTT(void);
     void cleanup(void);
     void fail(const char *reason);
+    // Report, cleanup(), stay registered; always returns true (start()'s value).
+    bool refusedStart(const char *reason);
 };
 #endif

@@ -145,7 +145,7 @@ static inline IGS64 igSinkRehearseReservedEnd(IGFB32 ctl, IGFB32 stride,
                                               IGFB32 auxDist)
 {
     const IGS64 base = (IGS64) igFbSurfaceOffset(surf);
-    const IGS64 mainBytes = igScanExtentBytes(igFbStrideBytes(stride),
+    const IGS64 mainBytes = igScanExtentBytes(igFbStrideBytes(ctl, stride),
                                          igFbSizeHeight(size));
     const IGS64 mainEnd = base + mainBytes;
 

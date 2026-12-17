@@ -19,11 +19,21 @@
 #define IGGT_SURFACE_COPY32_SELECTOR 5
 #define IGGT_SCANOUT_FILL32_SELECTOR 6
 #define IGGT_SCANOUT_COPY32_SELECTOR 7
+// GPU present path (IntelGtPresent.cpp), iggt-bringup=4 only.
+#define IGGT_SCANOUT_SCROLL32_SELECTOR 8
+#define IGGT_BACKBUFFER_OPEN_SELECTOR 9
+#define IGGT_BACKBUFFER_FLUSH32_SELECTOR 10
+#define IGGT_BACKBUFFER_CLOSE_SELECTOR 11
+#define IGGT_SELECTOR_COUNT 12
 #define IGGT_COPY32_ABI_VERSION 2
 #define IGGT_FILL32_ABI_VERSION 1
 #define IGGT_SURFACE32_ABI_VERSION 1
 #define IGGT_SCANOUT32_ABI_VERSION 1
 #define IGGT_SCANOUT_COPY32_ABI_VERSION 1
+#define IGGT_PRESENT32_ABI_VERSION 1
+// IOConnectMapMemory64() type of the shadow back buffer. Valid only on the
+// connection that opened it with IGGT_BACKBUFFER_OPEN_SELECTOR.
+#define IGGT_BACKBUFFER_MEMORY_TYPE 1u
 #define IGGT_COPY32_MAX_BYTES (64u * 1024u)
 #define IGGT_FILL32_MAX_BYTES IGGT_COPY32_MAX_BYTES
 struct IgGtCopy32Request {
@@ -105,6 +115,47 @@ struct IgGtScanoutCopy32Request {
 };
 struct IgGtScanoutCopy32Response {
     unsigned int completed;
+    unsigned int reserved;
+};
+
+// Scroll: copy one rectangle of the inherited scanout to another place on it,
+// in one GPU batch. Both rectangles must lie wholly inside the plane; nothing
+// is clipped. Reserved fields must be zero. overlapped = 1 reports that the
+// two rectangles shared pixels, the form whose result on Tiger Lake is
+// documented by Intel but has not been witnessed by this project.
+struct IgGtScanoutScroll32Request {
+    unsigned int srcX, srcY, dstX, dstY, width, height, reserved0, reserved1;
+};
+struct IgGtScanoutScroll32Response {
+    unsigned int completed;
+    unsigned int overlapped;
+};
+
+// Shadow back buffer. OPEN allocates a driver-owned BGRX8888 buffer with the
+// scanout's exact width, height and pitch and reports them; the caller then
+// maps bytes of it with IOConnectMapMemory64(IGGT_BACKBUFFER_MEMORY_TYPE) and
+// draws with ordinary CPU stores. FLUSH copies one rectangle of it to the same
+// rectangle of the panel in one GPU batch (the kernel flushes the CPU cache
+// for that rectangle first). CLOSE releases it; closing the connection does
+// the same. One connection may hold the buffer at a time. No address crosses.
+struct IgGtBackbufferOpenRequest {
+    unsigned int reserved0, reserved1;
+};
+struct IgGtBackbufferOpenResponse {
+    unsigned int width, height, pitch, bytes;
+};
+struct IgGtBackbufferFlush32Request {
+    unsigned int x, y, width, height, reserved0, reserved1;
+};
+struct IgGtBackbufferFlush32Response {
+    unsigned int completed;
+    unsigned int reserved;
+};
+struct IgGtBackbufferCloseRequest {
+    unsigned int reserved0, reserved1;
+};
+struct IgGtBackbufferCloseResponse {
+    unsigned int released;
     unsigned int reserved;
 };
 #endif

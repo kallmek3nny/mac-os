@@ -467,12 +467,12 @@ VTABLE_END = {
 }
 
 
-def header_vmaddr(image):
-    """Return the vmaddr of the segment that maps the image's own header."""
+def header_vmaddr(image, fileoff=0):
+    """Return the VM address of the image header at the given file offset."""
     for seg in image['segments']:
-        if seg['filesize'] and seg['fileoff'] == 0:
-            return seg['vmaddr']
-    raise MachOError('no segment maps the header at file offset 0')
+        if seg['fileoff'] <= fileoff < seg['fileoff'] + seg['filesize']:
+            return seg['vmaddr'] + fileoff - seg['fileoff']
+    raise MachOError('no segment maps the header at file offset 0x{:x}'.format(fileoff))
 
 
 def level_label(level):
@@ -483,7 +483,7 @@ class PointerReader:
     """Read the pointer stored at a file offset of a collection.
 
     Modes, chosen from the load commands:
-      chained  the top-level header has LC_DYLD_CHAINED_FIXUPS. A word is a
+      chained  the selected image has LC_DYLD_CHAINED_FIXUPS. A word is a
                pointer only if a chain visits it, and its value is a cache
                level plus an offset from that level's header. Chains are
                walked one page at a time, only for pages a read touches.
@@ -493,10 +493,10 @@ class PointerReader:
                every read returns None.
     """
 
-    def __init__(self, buf, top, records):
+    def __init__(self, buf, top, records, *, header_fileoff=0):
         self.buf = buf
         self.segments = top['segments']
-        self.base = header_vmaddr(top)
+        self.base = header_vmaddr(top, header_fileoff)
         self.formats = {}
         self.notes = []
         self.pages = {}

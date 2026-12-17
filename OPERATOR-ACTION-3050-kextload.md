@@ -2,7 +2,51 @@
 
 Task t-90b950 (NV-KEXTLOAD-RUNBOOK). Origin: `3050-handoff44.md` section 7 item 5 -- one kextload on a machine with the card is the single highest-value action left, blocked on hardware and SIP.
 
-Nothing in this file has been executed. It was written from source only: no VM, no hardware, no payload rebuild. Every file:line points into this repository.
+Sections 1–7 describe the combined bundle procedure. A physical RTX 3050 boot is pending for both procedures.
+
+## Standalone VBIOS capture on OpenCore
+
+Build `NVVbiosCapture.kext` when collecting the full GA107 VBIOS for FWSEC.
+The bundle contains only the capture service, matches `10de:25a2`, and
+depends on IOPCIFamily and kernel KPIs. It can be staged alongside
+`IntelGtAccel.kext`. Enable only one of `NVVbiosCapture.kext` and
+`NV3050Probe.kext` per boot because both register `NVVbiosCaptureService`.
+
+From the repository root on the macOS build host, run:
+
+```sh
+make -C phase0-kext nv-vbios-kext
+python3 tools/check-kext-macho.py phase0-kext/build/NVVbiosCapture.kext --opencore
+```
+
+The source is at version 0.1.2. The archived 0.1.1 build was produced on
+macOS 15.7.9 (24G830). Its Mach-O check
+passed and `kextlibs` resolved the imports against the laptop's 25G342 KDK.
+Its SHA-256 is `829b7a29a94ef86b5b8a5bffa7065ff2f2abe6470a16ebe9c18d372a531f7bdc`.
+[Download the verified 0.1.1 build](artifacts/nv-vbios-20261206/NVVbiosCapture-0.1.1.kext.tar.gz).
+
+Use the dGPU-visible OpenCore configuration and append these arguments to
+its existing boot arguments.
+
+```text
+nvvbios-capture=1 nvvbios-capture-prom=1 nvvbios-boot-facts=1
+```
+
+ACPI `_ROM` is the first source when the build includes the ACPI header.
+PROM and boot-fact observation require PCI memory decoding to be enabled by
+the platform. The boot-fact option samples GSP and SEC2 Falcon memory sizes,
+the GSP RISC-V capability, and the debug-mode fuse. A full image with an
+FWSEC V3 descriptor then supplies the ucode ID for the version-fuse read.
+These are BAR0 reads. Version 0.1.2 also records PCI configuration and the
+assigned BAR resources under the same boot argument. After boot, save the result.
+
+```sh
+ioreg -r -c NVVbiosCaptureService -a > nvvbios-capture.plist
+```
+
+Read `NVVbiosCaptureState` and `NVVbiosVerdictName` first. Section 7.10 lists
+the results and `3050-handoff54.md` gives the extraction and validation steps
+for `NVVbiosImage`.
 
 ## 1. What gets loaded
 
@@ -15,7 +59,7 @@ Nothing in this file has been executed. It was written from source only: no VM, 
 
 Build with plain `make`. Do not pass either opt-in flag for this action:
 
-- `PHASE4_ALLOW_WRITES`: without it `NV3050Probe::regWrite32()` refuses every store and Phase 4 stops at `ERR_WRITES_DISABLED`, reporting which write it would have issued. Read-only is a property of the binary, not of a boot-arg (`phase0-kext/Makefile:144-156`).
+- `PHASE4_ALLOW_WRITES` enables GSP MMIO stores. In the stock build `NV3050Probe::regWrite32()` refuses them and Phase 4 stops at `ERR_WRITES_DISABLED`. `NV3050Probe::start()` still enables PCI memory decoding and bus mastering.
 - `PANIC_TEST`: the kext faults deliberately in `start()` (`phase0-kext/Makefile:139-142`, `phase0-kext/Makefile:164-166`).
 
 If the link reports undefined C++ runtime symbols, add `-lkmodc++` above `-lcc_kext` and re-run (`phase0-kext/Makefile:128-137`).
@@ -422,3 +466,29 @@ The gate is read at `:436` (macro `NV_VBIOS_CAPTURE_BOOT_ARG`). ACPI `_ROM` is t
 | `NVVbiosImage` | `:401` | The complete image with FWSEC. |
 | `NVVbiosPartialImage` | `:402` | The bytes of the completed ROM images from a reader attempt that returned a failure verdict. |
 | `NVVbiosBootFacts` | `:583` | Optional dictionary with the BAR0 or identity outcome, raw capability words, capacities in bytes, debug fuse, FWSEC V3 fuse evidence, and PCI facts. |
+
+Save the registry entry with `ioreg -r -c NVVbiosCaptureService -a` redirected to a file. `3050-handoff54.md` has the steps for extracting the image from it and checking it against `NVVbiosImageFnv1a32`.
+
+In `NVVbiosBootFacts`, a zero memory capacity is unusable. The raw register
+is retained to distinguish a zero field from an unreadable word. The FWSEC
+fuse fields require a readable GSP debug fuse and a complete V3 descriptor.
+`FwsecSignatureVersionPresent` means the descriptor's signature-version mask
+has the bit for the measured fuse version. A future loader still has to check
+the selected signature's bounds and authentication result.
+
+On 0.1.2, `PciId`, `PciSubsystem`, and `PciClassRevision` are the raw PCI
+configuration dwords. `PciBus`, `PciDevice`, and `PciFunction` identify the
+function in its PCI segment. `Bar0Physical`, `Bar1Physical`, and `Bar3Physical`
+are CPU physical addresses, paired with `Bar0Bytes`, `Bar1Bytes`, and `Bar3Bytes`
+when the provider exposes a contiguous resource. `PcieDeviceCapabilities`
+and `PcieLinkCapabilities` come from the PCIe capability, and `FlrSupported`
+decodes the device word when readable. `Bar0Supports64Bit` decodes the
+NVIDIA-specific `Bar0WidthRaw` BAR0 read. `BehindBridge` is present when the
+provider chain reaches a PCIe root port. It distinguishes a direct root-port
+attachment from a path through an additional upstream port.
+
+The Linux trace gives cross-checks of `PciSubsystem=0x132e1462`,
+`PcieDeviceCapabilities=0x112c8de1`, `PcieLinkCapabilities=0x00454d04`,
+and `Bar0WidthRaw=0x0116ffff`. The macOS boot's BAR assignments come from its
+own PCI provider. PCI segment, host address-space limits, and timer offset
+are still inputs for the GSP system-info owner. [Linux trace](mmio-boot.log#L78-L92)

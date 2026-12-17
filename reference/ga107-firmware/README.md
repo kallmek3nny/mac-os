@@ -141,14 +141,14 @@ What the parser establishes:
 
 | Fact | Value |
 |---|---|
-| PCI expansion ROM chain | one image at `0x000000`, `last=0x80` — no second image |
+| PCI expansion ROM chain | one captured image at `0x000000`. PCIR says last (`0x80`) and NPDE overrides it to continue. |
 | PCIR | `0x000170`, vendor `0x10de`, device `0x25a2` (GA107, RTX 3050 Laptop) |
 | PCIR image length | 127 blocks = 65,024 B — exactly the file size |
 | BIT header | `0x0001b0`, sig `BIT\0`, header checksum sums to `0x00` (valid) |
 | BIT tokens | 17 entries, 6 bytes each |
 | Token `0x70` `'p'` `BIT_TOKEN_FALCON_DATA` | pointer bytes `77 7f 07 00` |
 | → `FalconUcodeTablePtr` | `0x077f77` = 491,383 |
-| ROM size that pointer requires | ≥ 491,389 B (480 KiB) |
+| ROM size the table header requires at expansion offset zero | ≥ 491,389 B (480 KiB) |
 | Shortfall against this dump | 426,365 B |
 
 Every *other* BIT token pointer lands inside the file. Token `0x70` is the only
@@ -166,6 +166,16 @@ Corroborating negatives, all from the same run:
 Those absences are consistent with truncation, not with a stripped image: the
 region the pointer names was never captured, so nothing that lives in it can
 appear.
+
+The saved Linux boot trace in `mmio-boot.log` records real PROM reads starting
+at BAR0 `0x00300000`. All 35,244 recorded bytes that overlap the legacy dump
+agree with it. The trace exposes extension metadata at ROM offsets `0xFE00`
+and `0x15400`, a chain end of `0x78200` from the recorded lengths and last bit,
+and the Falcon table header at `0x77F77`. The first extension directly follows
+the base image, so the expansion offset for this chain is zero. The trace
+and legacy dump together still leave 187,240 of the chain's 492,032 bytes
+unrecorded. A fresh capture is needed to validate and extract FWSEC. The
+standalone macOS capture procedure is in `OPERATOR-ACTION-3050-kextload.md`.
 
 **Why the dump is short.** The PCI config-space ROM BAR window exposed 64 KiB;
 the physical flash is larger. Re-reading `rom` the same way will return the same

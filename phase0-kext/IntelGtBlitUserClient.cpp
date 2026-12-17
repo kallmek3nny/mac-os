@@ -35,6 +35,7 @@ bool IntelGtBlitUserClient::initWithTask(task_t task, void *securityID,
                                       UInt32 type, OSDictionary *properties) {
     fOwner=nullptr;
     fCallLock=nullptr;
+    fOwnsBackbuffer=false;
     const bool supportedType=igGtClientSurfacesInit(&fSurfaces,type);
     // Experimental privileged GPU backend is administrator-only. Kernel
     // validates the fixed ABI again; no entitlement grants arbitrary MMIO.
@@ -57,6 +58,10 @@ void IntelGtBlitUserClient::free() {
     // only scoped entries whose earlier close-time release failed. Legacy
     // allocations intentionally outlive their connection.
     if (fCallLock) IOLockLock(fCallLock);
+    const IOReturn backbuffer=closeOwnedBackbuffer();
+    if (backbuffer!=kIOReturnSuccess)
+        IOLog("IntelGtBlitUserClient: back buffer left to the owner's teardown: 0x%x\n",
+              (unsigned int)backbuffer);
     const IOReturn result=closeSurfaces();
     if (result!=kIOReturnSuccess)
         IOLog("IntelGtBlitUserClient: could not release %u scoped surface handle(s): 0x%x\n",
@@ -73,6 +78,9 @@ void IntelGtBlitUserClient::free() {
 }
 IOReturn IntelGtBlitUserClient::clientClose() {
     if (fCallLock) IOLockLock(fCallLock);
+    // A failed back-buffer release (faulted engine) is the owner's to finish
+    // behind its stopped-engine proof; it does not fail the close.
+    (void)closeOwnedBackbuffer();
     const IOReturn result=closeSurfaces();
     if (fCallLock) IOLockUnlock(fCallLock);
     // Termination/provider callbacks must run outside our lock.
@@ -330,5 +338,102 @@ IOReturn IntelGtBlitUserClient::dispatchMethod(UInt32 selector, IOExternalMethod
         return result;
     }
 
+    if (selector==IGGT_SCANOUT_SCROLL32_SELECTOR) {
+        // One GPU batch moving a rectangle of the inherited scanout. The owner
+        // judges both rectangles against the mapped plane and never clips.
+        if (args->structureInputSize!=sizeof(IgGtScanoutScroll32Request) ||
+            args->structureOutputSize!=sizeof(IgGtScanoutScroll32Response)) return kIOReturnBadArgument;
+        const auto *req=static_cast<const IgGtScanoutScroll32Request *>(args->structureInput);
+        auto *response=static_cast<IgGtScanoutScroll32Response *>(args->structureOutput);
+        if (req->reserved0 || req->reserved1) return kIOReturnBadArgument;
+        bzero(response,sizeof(*response));
+        bool overlapped=false;
+        const IOReturn result=fOwner->scrollScanoutRect32(req->srcX,req->srcY,req->dstX,req->dstY,
+                                                          req->width,req->height,&overlapped);
+        if (result==kIOReturnSuccess) {
+            response->completed=1u;
+            response->overlapped=overlapped ? 1u : 0u;
+        }
+        return result;
+    }
+
+    if (selector==IGGT_BACKBUFFER_OPEN_SELECTOR) {
+        if (args->structureInputSize!=sizeof(IgGtBackbufferOpenRequest) ||
+            args->structureOutputSize!=sizeof(IgGtBackbufferOpenResponse)) return kIOReturnBadArgument;
+        const auto *req=static_cast<const IgGtBackbufferOpenRequest *>(args->structureInput);
+        auto *response=static_cast<IgGtBackbufferOpenResponse *>(args->structureOutput);
+        if (req->reserved0 || req->reserved1) return kIOReturnBadArgument;
+        bzero(response,sizeof(*response));
+        if (fOwnsBackbuffer) return kIOReturnExclusiveAccess;
+        UInt32 width=0u, height=0u, pitch=0u, bytes=0u;
+        const IOReturn result=fOwner->openBackbuffer32(&width,&height,&pitch,&bytes);
+        if (result==kIOReturnSuccess) {
+            fOwnsBackbuffer=true;
+            response->width=width;
+            response->height=height;
+            response->pitch=pitch;
+            response->bytes=bytes;
+        }
+        return result;
+    }
+
+    if (selector==IGGT_BACKBUFFER_FLUSH32_SELECTOR) {
+        if (args->structureInputSize!=sizeof(IgGtBackbufferFlush32Request) ||
+            args->structureOutputSize!=sizeof(IgGtBackbufferFlush32Response)) return kIOReturnBadArgument;
+        const auto *req=static_cast<const IgGtBackbufferFlush32Request *>(args->structureInput);
+        auto *response=static_cast<IgGtBackbufferFlush32Response *>(args->structureOutput);
+        if (req->reserved0 || req->reserved1) return kIOReturnBadArgument;
+        bzero(response,sizeof(*response));
+        // Only the connection that opened the buffer may flush it.
+        if (!fOwnsBackbuffer) return kIOReturnNotPermitted;
+        const IOReturn result=fOwner->flushBackbufferRect32(req->x,req->y,req->width,req->height);
+        if (result==kIOReturnSuccess) response->completed=1u;
+        return result;
+    }
+
+    if (selector==IGGT_BACKBUFFER_CLOSE_SELECTOR) {
+        if (args->structureInputSize!=sizeof(IgGtBackbufferCloseRequest) ||
+            args->structureOutputSize!=sizeof(IgGtBackbufferCloseResponse)) return kIOReturnBadArgument;
+        const auto *req=static_cast<const IgGtBackbufferCloseRequest *>(args->structureInput);
+        auto *response=static_cast<IgGtBackbufferCloseResponse *>(args->structureOutput);
+        if (req->reserved0 || req->reserved1) return kIOReturnBadArgument;
+        bzero(response,sizeof(*response));
+        if (!fOwnsBackbuffer) return kIOReturnNotPermitted;
+        const IOReturn result=closeOwnedBackbuffer();
+        if (result==kIOReturnSuccess) response->released=1u;
+        return result;
+    }
+
     return kIOReturnUnsupported;
+}
+
+// Caller holds fCallLock (or is tearing down a failed initialization). The
+// connection stops owning the buffer whatever the owner answers: a refusal
+// means the owner kept it installed for its own stopped-engine teardown, and a
+// second close from here could never succeed where the first did not.
+IOReturn IntelGtBlitUserClient::closeOwnedBackbuffer() {
+    if (!fOwnsBackbuffer) return kIOReturnSuccess;
+    fOwnsBackbuffer=false;
+    return fOwner ? fOwner->closeBackbuffer() : kIOReturnNotReady;
+}
+
+// IOConnectMapMemory64(IGGT_BACKBUFFER_MEMORY_TYPE). IOUserClient maps the
+// returned descriptor into the calling task and consumes the reference. The
+// cache mode of that mapping is the caller's choice (XNU keeps the user's
+// option bits); correctness does not depend on it because the owner CLFLUSHes
+// every rectangle before the GPU reads it.
+IOReturn IntelGtBlitUserClient::clientMemoryForType(UInt32 type, IOOptionBits *options,
+                                                    IOMemoryDescriptor **memory) {
+    if (!options || !memory) return kIOReturnBadArgument;
+    *memory=nullptr;
+    *options=0;
+    if (!fCallLock) return kIOReturnNotReady;
+    ClientCallLock callLock(fCallLock);
+    if (!fOwner || !igGtClientSurfacesIsOpen(&fSurfaces)) return kIOReturnNotReady;
+    if (type!=IGGT_BACKBUFFER_MEMORY_TYPE) return kIOReturnUnsupported;
+    if (!fOwnsBackbuffer) return kIOReturnNotPermitted;
+    IOMemoryDescriptor *descriptor=fOwner->copyBackbufferMemory();
+    if (!descriptor) return kIOReturnNotReady;
+    *memory=descriptor;
+    return kIOReturnSuccess;
 }

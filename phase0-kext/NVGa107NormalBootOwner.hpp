@@ -46,14 +46,15 @@ struct NVGa107NormalBootAttemptResult {
 
 static inline bool nvGa107LibosDmaDisjoint(const NVGspLibos610Backing &libos,
                                           const NVGa107NormalBootMapping &mapping,
-                                          const NVGspWprMetaV1 &wpr)
+                                          const NVGa107NormalBootPrefixSources &sources)
 {
+    const auto &wpr = sources.wprMetadata;
     const NVGspBootPrefixSpan list = {libos.listAddress, libos.listBytes};
     const NVGspBootPrefixSpan rmArgs = {libos.rmArgsAddress, NV_GSP_CACHED_ARGS_PAGE_BYTES};
     if (!nvGspBootPrefixSpanValid(list) || nvGspBootPrefixSpansOverlap(list, rmArgs)) return false;
     const NVGspBootPrefixSpan others[] = {{mapping.fwsecDmaAddress, mapping.fwsecDmaBytes},
         {mapping.booterDmaAddress, mapping.booterDmaBytes}, {mapping.wprMetaDmaAddress, mapping.wprMetaDmaBytes},
-        {wpr.sysmemAddrOfBootloader, wpr.sizeOfBootloader}, {wpr.sysmemAddrOfRadix3Elf, NV_GSP_WPR_SYSMEM_PAGE_BYTES},
+        {sources.bootloader.iova, sources.bootloader.mappedBytes}, {wpr.sysmemAddrOfRadix3Elf, NV_GSP_WPR_SYSMEM_PAGE_BYTES},
         {wpr.sysmemAddrOfSignature, wpr.sizeOfSignature}, {wpr.sysmemAddrOfCrashReportQueue, wpr.sizeOfCrashReportQueue}};
     for (const auto &span : others)
         if (span.bytes && nvGspBootPrefixSpansOverlap(span, rmArgs)) return false;
@@ -92,7 +93,7 @@ static inline NVGa107NormalBootAttemptResult nvGa107AttemptNormalBoot(
         input.libos->listAddress != input.sources->libosListDmaAddress ||
         input.libos->listBytes != input.sources->libosListMappingBytes ||
         !nvGspLibos610BackingMatches(*input.queue, *input.libos) ||
-        !nvGa107LibosDmaDisjoint(*input.libos, *input.mapping, input.sources->wprMetadata))
+        !nvGa107LibosDmaDisjoint(*input.libos, *input.mapping, *input.sources))
         return result;
 
     const auto &libos = *input.libos;

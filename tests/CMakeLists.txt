@@ -319,6 +319,10 @@ add_kext_test(test_intel_gt_cmd test_intel_gt_cmd.cpp)
 # register gate. The verdict-name loop bounds on IG_GTX_READY_LIMIT rather than
 # a typed count, so a family that grows reddens on the commit that grows it.
 add_kext_test(test_intel_gt_exec test_intel_gt_exec.cpp)
+add_kext_test(test_intel_gt_compute_request test_intel_gt_compute_request.cpp)
+target_include_directories(test_intel_gt_compute_request BEFORE PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../codex-experiments/own-driver-compute-queue-20261206/inputs/phase0-kext")
+add_kext_test(test_intel_gt_rcs3d test_intel_gt_rcs3d.cpp)
 
 # test_intel_gt_context drives the LOGICAL RING CONTEXT image layer directly
 # above IntelGtExec.hpp, and it carries the same weak evidence story as that
@@ -575,6 +579,9 @@ add_kext_test(test_intel_gt_teardown test_intel_gt_teardown.cpp)
 # Intel GT engine and sink layers.
 add_kext_test(test_intel_gt_copy_plan test_intel_gt_copy_plan.cpp)
 add_kext_test(test_intel_gt_scanout test_intel_gt_scanout.cpp)
+# GPU present path: shadow back-buffer window, scroll and flush batches, with
+# a literal-decode simulated blitter as the oracle (IntelGtPresent.hpp).
+add_kext_test(test_intel_gt_present test_intel_gt_present.cpp)
 add_kext_test(test_intel_gt_csb test_intel_gt_csb.cpp)
 add_kext_test(test_intel_gt_dispatch test_intel_gt_dispatch.cpp)
 add_kext_test(test_intel_gt_lrc test_intel_gt_lrc.cpp)

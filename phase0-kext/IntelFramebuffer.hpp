@@ -246,6 +246,34 @@ typedef unsigned int IGFB32;
 #define IG_FB_STRIDE_UNIT_DERIVED_2026_08_16    128u
 
 //
+//  CORRECTION, 2026-12-03: THE UNIT DEPENDS ON THE PLANE'S TILING.
+//
+//  Everything above is true of the plane it was measured on, and that plane
+//  was TILE Y: its PLANE_CTL was 0x82009000, tiling field 4 (section 2). 128
+//  bytes is the width of one Y tile. The derivation divided a Tile-Y stride by
+//  a Tile-Y unit and got the right answer for a Tile-Y plane; the paragraph
+//  that "refutes" 64 refutes it for THAT plane only.
+//
+//  Upstream states the rule (i915 v6.12, display/skl_universal_plane.c,
+//  skl_plane_stride_mult(): "The stride is either expressed as a multiple of
+//  64 bytes chunks for linear buffers or in number of tiles for tiled
+//  buffers"; tile widths from display/intel_fb.c intel_tile_width_bytes():
+//  X 512, Y 128). Neither file is vendored under reference/i915/, so these
+//  are DOCUMENTED values, not vendored and not measured on this hardware --
+//  the same standing IntelPlaneProgram.hpp gives its own linear unit.
+//
+//  Why this is not academic: igPresentVerdict() refuses every plane that is
+//  not LINEAR, so every plane stage 4 (iggt-bringup=4) accepts is one the 128
+//  unit is wrong for. With one unit for all tilings, the firmware's linear
+//  1920x1080 plane (STRIDE field 120) decoded to 15360 bytes per row: the BLT
+//  pitch, every row offset and the borrowed extent were doubled, and nothing
+//  downstream could notice because a doubled stride still "fits" the row.
+//  Found by audit before the first stage-4 boot; see intel-handoff67.md.
+//
+#define IG_FB_STRIDE_UNIT_LINEAR_DOCUMENTED     64u
+#define IG_FB_STRIDE_UNIT_X_DOCUMENTED          512u
+
+//
 //  ---- 4. PLANE_SIZE and PLANE_POS -----------------------------------------
 //
 //  PLANE_POS carries Y in REG_GENMASK(31, 16) and X in REG_GENMASK(15, 0).
@@ -419,12 +447,33 @@ static inline IGFB32 igFbPosY(IGFB32 pos)
 }
 
 //
-//  Stride in BYTES, from the raw register.
+//  Bytes per PLANE_STRIDE unit for the tiling PLANE_CTL declares.
 //
-static inline IGFB32 igFbStrideBytes(IGFB32 stride)
+//  A switch with the Tile-Y unit as the default, on purpose: the two tiling
+//  codes not named here (Yf/Tile4 = 5, and the reserved ones) are refused by
+//  every consumer that goes on to touch memory -- igPresentVerdict() accepts
+//  only LINEAR -- so the default exists to keep the one MEASURED decode
+//  (Tile Y, 2026-08-16) byte-identical rather than to bless anything else.
+//
+static inline IGFB32 igFbStrideUnit(IGFB32 ctl)
 {
-    return (stride & IG_FB_STRIDE_MASK)
-           * IG_FB_STRIDE_UNIT_DERIVED_2026_08_16;
+    switch (igFbTiling(ctl)) {
+        case IG_FB_TILING_LINEAR: return IG_FB_STRIDE_UNIT_LINEAR_DOCUMENTED;
+        case IG_FB_TILING_X:      return IG_FB_STRIDE_UNIT_X_DOCUMENTED;
+        default:                  return IG_FB_STRIDE_UNIT_DERIVED_2026_08_16;
+    }
+}
+
+//
+//  Stride in BYTES, from the raw register AND the PLANE_CTL that says what the
+//  register's unit is. ctl is a parameter rather than an assumption so that a
+//  caller cannot decode a stride without saying which plane it belongs to; the
+//  one-argument form this replaces compiled everywhere and was wrong for every
+//  linear plane.
+//
+static inline IGFB32 igFbStrideBytes(IGFB32 ctl, IGFB32 stride)
+{
+    return (stride & IG_FB_STRIDE_MASK) * igFbStrideUnit(ctl);
 }
 
 //
@@ -560,7 +609,7 @@ static inline IGFB32 igFbInheritable(IGFB32 ctl, IGFB32 stride, IGFB32 size)
     if (bpp == 0u)
         return IG_FB_INHERIT_FORMAT;
 
-    IGFB32 bytes = igFbStrideBytes(stride);
+    IGFB32 bytes = igFbStrideBytes(ctl, stride);
     if (bytes == 0u)
         return IG_FB_INHERIT_STRIDE;
 
@@ -601,9 +650,9 @@ static inline IGFB32 igFbInheritable(IGFB32 ctl, IGFB32 stride, IGFB32 size)
 //  forgets to check the verdict first gets a zero-size mapping rather than a
 //  plausible wrong one.
 //
-static inline IGFB32 igFbSurfaceBytes(IGFB32 stride, IGFB32 size)
+static inline IGFB32 igFbSurfaceBytes(IGFB32 ctl, IGFB32 stride, IGFB32 size)
 {
-    IGFB32 bytes  = igFbStrideBytes(stride);
+    IGFB32 bytes  = igFbStrideBytes(ctl, stride);
     IGFB32 height = igFbSizeHeight(size);
 
     if (bytes == 0u)

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Host execution only. The prefix is actually run against synthetic callbacks;
-// no fixture result or record is evidence of hardware boot. Opaque test payloads
-// exercise byte ownership/dispatch, NOT GspSystemInfo's device-specific ABI.
+// Synthetic device facts also drive the 610.57.04 payload encoders through
+// the same completion runner.
 #include "NVGspBootCompletionRunner.hpp"
+#include "NVGspInitPayload610.hpp"
 #include "nv_fwsec_test_fixture.hpp"
 #include "nv_libos_test_fixture.hpp"
+#include "nv_bootloader_test_fixture.hpp"
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -100,7 +102,8 @@ struct PrefixModel {
 };
 struct Baseline {
     fwsec_test::Fixture fw;
-    std::vector<unsigned char> booter, privateBooter, bootloader;
+    std::vector<unsigned char> booter, privateBooter;
+    NVBootloaderTestFixture bootloader;
     NVGspBootPrefixInput input = {};
     NVGspBootPrefixBudget budget = {};
     NVGspBootPrefixResult prefix = {};
@@ -118,16 +121,18 @@ static Baseline makeBaseline()
 {
     Baseline b; b.fw = fwsec_test::make(checkBool); b.input.fwsec = b.fw.plan;
     auto &binding = b.input.bindings;
+    const bool loaderReady = b.bootloader.load(NV_FIRMWARE_DIR "/bootloader-570.144.bin");
+    checkBool("real read-only WPR bootloader opened", loaderReady);
+    if (!loaderReady) return b;
+    binding.bootloader = b.bootloader.bind(binding.wprImageInput, 0x30000000);
     NVGspGa107WprInput wi = {};
     wi.fbSize = 0x124000000ull; wi.vgaWorkspaceOffset = 0x123500000ull;
-    wi.bootloaderSize = 0x1000; wi.radix3ElfSize = 0x400000;
+    wi.bootloaderSize = b.bootloader.plan.sourceBytes; wi.radix3ElfSize = 0x400000;
     NVGspGa107WprPlan layout = {};
     checkBool("prefix WPR fixture planned", nvGspPlanGa107ColdBootWpr(&wi, &layout) == NV_GSP_GA107_WPR_POLICY_OK);
     auto &w = binding.wprImageInput;
     w.layout = layout.layout; w.framebufferBytes = wi.fbSize;
     w.radix3ElfGpuAddress = 0x40000000; w.radix3ElfBytes = wi.radix3ElfSize;
-    w.bootloaderGpuAddress = 0x30000000; w.bootloaderBytes = wi.bootloaderSize;
-    w.bootloaderCodeOffset = 0x100; w.bootloaderDataOffset = 0x200;
     w.vgaWorkspaceOffset = wi.vgaWorkspaceOffset; w.vgaWorkspaceBytes = wi.fbSize - wi.vgaWorkspaceOffset;
     checkBool("prefix metadata fixture built", nvGspBuildColdBootWprMeta(&w, &binding.wprMetadata) == NV_GSP_WPR_IMAGE_OK);
     binding.wprMetadataDmaAddress = 0x234560000ull; binding.wprMetadataMappingBytes = 0x1000;
@@ -137,10 +142,7 @@ static Baseline makeBaseline()
     std::ifstream file(NV_FIRMWARE_DIR "/booter_load-570.144.bin", std::ios::binary);
     checkBool("real read-only Booter fixture opened", file.good());
     b.booter.assign(std::istreambuf_iterator<char>(file), {});
-    std::ifstream loader(NV_FIRMWARE_DIR "/bootloader-570.144.bin", std::ios::binary);
-    checkBool("real read-only bootloader descriptor opened", loader.good());
-    b.bootloader.assign(std::istreambuf_iterator<char>(loader), {});
-    if (b.booter.empty() || b.bootloader.empty()) return b;
+    if (b.booter.empty()) return b;
     NVGspBooterHsPlan hs = {};
     checkBool("Booter fixture parsed", nvGspPlanBooterHs(b.booter.data(), b.booter.size(), &hs) == 0);
     NVGspBooterFuseObservation obs = {};
@@ -195,6 +197,7 @@ struct Model {
     bool activeRecord = false, freezeDelay = false, forceHead = false;
     unsigned forcedHead = 0;
     bool badPayload = false;
+    const NVGspInitPayload610Expected *expectedPayloads = nullptr;
     NVGspBootCompletionInput *mutateInput = nullptr;
     NVGspBootCompletionIo *mutateIo = nullptr;
     NVGspBootCompletionBudget *mutateBudget = nullptr;
@@ -227,8 +230,8 @@ struct Model {
     NVGspBootCompletionInput input(const Baseline &b)
     {
         NVGspBootCompletionInput p = {};
-        p.prefix = &b.prefix; p.preparation = &b.input.gsp; p.bootloader = b.bootloader.data();
-        p.bootloaderBytes = p.bootloaderCapacity = static_cast<NVU32>(b.bootloader.size());
+        p.prefix = &b.prefix; p.preparation = &b.input.gsp; p.bootloader = b.bootloader.container.data();
+        p.bootloaderBytes = p.bootloaderCapacity = static_cast<NVU32>(b.bootloader.container.size());
         p.systemInfo = {info.data(), static_cast<NVU32>(info.size()), static_cast<NVU32>(info.size())};
         p.registry = {registry.data(), static_cast<NVU32>(registry.size()), static_cast<NVU32>(registry.size())};
         p.layout = layout; p.shared = shared.data(); p.sharedCapacity = static_cast<NVU32>(shared.size());
@@ -312,6 +315,8 @@ struct Model {
     {
         auto &s = *static_cast<Model *>(ctx);
         if (s.event('V',function,bytes)) return 0x44;
+        if (s.expectedPayloads)
+            return nvGspValidateInitPayload610(*s.expectedPayloads,function,data,bytes);
         const auto &expected = function == 72 ? s.info : s.registry;
         return s.badPayload || bytes != expected.size() || std::memcmp(data,expected.data(),bytes) ? 0x55 : 0;
     }
@@ -370,7 +375,8 @@ static void testNormal(const Baseline &b)
     checkBool("prefix published the prepared LibOS list", prefix.gsp.libosMailboxIssuedMask == 3 &&
               prefix.gsp.libosListAddressIssued == m.backing.listAddress);
     const auto r = run(b,m,NV_GSP_COMPLETION_OBSERVED_INIT_DONE,nullptr,&prefix);
-    const unsigned appVersion = get(b.bootloader.data() + get(b.bootloader.data() + 12) + 28);
+    const auto *loader = b.bootloader.container.data();
+    const unsigned appVersion = get(loader + get(loader + 12) + 28);
     const unsigned cmd = m.layout.commandQueueOffset, status = m.layout.statusQueueOffset;
     const std::vector<Event> expected = {
         {'V',72,37,0},{'V',73,8,0},{'F',0,0,0},{'R',cmd,32,0},
@@ -563,8 +569,13 @@ static void testPreflight(const Baseline &b)
         nvGspPlanGa107BootPrepare(b.input.gsp.chipId0, b.input.bindings.libosListDmaAddress + 4096,
                                  1000, &badPrep) == NV_GSP_PREP_OK);
     refuse(prep,p,NV_GSP_COMPLETION_ERR_PREPARATION);
-    Model desc(b); p = desc.input(b); auto badLoader = b.bootloader;
-    put(badLoader.data() + get(badLoader.data()+12),6); p.bootloader = badLoader.data();
+    Model desc(b); p = desc.input(b); auto detachedLoader = b.bootloader.container;
+    p.bootloader = detachedLoader.data();
+    refuse(desc,p,NV_GSP_COMPLETION_ERR_BOOTLOADER);
+    auto report = b.prefix;
+    report.bootloaderContainer = detachedLoader.data();
+    p.prefix = &report;
+    put(detachedLoader.data() + get(detachedLoader.data() + 12) + 28, 1);
     refuse(desc,p,NV_GSP_COMPLETION_ERR_BOOTLOADER);
     for (unsigned i = 0; i < 7; ++i) {
         Model m(b); p = m.input(b);
@@ -840,6 +851,18 @@ static void testClocksAndTimeouts(const Baseline &b)
         const auto r = run(b,m,NV_GSP_COMPLETION_ERR_CLOCK);
         checkBool("every unavailable clock sample stops the attempt", m.timeCalls == i && r.clockCalls == i &&
             r.clockIssue == NV_GSP_PREFIX_CLOCK_UNAVAILABLE && r.quarantineQueue);
+        const auto command = m.layout.commandQueueOffset;
+        unsigned headWrites = 0, tailWrites = 0;
+        bool copied = false;
+        for (const auto &event : m.journal) {
+            if (event.kind != 'W') continue;
+            if (event.offset == command + 16) ++headWrites;
+            if (event.offset == command + 32) ++tailWrites;
+            if (event.offset >= command + 4096 && event.offset < m.layout.statusQueueOffset) copied = true;
+        }
+        checkBool("clock refusal reports only writes that reached the callback",
+            r.txHeadIssuedMask == (1u << headWrites) - 1 && r.statusTailIssued == (tailWrites != 0) &&
+            r.consumeIssued == (tailWrites > 1) && r.retainPayloadResources == copied);
     }
     Model prior(b); prior.now = b.prefix.lastClockSample - 1;
     const auto lower = run(b,prior,NV_GSP_COMPLETION_ERR_CLOCK);
@@ -890,10 +913,118 @@ static void testClocksAndTimeouts(const Baseline &b)
     checkBool("source status timeout outranks health in same iteration", dh.serviceCalls == 0 && dh.waitElapsedUs == 4000000);
 }
 
+static void testInitPayload610(const Baseline &b)
+{
+    const NVGspSystemInfo610Facts facts = {
+        0x25a210de, 0x13141462, 0x030200a1, 0x12345678, 0xab, 0x1e, 0,
+        0x81000000, 0x1000000, 0x180000000, 0x190000000,
+        0x0000800000000000, 4096, 0x0123456789abcdef, 0x12345678,
+        true, false, true
+    };
+    std::vector<unsigned char> system(953,0xcd);
+    const auto buildSystem = [&system](const NVGspSystemInfo610Facts &value, NVU32 capacity) {
+        return nvGspBuildSystemInfo610(value,system.data(),capacity);
+    };
+    const auto initialSystem = system;
+    checkBool("short system buffer is atomic",
+        buildSystem(facts,951) == NV_GSP_INIT_PAYLOAD_SIZE && system == initialSystem);
+    auto bad = facts;
+    bad.pciId ^= 1u << 16;
+    checkBool("system payload rejects sibling PCI id",
+        buildSystem(bad,952) == NV_GSP_INIT_PAYLOAD_SYSTEM_FACTS && system == initialSystem);
+    bad = facts; bad.pciFunction = 1;
+    checkBool("system payload only supports the GA107 function zero",
+        buildSystem(bad,952) == NV_GSP_INIT_PAYLOAD_SYSTEM_FACTS);
+    bad = facts; bad.bar0Bytes = 0x88fff;
+    checkBool("PCI mirror must fit the physical BAR0 extent",
+        buildSystem(bad,952) == NV_GSP_INIT_PAYLOAD_SYSTEM_FACTS);
+    bad = facts; bad.bar3 = facts.bar0 + 4096;
+    checkBool("another BAR cannot start inside BAR0",
+        buildSystem(bad,952) == NV_GSP_INIT_PAYLOAD_SYSTEM_FACTS);
+    bad = facts; bad.bar0 = ~0ull & ~0xfffull;
+    checkBool("BAR0 extent cannot wrap",
+        buildSystem(bad,952) == NV_GSP_INIT_PAYLOAD_SYSTEM_FACTS);
+    bad = facts; bad.hostPageSize = 16384;
+    checkBool("system builder is scoped to the x86_64 page size",
+        buildSystem(bad,952) == NV_GSP_INIT_PAYLOAD_SYSTEM_FACTS && system == initialSystem);
+    checkBool("610 system info is exactly 952 bytes",
+        buildSystem(facts,952) == NV_GSP_INIT_PAYLOAD_OK && system[952] == 0xcd);
+    system.resize(952);
+    std::vector<unsigned char> expectedSystem(952,0);
+    const unsigned words[][2] = {
+        {0,0x81000000}, {8,0x80000000}, {12,1}, {16,0x90000000}, {20,1},
+        {32,0xab1e}, {36,0x12345678}, {76,0x8000}, {80,0x88000}, {84,0x1000},
+        {88,0x25a210de}, {92,0x13141462}, {96,0xa1}, {124,0x00010001},
+        {836,4}, {848,0x89abcdef}, {852,0x01234567}, {900,0x12345678}, {920,4096}
+    };
+    for (const auto &word : words) put(expectedSystem.data()+word[0],word[1]);
+    checkBool("system info fields and all zero padding agree byte for byte", system == expectedSystem);
+
+    const unsigned char blob[] = {0x99,0,0xff};
+    const unsigned char text[] = {'v',0};
+    NVGspRegistry610Entry entries[] = {
+        {"A",2,NV_GSP_REGISTRY_610_DWORD,0x12345678,nullptr,0},
+        {"Blob",5,NV_GSP_REGISTRY_610_BINARY,0,blob,3},
+        {"Text",5,NV_GSP_REGISTRY_610_STRING,0,text,2}
+    };
+    const std::vector<unsigned char> wireRegistry = {
+        73,0,0,0, 3,0,0,0,
+        56,0,0,0, 1,0,0,0, 0x78,0x56,0x34,0x12, 4,0,0,0,
+        58,0,0,0, 2,0,0,0, 63,0,0,0, 3,0,0,0,
+        66,0,0,0, 3,0,0,0, 71,0,0,0, 2,0,0,0,
+        'A',0, 'B','l','o','b',0, 0x99,0,0xff, 'T','e','x','t',0, 'v',0
+    };
+    std::vector<unsigned char> registry(74,0xcd);
+    const auto initialRegistry = registry;
+    NVU32 written = 0xbad;
+    checkBool("empty registry cannot fulfill normal boot",
+        nvGspBuildRegistry610(entries,0,registry.data(),74,&written) == NV_GSP_INIT_PAYLOAD_ARGUMENT && written == 0xbad);
+    checkBool("measure registry without a destination",
+        nvGspBuildRegistry610(entries,3,nullptr,0,&written) == NV_GSP_INIT_PAYLOAD_OK && written == 73);
+    written = 0xbad;
+    checkBool("short registry buffer is atomic",
+        nvGspBuildRegistry610(entries,3,registry.data(),72,&written) == NV_GSP_INIT_PAYLOAD_SIZE &&
+        written == 0xbad && registry == initialRegistry);
+    entries[2].dataBytes = 1;
+    checkBool("unterminated string entry is atomic",
+        nvGspBuildRegistry610(entries,3,registry.data(),74,&written) == NV_GSP_INIT_PAYLOAD_REGISTRY_ENTRY &&
+        written == 0xbad && registry == initialRegistry);
+    entries[2].dataBytes = 2;
+    entries[1].data = registry.data();
+    checkBool("source blob cannot alias output",
+        nvGspBuildRegistry610(entries,3,registry.data(),74,&written) == NV_GSP_INIT_PAYLOAD_ALIAS &&
+        written == 0xbad && registry == initialRegistry);
+    entries[1].data = blob;
+    entries[1].dataBytes = ~0u;
+    checkBool("oversized blob is rejected before accessing data",
+        nvGspBuildRegistry610(entries,3,registry.data(),74,&written) == NV_GSP_INIT_PAYLOAD_SIZE);
+    entries[1].dataBytes = 3;
+    checkBool("registry encoder matches independent wire fixture",
+        nvGspBuildRegistry610(entries,3,registry.data(),74,&written) == NV_GSP_INIT_PAYLOAD_OK &&
+        written == 73 && registry[73] == 0xcd && !std::memcmp(registry.data(),wireRegistry.data(),73));
+    registry.resize(written);
+
+    const NVGspInitPayload610Expected expected = {system.data(),registry.data(),written};
+    Model good(b); good.info = system; good.registry = registry; good.expectedPayloads = &expected;
+    const auto ok = run(b,good,NV_GSP_COMPLETION_OBSERVED_INIT_DONE);
+    const auto *cmd = good.shared.data() + good.layout.commandQueueOffset;
+    checkBool("610 encoders reach both real record paths with verified payloads",
+        ok.validationCalls == 2 && ok.sentRpcCount == 2 &&
+        !std::memcmp(cmd+4096+48,expectedSystem.data(),952) &&
+        !std::memcmp(cmd+8192+48,wireRegistry.data(),73));
+    Model tampered(b); tampered.info = system; tampered.registry = registry; tampered.expectedPayloads = &expected;
+    tampered.registry[30] ^= 1;
+    const auto refused = run(b,tampered,NV_GSP_COMPLETION_ERR_PAYLOAD);
+    checkBool("bad second payload prevents both sends and every GPU write",
+        refused.validationCalls == 2 && !refused.sentRpcCount && !refused.write32Calls && !refused.writeQueueCalls);
+    checkBool("validation requires independent buffers",
+        nvGspValidateInitPayload610(expected,72,system.data(),952) == NV_GSP_INIT_PAYLOAD_ALIAS);
+}
+
 int main()
 {
     const auto b = makeBaseline();
-    if (b.prefix.status == NV_GSP_PREFIX_OBSERVED_SEC2_COMPLETION && !b.bootloader.empty()) {
+    if (b.prefix.status == NV_GSP_PREFIX_OBSERVED_SEC2_COMPLETION) {
         testNormal(b);
         testEveryIoFailure(b);
         testPreflight(b);
@@ -903,6 +1034,7 @@ int main()
         testAsyncAndSequence(b);
         testQueueGeometryAndPartial(b);
         testClocksAndTimeouts(b);
+        testInitPayload610(b);
     }
     std::printf("\n%d checks, %d failures\n", gChecks, gFailures);
     return gFailures ? 1 : 0;

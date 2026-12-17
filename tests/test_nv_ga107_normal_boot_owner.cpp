@@ -3,6 +3,7 @@
 #include "NVGspWprCandidate.hpp"
 #include "nv_fwsec_test_fixture.hpp"
 #include "nv_libos_test_fixture.hpp"
+#include "nv_bootloader_test_fixture.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
@@ -46,7 +47,7 @@ static NVU32 readBootRegister(void *, NVU32 reg)
 
 static void testAttempt(const NVGa107NormalBootAttemptInput &input, NVGspBootPrefixInput &workspace);
 
-static bool composePrefix(NVGspBootPrefixInput &prefix)
+static bool composePrefix(NVGspBootPrefixInput &prefix, NVBootloaderTestFixture &bootloader)
 {
     auto fw = fwsec_test::make(checkBool);
     fwsec_test::makeBaseRom(fw.rom);
@@ -85,6 +86,10 @@ static bool composePrefix(NVGspBootPrefixInput &prefix)
     checkBool("descriptor offers the observed fuse version", fwsecFuse.readable && fwsecFuse.raw == 0 &&
               fwsecFuse.version == 0 && fwsecFuse.signatureVersions == 1 && nvGa107FwsecSignatureVersionPresent(fwsecFuse));
     NVGa107NormalBootPrefixSources sources = {};
+    if (!bootloader.load(NV_FIRMWARE_DIR "/bootloader-570.144.bin")) {
+        checkBool("real WPR bootloader fixture loads", false);
+        return false;
+    }
     NVGspWprCandidateInput wpr = {};
     wpr.factsPrepared = wpr.sysmemPrepared = true;
     wpr.facts.fbSizeBytes = fw.meta.fbSize;
@@ -94,15 +99,17 @@ static bool composePrefix(NVGspBootPrefixInput &prefix)
     wpr.sysmem.radix3RootGpuAddress = 0x40000000;
     wpr.sysmem.radix3ImageBytes = 0x400000;
     wpr.sysmem.bootGpuAddress = 0x30000000;
-    wpr.sysmem.bootImageBytes = 0x1000;
-    wpr.sysmem.bootCodeOffset = 0x100;
-    wpr.sysmem.bootDataOffset = 0x200;
+    wpr.sysmem.bootImageBytes = bootloader.plan.sourceBytes;
+    wpr.sysmem.bootCodeOffset = bootloader.plan.monitorCodeOffset;
+    wpr.sysmem.bootDataOffset = bootloader.plan.monitorDataOffset;
+    wpr.sysmem.bootManifestOffset = bootloader.plan.manifestOffset;
     wpr.sysmem.valid = true;
     NVGspWprCandidatePlan candidate = {};
     if (!checkBool("WPR candidate provides layout and metadata",
             nvGspPlanGa107WprCandidate(&wpr, &candidate) == NV_GSP_WPR_CANDIDATE_OK))
         return false;
     sources.wprImageInput = candidate.imageInput;
+    sources.bootloader = bootloader.bind(sources.wprImageInput, wpr.sysmem.bootGpuAddress);
     sources.wprMetadata = candidate.metadata;
     checkBool("MMU-lock placement preserves the FWSEC command's FRTS offset",
               sources.wprImageInput.mmuLockValid && sources.wprMetadata.frtsOffset == fw.meta.frtsOffset);
@@ -180,7 +187,7 @@ static bool composePrefix(NVGspBootPrefixInput &prefix)
     checkBool("owner LibOS backing staged", nvGspStageLibos610(args, libos, &listMailbox) == NV_GSP_LIBOS_610_OK);
     testAttempt({&facts, &fwsecFuse, &capture, &mapping, &sources, &args.queue, &libos}, prefix);
     return checkBool("composed GA107 prefix", nvGa107BuildNormalBootPrefixInput(&inputs, &sources, &prefix) ==
-                                                NV_GA107_NORMAL_BOOT_PREFIX_OK);
+                                                 NV_GA107_NORMAL_BOOT_PREFIX_OK);
 }
 
 struct Callbacks {
@@ -313,7 +320,8 @@ static void testOwner(const NVGspBootPrefixInput &prefix)
 int main()
 {
     NVGspBootPrefixInput prefix = {};
-    if (composePrefix(prefix)) testOwner(prefix);
+    NVBootloaderTestFixture bootloader;
+    if (composePrefix(prefix, bootloader)) testOwner(prefix);
     std::printf("\n%d checks, %d failures\n", gChecks, gFailures);
     return gFailures ? 1 : 0;
 }

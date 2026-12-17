@@ -17,6 +17,7 @@
 #include "IntelGtScanoutLive.hpp"
 #include "IntelGtScanoutUpload.hpp"
 #include "IntelFbPresent.hpp"
+#include "IntelGtPresent.hpp"
 
 #include <mach/task.h>
 #include <libkern/libkern.h>
@@ -45,8 +46,6 @@ struct IntelGtScanoutRuntimeState {
 
 namespace {
 constexpr UInt32 PageBytes = IG_GTSCAN_PAGE_BYTES_POLICY_4096;
-constexpr UInt8 IntelDmaAddressBits = 46;
-constexpr UInt64 TableAddressMask = 0x00003ffffffff000ULL;
 // Gen8+ GGTT PTE window at BAR0 + 8 MiB: the table installGGTT() scans.
 constexpr UInt32 GgttTableOffset = 0x800000u;
 // Fixed pages of IntelGtBringup's private 32-page pool (IntelGtBringup.cpp).
@@ -62,6 +61,8 @@ constexpr UInt32 ScanoutPlane = 0u;
 // depend on the open PLANE_CTL format decode (t-a7929c).
 constexpr UInt32 ProbeX = 32u, ProbeY = 32u, ProbeWidth = 128u, ProbeHeight = 128u;
 constexpr UInt32 ProbeColor = 0xFFFFFFFFu;
+constexpr UInt32 ProbeSentinel = 0xFFD020B0u;
+constexpr UInt32 ProbePixels = ProbeWidth*ProbeHeight;
 
 inline void scanoutBarrier()
 {
@@ -202,7 +203,7 @@ bool IntelGtBringup::mapScanout(void)
     // Leaf-table storage, allocated and mapped exactly like the pool in
     // allocateMemory(): physically contiguous, uncached, one DMA segment.
     state->ptPool=IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
-        kIODirectionOutIn|kIOMemoryPhysicallyContiguous,state->ptBytes,TableAddressMask);
+        kIODirectionOutIn|kIOMemoryPhysicallyContiguous,state->ptBytes,IGGtTigerLakeClientPageMask);
     if (!state->ptPool || state->ptPool->prepare(kIODirectionOutIn)!=kIOReturnSuccess) {
         setProperty("GTScanoutState","table-allocation-failed");
         releaseScanout();
@@ -223,7 +224,7 @@ bool IntelGtBringup::mapScanout(void)
     }
     bzero(state->ptCPU,state->ptBytes);
     state->ptDMA=IODMACommand::withSpecification(&IODMACommand::OutputHost64,
-        IntelDmaAddressBits,state->ptBytes,IODMACommand::kMapped,state->ptBytes,PageBytes);
+        IGGtTigerLakeClientAddressBits,state->ptBytes,IODMACommand::kMapped,state->ptBytes,PageBytes);
     if (!state->ptDMA ||
         state->ptDMA->setMemoryDescriptor(state->ptPool,true)!=kIOReturnSuccess) {
         setProperty("GTScanoutState","table-dma-bind-failed");
@@ -234,9 +235,15 @@ bool IntelGtBringup::mapScanout(void)
     UInt64 dmaOffset=0; UInt32 segmentCount=1; IODMACommand::Segment64 seg={};
     if (state->ptDMA->gen64IOVMSegments(&dmaOffset,&seg,&segmentCount)!=kIOReturnSuccess ||
         segmentCount!=1 || seg.fLength<state->ptBytes || dmaOffset<state->ptBytes ||
-        (seg.fIOVMAddr & (PageBytes-1u)) ||
-        seg.fIOVMAddr>((1ULL<<IntelDmaAddressBits)-state->ptBytes)) {
+        !igGtTigerLakeClientDmaRangeOk(seg.fIOVMAddr,state->ptBytes)) {
         setProperty("GTScanoutState","table-dma-segment-refused");
+        releaseScanout();
+        return false;
+    }
+    IOByteCount physicalBytes=0;
+    const UInt64 physical=state->ptPool->getPhysicalSegment(0,&physicalBytes,kIOMemoryMapperNone);
+    if (!physical || physicalBytes<state->ptBytes || physical!=seg.fIOVMAddr) {
+        setProperty("GTScanoutState","table-dma-identity-unproven");
         releaseScanout();
         return false;
     }
@@ -260,7 +267,15 @@ bool IntelGtBringup::mapScanout(void)
     }
     state->ggttPtes=ggttPtes;
     volatile UInt64 *ggtt=reinterpret_cast<volatile UInt64 *>(fMMIO+GgttTableOffset);
-    for (UInt32 i=0;i<plan.pageCount;++i) ggttPtes[i]=ggtt[plan.firstGgttIndex+i];
+    for (UInt32 i=0;i<plan.pageCount;++i) {
+        ggttPtes[i]=ggtt[plan.firstGgttIndex+i];
+        const UInt64 address=ggttPtes[i] & IG_GTSCAN_GGTT_ADDR_MASK_I915_45_12;
+        if (!igGtTigerLakeClientDmaRangeOk(address,PageBytes)) {
+            setProperty("GTScanoutState","scanout-address-outside-client-range");
+            releaseScanout();
+            return false;
+        }
+    }
     scanoutBarrier();
     // fPatIndex is the existing UC entry claimEngine() found; Linux gives the
     // adopted initial framebuffer I915_CACHE_NONE, which is UC on TGL.
@@ -418,11 +433,16 @@ IOReturn IntelGtBringup::fillScanoutRect32(UInt32 x, UInt32 y, UInt32 w, UInt32 
         } else if (!validateScanoutMapping()) {
             result=kIOReturnNotReady;
         } else {
-            const GTBlitSurface32 dest={fill.gpuAddress,fill.bytes,fill.pitch};
+            // 2026-12-03: the page-aligned window base plus real (x, y), not
+            // fill.gpuAddress rebased to the pixel. Gen8+ wants a linear base
+            // cacheline aligned; the rebased address was aligned only when x
+            // was a multiple of 16. igGtScanoutFillRect32() above remains the
+            // bounds judgement; its rebased address is no longer blitted.
+            const GTBlitSurface32 dest={state->plan.gpuBase,state->plan.mappedBytes,fill.pitch};
             if (++fSequence==0u) ++fSequence;
             if (!gtEncodeFill32(reinterpret_cast<UInt32 *>(fCPU+BatchPoolOffset),16,
                                 dest,fill.width,fill.height,color,
-                                FenceGpuAddress,fSequence)) {
+                                FenceGpuAddress,fSequence,x,y)) {
                 result=kIOReturnBadArgument;
             } else if (!submitBatch(fSequence)) {
                 fFaulted=true;
@@ -502,11 +522,34 @@ IOReturn IntelGtBringup::scanoutPlaneSize32(UInt32 *outWidth, UInt32 *outHeight)
     return result;
 }
 
+
+// Under fQueueLock. The present path's (IntelGtPresent.cpp) only view of the
+// borrowed scanout: the same preconditions as fillScanoutRect32(), then the
+// plan and visible geometry mapScanout() recorded. The state struct stays
+// private to this file.
+bool IntelGtBringup::scanoutPresentTarget(IGGtPresentTarget *out)
+{
+    if (!out) return false;
+    const IntelGtScanoutRuntimeState *state=fScanoutRuntime;
+    if (fStage!=4 || !fCompleted || !fRetired || fFaulted || !fCPU ||
+        !state || !state->presentOk || !state->installed || state->unsafe)
+        return false;
+    IGGtPresentTarget target={};
+    target.plan=state->plan;
+    target.width=state->width;
+    target.height=state->height;
+    target.strideBytes=state->strideBytes;
+    target.bytesPerPixel=state->bytesPerPixel;
+    if (!igGtPresentTargetOk(&target)) return false;
+    *out=target;
+    return true;
+}
 bool IntelGtBringup::drawScanoutProbe(void)
 {
     // start() calls this once at stage 4, after submitCopy() has completed and
     // retired the self-test copy. Later mapping loss may fail after a GPU write.
-    const IOReturn ret=fillScanoutRect32(ProbeX,ProbeY,ProbeWidth,ProbeHeight,ProbeColor);
+    const IOReturn ret=fScanoutPixelProof ? proveScanoutPixels() :
+        fillScanoutRect32(ProbeX,ProbeY,ProbeWidth,ProbeHeight,ProbeColor);
     setProperty("GTScanoutFillIOReturn",(UInt64)(UInt32)ret,32);
     const bool done=(ret==kIOReturnSuccess);
     setProperty("GTScanoutFillCompleted",done);
@@ -515,4 +558,113 @@ bool IntelGtBringup::drawScanoutProbe(void)
                   ProbeWidth,ProbeHeight,ProbeX,ProbeY);
     }
     return done;
+}
+
+IOReturn IntelGtBringup::proveScanoutPixels(void)
+{
+    // Called in start(), before the service or any user client is published.
+    const IntelGtScanoutRuntimeState *state=fScanoutRuntime;
+    if (!state || !igGtScanoutBgra8(state->plane.words[IG_GTSL_CTL])) {
+        setProperty("GTScanoutPixelProofState","xrgb8888-plane-required");
+        return kIOReturnNotReady;
+    }
+    IGGtScanoutFill bordered={};
+    const UInt32 geometry=igGtScanoutFillRect32(&state->plan,state->width,state->height,
+        state->strideBytes,state->bytesPerPixel,ProbeX-1u,ProbeY-1u,
+        ProbeWidth+2u,ProbeHeight+2u,&bordered);
+    if (!igGtScanoutFillSucceeded(geometry) || !validateScanoutMapping()) {
+        setProperty("GTScanoutPixelProofState","border-or-mapping-refused");
+        return kIOReturnNotReady;
+    }
+    const UInt64 start=(UInt64)state->plan.firstGgttIndex*PageBytes+
+        bordered.gpuAddress-state->plan.gpuBase;
+    const UInt64 base=start & ~(UInt64)(PageBytes-1u);
+    const UInt64 span=start-base+(UInt64)(ProbeHeight+1u)*bordered.pitch+(ProbeWidth+2u)*4u;
+    const UInt64 length=(span+PageBytes-1u)&~(UInt64)(PageBytes-1u);
+    IODeviceMemory *bar=fPCI->getDeviceMemoryWithRegister(kIOPCIConfigBaseAddress2);
+    const UInt64 apertureBytes=bar ? bar->getLength() : 0u;
+    if (!bar || base>apertureBytes || length>apertureBytes-base) {
+        setProperty("GTScanoutPixelProofState","bar2-aperture-unavailable");
+        return kIOReturnNotReady;
+    }
+    IOMemoryMap *aperture=bar->createMappingInTask(kernel_task,0,
+        kIOMapAnywhere|kIOMapInhibitCache|kIOMapReadOnly,base,length);
+    if (!aperture || aperture->getLength()<length || !aperture->getVirtualAddress()) {
+        if (aperture) aperture->release();
+        setProperty("GTScanoutPixelProofState","bar2-read-only-map-failed");
+        return kIOReturnNotReady;
+    }
+    const auto *pixels=reinterpret_cast<const volatile UInt32 *>(
+        aperture->getVirtualAddress()+start-base);
+    const auto sample=[&](UInt32 color,IGGtScanoutPixelSample *out)->bool {
+        scanoutBarrier();
+        return igGtScanoutSamplePixels(pixels,(length-(start-base))/4u,
+            bordered.pitch/4u,ProbeWidth,ProbeHeight,color,out) && validateScanoutMapping();
+    };
+    const auto copyColor=[this](UInt32 color)->IOReturn {
+        const UInt32 bytes=ProbePixels*sizeof(UInt32);
+        UInt32 *source=reinterpret_cast<UInt32 *>(IOMalloc(bytes));
+        if (!source) return kIOReturnNoMemory;
+        for (UInt32 i=0; i<ProbePixels; ++i) source[i]=color;
+        const IOReturn result=copyScanoutRect32(source,bytes,ProbeX,ProbeY,
+            ProbeWidth,ProbeHeight,ProbeWidth*sizeof(UInt32));
+        IOFree(source,bytes);
+        return result;
+    };
+    IOReturn result=kIOReturnNotReady;
+    const char *verdict="baseline-mapping-changed";
+    IGGtScanoutPixelSample before={}, sentinel={}, white={};
+    bool fallback=false;
+    bool borderStable=false;
+    bool mappingCurrent=false;
+    bool whiteAttempted=false;
+    if (sample(ProbeSentinel,&before)) {
+        setProperty("GTScanoutPixelProofBaselineMatches",before.matching,32);
+        if (before.matching==ProbePixels) {
+            // The first pass has to prove a color transition. An already
+            // uniform baseline would not distinguish a successful store.
+            verdict="sentinel-already-present";
+        } else {
+            result=fillScanoutRect32(ProbeX,ProbeY,ProbeWidth,ProbeHeight,ProbeSentinel);
+            verdict="sentinel-fill-failed";
+            if (result==kIOReturnSuccess) {
+                mappingCurrent=sample(ProbeSentinel,&sentinel);
+                borderStable=mappingCurrent && sentinel.borderHash==before.borderHash;
+                setProperty("GTScanoutPixelProofFillMatches",sentinel.matching,32);
+                if (borderStable && sentinel.matching!=ProbePixels) {
+                    fallback=true;
+                    result=copyColor(ProbeSentinel);
+                    mappingCurrent=result==kIOReturnSuccess && sample(ProbeSentinel,&sentinel);
+                    borderStable=mappingCurrent && sentinel.borderHash==before.borderHash;
+                }
+                setProperty("GTScanoutPixelProofSentinelMatches",sentinel.matching,32);
+                verdict=!mappingCurrent ? "sentinel-mapping-or-write-failed" :
+                    !borderStable ? "sentinel-border-changed" : "sentinel-pixels-mismatched";
+                if (borderStable && sentinel.matching==ProbePixels) {
+                    whiteAttempted=true;
+                    result=fallback ? copyColor(ProbeColor) :
+                        fillScanoutRect32(ProbeX,ProbeY,ProbeWidth,ProbeHeight,ProbeColor);
+                    verdict="white-write-failed";
+                    if (result==kIOReturnSuccess) {
+                        mappingCurrent=sample(ProbeColor,&white);
+                        borderStable=mappingCurrent && white.borderHash==before.borderHash;
+                        verdict=!mappingCurrent ? "white-mapping-changed" : !borderStable ? "white-border-changed" :
+                            white.matching==ProbePixels ? "verified" : "white-pixels-mismatched";
+                    }
+                }
+            }
+        }
+    }
+    aperture->release();
+    const bool proved=borderStable && sentinel.matching==ProbePixels &&
+        white.matching==ProbePixels && result==kIOReturnSuccess;
+    setProperty("GTScanoutPixelProofState",verdict);
+    setProperty("GTScanoutPixelProofExpectedPixels",ProbePixels,32);
+    setProperty("GTScanoutPixelProofWhiteMatches",white.matching,32);
+    setProperty("GTScanoutPixelProofWhiteAttempted",whiteAttempted);
+    setProperty("GTScanoutPixelProofMappingCurrentAtRead",mappingCurrent);
+    setProperty("GTScanoutPixelProofBorderStable",borderStable);
+    setProperty("GTScanoutPixelProofUsedCopy",fallback);
+    setProperty("GTScanoutPixelProofPassed",proved);
+    return proved ? kIOReturnSuccess : result==kIOReturnSuccess ? kIOReturnIOError : result;
 }

@@ -83,6 +83,35 @@ static inline bool igGtScanoutBgra8(IGU32 control)
         !(control&IG_GTSL_CTL_ORDER_RGBX_I915_BIT20);
 }
 
+struct IGGtScanoutPixelSample {
+    IGU32 matching;
+    IGU64 borderHash;
+};
+
+// The input starts one pixel and one row above the tested rectangle. Count
+// exact displayed RGB matches and hash the one-pixel border independently.
+// The X/alpha byte is immaterial for the inherited XRGB8888 plane.
+static inline bool igGtScanoutSamplePixels(const volatile IGU32 *pixels, IGU64 availableWords,
+                                           IGU32 pitchWords, IGU32 width, IGU32 height,
+                                           IGU32 expected, IGGtScanoutPixelSample *out)
+{
+    if (!pixels || !out || !width || !height || width>128u || height>128u ||
+        pitchWords<width+2u ||
+        (IGU64)(height+1u)*pitchWords+width+2u>availableWords) return false;
+    constexpr IGU32 rgb=0x00ffffffu;
+    IGGtScanoutPixelSample sample={0u,14695981039346656037ull};
+    for (IGU32 y=0; y<height+2u; ++y) {
+        for (IGU32 x=0; x<width+2u; ++x) {
+            const IGU32 value=pixels[(IGU64)y*pitchWords+x] & rgb;
+            if (y==0 || y==height+1u || x==0 || x==width+1u)
+                sample.borderHash=(sample.borderHash^value)*1099511628211ull;
+            else if (value==(expected & rgb)) ++sample.matching;
+        }
+    }
+    *out=sample;
+    return true;
+}
+
 static inline bool igGtScanoutPageMatches(IGU64 ggttPte, IGU64 privateLeaf, IGU32 pat)
 {
     IGU64 address=0;

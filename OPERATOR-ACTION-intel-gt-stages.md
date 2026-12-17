@@ -5,6 +5,38 @@ checkpoint is in `intel-handoff60.md`. Image-upload work is in
 `intel-handoff55.md`; the current native archive also includes scoped surface
 sessions and the one-command evidence runner. Hardware validation is still open.
 
+
+## Before any boot: the bundle must be loadable (added 2026-12-03)
+
+Every native bundle built before 2026-12-03 had no `kmod_info` record and could
+not be started by any loader; that is what OpenCore's "Invalid Parameter" was
+(`intel-handoff67.md` section 1). Rebuild from the current sources, and inject
+the GT-only bundle, because OpenCore cannot inject the full one (it depends on
+IOGraphicsFamily, which is not in the boot kernel collection):
+
+```sh
+make clean
+make gt-kext          # build/IntelGtAccel.kext; the link must print "loadable: ..."
+make gt-blit-tool
+```
+
+On the host, before the bundle goes anywhere near the EFI:
+
+```sh
+python tools/check-kext-macho.py path/to/IntelGtAccel.kext --opencore
+```
+
+Stage 2 and up additionally require the IOMMU mapper to be OFF (OpenCore
+`Kernel -> Quirks -> DisableIoMapper = true`): `ioreg -l | grep -c AppleVTD`
+must print 0. With AppleVTD present the driver refuses
+(`GTBringupRefusedStep = dmaAddressSpace`), because the addresses it would
+program are unproven for the iGPU; `intel-handoff67.md` section 8. Do not set
+`iggt-surface-install=1` yet (same section, item 2).
+
+`VERDICT: PASS` is the precondition for every stage below. A FAIL names the
+defect (no module record, start/stop glue missing, identity mismatch, a
+personality whose class is not in the binary, or a library OpenCore cannot
+link). Do not enable `IntelGtAccel.kext` and `NV3050Probe.kext` in one boot.
 ## Capture one boot
 
 Select one `iggt-bringup` value in the bootloader's boot arguments on a
@@ -40,6 +72,13 @@ Every stage requires `GTBringupStage` and the running boot argument to equal
 the requested stage. Reported errors, quarantine flags or a faulted queue fail
 the assessment even if earlier completion flags remain true.
 
+
+Since 2026-12-03 a start that refuses after identifying the device stays
+registered instead of vanishing: `GTBringupStartRefused = true`,
+`GTBringupError` carries the reason and, for a memory/context refusal,
+`GTBringupRefusedStep` names which of `claimEngine`, `allocateMemory`,
+`stagePersistentSurface`, `installGGTT` or `buildContext` refused. The capture
+then reports FAIL with that evidence rather than INCOMPLETE with none.
 Stages 2–5 also require `GTBringupMocsCaptureVerdict = 1` and
 `GTBringupMocsSnapshotValid = true`. Stages 3–5 require the Apply, Dispatch and
 Prefix MOCS verdicts to be 1 and `GTBringupMocsCommandAttempted = true`.

@@ -5,6 +5,7 @@
 #include "NVGspBootPrefixRunner.hpp"
 #include "NVGa107BootInputs.hpp"
 #include "nv_fwsec_test_fixture.hpp"
+#include "nv_bootloader_test_fixture.hpp"
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -31,6 +32,7 @@ static void checkStatus(const char *label, NVGspBootPrefixStatus got, NVGspBootP
 struct Fixture {
     fwsec_test::Fixture fw;
     std::vector<unsigned char> booter, privateBooter;
+    NVBootloaderTestFixture bootloader;
     NVGspBooterFuseObservation booterFuse = {};
     NVGspBootPrefixInput input = {};
     NVGspBootPrefixBudget budget = {};
@@ -40,16 +42,19 @@ static Fixture fixture()
 {
     Fixture f; f.fw = fwsec_test::make(checkBool); f.input.fwsec = f.fw.plan;
     auto &b = f.input.bindings;
+    if (!f.bootloader.load(NV_FIRMWARE_DIR "/bootloader-570.144.bin")) {
+        checkBool("real WPR bootloader fixture loads", false);
+        return f;
+    }
+    b.bootloader = f.bootloader.bind(b.wprImageInput, 0x30000000);
     NVGspGa107WprInput wi = {};
     wi.fbSize = 0x124000000ull; wi.vgaWorkspaceOffset = 0x123500000ull;
-    wi.bootloaderSize = 0x1000; wi.radix3ElfSize = 0x400000;
+    wi.bootloaderSize = f.bootloader.plan.sourceBytes; wi.radix3ElfSize = 0x400000;
     NVGspGa107WprPlan layout = {};
     checkBool("source-backed WPR layout fixture", nvGspPlanGa107ColdBootWpr(&wi, &layout) == NV_GSP_GA107_WPR_POLICY_OK);
     b.wprImageInput.layout = layout.layout;
     b.wprImageInput.framebufferBytes = wi.fbSize;
     b.wprImageInput.radix3ElfGpuAddress = 0x40000000; b.wprImageInput.radix3ElfBytes = wi.radix3ElfSize;
-    b.wprImageInput.bootloaderGpuAddress = 0x30000000; b.wprImageInput.bootloaderBytes = wi.bootloaderSize;
-    b.wprImageInput.bootloaderCodeOffset = 0x100; b.wprImageInput.bootloaderDataOffset = 0x200;
     b.wprImageInput.vgaWorkspaceOffset = wi.vgaWorkspaceOffset;
     b.wprImageInput.vgaWorkspaceBytes = wi.fbSize - wi.vgaWorkspaceOffset;
     checkBool("metadata comes from existing builder", nvGspBuildColdBootWprMeta(&b.wprImageInput, &b.wprMetadata) == NV_GSP_WPR_IMAGE_OK);
@@ -476,6 +481,7 @@ static void testAdmittedPlanBuilder(const Fixture &f)
     prefixSources.wprMetadataMappingBytes = f.input.bindings.wprMetadataMappingBytes;
     prefixSources.libosListDmaAddress = f.input.bindings.libosListDmaAddress;
     prefixSources.libosListMappingBytes = f.input.bindings.libosListMappingBytes;
+    prefixSources.bootloader = f.input.bindings.bootloader;
     inputs.valid = true;
     NVGspBootPrefixInput prefix = {};
     const auto prefixVerdict = nvGa107BuildNormalBootPrefixInput(&inputs, &prefixSources, &prefix);

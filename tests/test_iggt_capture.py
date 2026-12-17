@@ -51,8 +51,62 @@ class StageAssessment(unittest.TestCase):
             with self.subTest(stage=stage):
                 self.assertEqual(self.assess(snapshot(stage), stage)["status"], "PASS")
 
+    def test_experimental_display_copy_requires_restoration_and_historical_mapping(self):
+        entries = snapshot(4)
+        props = driver(entries)
+        boot = "iggt-bringup=4 iggt-experimental-cache=2"
+        props.update(GTExperimentalCacheMode=2, GTExperimentalCacheGtIdle=True,
+                     GTExperimentalCacheBootstrapped=True, GTExperimentalCacheRestored=True,
+                     GTExperimentalCachePendingRestoreMask=0,
+                     GTBringupDmaIdentityVerified=True, GTBringupForcewakeReleaseVerified=True,
+                     GTExperimentalCacheOneShotReleased=True,
+                     GTExperimentalCacheScanoutVerifiedAtFill=True,
+                     GTScanoutMapped=False, GTScanoutMappingCurrent=False)
+        self.assertEqual(self.assess(entries, 4, boot)["status"], "PASS")
+        props["GTExperimentalCachePendingRestoreMask"] = 1
+        self.assertEqual(self.assess(entries, 4, boot)["status"], "FAIL")
+        props["GTExperimentalCachePendingRestoreMask"] = 0
+        for key in ("GTExperimentalCacheRestored", "GTExperimentalCacheOneShotReleased",
+                    "GTExperimentalCacheScanoutVerifiedAtFill", "GTBringupDmaIdentityVerified"):
+            with self.subTest(key=key):
+                props[key] = False
+                self.assertEqual(self.assess(entries, 4, boot)["status"], "FAIL")
+                props[key] = True
+        self.assertEqual(self.assess(entries, 4, boot + " iggt-experimental-cache=2")["status"], "FAIL")
+        self.assertEqual(self.assess(snapshot(5), 5,
+                                     "iggt-bringup=5 iggt-experimental-cache=2")["status"], "FAIL")
+        proof_boot = boot + " iggt-scanout-verify=1"
+        self.assertEqual(self.assess(entries, 4, proof_boot)["status"], "INCOMPLETE")
+        props.update(GTScanoutPixelProofRequested=True, GTScanoutPixelProofPassed=True,
+                     GTScanoutPixelProofBorderStable=True, GTScanoutPixelProofMappingCurrentAtRead=True,
+                     GTScanoutPixelProofWhiteAttempted=True, GTScanoutPixelProofExpectedPixels=16384,
+                     GTScanoutPixelProofSentinelMatches=16384, GTScanoutPixelProofWhiteMatches=16384)
+        self.assertEqual(self.assess(entries, 4, proof_boot)["status"], "PASS")
+        self.assertEqual(self.assess(entries, 4, boot)["status"], "FAIL")
+        props["GTScanoutPixelProofWhiteMatches"] = 16383
+        self.assertEqual(self.assess(entries, 4, proof_boot)["status"], "FAIL")
+
     def test_absent_target_is_incomplete(self):
         self.assertEqual(self.assess([])["status"], "INCOMPLETE")
+
+    def test_runtime_trial_requires_multiple_submissions_and_release(self):
+        entries = snapshot(3)
+        props = driver(entries)
+        boot = "iggt-bringup=3 iggt-experimental-cache=2 iggt-experimental-runtime=1"
+        props.update(GTExperimentalCacheMode=2, GTExperimentalCacheGtIdle=True,
+                     GTExperimentalCacheBootstrapped=True, GTExperimentalCacheRestored=True,
+                     GTExperimentalCachePendingRestoreMask=0, GTBringupDmaIdentityVerified=True,
+                     GTBringupForcewakeReleaseVerified=True, GTExperimentalRuntimeRequested=True,
+                     GTExperimentalRuntimeReleased=True, GTTeardownState="released",
+                     GTExperimentalRuntimeSubmissions=3)
+        self.assertEqual(self.assess(entries, 3, boot)["status"], "PASS")
+        props["GTExperimentalRuntimeReleased"] = False
+        self.assertEqual(self.assess(entries, 3, boot)["status"], "FAIL")
+        props["GTExperimentalRuntimeReleased"] = True
+        props["GTExperimentalRuntimeSubmissions"] = 1
+        self.assertEqual(self.assess(entries, 3, boot)["status"], "FAIL")
+        self.assertEqual(self.assess(snapshot(4), 4, boot.replace("bringup=3", "bringup=4"))["status"],
+                         "FAIL")
 
     def test_malformed_plist_root_is_incomplete(self):
         for value in (None, {}, [0], "not a plist"):

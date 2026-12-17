@@ -1,0 +1,15 @@
+# Intel Metal offscreen clear — 2026-12-06
+
+The isolated plugin now accepts `MTLRenderPassDescriptor` color clears into a shared `MTLPixelFormatBGRA8Unorm` texture. The clear uses the existing Stage 3 Tiger Lake BCS fill selector and stores the GPU's returned pixels for `getBytes:`. The compute path remains separate. The offscreen device is explicitly loaded by its diagnostic process, so this work uses neither a system-wide plugin install nor a bridge personality. [Clear implementation](metal-re/plugin/IntelGtMetalClear.m) · [Physical probe](metal-re/plugin/probe-clear.m)
+
+The encoder accepts one 2D color attachment with clear/store actions, at most 64 KiB of tightly packed pixels, and no depth, stencil, resolve target, or draw. It snapshots attachment and color at encoder creation. Tests cover BGRA conversion, subregion readback with padded rows, refusal of a draw and extra attachment, and preservation of previous pixels after a truncated response. The Tahoe 25G342 build and all native mock tests passed. The standalone process also verified the clear queue was unavailable on the previous compute boot.
+
+## Physical test
+
+**Passed on the laptop.** On the 17:48:38 PST boot, the 17:49:49 run verified all 2,438 BGRA8 pixels and the row guards. The kernel counter increased from zero to four BCS submissions, and the context retired. The driver later reported `expired-released` with `GTTeardownIdleVerdictName = idle proven`. The bridge was inactive, the console remained logged in, and the post-run log query found no WindowServer, loginwindow, SecurityAgent, or wallpaper crash reports on that boot. Stage 1 was verified as selected for the next restart. [Pixel and driver capture](<C:/Users/Kentl/AppData/Local/Temp/opencode/intel-laptop-20261115/20261207T015024099607Z-metal-clear-physical-pass.stdout.txt>) · [Post-window capture](<C:/Users/Kentl/AppData/Local/Temp/opencode/intel-laptop-20261115/20261207T015048046487Z-metal-clear-post-window.stdout.txt>)
+
+`config.metal-clear.plist` has SHA-256 `9662f702586bbfa0beb9ae3a2d5f69ee82d389da702139c4dae8479ab7062b0a`. It uses the verified `IntelGtAccelCounted.kext` from [handoff 73](intel-handoff73.md) and omits `iggt-rcs-compute=2`, which opens the two-minute BCS window. The signed plugin and probes are under `/Users/kenny/rcs-experiments/metal-clear.okPdt7/metal-re/plugin`. The physical run logs are in `/private/var/tmp/iggt-metal-clear.ogXx9R`.
+
+After rebooting into Stage 1, run `sudo ~/iggt-metal-clear` to select the staged test profile. Reboot and run the same command within two minutes. It restores Stage 1 for the next boot before running two `53 × 23` clears. The runner checks all 2,438 BGRA pixels, row padding, and four retired BCS submissions. Collect the runner logs under `/private/var/tmp/iggt-metal-clear.*` and verify `expired-released` when the window closes. [Runner](metal-re/plugin/run-clear.sh)
+
+The clear uses the copy engine. Programmable graphics still needs 3D render state, vertex and fragment shaders, and offscreen triangle readback. Desktop integration remains a separate milestone.

@@ -287,6 +287,8 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtDispatch.hpp) else (echo   ok
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtLrc.hpp) else (echo   ok   IntelGtLrc.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtMocs.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtMocs.hpp) else (echo   ok   IntelGtMocs.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtExperimentalCache.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtExperimentalCache.hpp) else (echo   ok   IntelGtExperimentalCache.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtMcr.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtMcr.hpp) else (echo   ok   IntelGtMcr.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtMcrObserve.hpp
@@ -295,6 +297,8 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtMcrObserve.hpp) else (echo   
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtPpgtt.hpp) else (echo   ok   IntelGtPpgtt.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtRenderContext.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtRenderContext.hpp) else (echo   ok   IntelGtRenderContext.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtRcs3d.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtRcs3d.hpp) else (echo   ok   IntelGtRcs3d.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtWaBb.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtWaBb.hpp) else (echo   ok   IntelGtWaBb.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtBlitTransport.hpp
@@ -307,6 +311,9 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtScanoutMap.hpp) else (echo   
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtScanoutLive.hpp) else (echo   ok   IntelGtScanoutLive.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtScanoutUpload.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtScanoutUpload.hpp) else (echo   ok   IntelGtScanoutUpload.hpp)
+
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtPresent.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtPresent.hpp) else (echo   ok   IntelGtPresent.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtSurface.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtSurface.hpp) else (echo   ok   IntelGtSurface.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/IntelGtSurfaceHandles.hpp
@@ -402,6 +409,8 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspBootPrefixRunner.hpp) else (ech
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspBootPrefixOwnerResult.hpp) else (echo   ok   NVGspBootPrefixOwnerResult.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107NormalBootOwner.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107NormalBootOwner.hpp) else (echo   ok   NVGa107NormalBootOwner.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVSha256.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVSha256.hpp) else (echo   ok   NVSha256.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspBootCompletionRunner.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspBootCompletionRunner.hpp) else (echo   ok   NVGspBootCompletionRunner.hpp)
 REM NVIDIA GSP family (26), dependency-free, added under t-1b120d.
@@ -409,8 +418,6 @@ REM NVIDIA GSP family (26), dependency-free, added under t-1b120d.
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspCachedArgs.hpp) else (echo   ok   NVGspCachedArgs.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspFwContainer.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspFwContainer.hpp) else (echo   ok   NVGspFwContainer.hpp)
-"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVSha256.hpp
-if errorlevel 1 (set FAILED=1 & echo   FAIL NVSha256.hpp) else (echo   ok   NVSha256.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspFwsecVbios.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspFwsecVbios.hpp) else (echo   ok   NVGspFwsecVbios.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspFwsecFrts.hpp
@@ -548,6 +555,12 @@ REM that any of them attach, map memory, or touch hardware correctly.
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtBlitUserClient.cpp) else (echo   ok   IntelGtBlitUserClient.cpp)
 "!CLANG!" %FLAGS% phase0-kext/IntelGtBringup.cpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtBringup.cpp) else (echo   ok   IntelGtBringup.cpp)
+REM IntelGtPresent.cpp (2026-12-03): the GPU present path, IntelGtBringup members
+REM defined out of line. It reaches IntelGtPresent.hpp and is the only shell
+REM that uses kIOMemoryKernelUserShared, kIOReturnExclusiveAccess, kIOReturnBusy and
+REM kIOReturnDMAError, so it is also what parses those three shim names.
+"!CLANG!" %FLAGS% phase0-kext/IntelGtPresent.cpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtPresent.cpp) else (echo   ok   IntelGtPresent.cpp)
 "!CLANG!" %FLAGS% phase0-kext/IntelGtBringupSurface.cpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL IntelGtBringupSurface.cpp) else (echo   ok   IntelGtBringupSurface.cpp)
 "!CLANG!" %FLAGS% phase0-kext/IntelGtSurfaceStageService.cpp
@@ -568,10 +581,10 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspWprBootUcodeStageService.cpp) e
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspWprFactsObserver.cpp) else (echo   ok   NVGspWprFactsObserver.cpp)
 "!CLANG!" %FLAGS% phase0-kext/NVGspWprMetaStageService.cpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspWprMetaStageService.cpp) else (echo   ok   NVGspWprMetaStageService.cpp)
-"!CLANG!" %FLAGS% phase0-kext/NVVbiosCaptureService.cpp
-if errorlevel 1 (set FAILED=1 & echo   FAIL NVVbiosCaptureService.cpp) else (echo   ok   NVVbiosCaptureService.cpp)
 "!CLANG!" %FLAGS% phase0-kext/NVPeerMapperProbe.cpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVPeerMapperProbe.cpp) else (echo   ok   NVPeerMapperProbe.cpp)
+"!CLANG!" %FLAGS% phase0-kext/NVVbiosCaptureService.cpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVVbiosCaptureService.cpp) else (echo   ok   NVVbiosCaptureService.cpp)
 echo.
 
 echo === 4. gate-invoked tools have tests ===

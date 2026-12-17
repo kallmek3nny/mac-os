@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 #include <memory>
 #include <new>
@@ -511,11 +512,213 @@ static int runScanoutDemo(char **argv) {
     }
     return submitScanoutCopy(*request);
 }
+// ---------------------------------------------------------------------------
+// GPU present path (selectors 8-11, phase0-kext/IntelGtPresent.cpp).
+// ---------------------------------------------------------------------------
+static int runScanoutScroll(char **argv) {
+    IgGtScanoutScroll32Request request={};
+    if (!scanoutNumber(argv[2],request.srcX) || !scanoutNumber(argv[3],request.srcY) ||
+        !scanoutNumber(argv[4],request.dstX) || !scanoutNumber(argv[5],request.dstY) ||
+        !scanoutNumber(argv[6],request.width) || !scanoutNumber(argv[7],request.height) ||
+        !request.width || !request.height) {
+        std::fprintf(stderr,"scanout scroll: six unsigned decimal integers, width and height nonzero\n");
+        return 2;
+    }
+    if (request.srcX>0xffffffffu-request.width || request.srcY>0xffffffffu-request.height ||
+        request.dstX>0xffffffffu-request.width || request.dstY>0xffffffffu-request.height) {
+        std::fprintf(stderr,"scanout scroll: coordinate overflow in x+width or y+height\n");
+        return 2;
+    }
+    io_connect_t connection=openBackend();
+    if (!connection) {
+        std::fprintf(stderr,"scanout scroll unavailable: requires IntelGtBringup at iggt-bringup=4\n");
+        return 1;
+    }
+    // Poison the reply so an untouched one cannot read as completed.
+    IgGtScanoutScroll32Response response={0u,0xffffffffu};
+    size_t size=sizeof(response);
+    kern_return_t kr=IOConnectCallStructMethod(
+        connection,IGGT_SCANOUT_SCROLL32_SELECTOR,&request,sizeof(request),&response,&size);
+    kern_return_t closed=IOServiceClose(connection);
+    const bool valid=kr==KERN_SUCCESS && size==sizeof(response) &&
+                     response.completed==1u && response.overlapped<=1u;
+    if (!valid) {
+        if (kr==kIOReturnNotReady)
+            std::fprintf(stderr,"scanout scroll refused: needs iggt-bringup=4 and a current scanout mapping\n");
+        else if (kr==kIOReturnBadArgument)
+            std::fprintf(stderr,"scanout scroll refused: a rectangle is not inside the sampled plane\n");
+        std::fprintf(stderr,"scanout scroll failed: 0x%x; response-bytes=%zu completed=%u\n",
+                     (unsigned int)kr,size,response.completed);
+    }
+    if (closed!=KERN_SUCCESS)
+        std::fprintf(stderr,"scanout scroll IOServiceClose failed: 0x%x\n",(unsigned int)closed);
+    if (!valid || closed!=KERN_SUCCESS) return 1;
+    std::printf("GPU scanout scroll completed: %ux%u from (%u,%u) to (%u,%u)%s\n",
+                request.width,request.height,request.srcX,request.srcY,request.dstX,request.dstY,
+                response.overlapped
+                    ? "; OVERLAPPING form: documented by Intel, not yet witnessed by this project -- inspect the panel"
+                    : "");
+    return 0;
+}
+
+// Deterministic demo picture, shared by the first full paint and by the erase
+// of the moving box. BGRX8888 stored little-endian: 0x00RRGGBB.
+static unsigned int backgroundPixel(unsigned int x,unsigned int y,unsigned int width,unsigned int height) {
+    const unsigned int red=width>1u ? x*255u/(width-1u) : 0u;
+    const unsigned int green=height>1u ? y*255u/(height-1u) : 0u;
+    return 0xff000000u|(red<<16)|(green<<8)|0x40u;
+}
+// Triangle wave over [0, span]: 0,1,..,span,span-1,..,1,0,1,...
+static unsigned int bounce(unsigned int step,unsigned int span) {
+    if (!span) return 0u;
+    const unsigned int phase=step%(2u*span);
+    return phase<=span ? phase : 2u*span-phase;
+}
+static bool flushBackbuffer(io_connect_t connection,unsigned int x,unsigned int y,
+                            unsigned int width,unsigned int height) {
+    IgGtBackbufferFlush32Request request={x,y,width,height,0u,0u};
+    IgGtBackbufferFlush32Response response={0u,0xffffffffu};
+    size_t size=sizeof(response);
+    const kern_return_t kr=IOConnectCallStructMethod(
+        connection,IGGT_BACKBUFFER_FLUSH32_SELECTOR,&request,sizeof(request),&response,&size);
+    if (kr==KERN_SUCCESS && size==sizeof(response) && response.completed==1u && response.reserved==0u)
+        return true;
+    std::fprintf(stderr,"back-buffer flush %ux%u at (%u,%u) failed: 0x%x; response-bytes=%zu completed=%u reserved=0x%x\n",
+                 width,height,x,y,(unsigned int)kr,size,response.completed,response.reserved);
+    return false;
+}
+static int runBackbufferDemo(char **argv) {
+    unsigned int frames=0;
+    if (!boundedNumber(argv[2],10000u,frames)) {
+        std::fprintf(stderr,"back-buffer demo: frames must be 1..10000\n");
+        return 2;
+    }
+    io_connect_t connection=openBackend();
+    if (!connection) {
+        std::fprintf(stderr,"back-buffer demo unavailable: requires IntelGtBringup at iggt-bringup=4\n");
+        return 1;
+    }
+    bool ok=true, opened=false, mapped=false;
+    unsigned int flushes=0;
+    double elapsedMs=0.0;
+    IgGtBackbufferOpenRequest openRequest={0u,0u};
+    IgGtBackbufferOpenResponse geometry={0u,0u,0u,0u};
+    mach_vm_address_t address=0;
+    mach_vm_size_t length=0;
+    size_t size=sizeof(geometry);
+    kern_return_t kr=IOConnectCallStructMethod(
+        connection,IGGT_BACKBUFFER_OPEN_SELECTOR,&openRequest,sizeof(openRequest),&geometry,&size);
+    if (kr!=KERN_SUCCESS || size!=sizeof(geometry)) {
+        if (kr==kIOReturnNotReady)
+            std::fprintf(stderr,"back-buffer open refused: needs iggt-bringup=4 and a current scanout mapping\n");
+        std::fprintf(stderr,"back-buffer open failed: 0x%x; response-bytes=%zu\n",(unsigned int)kr,size);
+        ok=false;
+    } else {
+        opened=true;
+        const unsigned long long rowBytes=(unsigned long long)geometry.width*4u;
+        const unsigned long long used=geometry.height
+            ? (unsigned long long)(geometry.height-1u)*geometry.pitch+rowBytes : 0ull;
+        if (!geometry.width || !geometry.height || (geometry.pitch&3u) ||
+            rowBytes>geometry.pitch || !used || used>geometry.bytes) {
+            std::fprintf(stderr,"back-buffer open returned an unusable geometry: %ux%u pitch=%u bytes=%u\n",
+                         geometry.width,geometry.height,geometry.pitch,geometry.bytes);
+            ok=false;
+        }
+    }
+    if (ok) {
+        kr=IOConnectMapMemory64(connection,IGGT_BACKBUFFER_MEMORY_TYPE,mach_task_self(),
+                                &address,&length,kIOMapAnywhere);
+        // A mapping that succeeded but is too short still exists and still
+        // has to be unmapped; only its use is refused.
+        mapped=kr==KERN_SUCCESS && address;
+        if (!mapped || length<geometry.bytes) {
+            std::fprintf(stderr,"back-buffer map failed: 0x%x; mapped=%llu need=%u\n",
+                         (unsigned int)kr,(unsigned long long)length,geometry.bytes);
+            ok=false;
+        }
+    }
+    if (ok) {
+        unsigned char *pixels=reinterpret_cast<unsigned char *>(static_cast<size_t>(address));
+        const unsigned int width=geometry.width, height=geometry.height, pitch=geometry.pitch;
+        const std::chrono::steady_clock::time_point began=std::chrono::steady_clock::now();
+        // Frame 0: the whole picture, one GPU batch.
+        for (unsigned int y=0;y<height;++y)
+            for (unsigned int x=0;x<width;++x)
+                storePixel32LE(pixels+(size_t)y*pitch+(size_t)x*4u,backgroundPixel(x,y,width,height));
+        ok=flushBackbuffer(connection,0u,0u,width,height);
+        if (ok) ++flushes;
+        // Then a bouncing box: redraw two small rectangles, flush only those.
+        unsigned int box=(width<height ? width : height)/4u;
+        if (!box) box=1u;
+        const unsigned int spanX=width-box, spanY=height-box;
+        unsigned int oldX=0u, oldY=0u;
+        bool haveOld=false;
+        for (unsigned int frame=0; ok && frame<frames; ++frame) {
+            const unsigned int boxX=bounce(frame*7u,spanX), boxY=bounce(frame*5u,spanY);
+            if (haveOld) {
+                for (unsigned int y=oldY;y<oldY+box;++y)
+                    for (unsigned int x=oldX;x<oldX+box;++x)
+                        storePixel32LE(pixels+(size_t)y*pitch+(size_t)x*4u,
+                                       backgroundPixel(x,y,width,height));
+            }
+            const unsigned int color=0xff000000u|((frame*37u)&0xffu)<<16|0x00ff00u|((255u-frame*11u)&0xffu);
+            for (unsigned int y=boxY;y<boxY+box;++y)
+                for (unsigned int x=boxX;x<boxX+box;++x) {
+                    const bool edge=x==boxX || y==boxY || x==boxX+box-1u || y==boxY+box-1u;
+                    storePixel32LE(pixels+(size_t)y*pitch+(size_t)x*4u,edge ? 0xffffffffu : color);
+                }
+            if (haveOld && (oldX!=boxX || oldY!=boxY)) {
+                ok=flushBackbuffer(connection,oldX,oldY,box,box);
+                if (ok) ++flushes;
+            }
+            if (ok) {
+                ok=flushBackbuffer(connection,boxX,boxY,box,box);
+                if (ok) ++flushes;
+            }
+            oldX=boxX; oldY=boxY; haveOld=true;
+        }
+        elapsedMs=std::chrono::duration<double,std::milli>(
+            std::chrono::steady_clock::now()-began).count();
+    }
+    if (mapped) {
+        const kern_return_t unmapped=IOConnectUnmapMemory64(
+            connection,IGGT_BACKBUFFER_MEMORY_TYPE,mach_task_self(),address);
+        if (unmapped!=KERN_SUCCESS) {
+            std::fprintf(stderr,"back-buffer unmap failed: 0x%x\n",(unsigned int)unmapped);
+            ok=false;
+        }
+    }
+    if (opened) {
+        IgGtBackbufferCloseRequest closeRequest={0u,0u};
+        IgGtBackbufferCloseResponse closedReply={0u,0xffffffffu};
+        size=sizeof(closedReply);
+        kr=IOConnectCallStructMethod(connection,IGGT_BACKBUFFER_CLOSE_SELECTOR,
+                                     &closeRequest,sizeof(closeRequest),&closedReply,&size);
+        if (kr!=KERN_SUCCESS || size!=sizeof(closedReply) || closedReply.released!=1u) {
+            std::fprintf(stderr,"back-buffer close failed: 0x%x; released=%u (the driver keeps it for teardown)\n",
+                         (unsigned int)kr,closedReply.released);
+            ok=false;
+        }
+    }
+    const kern_return_t closed=IOServiceClose(connection);
+    if (closed!=KERN_SUCCESS) {
+        std::fprintf(stderr,"back-buffer demo IOServiceClose failed: 0x%x\n",(unsigned int)closed);
+        ok=false;
+    }
+    if (!ok) return 1;
+    std::printf("GPU back-buffer demo completed: %ux%u pitch=%u, %u frame(s), %u GPU flush(es)\n",
+                geometry.width,geometry.height,geometry.pitch,frames,flushes);
+    std::printf("timing: %.1f ms total, %.3f ms per flush (CPU drawing included); displayed pixels not independently verified\n",
+                elapsedMs,flushes ? elapsedMs/flushes : 0.0);
+    return 0;
+}
 int main(int argc, char **argv) {
     if (argc==2 && std::strcmp(argv[1],"--self-test")==0) return runSelfTest();
     if (argc==2 && std::strcmp(argv[1],"--surface-session")==0) return runSurfaceSession();
     if (argc==8 && std::strcmp(argv[1],"--scanout-copy")==0) return runScanoutCopy(argv);
     if (argc==4 && std::strcmp(argv[1],"--scanout-demo")==0) return runScanoutDemo(argv);
+    if (argc==8 && std::strcmp(argv[1],"--scanout-scroll")==0) return runScanoutScroll(argv);
+    if (argc==3 && std::strcmp(argv[1],"--backbuffer-demo")==0) return runBackbufferDemo(argv);
     if (argc==7 && std::strcmp(argv[1],"--fill")==0) return runFill(argv);
     if (argc==7 && std::strcmp(argv[1],"--scanout-fill")==0) return runScanoutFill(argv);
     if (argc==5 && std::strcmp(argv[1],"--surface-alloc")==0) return runSurfaceAlloc(argv);
@@ -524,7 +727,9 @@ int main(int argc, char **argv) {
     if (argc==4 && std::strcmp(argv[1],"--surface-copy")==0) return runSurfaceCopy(argv);
     // Wrong-arity upload modes must not be interpreted as an input filename.
     if (argc==6 && std::strcmp(argv[1],"--scanout-copy")!=0 &&
-        std::strcmp(argv[1],"--scanout-demo")!=0) return runCopy(argv);
+        std::strcmp(argv[1],"--scanout-demo")!=0 &&
+        std::strcmp(argv[1],"--scanout-scroll")!=0 &&
+        std::strcmp(argv[1],"--backbuffer-demo")!=0) return runCopy(argv);
     std::fprintf(stderr,
         "Usage:\n"
         "  iggt-blit input.bgra output.bgra width height pitch\n"
@@ -538,6 +743,8 @@ int main(int argc, char **argv) {
         "  iggt-blit --scanout-fill x y width height color\n"
         "  iggt-blit --scanout-copy input.bgra x y width height pitch\n"
         "  iggt-blit --scanout-demo x y\n"
+        "  iggt-blit --scanout-scroll src_x src_y dst_x dst_y width height\n"
+        "  iggt-blit --backbuffer-demo frames\n"
         "color/handles accept decimal or 0x-prefixed values. Staging surface max: %u bytes.\n"
         "Staging/upload width/height <=1024; pitch <=4096 bytes and a multiple of 4.\n"
         "Persistent handles expose no GPU/IOVA address; free them when finished.\n"

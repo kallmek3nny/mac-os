@@ -264,7 +264,7 @@ static inline IGPR32 igPresentVerdict(IGPR32 ctl,
     format = igFbFormat(ctl);
 
     if (igScanDescribe(surf,
-                       igFbStrideBytes(stride),
+                       igFbStrideBytes(ctl, stride),
                        igFbSizeWidth(size),
                        igFbSizeHeight(size),
                        igFbBytesPerPixel(format),
@@ -349,7 +349,7 @@ static inline IGPR32 igPresentBytesPerRow(IGPR32 ctl,
 {
     if (!igPresentUsable(igPresentVerdict(ctl, stride, size, surf, apertureBytes)))
         return IG_PRESENT_INVALID32;
-    return igFbStrideBytes(stride);
+    return igFbStrideBytes(ctl, stride);
 }
 
 static inline IGPR32 igPresentBitsPerPixel(IGPR32 ctl,
@@ -424,7 +424,7 @@ static inline IGPR64 igPresentExtentBytes(IGPR32 ctl,
 {
     if (!igPresentUsable(igPresentVerdict(ctl, stride, size, surf, apertureBytes)))
         return IG_PRESENT_INVALID64;
-    return igScanExtentBytes(igFbStrideBytes(stride), igFbSizeHeight(size));
+    return igScanExtentBytes(igFbStrideBytes(ctl, stride), igFbSizeHeight(size));
 }
 
 //

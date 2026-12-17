@@ -10,7 +10,7 @@ set of headers that lets clang's C++ front end get all the way through
 never been compiled.** 102 verified register constants and 204 passing decode
 tests said nothing about whether the IOKit shell parses —
 `OSDeclareDefaultStructors`, `APPLE_KEXT_OVERRIDE`, `IOMemoryMap` calls, and
-the `Info.plist` personality were all unverified by construction.
+the `phase0-kext/Info.plist` personality were all unverified by construction.
 
 That blocker has since closed. Step 7 was answered on 2026-08-14: the kext
 builds and links against Apple's real KPI in the macOS 15.7.9 (24G830) guest

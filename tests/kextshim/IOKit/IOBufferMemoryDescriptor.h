@@ -20,6 +20,13 @@
 // Direction constants are supplied by the IOMemoryDescriptor base header.
 
 #define kIOMemoryPhysicallyContiguous 0x00000010
+// Added 2026-12-03 for IntelGtPresent.cpp, whose shadow back buffer is the one
+// IOBufferMemoryDescriptor in this kext that is mapped into a user task.
+// Apple (IOKit/IOBufferMemoryDescriptor.h, the unnamed option enum):
+//     kIOMemoryKernelUserShared           = 0x00010000,
+// "pass to request memory that will be mapped into both the kernel and client
+// applications". Same value; a #define like its neighbour above.
+#define kIOMemoryKernelUserShared     0x00010000
 
 class IOBufferMemoryDescriptor : public IOMemoryDescriptor {
 public:

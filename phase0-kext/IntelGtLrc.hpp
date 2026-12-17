@@ -31,12 +31,21 @@
 #define IG_GTLRC_CTX_INHIBIT_SYNC_I915_0x8      0x8u
 #define IG_GTLRC_MASK_SHIFT_I915_16             16u
 
-// BCS0 is COPY engine class 1, instance 0. The class/instance bit positions are
-// GEN11_ENGINE_CLASS_SHIFT / GEN11_ENGINE_INSTANCE_SHIFT in intel_lrc.h and are
-// the descriptor format used on Tiger Lake (< 12.55).
+// BCS0 is the COPY engine, HARDWARE class 3, instance 0. The class/instance bit
+// positions are GEN11_ENGINE_CLASS_SHIFT / GEN11_ENGINE_INSTANCE_SHIFT in
+// intel_lrc.h and are the descriptor format used on Tiger Lake (< 12.55).
+//
+// CORRECTED 2026-12-03 (audit, before any hardware run): this constant was 1.
+// 1 is the uAPI number, I915_ENGINE_CLASS_COPY; the descriptor carries the
+// HARDWARE class, COPY_ENGINE_CLASS = 3 (reference/i915/intel_engine_types.h:34),
+// which is what Linux shifts into the upper dword
+// (reference/i915/intel_execlists_submission.c:3585-3586, engine->class).
+// Hardware class 1 is VIDEO_DECODE (:32), so every submission named a
+// video-decode context on the blitter. The interrupt path in IntelGtBringup.cpp
+// already used 3 for the same engine (IrqCopyClass).
 #define IG_GTLRC_ENGINE_CLASS_SHIFT_I915_61     61u
 #define IG_GTLRC_ENGINE_INSTANCE_SHIFT_I915_48  48u
-#define IG_GTLRC_BCS_CLASS_I915_1               1u
+#define IG_GTLRC_BCS_CLASS_I915_3               3u
 #define IG_GTLRC_BCS0_INSTANCE_I915_0           0u
 
 #define IG_GTLRC_RING_START_CEILING_POLICY_0xFFFFF000 0xFFFFF000ull
@@ -196,8 +205,8 @@ static inline IGU32 igGtLrcWriteFirstBlock(IGU32 *dwords,
 }
 
 // Submission-ready BCS0 descriptor for Tiger Lake. The lower dword and SW
-// context id are composed by IntelGtExec.hpp; BCS0 contributes class=1,
-// instance=0 in the upper identity fields.
+// context id are composed by IntelGtExec.hpp; BCS0 contributes hardware
+// class=3, instance=0 in the upper identity fields.
 static inline IGU64 igGtLrcBcs0Descriptor(IGU64 lrca,
                                           IGU32 contextId,
                                           IGU32 addressMode,
@@ -208,7 +217,7 @@ static inline IGU64 igGtLrcBcs0Descriptor(IGU64 lrca,
     if (word == IG_GTX_CTXDESC_INVALID_POLICY_0) {
         return IG_GTX_CTXDESC_INVALID_POLICY_0;
     }
-    word |= (IGU64)IG_GTLRC_BCS_CLASS_I915_1 <<
+    word |= (IGU64)IG_GTLRC_BCS_CLASS_I915_3 <<
             IG_GTLRC_ENGINE_CLASS_SHIFT_I915_61;
     word |= (IGU64)IG_GTLRC_BCS0_INSTANCE_I915_0 <<
             IG_GTLRC_ENGINE_INSTANCE_SHIFT_I915_48;

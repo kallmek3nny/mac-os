@@ -124,6 +124,7 @@ INTEL_PIXEL_HEADER = ROOT / "phase0-kext" / "IntelPixel.hpp"
 GT_CMD_HEADER   = ROOT / "phase0-kext" / "IntelGtCmd.hpp"
 GT_CTX_HEADER   = ROOT / "phase0-kext" / "IntelGtContext.hpp"
 GT_PROBE_HEADER = ROOT / "phase0-kext" / "IntelGtProbe.hpp"
+GT_RCS3D_HEADER = ROOT / "phase0-kext" / "IntelGtRcs3d.hpp"
 GT_FW_HEADER = ROOT / "phase0-kext" / "IntelGtForcewake.hpp"
 
 I915 = ROOT / "reference" / "i915"
@@ -4112,12 +4113,13 @@ def intel_gt_mcr_checks(rep):
         rep.failed(name, "MCR constant not covered by the source checker")
 
 
-def intel_gt_citation_checks(rep, gt_cmd, gt_probe, gt_ctx,
-                             engine_text, lrc_text, cmds_text):
+def intel_gt_citation_checks(rep, gt_cmd, gt_probe, gt_ctx, gt_rcs3d,
+                             engine_text, lrc_text, cmds_text,
+                             cmds_defines, cmds_param_defines):
     """
     Every _I915_ constant in the GT stack, against the header it cites.
 
-    gt_cmd / gt_probe / gt_ctx are parsed #define tables. engine_text,
+    gt_cmd / gt_probe / gt_ctx / gt_rcs3d are parsed #define tables. engine_text,
     lrc_text and cmds_text are the RAW text of
     reference/i915/intel_engine_regs.h, reference/i915/intel_lrc_reg.h and
     reference/i915/intel_gpu_commands.h.
@@ -4415,6 +4417,39 @@ def intel_gt_citation_checks(rep, gt_cmd, gt_probe, gt_ctx,
             else:
                 rep.passed(label, f"opcode shift {upstream}")
 
+    # Resolve the RCS preamble opcodes and flags from the vendored expressions.
+    for kext_name, upstream_name in (
+        ("IG_GTR3D_PIPELINE_SELECT_I915_0x69040000", "PIPELINE_SELECT"),
+        ("IG_GTR3D_VF_STATISTICS_I915_0x680B0000", "GFX_OP_3DSTATE_VF_STATISTICS"),
+        ("IG_GTR3D_PIPE_CONTROL_HDC_FLUSH_I915_0x00000200",
+         "PIPE_CONTROL0_HDC_PIPELINE_FLUSH"),
+        ("IG_GTR3D_PIPE_CONTROL_CS_STALL_I915_0x00100000",
+         "PIPE_CONTROL_CS_STALL"),
+    ):
+        label = f"{kext_name} vs intel_gpu_commands.h {upstream_name}"
+        upstream = i915_resolve(upstream_name, cmds_defines)
+        ours = resolve(kext_name, gt_rcs3d)
+        if upstream is None or ours is None or ours != upstream:
+            rep.failed(label, f"kext {ours}, upstream {upstream}")
+        else:
+            rep.passed(label, f"0x{ours:08X}")
+
+    label = "IG_GTR3D_PIPE_CONTROL_HEADER_I915_0x7A000004 vs GFX_OP_PIPE_CONTROL(6)"
+    parameter = cmds_param_defines.get("GFX_OP_PIPE_CONTROL")
+    ours = resolve("IG_GTR3D_PIPE_CONTROL_HEADER_I915_0x7A000004", gt_rcs3d)
+    upstream = None
+    if parameter is not None:
+        argument, expression = parameter
+        # The Gen12 i915 emitter reserves six dwords in gen8_engine_cs.c.
+        expression = re.sub(r"\b" + re.escape(argument) + r"\b", "6", expression)
+        upstream = resolve("GFX_OP_PIPE_CONTROL", {
+            "GFX_OP_PIPE_CONTROL": expression,
+        })
+    if upstream is None or ours is None or ours != upstream:
+        rep.failed(label, f"kext {ours}, upstream {upstream}")
+    else:
+        rep.passed(label, f"0x{ours:08X}")
+
 
 def main():
     ap = argparse.ArgumentParser(
@@ -4538,6 +4573,7 @@ def main():
     gt_cmd,   _gt_cmd_param   = parse_defines(GT_CMD_HEADER)
     gt_ctx,   _gt_ctx_param   = parse_defines(GT_CTX_HEADER)
     gt_probe, _gt_probe_param = parse_defines(GT_PROBE_HEADER)
+    gt_rcs3d, _gt_rcs3d_param = parse_defines(GT_RCS3D_HEADER)
 
     #
     # The two vendored gt/ headers as RAW TEXT, for the reason spelled out above
@@ -4567,6 +4603,7 @@ def main():
     #
     cmds_text = (cmds_path.read_text(encoding="utf-8", errors="replace")
                  if cmds_path.is_file() else None)
+    cmds_defines, cmds_param_defines = parse_defines(cmds_path)
 
     i915_src, i915_missing = merge_i915_sources()
 
@@ -4792,8 +4829,9 @@ def main():
     # claim stopped being checked. That is the vacuity direction this checker
     # was written against, reintroduced at its own call site.
     #
-    intel_gt_citation_checks(rep, gt_cmd, gt_probe, gt_ctx,
-                             engine_text, lrc_text, cmds_text)
+    intel_gt_citation_checks(rep, gt_cmd, gt_probe, gt_ctx, gt_rcs3d,
+                             engine_text, lrc_text, cmds_text,
+                             cmds_defines, cmds_param_defines)
     intel_gt_forcewake_checks(rep)
     intel_gt_exec_checks(rep)
     intel_gt_csb_checks(rep)

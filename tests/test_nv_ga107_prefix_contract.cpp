@@ -4,6 +4,7 @@
 // hardware execution or firmware success.
 #include "NVGa107BootInputs.hpp"
 #include "nv_fwsec_test_fixture.hpp"
+#include "nv_bootloader_test_fixture.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -90,6 +91,7 @@ struct Fixture {
     NVGspWprMetaV1 inputMetadata = {};
     NVGa107NormalBootInputs inputs = {};
     NVGa107NormalBootPrefixSources sources = {};
+    NVBootloaderTestFixture bootloader;
 };
 
 static void initialize(Fixture &f)
@@ -99,7 +101,12 @@ static void initialize(Fixture &f)
     NVGspGa107WprInput wprInput = {};
     wprInput.fbSize = 0x124000000ull;
     wprInput.vgaWorkspaceOffset = 0x123500000ull;
-    wprInput.bootloaderSize = 0x1000u;
+    if (!f.bootloader.load(NV_FIRMWARE_DIR "/bootloader-570.144.bin")) {
+        checkBool("real WPR bootloader fixture loads", false);
+        return;
+    }
+    f.sources.bootloader = f.bootloader.bind(f.sources.wprImageInput, 0x30000000);
+    wprInput.bootloaderSize = f.bootloader.plan.sourceBytes;
     wprInput.radix3ElfSize = 0x400000u;
 
     NVGspGa107WprPlan wprPlan = {};
@@ -109,10 +116,6 @@ static void initialize(Fixture &f)
     f.sources.wprImageInput.framebufferBytes = wprInput.fbSize;
     f.sources.wprImageInput.radix3ElfGpuAddress = 0x40000000ull;
     f.sources.wprImageInput.radix3ElfBytes = wprInput.radix3ElfSize;
-    f.sources.wprImageInput.bootloaderGpuAddress = 0x30000000ull;
-    f.sources.wprImageInput.bootloaderBytes = wprInput.bootloaderSize;
-    f.sources.wprImageInput.bootloaderCodeOffset = 0x100u;
-    f.sources.wprImageInput.bootloaderDataOffset = 0x200u;
     f.sources.wprImageInput.vgaWorkspaceOffset = wprInput.vgaWorkspaceOffset;
     f.sources.wprImageInput.vgaWorkspaceBytes =
         wprInput.fbSize - wprInput.vgaWorkspaceOffset;
@@ -418,6 +421,35 @@ static void testMappingOverlap(const Fixture &f)
         f.inputs, changed, NV_GA107_NORMAL_BOOT_PREFIX_ERR_MAPPING);
 }
 
+static void testBootloaderBinding(const Fixture &f)
+{
+    NVGa107NormalBootPrefixSources changed = f.sources;
+    auto changedInputs = f.inputs;
+    changed.wprImageInput.bootloaderCodeOffset++;
+    checkBool("generic metadata permits a different in-range monitor offset",
+        nvGspBuildColdBootWprMeta(&changed.wprImageInput, &changed.wprMetadata) == NV_GSP_WPR_IMAGE_OK);
+    changedInputs.fwsec.wprMeta = &changed.wprMetadata;
+    checkRefusal("descriptor disagrees with jointly changed metadata and projection", changedInputs, changed,
+        NV_GA107_NORMAL_BOOT_PREFIX_ERR_METADATA);
+
+    changed = f.sources;
+    auto alteredContainer = f.bootloader.container;
+    alteredContainer.back() ^= 1;
+    changed.bootloader.container = alteredContainer.data();
+    checkRefusal("modified bootloader container is refused", f.inputs, changed, NV_GA107_NORMAL_BOOT_PREFIX_ERR_METADATA);
+
+    changed = f.sources;
+    auto alteredMapping = f.bootloader.mapped;
+    alteredMapping.back() ^= 1;
+    changed.bootloader.mapped = alteredMapping.data();
+    checkRefusal("modified mapped bootloader bytes are refused", f.inputs, changed, NV_GA107_NORMAL_BOOT_PREFIX_ERR_METADATA);
+    --changed.bootloader.mappedBytes;
+    checkRefusal("truncated mapped extent is refused", f.inputs, changed, NV_GA107_NORMAL_BOOT_PREFIX_ERR_MAPPING);
+    changed = f.sources;
+    changed.bootloader.iova += 4096;
+    checkRefusal("detached bootloader IOVA is refused", f.inputs, changed, NV_GA107_NORMAL_BOOT_PREFIX_ERR_MAPPING);
+}
+
 static void testPlanAndInputRefusals(const Fixture &f)
 {
     NVGa107NormalBootPrefixSources changed = f.sources;
@@ -529,6 +561,7 @@ int main()
         testAcceptedAndPlanRegeneration(f);
         testMetadataDrift(f);
         testMappingOverlap(f);
+        testBootloaderBinding(f);
         testPlanAndInputRefusals(f);
         testWriteGatePreservation(f);
     }

@@ -289,7 +289,7 @@ static inline NVGspLibos610Status nvGspStageLibos610(
         !backing.shared || !backing.queuePages)
         return NV_GSP_LIBOS_610_ERR_BACKING;
     if (!nvGspQueuePlan610Valid(queue) || !nvGspQueueMemoryLayoutValid(&queue) ||
-        backing.sharedBytes < queue.sharedBytes ||
+        backing.sharedBytes != queue.sharedBytes ||
         backing.queuePageCount != queue.pageTableEntryCount)
         return NV_GSP_LIBOS_610_ERR_QUEUE;
 
@@ -324,6 +324,11 @@ static inline NVGspLibos610Status nvGspStageLibos610(
             return NV_GSP_LIBOS_610_ERR_QUEUE;
     }
     if (!nvGspLibos610LogsValid(backing, mailbox, &args)) return NV_GSP_LIBOS_610_ERR_LOG;
+
+    // This owner has no retained mappings for the optional RMARGS regions.
+    if (args.profiler.pa || args.profiler.size || args.stateMonitor.pa || args.stateMonitor.size ||
+        args.bindata.pa || args.bindata.size)
+        return NV_GSP_LIBOS_610_ERR_RMARGS;
 
     // The encoder refuses before modifying RMARGS. After it succeeds the
     // remaining stores have no refusal path.
@@ -364,7 +369,7 @@ static inline bool nvGspLibos610BackingMatches(const NVGspQueuePlan &queue,
         !backing.rmArgs || backing.rmArgsBytes != NV_GSP_CACHED_ARGS_PAGE_BYTES ||
         !backing.listAddress || !backing.rmArgsAddress || backing.listAddress == backing.rmArgsAddress ||
         ((backing.listAddress | backing.rmArgsAddress) & (NV_GSP_QUEUE_PAGE_BYTES - 1u)) ||
-        !nvGspQueueMemoryLayoutValid(&queue) || !backing.shared || backing.sharedBytes < queue.sharedBytes ||
+        !nvGspQueueMemoryLayoutValid(&queue) || !backing.shared || backing.sharedBytes != queue.sharedBytes ||
         !backing.queuePages || backing.queuePageCount != queue.pageTableEntryCount)
         return false;
 
@@ -400,6 +405,9 @@ static inline bool nvGspLibos610BackingMatches(const NVGspQueuePlan &queue,
         nvGspReadLe64(args + 48) != queue.queueElementMaxBytes || nvGspReadLe32(args + 56) != queue.queueHeaderAlignBytes ||
         nvGspReadLe32(args + 60) != queue.queueElementAlignShift)
         return false;
+    // Four address/size pairs (profiler, sysmem heap, state monitor, bindata).
+    for (unsigned i = 88; i < NV_GSP_CACHED_ARGS_610_BYTES; ++i)
+        if (args[i]) return false;
     for (NVGspLibosU32 i = 0; i < backing.queuePageCount; ++i) {
         const auto address = backing.queuePages[i];
         if (!address || address == backing.listAddress || address == backing.rmArgsAddress ||

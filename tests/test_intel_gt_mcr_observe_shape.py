@@ -44,9 +44,15 @@ def wiring_audit(raw):
     if not (0 <= wake < wake_end < hook < stage1):
         failures.append('startup-order')
     wake_guard = compact_start[wake:wake_end] if wake >= 0 and wake_end >= 0 else ''
+    # The property is that a refused wake LEAVES start() before the hook. Until
+    # 2026-12-03 the only spelling of that was `return false;`. A refusal now
+    # leaves through refusedStart(), which reports, cleans up, keeps the
+    # service registered so its verdicts stay readable, and returns -- so both
+    # spellings are an exit, and a guard holding neither is still caught.
+    leaves = 'returnfalse;' in wake_guard or 'returnrefusedStart(' in wake_guard
     if ('!acquireWake(0xa188,0x130044,fGTWake)' not in wake_guard or
             '!acquireWake(0xa278,0xd84,fRenderWake)' not in wake_guard or
-            'returnfalse;' not in wake_guard):
+            not leaves):
         failures.append('validated-forcewake')
     required_prerequisites = ('constIGGtMcrObservePrerequisitesprerequisites={vendorId,deviceId,'
                               'fStage!=0,fOpened&&fPCI,fMMIO&&fBarMap,fBarBytes,fGTWake,fRenderWake};')
@@ -131,6 +137,11 @@ class McrObservationWiring(unittest.TestCase):
 
     def test_unacknowledged_wake_path_cannot_reach_hook(self):
         changed = self.change('start', '!acquireWake(0xa278,0xd84,fRenderWake)', 'false')
+        self.assertIn('validated-forcewake', wiring_audit(changed))
+
+    def test_a_wake_guard_that_falls_through_cannot_reach_hook(self):
+        changed = self.change('start', 'return refusedStart("BAR/forcewake acquisition failed");',
+                              'fail("BAR/forcewake acquisition failed");')
         self.assertIn('validated-forcewake', wiring_audit(changed))
 
     def test_prerequisites_must_use_actual_ownership_flags(self):

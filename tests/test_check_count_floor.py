@@ -1397,6 +1397,15 @@ MEASURED = {
     # first reading of a new suite:
     #   test_intel_gt_render_context 155 checks, 0 failures
     "test_intel_gt_render_context": 155,
+    # Measured 2026-12-07 by running tests/build/test_intel_gt_compute_request.exe
+    # after the counted request and shader-image suite was brought under the
+    # integrated count gates:
+    #   test_intel_gt_compute_request 1935 checks, 0 failures
+    "test_intel_gt_compute_request": 1935,
+    # Measured 2026-12-07 with MSVC after adding the bounded Gen12 HDC flush,
+    # masked PIPELINE_SELECT and disabled 3DSTATE_VF_STATISTICS entry shape:
+    #   test_intel_gt_rcs3d 44 checks, 0 failures
+    "test_intel_gt_rcs3d": 44,
     # Measured 2026-11-03 by running tests/build/test_intel_gt_teardown.exe, the
     # FIRST target ever to compile phase0-kext/IntelGtTeardown.hpp (t-5110bd):
     #   test_intel_gt_teardown 2351 checks, 0 failures
@@ -1418,7 +1427,14 @@ MEASURED = {
     "test_intel_gt_context": 124,
     "test_intel_gt_exec": 123,
     "test_intel_gt_cmd": 120,
-    "test_intel_fb_present": 140,
+    # Re-measured 2026-12-03, Linux g++ 13 -std=c++17 -Wall -Wextra -Werror,
+    # after igFbStrideBytes() became tiling-aware: GOOD_STRIDE moved to the
+    # linear-plane field for the same 8192 bytes and three checks pin that the
+    # old Tile-Y field value on a linear plane is short and not presentable.
+    # (the binary's own last line is "154/154 passed, 0 failed"; the reading is
+    # spelled in the one form this table's parser accepts)
+    #   test_intel_fb_present 154 checks, 0 failures
+    "test_intel_fb_present": 154,
     # Measured 2026-11-03 by running tests/build/test_intel_gt_wa_bb.exe after the
     # workaround batch-buffer suite (t-7fb825) was registered in
     # tests/CMakeLists.txt and the UNKNOWN list in
@@ -1442,7 +1458,12 @@ MEASURED = {
     #   test_intel_gt_mocs 350 checks, 0 failures
     # UC3/L3 inheritance, masked CMD and context BLIT programming, real semantic
     # write callbacks, ring prefix/wrap/capacity, restore proofs and quarantine.
-    "test_intel_gt_mocs": 350,
+    # Re-measured 2026-12-03, Linux g++ 13 -std=c++17 -Wall -Wextra -Werror:
+    # the ring-start policy. A carried tail first splits a 144-byte packet on
+    # the 29th submission of a 4096-byte ring; 100 submissions at offset 0 are
+    # contiguous, identical and write nothing else.
+    #   test_intel_gt_mocs 361 checks, 0 failures
+    "test_intel_gt_mocs": 361,
     # Measured 2026-11-15, t-d3fc58, g++ -std=c++17 -Wall -Wextra -Werror:
     #   test_intel_gt_mcr 349 checks, 0 failures
     # Independent fuse/selector literals cover minconfig DSS selection, L3
@@ -1455,7 +1476,18 @@ MEASURED = {
     # Measured 2026-11-15: production upload runner, literal packet simulation,
     # live-plane/PTE checks and interrupted multi-band uploads.
     #   test_intel_gt_scanout 1190 checks, 0 failures
-    "test_intel_gt_scanout": 1190,
+    # Re-measured 2026-12-03, Linux g++ 13. 1597 is ABOVE the previous ceiling
+    # (1190 + max(8, 148) = 1338): each simulated upload packet is now decoded
+    # as XY_SRC_COPY_BLT at the page-aligned window base with real (x, y), and
+    # asserted cacheline aligned and non-inverted, per submission.
+    #   test_intel_gt_scanout 1597 checks, 0 failures
+    "test_intel_gt_scanout": 1597,
+    # Measured 2026-12-03, Linux g++ 13 -std=c++17 -Wall -Wextra -Werror:
+    # back-buffer window plan, DMA flatten/leaf/PD builders, scroll and flush
+    # batches executed by a literal-decode simulated blitter. Six planted
+    # mutations each reddened it (1 to 24 checks) and were reverted.
+    #   test_intel_gt_present 335 checks, 0 failures
+    "test_intel_gt_present": 335,
     # Measured 2026-11-15: g++ C++17, -Wall -Wextra -Werror -Wpedantic,
     # with the existing IntelDisplay multiline-comment warning suppressed.
     # Scoped lifetime and legacy cross-connection compatibility; no GPU I/O.
@@ -1484,7 +1516,13 @@ MEASURED = {
     "test_gsp_stage": 181,
     "test_intel_display": 480,
     "test_intel_gpu_id": 77,
-    "test_intel_framebuffer": 110,
+    # Re-measured 2026-12-03, Linux g++ 13 -std=c++17 -Wall -Wextra -Werror.
+    # 143 is ABOVE the previous ceiling (110 + max(8, 13) = 123): the stride
+    # unit became a function of PLANE_CTL tiling (linear 64, X 512, Y 128) and
+    # every unit, both directions of the old doubling and the linear
+    # inherit/refuse pair are pinned from bare literals.
+    #   test_intel_framebuffer 143 checks, 0 failures
+    "test_intel_framebuffer": 143,
     "test_intel_display_names": 284,
     "test_intel_pixel": 121,
     # Gen12 scanout descriptor (IntelScanout.hpp). Had no entry since
@@ -1497,7 +1535,10 @@ MEASURED = {
     # intel-handoff40 §7 (a). Measured 2026-08-29: 23 checks, 0 failures.
     "test_intel_sink_publish": 23,
     # Plane flip encoder (IntelPlaneProgram.hpp), sink plan step (b).
-    "test_intel_plane_program": 91,
+    # Re-measured 2026-12-03, Linux g++ 13: the 'DOUBLE the stride' pin became
+    # a round trip under a linear CTL plus the doubling under the wrong CTL.
+    #   test_intel_plane_program 95 checks, 0 failures
+    "test_intel_plane_program": 95,
     # Sink GGTT placement (IntelSinkAlloc.hpp), alloc half of step (a).
     "test_intel_sink_alloc": 21,
     # Step (b) composed over a firmware plane read (IntelSinkRehearse.hpp).
@@ -1551,7 +1592,11 @@ MEASURED = {
     # partial failures, final-poll success and the 11000-entry hard cap.
     "test_intel_gt_csb": 602,
     "test_intel_gt_dispatch": 30,
-    "test_intel_gt_lrc": 74,
+    # Re-measured 2026-12-03, Linux g++ 13: the descriptor's class field is the
+    # HARDWARE COPY_ENGINE_CLASS 3 (was the uAPI 1); four pinned descriptors
+    # moved from 0x2000... to 0x6000... and two checks name the field.
+    #   test_intel_gt_lrc 76 checks, 0 failures
+    "test_intel_gt_lrc": 76,
     "test_intel_gt_ppgtt": 82,
     "test_intel_sink_candidate": 48,
     "test_intel_sink_ggtt": 62,
@@ -1575,7 +1620,9 @@ MEASURED = {
     "test_nv_gsp_fw_container": 297,
     # Re-measured 2026-12-08 with MSVC after staging the 610 LibOS lookup chain and cold queue.
     #   test_nv_gsp_libos_init 112 checks, 0 failures
-    "test_nv_gsp_libos_init": 112,
+    # Re-measured 2026-12-08 with zero-optional-region policy and exact backing extents.
+    #   test_nv_gsp_libos_init 123 checks, 0 failures
+    "test_nv_gsp_libos_init": 123,
     "test_nv_gsp_queue_dma": 207,
     "test_nv_gsp_queue_init": 84,
     "test_nv_gsp_queue_memory": 217,
@@ -1728,7 +1775,13 @@ MEASURED = {
     # 4 GiB, a fence overlapping from below, a null batch) and the abutting-
     # fence boundary; static calls 4 -> 27. MSVC gate reading, exited 0:
     #   test_intel_gt_fill 55 checks, 0 failures
-    "test_intel_gt_fill": 55,
+    # Re-measured 2026-12-03, Linux g++ 13 -std=c++17 -Wall -Wextra -Werror.
+    # 121 is ABOVE the previous ceiling (55 + max(8, 6) = 63): the encoders
+    # gained destination coordinates, the cacheline-base refusal, and the
+    # split into an envelope-enforced fast copy (boot self-test, pinned
+    # byte-identical) and XY_SRC_COPY_BLT for every runtime copy.
+    #   test_intel_gt_fill 121 checks, 0 failures
+    "test_intel_gt_fill": 121,
     # t-ecdc2b added handle_abi's field-offset checks: both sides copy these
     # structs byte for byte, so a field reorder breaks the ABI even when
     # every size still matches; static calls 0 -> 14 (bare check renamed to
@@ -1741,7 +1794,13 @@ MEASURED = {
     # Reproduced by the integrated MSVC build and direct run on 2026-11-15.
     # Re-measured 2026-11-15 with selector 7 descriptor-input / inline-response coverage.
     #   test_intel_gt_surface_handle_abi 123 checks, 0 failures
-    "test_intel_gt_surface_handle_abi": 123,
+    # Re-measured 2026-12-03, Linux g++ 13 -std=c++17 -Wall -Wextra -Werror:
+    # selectors 8-11 (GPU present path) join the transport table, every field
+    # offset of their eight structs is pinned, and the unknown-selector check
+    # now names IGGT_SELECTOR_COUNT instead of the literal 8 that selector 8
+    # had silently turned into a size refusal.
+    #   test_intel_gt_surface_handle_abi 204 checks, 0 failures
+    "test_intel_gt_surface_handle_abi": 204,
     "test_intel_sink_ggtt_txn": 32,
     # Measured 2026-11-01, after the three above: first readings of the last
     # 10 unregistered suites (t-3abea7), registered once main() ended on the
@@ -1850,12 +1909,14 @@ MEASURED = {
     # Re-measured 2026-12-08 with MSVC after classifying initial WPR2 refusals.
     #   test_nv_gsp_boot_prefix_owner_result 91 checks, 0 failures
     "test_nv_gsp_boot_prefix_owner_result": 91,
-    # Measured 2026-11-15: g++ C++17 -Wall -Wextra -Werror -Wpedantic.
-    # Callback-driven 610 wire/queue execution and init-done fault injection.
-    #   test_nv_gsp_boot_completion 1016 checks, 0 failures
+    # Measured 2026-12-06 with MSVC C++17 /W4 /WX.
+    # Callback-driven 610 wire/queue execution, init payloads and fault injection.
+    #   test_nv_gsp_boot_completion 1039 checks, 0 failures
     # Re-measured 2026-12-08 with MSVC after binding completion to the staged LibOS lookup chain.
-    #   test_nv_gsp_boot_completion 1042 checks, 0 failures
-    "test_nv_gsp_boot_completion": 1042,
+    #   test_nv_gsp_boot_completion 1065 checks, 0 failures
+    # Re-measured 2026-12-08 with strict callback-issued write accounting and bootloader identity.
+    #   test_nv_gsp_boot_completion 1118 checks, 0 failures
+    "test_nv_gsp_boot_completion": 1118,
     # NV-GSP-INIT-RPCS-GAP (t-ee79e7, gap row 13): host suite for
     # phase0-kext/NVGspInitRpcPlan.hpp (init-RPC send order and count).
     # Measured 2026-11-03 with MSVC: after tests\build-msvc.bat (104/104 ctest
@@ -1880,7 +1941,6 @@ MEASURED = {
     #   test_nv_ga107_boot_inputs 54 checks, 0 failures
     "test_nv_ga107_boot_inputs": 54,
     # Measured 2026-12-07 with the synthetic PCI ROM, real Booter and simulated callbacks.
-    #   test_nv_ga107_normal_boot_owner 30 checks, 0 failures
     # Re-measured 2026-12-08 with strict GCC after adding the repeated-attempt regression.
     #   test_nv_ga107_normal_boot_owner 34 checks, 0 failures
     # Re-measured 2026-12-08 with MSVC after requiring prepared LibOS backing at admission.
@@ -1890,7 +1950,9 @@ MEASURED = {
     #   test_nv_ga107_prefix_contract 46 checks, 0 failures
     # Re-measured 2026-12-08 with MSVC after checking exact Booter Load bytes and rejecting Unload.
     #   test_nv_ga107_prefix_contract 76 checks, 0 failures
-    "test_nv_ga107_prefix_contract": 76,
+    # Re-measured 2026-12-08 with exact WPR bootloader/container/mapping joins.
+    #   test_nv_ga107_prefix_contract 82 checks, 0 failures
+    "test_nv_ga107_prefix_contract": 82,
     # Full-VBIOS acquisition and GA107 boot facts from simulated BAR0 and PCI reads.
     # Measured 2026-12-06 with GCC and MSVC C++17 and warnings as errors,
     # with NV_FIRMWARE_DIR pointing to the real 65,024-byte dump.

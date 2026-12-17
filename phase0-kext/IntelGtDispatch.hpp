@@ -63,6 +63,47 @@ static inline IGU32 igGtdWritePpgttBatchStartToEmptyRing(
                              outTailBytes);
 }
 
+// ---------------------------------------------------------------------------
+// WHERE a synchronous submission is composed: always ring offset 0.
+//
+// Found by audit 2026-12-03, before any hardware run. The live caller used to
+// carry the tail forward: every submitBatch() appended its fixed 36-dword
+// (144-byte) packet where the previous one ended. A 4096-byte ring holds 28
+// such packets and 64 bytes, so the 29th submission after start() began at
+// byte 4032 and igGtrWriteWrapped() -- which wraps its cursor dword by dword --
+// put the first 16 dwords at the end of the ring and the other 20 at the
+// start. The MI_LOAD_REGISTER_IMM header landed in the ring's last dword with
+// its register and value at bytes 0 and 4.
+//
+// A command may not straddle the end of a ring. Linux never lets one:
+// intel_ring_begin() fills the remainder with MI_NOOP and restarts at 0
+// (gt/intel_ring.c, not vendored here). The first 28 submissions would have
+// passed; the 29th -- the first --backbuffer-demo, or a 28-row upload -- would
+// have hung the parser or executed an LRI assembled from two unrelated places.
+//
+// The queue is strictly synchronous: a new submission is composed only after
+// the previous context was switched out and its CSB retirement observed, and
+// every descriptor carries FORCE_RESTORE. So the ring is EMPTY at each
+// submission and the simplest correct layout is the one with no wrap at all:
+// compose at offset 0 and name head = 0, tail = packet length in the saved
+// context image. Linux rewrites both slots the same way when it repositions a
+// context (reference/i915/intel_lrc.c:1544-1545, with CTX_DESC_FORCE_RESTORE
+// at :1569; a rewound tail forces a restore at
+// reference/i915/intel_execlists_submission.c:702-707).
+//
+// POLICY: this project's choice of layout, not a hardware constant.
+// ---------------------------------------------------------------------------
+#define IG_GTD_SUBMIT_RING_START_POLICY_0 0u
+
+// True when a packet of packetBytes stored at startBytes ends at or before the
+// end of the ring, i.e. no command in it can straddle the wrap.
+static inline bool igGtdPacketContiguous(IGU32 ringBytes, IGU32 startBytes,
+                                         IGU32 packetBytes)
+{
+    return packetBytes != 0u && startBytes < ringBytes &&
+           packetBytes <= ringBytes - startBytes;
+}
+
 // One atomic ring operation: source-backed BCS0 context cache prefix followed
 // by the existing private-PPGTT BB_START. The live synchronous caller supplies
 // head == tail only after retirement; the ring owner still checks capacity and

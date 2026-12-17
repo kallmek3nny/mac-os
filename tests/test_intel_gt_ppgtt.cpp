@@ -57,6 +57,12 @@ static void testEntries(void)
     check("misaligned address refused", !igGtPpgttPageAddressOk(0x12345001ull));
     check("46-bit ceiling accepted", igGtPpgttPageAddressOk(0x00003FFFFFFFF000ull));
     check("above 46-bit policy refused", !igGtPpgttPageAddressOk(0x0000400000000000ull));
+    check("last client DMA page accepted",igGtTigerLakeClientDmaRangeOk((1ull<<39)-4096,4096));
+    check("client DMA segment crossing bit 39 refused",!igGtTigerLakeClientDmaRangeOk((1ull<<39)-4096,8192));
+    check("client DMA base outside range refused",!igGtTigerLakeClientDmaRangeOk(1ull<<39,4096));
+    check("client DMA oversized segment refused",!igGtTigerLakeClientDmaRangeOk(0ull,~0ull));
+    check("client DMA unaligned base refused",!igGtTigerLakeClientDmaRangeOk(1ull,4096));
+    check("client DMA empty segment refused",!igGtTigerLakeClientDmaRangeOk(0ull,0ull));
 
     checkU64("table entry = address | present | rw",
              igGtPpgttTableEntry(0x12345000ull), 0x12345003ull);

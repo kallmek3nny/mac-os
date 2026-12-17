@@ -212,7 +212,7 @@ static inline IGU32 igPlaneLiveObserve(const IgPlaneLiveSample *sample,
     staged.liveSurfaceWord = sample->surfLiveAfter;
     staged.width = planeWidth;
     staged.height = planeHeight;
-    staged.strideBytes = igFbStrideBytes(sample->stride);
+    staged.strideBytes = igFbStrideBytes(sample->ctl, sample->stride);
     staged.programmedSurfaceOffset = igFbSurfaceOffset(sample->surf);
     staged.inheritVerdict = igFbInheritable(sample->ctl,
                                             sample->stride,

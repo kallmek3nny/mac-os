@@ -84,21 +84,33 @@ static void testLinearStride()
           "stride one unit past the field rejected");
 }
 
-//  igFbStrideBytes() decodes with the 128-byte unit DERIVED from the
-//  Y-tiled firmware plane. It is tiling-unaware, so it does NOT invert the
-//  linear encoder: a linear stride read back through it comes out doubled.
-//  Pinned so that nobody "verifies after write" a linear sink through the
-//  tiled decoder and reads a wrong-but-plausible 2x stride as a mismatch --
-//  or worse, "fixes" the encoder to 128 so the round trip agrees.
+//  Until 2026-12-03 igFbStrideBytes() was tiling-unaware: it decoded every
+//  plane with the 128-byte unit DERIVED from the Y-tiled firmware plane, so a
+//  linear stride read back through it came out doubled, and this function
+//  PINNED that doubling ("tiled decoder reads a linear field as DOUBLE the
+//  stride") as a warning to callers. The warning was right and the pin was
+//  the wrong response to it: the stage-4 scanout path decodes exactly such a
+//  linear plane through that decoder. The decoder now takes PLANE_CTL, and
+//  what is pinned is the round trip -- plus the old doubling, kept as the
+//  explicit consequence of handing the decoder the WRONG plane's CTL.
 static void testStrideDecoderAsymmetry()
 {
+    const IGFB32 linearCtl = 0x84000000u;   // enabled, XRGB_8888, tiling 0
     IGFB32 field = igPlaneEncodeLinearStride(kStride);
     checkTrue(field * IG_PLANE_STRIDE_UNIT_LINEAR_DOCUMENTED == kStride,
           "linear field * 64 recovers the stride in bytes");
-    checkTrue(igFbStrideBytes(field) == 2u * kStride,
-          "tiled decoder reads a linear field as DOUBLE the stride");
-    checkTrue(igFbStrideBytes(IG_FB_STRIDE_OBSERVED_2026_08_16) == kStride,
-          "tiled decoder is right for the Y-tiled firmware plane it came from");
+    checkTrue(igFbTiling(linearCtl) == IG_FB_TILING_LINEAR,
+          "the fixture CTL is a linear plane");
+    checkTrue(igFbStrideBytes(linearCtl, field) == kStride,
+          "the decoder inverts the linear encoder under a linear CTL");
+    checkTrue(igFbStrideBytes(IG_FB_CTL_OBSERVED_2026_08_16, field) == 2u * kStride,
+          "the same field under the Tile-Y CTL is DOUBLE: the unit belongs to the plane");
+    checkTrue(igFbStrideBytes(IG_FB_CTL_OBSERVED_2026_08_16,
+                              IG_FB_STRIDE_OBSERVED_2026_08_16) == kStride,
+          "decoder is right for the Y-tiled firmware plane the 128 unit came from");
+    checkTrue(IG_PLANE_STRIDE_UNIT_LINEAR_DOCUMENTED
+              == IG_FB_STRIDE_UNIT_LINEAR_DOCUMENTED,
+          "encoder and decoder agree on the linear unit");
     checkTrue(IG_PLANE_STRIDE_UNIT_LINEAR_DOCUMENTED * 2u
               == IG_FB_STRIDE_UNIT_DERIVED_2026_08_16,
           "linear unit is exactly half the tiled unit");

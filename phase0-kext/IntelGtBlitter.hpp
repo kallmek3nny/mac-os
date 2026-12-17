@@ -34,15 +34,55 @@ bool fenceSeparate(const GTBlitSurface32 &s, GTBlitU32 fence) {
            !((GTBlitU64)fence<surfaceEnd && (GTBlitU64)s.address<fenceEnd);
 }
 
-// Emits a ten-DW fast copy, a four-DW flushing GPU fence, BBE and a NOOP.
-// The caller owns both surfaces and the page-aligned fence allocation.
+// ---------------------------------------------------------------------------
+// TWO copy encoders since 2026-12-03, and which one a caller uses is a decision
+// about the documented envelope of each command, not about speed.
+//
+// Until then every copy was GEN9_XY_FAST_COPY_BLT with only "pitch and address
+// are multiples of 4" checked. Intel's BLT programming restrictions for that
+// command are stricter: a linear surface's pitch must be an OWord (16-byte)
+// multiple and both base addresses cacheline (64-byte) aligned (Mesa's i965
+// can_fast_copy_blit() encodes the same rules; neither it nor the PRM is
+// vendored here, so this is DOCUMENTED, not measured). The staging copy
+// accepted pitch 4 -- iggt-blit --self-test's very first case -- and the
+// scanout upload passed gpuBase + y*stride + x*4 as a base, aligned only when
+// x is a multiple of 16. Found by audit before any hardware run.
+//
+//   gtEncodeFastCopy32   the fast copy, with its envelope now ENFORCED. One
+//                        caller: the boot self-test, whose 32x32 pitch-128
+//                        page-aligned batch is inside it and stays
+//                        byte-identical to what every earlier build composed.
+//                        It is also the copy Linux itself issues on Gen12
+//                        (gt/intel_migrate.c emit_copy()).
+//
+//   gtEncodeCopy32       XY_SRC_COPY_BLT, composed by igGtbWriteCopyBlit()
+//                        (IntelGtBlt.hpp, constants cited against
+//                        reference/i915/intel_gpu_commands.h:270-280). No OWord
+//                        pitch rule. Takes an optional destination (x, y) so a
+//                        caller can keep the base aligned and put the offset
+//                        in the coordinates, which is where the hardware wants
+//                        it. Every runtime copy uses this one.
+//
+// Both refuse a base that is not cacheline aligned: the Gen8+ rule for linear
+// surfaces applies to the legacy command too.
+// ---------------------------------------------------------------------------
 inline
-bool gtEncodeCopy32(GTBlitU32 *b, GTBlitU32 capacity,
-                    const GTBlitSurface32 &src, const GTBlitSurface32 &dst,
-                    GTBlitU32 width, GTBlitU32 height,
-                    GTBlitU32 fence, GTBlitU32 sequence) {
+bool gtCachelineAligned(const GTBlitSurface32 &s) {
+    return (s.address & 63u)==0u;
+}
+
+// Emits a ten-DW XY_FAST_COPY_BLT, a four-DW flushing GPU fence, BBE and a
+// NOOP. The caller owns both surfaces and the page-aligned fence allocation.
+// Refuses anything outside the fast copy's documented linear envelope.
+inline
+bool gtEncodeFastCopy32(GTBlitU32 *b, GTBlitU32 capacity,
+                        const GTBlitSurface32 &src, const GTBlitSurface32 &dst,
+                        GTBlitU32 width, GTBlitU32 height,
+                        GTBlitU32 fence, GTBlitU32 sequence) {
     if (!b || capacity<16 || !width || !height || width>16384 || height>16384 ||
         !sequence || (fence & 4095) || !fits(src,width,height) || !fits(dst,width,height)) return false;
+    if ((src.pitch & 15u) || (dst.pitch & 15u) ||
+        !gtCachelineAligned(src) || !gtCachelineAligned(dst)) return false;
     GTBlitU64 srcEnd=(GTBlitU64)src.address+src.bytes;
     GTBlitU64 dstEnd=(GTBlitU64)dst.address+dst.bytes;
     if ((src.address<dstEnd && dst.address<srcEnd) ||
@@ -59,16 +99,64 @@ bool gtEncodeCopy32(GTBlitU32 *b, GTBlitU32 capacity,
     return true;
 }
 
+// Emits a ten-DW XY_SRC_COPY_BLT, the same four-DW flushing fence, BBE and a
+// NOOP: the same 16-dword image and the same tail as the fast copy above.
+// The destination rectangle is (dstX, dstY) .. (dstX+width, dstY+height) of
+// `dst`; the source rectangle starts at the origin of `src`. With the default
+// (0, 0) the operand dwords equal the fast copy's.
+inline
+bool gtEncodeCopy32(GTBlitU32 *b, GTBlitU32 capacity,
+                    const GTBlitSurface32 &src, const GTBlitSurface32 &dst,
+                    GTBlitU32 width, GTBlitU32 height,
+                    GTBlitU32 fence, GTBlitU32 sequence,
+                    GTBlitU32 dstX=0, GTBlitU32 dstY=0) {
+    if (!b || capacity<16 || !width || !height || width>16384 || height>16384 ||
+        !sequence || (fence & 4095)) return false;
+    // X2/Y2 are 16-bit SIGNED fields; keep both edges representable.
+    if (dstX>32767u-width || dstY>32767u-height) return false;
+    if (!fits(src,width,height) || !fits(dst,dstX+width,dstY+height)) return false;
+    if (!gtCachelineAligned(src) || !gtCachelineAligned(dst)) return false;
+    GTBlitU64 srcEnd=(GTBlitU64)src.address+src.bytes;
+    GTBlitU64 dstEnd=(GTBlitU64)dst.address+dst.bytes;
+    if ((src.address<dstEnd && dst.address<srcEnd) ||
+        !fenceSeparate(src,fence) || !fenceSeparate(dst,fence)) return false;
+
+    // Compose into a temporary so a source-backed refusal cannot leave a
+    // partially executable batch in driver-owned command memory.
+    GTBlitU32 tmp[16]={};
+    IGU32 blitWords=0;
+    const IGU32 verdict=igGtbWriteCopyBlit(
+        tmp,IG_GTB_XY_SRC_COPY_BLT_DWORDS_POLICY_10,
+        (IGU64)dst.address,dst.pitch,(IGU64)src.address,src.pitch,
+        dstX,dstY,dstX+width,dstY+height,0u,0u,
+        IG_GTB_DEPTH_32_I915_0x03000000,&blitWords);
+    if (!igGtbBlitSucceeded(verdict) || blitWords!=IG_GTB_XY_SRC_COPY_BLT_DWORDS_POLICY_10)
+        return false;
+    tmp[10]=(0x26u<<23)|(1u<<14)|2; // MI_FLUSH_DW, 4 DW, post-sync STORE_DWORD, PPGTT
+    tmp[11]=fence; tmp[12]=0; tmp[13]=sequence;
+    tmp[14]=(0x0au<<23); tmp[15]=0;
+    for (GTBlitU32 i=0;i<16;++i) b[i]=tmp[i];
+    return true;
+}
+
 // Emits one source-backed XY_COLOR_BLT for a 32-bpp linear destination,
 // followed by the same private-PPGTT flushing fence used by copySurface32.
 // The fixed 16-DW image contains only driver-owned GPU addresses.
+// (dstX, dstY) default to the surface origin. A caller filling a rectangle
+// inside a larger surface passes the surface's ALIGNED base and the
+// rectangle's coordinates rather than a rebased address: Gen8+ wants a linear
+// base cacheline aligned and the offset in X/Y (2026-12-03, same audit as the
+// copy encoders above).
 inline
 bool gtEncodeFill32(GTBlitU32 *b, GTBlitU32 capacity,
                     const GTBlitSurface32 &dst,
                     GTBlitU32 width, GTBlitU32 height, GTBlitU32 color,
-                    GTBlitU32 fence, GTBlitU32 sequence) {
+                    GTBlitU32 fence, GTBlitU32 sequence,
+                    GTBlitU32 dstX=0, GTBlitU32 dstY=0) {
     if (!b || capacity<16 || !width || !height || width>16384 || height>16384 ||
-        !sequence || (fence & 4095) || !fits(dst,width,height) ||
+        !sequence || (fence & 4095)) return false;
+    if (dstX>32767u-width || dstY>32767u-height) return false;
+    if (!fits(dst,dstX+width,dstY+height) || !gtCachelineAligned(dst) ||
         !fenceSeparate(dst,fence)) return false;
 
     // Build into a temporary image so a source-backed BLT refusal cannot leave
@@ -77,7 +165,7 @@ bool gtEncodeFill32(GTBlitU32 *b, GTBlitU32 capacity,
     IGU32 blitWords=0;
     const IGU32 verdict=igGtbWriteColorBlit(
         tmp,16,(IGU64)dst.address,dst.pitch,
-        0,0,width,height,color,IG_GTB_DEPTH_32_I915_0x03000000,&blitWords);
+        dstX,dstY,dstX+width,dstY+height,color,IG_GTB_DEPTH_32_I915_0x03000000,&blitWords);
     if (!igGtbBlitSucceeded(verdict) || blitWords!=IG_GTB_XY_COLOR_BLT_DWORDS_POLICY_7)
         return false;
 
@@ -103,8 +191,8 @@ bool gtEncodeFill32(GTBlitU32 *b, GTBlitU32 capacity,
 // before MI_BATCH_BUFFER_END, so BCS0 raises GT_RENDER_USER_INTERRUPT
 // (reference/i915/i915_reg.h:578, the bit gen11_gt_irq_postinstall() enables
 // at intel_gt_irq.c:264) only after the fence dword has been written.
-// gtEncodeCopy32() and gtEncodeFill32() above are not changed, so stages 1-4
-// emit byte-identical batches. Each variant composes the original into a
+// gtEncodeFastCopy32() and gtEncodeFill32() above are not changed by it, so
+// stages 1-4 emit byte-identical batches. Each variant composes the original into a
 // temporary image, refuses if its tail is not the expected layout, and only
 // then copies all 16 dwords out, so a refusal never touches command memory.
 // MI_USER_INTERRUPT is MI_INSTR(0x02, 0) (reference/i915/intel_gpu_commands.h:45):
@@ -113,21 +201,21 @@ const GTBlitU32 kGtMiUserInterrupt=(0x02u<<23);
 // MI_BATCH_BUFFER_END exactly as the encoders above emit it.
 const GTBlitU32 kGtMiBatchBufferEnd=(0x0au<<23);
 
-// GT-2 (t-b13634), iggt-bringup=5 only: the same batches as gtEncodeCopy32 /
+// GT-2 (t-b13634), iggt-bringup=5 only: the same batches as gtEncodeFastCopy32 /
 // gtEncodeFill32 with MI_USER_INTERRUPT inserted after the MI_FLUSH_DW fence
 // store and before MI_BATCH_BUFFER_END, so BCS0 raises its user interrupt only
 // after the fence dword lands. Still a fixed 16-DW image. Returns false without
 // touching batch if the base encoder refuses or its tail is not the expected
 // layout. Stages 1-4 keep using the original encoders unchanged.
 inline
-bool gtEncodeCopy32Irq(GTBlitU32 *b, GTBlitU32 capacity,
-                       const GTBlitSurface32 &src, const GTBlitSurface32 &dst,
-                       GTBlitU32 width, GTBlitU32 height,
-                       GTBlitU32 fence, GTBlitU32 sequence) {
+bool gtEncodeFastCopy32Irq(GTBlitU32 *b, GTBlitU32 capacity,
+                           const GTBlitSurface32 &src, const GTBlitSurface32 &dst,
+                           GTBlitU32 width, GTBlitU32 height,
+                           GTBlitU32 fence, GTBlitU32 sequence) {
     if (!b || capacity<16) return false;
     GTBlitU32 tmp[16]={};
-    if (!gtEncodeCopy32(tmp,16,src,dst,width,height,fence,sequence)) return false;
-    // gtEncodeCopy32(): fence store at [10..13], MI_BATCH_BUFFER_END at [14],
+    if (!gtEncodeFastCopy32(tmp,16,src,dst,width,height,fence,sequence)) return false;
+    // gtEncodeFastCopy32(): fence store at [10..13], MI_BATCH_BUFFER_END at [14],
     // MI_NOOP pad at [15]. The variant still ends at 16 dwords.
     if (tmp[14]!=kGtMiBatchBufferEnd || tmp[15]!=0) return false;
     tmp[14]=kGtMiUserInterrupt;

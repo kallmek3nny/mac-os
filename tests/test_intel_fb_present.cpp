@@ -118,9 +118,17 @@ static void checkInt(const char *label, int got, int want)
 //      64 * 128 = 8192 bytes, and 8192 >= 1280 * 4 = 5120, with padding left over
 //      so stride-vs-visible-width is a real distinction rather than an equality.
 //
+//  THIRD correction, 2026-12-03, and the one that mattered on hardware. That
+//  product used the 128-byte unit, which is the TILE-Y unit, on a CTL whose
+//  tiling field is zero. A linear plane counts 64-byte chunks, so the field
+//  for the same 8192 bytes is 128, not 64. The byte count this fixture stands
+//  for is unchanged; only the field that encodes it on a LINEAR plane moved:
+//
+//      128 * 64 = 8192 bytes
+//
 #define GOOD_CTL        0x82000000u   // observed word with compression and Y tiling cleared
 #define GOOD_SIZE       0x031F04FFu   // height 799+1=800, width 1279+1=1280
-#define GOOD_STRIDE     0x00000040u   // 64 * 128 = 8192 bytes, >= 1280 * 4
+#define GOOD_STRIDE     0x00000080u   // 128 * 64 = 8192 bytes on a LINEAR plane, >= 1280 * 4
 #define GOOD_SURF       0x00100000u   // 1 MiB in, 4 KiB aligned
 #define GOOD_APERTURE   0x10000000ull // 256 MiB, comfortably holds the extent
 
@@ -361,9 +369,17 @@ static void testAcceptPath(void)
     //  equalling it, so a decoder returning the visible width would redden.
     //
     checkU32("the stride field decodes to 8192 bytes",
-             igFbStrideBytes(GOOD_STRIDE), 8192u);
+             igFbStrideBytes(GOOD_CTL, GOOD_STRIDE), 8192u);
     checkInt("and 8192 exceeds the 5120-byte visible row",
-             igFbStrideBytes(GOOD_STRIDE) > 1280u * 4u, 1);
+             igFbStrideBytes(GOOD_CTL, GOOD_STRIDE) > 1280u * 4u, 1);
+    //  The fixture CTL really is linear, and the old Tile-Y field value (64)
+    //  on it is 4096 bytes: SHORT of the row, so the present path refuses it.
+    checkU32("the fixture plane is linear", igFbTiling(GOOD_CTL), 0u);
+    checkU32("the Tile-Y field value on a linear plane is 4096 bytes",
+             igFbStrideBytes(GOOD_CTL, 0x00000040u), 4096u);
+    checkInt("and a plane that short is not presentable",
+             igPresentUsable(igPresentVerdict(GOOD_CTL, 0x00000040u, GOOD_SIZE,
+                                              GOOD_SURF, GOOD_APERTURE)), 0);
 }
 
 //

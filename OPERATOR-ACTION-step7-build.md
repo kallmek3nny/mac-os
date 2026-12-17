@@ -1,10 +1,10 @@
-# OPERATOR ACTION — one power cycle attempts STEP 7
+﻿# OPERATOR ACTION â€” one power cycle attempts STEP 7
 
-## Current result — 2026-11-15 restored VM
+## Current result â€” 2026-11-15 restored VM
 
 The current kext and `iggt-blit` compile and link with Apple clang 17 on macOS
 15.7.9 (24G830). `kextlibs` against the exact-build KDK reports no unresolved
-symbols, exit 0. The build now canonicalizes its Info.plist to avoid CRLF
+symbols, exit 0. The build now canonicalizes the bundle property list to avoid CRLF
 rejection by IOCFUnserialize. See `intel-handoff60.md` for the current results.
 
 Latest passing workflow, including scoped Intel surface sessions and NVIDIA
@@ -20,8 +20,8 @@ Current payload fingerprints (earlier fingerprints below are superseded):
 
 | File | Bytes | MD5 |
 |---|---:|---|
-| `kext-src.tar` | 2734080 | `e428dc3737df0bcd1b83ed05bcf1b79a` |
-| `step7-payload.iso` | 2811904 | `a3c199ae9d3e9b88e1ef6f95af9771b8` |
+| `kext-src.tar` | 2897920 | `66d5393c7b8f0f36c451fa58421914e9` |
+| `step7-payload.iso` | 2975744 | `0b756f11a82145f23647224dfb95c096` |
 
 The rebuilt VM is `F:\nv3050-build-vm\macos-build.vmx`. Key-based SSH uses
 `C:\Users\Kentl\.ssh\macos-gt-build`, localhost port 2222, user `kenny`.
@@ -36,7 +36,7 @@ needs a power cycle and one command typed at the guest console.
 
 ---
 
-## STATUS 2026-08-14 — STEP 7 IS ANSWERED. The procedure below is superseded.
+## STATUS 2026-08-14 â€” STEP 7 IS ANSWERED. The procedure below is superseded.
 
 The build ran and it succeeded: `make exit status: 0`, bundle PRESENT, under
 Apple clang version 17.0.0 (clang-1700.0.13.5) on macOS 15.7.9 (24G830). The
@@ -67,7 +67,7 @@ getting the source into the guest would have supplied.
 STEP 7's first half: **does the kext source compile with Apple clang.**
 
 That has never been answered. `CLAUDE.md` is explicit that the four host-side
-gates do not cover it — they compile the *decode logic* under MSVC and *parse*
+gates do not cover it â€” they compile the *decode logic* under MSVC and *parse*
 the IOKit shell with clang's front end. Neither one is a kext build. The
 specific things still unproven are the `-mkernel -fapple-kext` flags, the
 `OSDeclareDefaultStructors` / `OSDefineMetaClassAndStructors` macro expansion
@@ -75,14 +75,14 @@ against the real `libkern`, and every IOKit API call in `NV3050Probe.cpp`
 against the real headers rather than `tests/kextshim/`'s stubs.
 
 It does **not** load the kext, and loading it in this VM would prove nothing
-about the target laptop anyway — the VM has no GA107 to probe. The claim on
+about the target laptop anyway â€” the VM has no GA107 to probe. The claim on
 offer is exactly one: the source compiles, or here is the error.
 
 ---
 
 ## What you have to do
 
-> **UPDATED 2026-08-14 15:30 — the guest is RUNNING, but its disc is STALE.
+> **UPDATED 2026-08-14 15:30 â€” the guest is RUNNING, but its disc is STALE.
 > Step 1 (shut down) and step 3's boot are work to do again; step 2's repoint is
 > still good.**
 >
@@ -91,7 +91,7 @@ offer is exactly one: the source compiles, or here is the error.
 > is not true now: `build-payload/step7-payload.iso` was rebuilt at 15:30 to ship
 > a fix to `tools/guest-build-kext.sh`, and a running VM does not re-read its CD.
 > The guest still holds the pre-fix image, so **running the console command
-> without a power cycle would build the old script** — the one that reports
+> without a power cycle would build the old script** â€” the one that reports
 > `make exit status: 0` for a failed compile. Details in the rebuild note below.
 >
 > Step 2 does not need redoing: the VMX already points `sata0:2` at that exact
@@ -107,7 +107,7 @@ offer is exactly one: the source compiles, or here is the error.
 >
 > Measured 2026-08-14: `vmrun list` reports `Total running VMs: 1` and names
 > this VMX. The `vmware.log` that "stopped mid-session at 2026-08-13T20:08Z" did
-> not stop — it now runs to 2070 lines, with a fresh `PowerOn` at
+> not stop â€” it now runs to 2070 lines, with a fresh `PowerOn` at
 > 2026-08-13T23:03:45Z (19:03:45 local) and entries continuing to
 > 2026-08-14T18:50Z.
 >
@@ -115,8 +115,8 @@ offer is exactly one: the source compiles, or here is the error.
 > This is the one thing worth being careful about: an edit to a live VMX is
 > silently discarded, so "the file on disk says `step7-payload.iso`" is not by
 > itself evidence the running guest sees it. Two log facts settle it, and neither
-> is the file on disk. The power-on `DICT` dump — the config VMware actually
-> loaded — carries
+> is the file on disk. The power-on `DICT` dump â€” the config VMware actually
+> loaded â€” carries
 > `sata0:2.fileName = ...build-payload\step7-payload.iso`, so the repoint was in
 > the config at boot. And one second later the emulator reports
 > `CDROM: Connecting sata0:2 to '...build-payload\step7-payload.iso'. type=2
@@ -124,13 +124,13 @@ offer is exactly one: the source compiles, or here is the error.
 > is also older (2026-08-13 19:00:49) than the power-on and unchanged since, so
 > the image being read is the one on disk.
 >
-> **SUPERSEDED 2026-08-14 15:30 local — the last sentence above is no longer
+> **SUPERSEDED 2026-08-14 15:30 local â€” the last sentence above is no longer
 > true.** The image on disk was REBUILT at 15:30 while this VM was running, so
 > the disc the guest currently has mounted and the file at
 > `build-payload/step7-payload.iso` are now two different images. Nothing was
 > corrupted: the host emulator opened the CD once, at power-on
 > (`CDROM: Connecting sata0:2`, 2026-08-13T23:03:46Z), and the last CDROM entry
-> in `vmware.log` is 23:07:36Z — there is no re-read after 15:30, so the running
+> in `vmware.log` is 23:07:36Z â€” there is no re-read after 15:30, so the running
 > guest simply still holds the OLD image. **The consequence is that a build run
 > from the currently-mounted disc would compile the pre-fix script.** The power
 > cycle in step 2 below is what makes the guest pick up the new one, and it is
@@ -138,7 +138,7 @@ offer is exactly one: the source compiles, or here is the error.
 >
 > Why it was rebuilt: `tools/guest-build-kext.sh` captured `$?` after a
 > `make ... | tee -a` pipeline, which is `tee`'s status, not `make`'s. A failing
-> compile therefore printed `make exit status: 0` and exited 0 — the worst
+> compile therefore printed `make exit status: 0` and exited 0 â€” the worst
 > possible outcome for a script that gets one run in front of an operator reading
 > the result off a screen. POSIX `sh` has no `pipefail`, so the status is now
 > carried out of the subshell through a scratch file, and an unrecoverable status
@@ -148,27 +148,27 @@ offer is exactly one: the source compiles, or here is the error.
 > lead, which is why the numbers below differ from the 15:30 and 16:23 ones
 > earlier revisions of this block carried. The kext tar has been byte-identical
 > across all of them (`84c0a4e720adae61ff3818818c1bc725`, 204800 bytes), so
-> nothing about the source under test has changed even once — every rebuild moved
+> nothing about the source under test has changed even once â€” every rebuild moved
 > the guest-side script only.
 >
 > The third rebuild's cause: `guest-build-kext.sh` had **no argument parser at
 > all**. It read `NV_PAYLOAD_ROOT`/`NV_WORK_DIR` and nothing else, so
 > `--payload-root /tmp/x` was accepted in total silence and the run went on
-> searching the default root — an option that appears honoured, reports success,
+> searching the default root â€” an option that appears honoured, reports success,
 > and describes a different run than the one you asked for. It now parses both
 > flags, and an unknown argument is **refused with exit 2** rather than ignored,
 > because a warning would scroll off the guest console above several screens of
 > build output.
 >
-> The consequence for you that these rebuild notes kept repeating — "the running
-> guest holds neither image, so the power cycle remains mandatory" — **no longer
+> The consequence for you that these rebuild notes kept repeating â€” "the running
+> guest holds neither image, so the power cycle remains mandatory" â€” **no longer
 > applies.** See the banner at the top of this card: the build has been done, over
 > SSH, with no power cycle and no disc at all.
 >
 > A FOURTH rebuild followed, for a reason worth reading: the script's own
 > `Kernel.framework: ABSENT` message told the operator to install full Xcode from
 > the App Store. That advice was false, and false in the direction that costs a
-> multi-gigabyte download for nothing — see the corrected bullet under step 4.
+> multi-gigabyte download for nothing â€” see the corrected bullet under step 4.
 >
 > A FIFTH rebuild followed on 2026-08-15, and it is the first one that changed
 > `kext-src.tar` rather than only the script. `phase0-kext/IntelDisplay.hpp` was
@@ -1427,7 +1427,7 @@ offer is exactly one: the source compiles, or here is the error.
 > project's builder produced, which is why it differed from the then-canonical
 > `02a381ba54247e7ddc4aab9968b401ea` at identical size and identical content --
 > and `8c073e68dd3fbd0c14102e3de1aa3310`. `tests/test_build_step7_payload.py` (34 tests) plus
-> `tests/test_guest_build_kext.py` (**39** tests, was 28, was 22 — the eleven
+> `tests/test_guest_build_kext.py` (**39** tests, was 28, was 22 â€” the eleven
 > newest pin the argument parser the script did not have until 2026-08-14) both
 > pass against it, and the full Python gate passes.
 > (No total is quoted for the full gate on purpose: several terminals are adding
@@ -1446,7 +1446,7 @@ offer is exactly one: the source compiles, or here is the error.
 > is **not** the test, even though it returns 247 hits. `guest-build-kext.sh`
 > spells that literal itself, so cached file text alone could produce hits and
 > prove nothing. (Measured later the same day, that innocent explanation turns
-> out not to apply here — see the cache note below — but the string count was
+> out not to apply here â€” see the cache note below â€” but the string count was
 > never the evidence either way.) The test is the
 > kernel's own `struct statfs`, whose layout pins two independent distances:
 > `f_fstypename` at `0x48`, `f_mntonname` 16 bytes later at `0x58`, and
@@ -1458,14 +1458,14 @@ offer is exactly one: the source compiles, or here is the error.
 > `cd9660` is the filesystem an ISO9660 optical disc mounts as.
 >
 > So the disc is mounted at the path the command below uses. What is still
-> unproven is that anything has been **executed** from it — mounting is not
+> unproven is that anything has been **executed** from it â€” mounting is not
 > running, and that is exactly what the remaining step establishes.
 >
-> **Cache note — the truncation hazard is ruled out, measured after the 15:30
+> **Cache note â€” the truncation hazard is ruled out, measured after the 15:30
 > rebuild.** Swapping a mounted medium invites a specific and nasty failure: the
-> script grew 6718 → 7596 bytes, so if the guest had cached the OLD ISO9660
+> script grew 6718 â†’ 7596 bytes, so if the guest had cached the OLD ISO9660
 > directory record it would believe the file is 6718 bytes and a read through the
-> live mount would return a script cut off mid-construct — which `sh` starts
+> live mount would return a script cut off mid-construct â€” which `sh` starts
 > executing anyway, producing a garbage failure that looks like a build error.
 > That cannot happen here. **Nothing from the payload volume is resident in guest
 > memory**: no directory record, no filename under either descriptor encoding,
@@ -1477,12 +1477,12 @@ offer is exactly one: the source compiles, or here is the error.
 >
 > Two method traps, because this measurement was wrong twice before it was right
 > and both traps are reusable. First, do not search memory for a filename and
-> step back 33 bytes to read the record — that lands in prose far more often than
+> step back 33 bytes to read the record â€” that lands in prose far more often than
 > on a record, and it reported "STALE" off a declared length of `1814045984`,
 > which is ASCII text read as a little-endian integer. ECMA-119 stores the extent
 > LBA at `+2`/`+6` and the data length at `+10`/`+14`, each **both-endian**, so
-> requiring the two halves to agree rejects noise at about 2⁻³². Second, and
-> worse: with that check added the scan returned a clean "nothing cached" — while
+> requiring the two halves to agree rejects noise at about 2â»Â³Â². Second, and
+> worse: with that check added the scan returned a clean "nothing cached" â€” while
 > its own ground-truth pass over the real ISO could find only `KEXT_SRC.TAR` and
 > never the script. The search key was wrong. The medium does not carry the
 > string `guest-build-kext.sh` anywhere: the Primary descriptor 8.3-truncates it
@@ -1491,7 +1491,7 @@ offer is exactly one: the source compiles, or here is the error.
 > provably contains the thing**, and for ISO9660 the search key must come from
 > walking the volume descriptors, never from the host filename.
 >
-> ⚠ Do **not** run `python tools\build-step7-payload.py` while the guest is up.
+> âš  Do **not** run `python tools\build-step7-payload.py` while the guest is up.
 > Its `main()` moves a freshly built image over `step7-payload.iso`, which is the
 > file this running VM currently has open.
 >
@@ -1500,11 +1500,11 @@ offer is exactly one: the source compiles, or here is the error.
 > guest is currently powered on. What the warning protects against did not
 > happen: the host emulator opened the CD once at power-on and issued its last
 > CDROM command at 23:07:36Z the previous night, so the replacement did not land
-> mid-read. The cost is only the one stated above — the guest holds the old
+> mid-read. The cost is only the one stated above â€” the guest holds the old
 > image until it is power-cycled. If you are reading this before starting, treat
 > step 1 as work to do, not as done.
 
-### 1. Shut the guest down — REQUIRED AGAIN (see the 15:30 rebuild note above)
+### 1. Shut the guest down â€” REQUIRED AGAIN (see the 15:30 rebuild note above)
 
 From the project root:
 
@@ -1518,17 +1518,17 @@ block it), shut down from the Apple menu inside the guest instead.
 The power-off is not optional and not caution-for-its-own-sake. VMware holds
 the VMX in memory while a VM runs and rewrites it from memory on suspend, so an
 edit made now is silently discarded. `deliver-via-cd.py` already refuses to
-edit a live VMX for that reason — it detected the four lock artifacts and exited
+edit a live VMX for that reason â€” it detected the four lock artifacts and exited
 1 rather than write.
 
 That guard fired again on 2026-08-13 with the VM genuinely dead, because it
 scans for lock artifacts and those had been orphaned by the non-clean exit. It
 is a conservative guard, not a power-state oracle. `--force` is the documented
 way past it, but the thing to establish first is that no `vmware-vmx.exe`
-process exists — `vmrun list` alone is not enough to justify forcing, since it
+process exists â€” `vmrun list` alone is not enough to justify forcing, since it
 reports on VMware's own bookkeeping rather than on the host process table.
 
-### 2. Point the CD at the payload — DONE 2026-08-13 19:00
+### 2. Point the CD at the payload â€” DONE 2026-08-13 19:00
 
 Kept in full because step 5 reverses it, and because it has to be re-run if
 anything under `phase0-kext/` or `tools/guest-build-kext.sh` changes after this.
@@ -1553,7 +1553,7 @@ python tools\deliver-via-cd.py --add build-payload\kext-src.tar --add build-payl
 `darwin.iso` (the VMware Tools installer), and that gets restored in step 5.
 
 The tool re-reads the VMX after writing and reports whether the `fileName`
-actually changed. Trust that line, not the presence of `Sonoma.vmx.bak` — the
+actually changed. Trust that line, not the presence of `Sonoma.vmx.bak` â€” the
 backup is written *before* the rewrite, so it proves only that the tool got as
 far as copying.
 
@@ -1564,7 +1564,7 @@ boot was done and told you not to power-cycle. That advice was correct when it
 was written and is wrong now. The ISO was rebuilt at 15:30 while this VM was
 running, and a running VM does not re-read its CD, so the guest is holding the
 pre-fix image. Running the console command against the currently-mounted disc
-would build the OLD script — the one that prints `make exit status: 0` for a
+would build the OLD script â€” the one that prints `make exit status: 0` for a
 failed compile. **Shut the guest down (step 1) and start it again with the
 command below.** The state that earlier advice protected is worth less than a
 build whose verdict you can believe.
@@ -1587,7 +1587,7 @@ runs `make`, and prints the tail of its own log.
 
 What matters is which, and the script prints all three plainly:
 
-- **`Kernel.framework: ABSENT`** — **corrected 2026-08-14; the original wording
+- **`Kernel.framework: ABSENT`** â€” **corrected 2026-08-14; the original wording
   of this bullet was wrong in the expensive direction.** It said ABSENT meant
   "Command Line Tools but not full Xcode" and told you to install Xcode from the
   App Store. Both halves are false. MEASURED in this guest after the build that
@@ -1596,14 +1596,14 @@ What matters is which, and the script prints all three plainly:
   `$(xcrun --show-sdk-path)/System/Library/Frameworks/Kernel.framework`. The
   Command Line Tools SDK carries it on its own, so full Xcode was never needed
   and the App Store download would have cost gigabytes for nothing. What ABSENT
-  actually meant was that the guest had **no developer tools whatsoever** —
+  actually meant was that the guest had **no developer tools whatsoever** â€”
   `xcode-select` errored and `clang` did not exist. The whole fix was one
   command, `xcode-select --install`, with zero source changes. The check still
   runs *before* `make` for the original good reason: nothing else in the log
   means anything until a toolchain exists.
-- **a compile error** — copy the first error and the line it names. That is the
+- **a compile error** â€” copy the first error and the line it names. That is the
   answer the whole project has been waiting for, whichever way it goes.
-- **a LINK error naming undefined C++ runtime symbols** — things like
+- **a LINK error naming undefined C++ runtime symbols** â€” things like
   `___cxa_pure_virtual`, `__ZdlPv`, or static-initialiser glue. Add `-lkmodc++`
   to `LDFLAGS` in `phase0-kext/Makefile`, immediately above `-lcc_kext`, and run
   `make` again. Xcode's kext product type links that library for C++ kexts, and
@@ -1612,13 +1612,13 @@ What matters is which, and the script prints all three plainly:
   to exist in the guest's SDK fails the link with "library not found", which
   would burn this attempt on a fault the host introduced blind.
 - **`bundle: PRESENT`** plus the `nm` output showing `IOService` / `OSMetaClass`
-  symbols — it compiled and linked.
+  symbols â€” it compiled and linked.
 
 The log is at `~/nv3050-step7/step7-build.log`.
 
 **Corrected 2026-08-14.** This paragraph used to say there was *no*
-credential-free guest→host file path, and that without a password the log had to
-be read off the screen. That is false, and it was not disproved by argument — it
+credential-free guestâ†’host file path, and that without a password the log had to
+be read off the screen. That is false, and it was not disproved by argument â€” it
 was disproved by pulling the file: `scp -P 2222 kenny@127.0.0.1:<log>` returned
 `step7-results/step7-build.log` byte-for-byte, 1582 bytes, with no password and
 no human at the console. The public key that makes it work is installed; see
@@ -1635,8 +1635,8 @@ now.** Measured 2026-08-14:
   `ed25519 SHA256:AyD71CYuH5igumu932qnr5kLA6ofbXlQ00pNR3oGIgY`, which matches
   what is already recorded in the host's `known_hosts`.
 - Offered methods are `publickey,password,keyboard-interactive`.
-- The host's existing `id_ed25519` is **refused** — the guest has not been given
-  that public key — so `publickey` does not get in today.
+- The host's existing `id_ed25519` is **refused** â€” the guest has not been given
+  that public key â€” so `publickey` does not get in today.
 
 Do not try to reach `192.168.255.129` directly; the host firewall rejects it at
 `connect()` with `WinError 10013`, which describes the host and says nothing
@@ -1658,7 +1658,7 @@ ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPFGC+QqUOIS/ZqcceE8rN1uQzFwNKE08XGOtCgNTb3T
 python tools\deliver-via-cd.py --add build-payload\kext-src.tar --out C:\Users\Kentl\macos-vm\sonoma\darwin.iso --dry-run
 ```
 
-Don't actually run that — it is shown only to make the point that the restore is
+Don't actually run that â€” it is shown only to make the point that the restore is
 a VMX edit, not a file copy. Shut the guest down and set `sata0:2.fileName`
 back to `darwin.iso` by hand, or re-run the tool with `--out` pointed at the
 original path. Leaving the payload mounted is harmless; it just means VMware
@@ -1682,3 +1682,4 @@ So that nothing below has to be re-checked by hand:
 
 What is **not** verified, and cannot be from Windows: that `make` succeeds. That
 is the entire point of the exercise.
+

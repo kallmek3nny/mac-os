@@ -34,9 +34,9 @@
 // Callbacks return normally and report complete ordered IO; they cannot be
 // preempted here. Input/payload bytes remain immutable through return.
 //
-// GspSystemInfo is intentionally opaque: validatePayload MUST validate the
-// release-specific ABI, every field and referenced resource. Registry validation
-// has the same obligation. No default payload or success stub is provided.
+// The transport leaves payload validation to its owner. NVGspInitPayload610.hpp
+// provides the 610 encoders and a byte comparison against separately staged
+// canonical data. The owner still validates the platform facts and resources.
 // The existing single-record payload limit is retained (8 bytes more restrictive
 // than the 610 wire capacity); continuation/large-registry RPCs are refused.
 // A cold queue reserves enough slots for both complete sends before ANY callback,
@@ -279,7 +279,9 @@ static inline NVGspBootCompletionStatus nvGspBootCompletionPreflight(
     if (nvGspValidateBootPrepare(p.preparation) != NV_GSP_PREP_OK ||
         p.preparation->writes.libosListGpuAddress != p.prefix->gsp.libosListAddressIssued)
         return NV_GSP_COMPLETION_ERR_PREPARATION;
-    if (!p.bootloader || !p.bootloaderBytes || p.bootloaderBytes > p.bootloaderCapacity)
+    if (!p.bootloader || !p.bootloaderBytes || p.bootloaderBytes > p.bootloaderCapacity ||
+        p.bootloader != p.prefix->bootloaderContainer || p.bootloaderBytes != p.prefix->bootloaderContainerBytes ||
+        !nvGspIsGa107Bootloader610(p.bootloader, p.bootloaderBytes))
         return NV_GSP_COMPLETION_ERR_BOOTLOADER;
     if (nvGspPlanGa107BootFalconOsTail(&p.preparation->writes, p.bootloader, p.bootloaderBytes, &tail) !=
         NV_GSP_BOOT_WRITELIST_OK) return NV_GSP_COMPLETION_ERR_BOOTLOADER;
@@ -465,16 +467,20 @@ static inline bool nvGspBootCompletionSend(NVGspBootCompletionContext &c,
     // Full elements are copied before the shared pointer and the MMIO notification.
     // Retain conservatively from the FIRST attempted copy, including short/error IO.
     for (NVU32 i = 0; i < elements; ++i) {
-        r.retainPayloadResources = true;
         const NVU32 slot = (r.txWritePtr + i) % tx.messageCount;
-        if (!nvGspBootCompletionQueueIo(c, true, c.input.layout.commandQueueOffset + tx.entryOffset +
-            slot * NV_GSP_MSGQ_ENTRY_BYTES, raw + i * NV_GSP_MSGQ_ENTRY_BYTES, NV_GSP_MSGQ_ENTRY_BYTES)) return false;
+        const NVGspWprU64 writes = r.writeQueueCalls;
+        const bool copied = nvGspBootCompletionQueueIo(c, true, c.input.layout.commandQueueOffset + tx.entryOffset +
+            slot * NV_GSP_MSGQ_ENTRY_BYTES, raw + i * NV_GSP_MSGQ_ENTRY_BYTES, NV_GSP_MSGQ_ENTRY_BYTES);
+        r.retainPayloadResources |= r.writeQueueCalls != writes;
+        if (!copied) return false;
         ++r.txElementsWritten[r.rpcIndex];
     }
     if (!nvGspBootCompletionFenceIo(c, NV_GSP_COMPLETION_FENCE_STORE)) return false;
     NVU32 next = (r.txWritePtr + elements) % tx.messageCount;
-    r.txHeadIssuedMask |= 1u << r.rpcIndex;
-    if (!nvGspBootCompletionSharedWord(c, true, c.input.layout.commandQueueOffset + 16, next)) return false;
+    const NVGspWprU64 writes = r.writeQueueCalls;
+    const bool published = nvGspBootCompletionSharedWord(c, true, c.input.layout.commandQueueOffset + 16, next);
+    if (r.writeQueueCalls != writes) r.txHeadIssuedMask |= 1u << r.rpcIndex;
+    if (!published) return false;
     r.txWritePtr = next; r.txHeadPublishedMask |= 1u << r.rpcIndex;
     ++r.nextTxTransportSequence;
     NVU32 notify = 0;
@@ -507,9 +513,12 @@ static inline bool nvGspBootCompletionLink(NVGspBootCompletionContext &c)
         if (r.lastLinkVerdict == NV_GSP_QUEUE_INIT_OK) {
             r.rxMessageCount = header[3]; r.rxEntryOffset = header[7];
             if (!nvGspBootCompletionFenceIo(c, NV_GSP_COMPLETION_FENCE_STORE)) return false;
-            NVU32 zero = 0; r.statusTailIssued = true;
-            if (!nvGspBootCompletionSharedWord(c, true,
-                c.input.layout.commandQueueOffset + NV_GSP_MSGQ_RX_HEADER_OFFSET, zero)) return false;
+            NVU32 zero = 0;
+            const NVGspWprU64 writes = r.writeQueueCalls;
+            const bool linked = nvGspBootCompletionSharedWord(c, true,
+                c.input.layout.commandQueueOffset + NV_GSP_MSGQ_RX_HEADER_OFFSET, zero);
+            r.statusTailIssued = r.writeQueueCalls != writes;
+            if (!linked) return false;
             r.statusLinked = true;
             return true;
         }
@@ -613,9 +622,11 @@ static inline bool nvGspBootCompletionReceive(NVGspBootCompletionContext &c)
                 if (!nvGspBootCompletionClassify(c)) return false;
                 if (!nvGspBootCompletionFenceIo(c, NV_GSP_COMPLETION_FENCE_STORE)) return false;
                 NVU32 next = (r.rxReadPtr + r.rxRecordElements) % r.rxMessageCount;
-                r.consumeIssued = true;
-                if (!nvGspBootCompletionSharedWord(c, true,
-                    p.layout.commandQueueOffset + NV_GSP_MSGQ_RX_HEADER_OFFSET, next)) return false;
+                const NVGspWprU64 writes = r.writeQueueCalls;
+                const bool consumed = nvGspBootCompletionSharedWord(c, true,
+                    p.layout.commandQueueOffset + NV_GSP_MSGQ_RX_HEADER_OFFSET, next);
+                r.consumeIssued = r.writeQueueCalls != writes;
+                if (!consumed) return false;
                 r.rxReadPtr = next; ++r.nextRxTransportSequence; ++r.recordsConsumed;
                 if (r.response.matchesExpected) r.initDoneConsumed = true;
                 else {

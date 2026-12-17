@@ -110,18 +110,31 @@ struct UploadFixture {
         checkTrue(!f.journal.empty() && f.journal.back()=='V',"every submit follows mapping validation");
         f.journal.push_back('S'); ++f.submissions; f.sequences.push_back(seq);
         const auto *b=f.commands.data()+1u;
-        checkTrue(b[0]==0x50800008u,"literal linear XY_FAST_COPY_BLT header");
-        checkTrue((b[1]&0xffff0000u)==0x03000000u,"literal 32-bit color depth");
-        checkTrue(b[2]==0u && b[5]==0u && b[6]==0u && b[9]==0u,"zero origin and upper addresses");
+        // 2026-12-03: the upload is XY_SRC_COPY_BLT (client 2, opcode 0x53,
+        // alpha+rgb write enables, length 8) with ROP 0xCC and 32-bit depth,
+        // aimed at the page-aligned window base with the band's real (x, y).
+        // It was a fast copy at a rebased address: out of that command's
+        // documented envelope for any pitch that is not a multiple of 16 or
+        // any x that is not.
+        checkTrue(b[0]==0x54F00008u,"literal XY_SRC_COPY_BLT header");
+        checkTrue((b[1]&0xffff0000u)==0x03CC0000u,"literal SRC_COPY rop and 32-bit color depth");
+        checkTrue(b[4]==0x200000u && b[5]==0u && b[9]==0u,"destination is the window base, upper addresses zero");
+        checkTrue((b[4]&63u)==0u && (b[8]&63u)==0u,"both linear bases are cacheline aligned");
+        checkTrue(b[6]==0u,"source rectangle starts at the staging page origin");
+        checkTrue((b[2]&0xffffu)==f.input.x && (b[2]>>16)>=f.input.y,"destination origin is the band's real x and y");
         checkTrue(b[8]==0x11000u && b[7]==f.input.pitch,"copy uses owned source and source pitch");
         checkTrue(b[10]==0x13004002u && b[11]==0x13000u && b[12]==0u && b[13]==seq,
               "literal four-dword PPGTT flushing fence follows blit");
         checkTrue(b[14]==0x05000000u && b[15]==0u,"batch ends after fence");
         checkTrue(seq!=0u,"sequence zero skipped");
         if (f.submissions==f.failSubmit) return false;
-        const auto width=b[3]&0xffffu, height=b[3]>>16;
+        const auto left=b[2]&0xffffu, top=b[2]>>16;
+        const auto right=b[3]&0xffffu, bottom=b[3]>>16;
+        checkTrue(right>left && bottom>top,"destination rectangle is not inverted");
+        if (right<=left || bottom<=top) return false;
+        const auto width=right-left, height=bottom-top;
         const auto pitch=b[1]&0xffffu;
-        const unsigned long long offset=static_cast<unsigned long long>(b[4])-0x200000ull;
+        const unsigned long long offset=static_cast<unsigned long long>(top)*pitch+left*4ull;
         const auto sourceUsed=(height-1ull)*b[7]+width*4ull;
         const auto destUsed=offset+(height-1ull)*pitch+width*4ull;
         const bool spans=height && width && sourceUsed<=4096u && destUsed<=f.target.plan.extentBytes;
@@ -236,11 +249,48 @@ static void uploadFailures()
     checkTrue(f.submissions==0u && f.checksCalled==0u,"null contracts produce no callbacks");
 }
 
+static void pixelReadback()
+{
+    // Origin points at the one-pixel border. Use pitch padding to catch an
+    // accidentally packed walk and distinct sentinels to catch stale data.
+    constexpr IGU32 width=128u, height=128u, pitch=136u;
+    constexpr IGU32 magenta=0xffd020b0u, white=0xffffffffu;
+    std::vector<IGU32> pixels((height+2u)*pitch,0x00112233u);
+    IGGtScanoutPixelSample baseline={}, sample={};
+    checkTrue(igGtScanoutSamplePixels(pixels.data(),pixels.size(),pitch,width,height,
+                                     magenta,&baseline),"baseline inspected");
+    checkTrue(baseline.matching==0u,"baseline does not contain sentinel");
+    for (IGU32 y=1; y<=height; ++y)
+        for (IGU32 x=1; x<=width; ++x) pixels[y*pitch+x]=magenta & 0x00ffffffu;
+    checkTrue(igGtScanoutSamplePixels(pixels.data(),pixels.size(),pitch,width,height,
+                                     magenta,&sample),"sentinel inspected");
+    checkTrue(sample.matching==width*height && sample.borderHash==baseline.borderHash,
+              "every RGB word matches despite alpha difference");
+    checkTrue(igGtScanoutSamplePixels(pixels.data(),pixels.size(),pitch,width,height,
+                                     white,&sample) && sample.matching==0u,
+              "stale sentinel cannot pass the white phase");
+    for (IGU32 y=1; y<=height; ++y)
+        for (IGU32 x=1; x<=width; ++x)
+            pixels[y*pitch+x]=(x%8u || y%8u) ? white : magenta;
+    checkTrue(igGtScanoutSamplePixels(pixels.data(),pixels.size(),pitch,width,height,
+                                     white,&sample) && sample.matching==width*height-256u,
+              "patterned interior fails even with unchanged border");
+    pixels[height*pitch]=white;
+    checkTrue(igGtScanoutSamplePixels(pixels.data(),pixels.size(),pitch,width,height,
+                                     white,&sample) && sample.borderHash!=baseline.borderHash,
+              "one side-border pixel is caught");
+    checkTrue(!igGtScanoutSamplePixels(pixels.data(),(height+1u)*pitch+width+1u,pitch,
+                                     width,height,white,&sample),"short final row refused");
+    checkTrue(!igGtScanoutSamplePixels(pixels.data(),pixels.size(),width+1u,
+                                     width,height,white,&sample),"overlapping rows refused");
+}
+
 int main()
 {
     liveSamples();
     uploadSuccess();
     uploadFailures();
+    pixelReadback();
     std::printf("\n%d checks, %d failures\n",checks,failures);
     return failures ? 1 : 0;
 }

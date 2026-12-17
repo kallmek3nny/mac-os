@@ -94,8 +94,8 @@ def assess(entries, boot_args, stage):
     report["properties"] = properties
     property_equals(report, properties, "GTBringupStage", stage)
 
-    tokens = [word.partition("=")[2] for word in boot_args.split()
-              if word.startswith("iggt-bringup=")] if isinstance(boot_args, str) else []
+    args = boot_args.split() if isinstance(boot_args, str) else []
+    tokens = [word.partition("=")[2] for word in args if word.startswith("iggt-bringup=")]
     if len(tokens) != 1 or tokens[0] not in ("1", "2", "3", "4", "5"):
         check(report, "running boot argument", "INCOMPLETE", tokens,
               "one decimal iggt-bringup=1..5 token")
@@ -112,6 +112,52 @@ def assess(entries, boot_args, stage):
         if key.endswith("Quarantined") or key in ("GTQueueFaulted", "GTIrqRestoreMismatch"):
             property_equals(report, properties, key, False)
 
+    cache = [word.partition("=")[2] for word in args if word.startswith("iggt-experimental-cache=")]
+    experimental = cache in (["1"], ["2"])
+    runtime = [word.partition("=")[2] for word in args if word.startswith("iggt-experimental-runtime=")]
+    runtime_requested = runtime == ["1"] and stage == 3 and cache == ["2"]
+    if runtime and runtime != ["0"]:
+        check(report, "experimental runtime boot argument", "PASS" if runtime_requested else "FAIL",
+              runtime, "one token set to 1 with stage 3 and experimental cache mode 2")
+    if runtime_requested:
+        property_equals(report, properties, "GTExperimentalRuntimeRequested", True)
+        property_equals(report, properties, "GTExperimentalRuntimeReleased", True)
+        property_equals(report, properties, "GTTeardownState", "released")
+        count = properties.get("GTExperimentalRuntimeSubmissions")
+        status = "INCOMPLETE" if type(count) is not int else "PASS" if count >= 2 else "FAIL"
+        check(report, "GTExperimentalRuntimeSubmissions", status, count, "at least two retired client submissions")
+    elif properties.get("GTExperimentalRuntimeRequested") is True:
+        check(report, "experimental runtime boot argument", "FAIL", runtime,
+              "one token set to 1 when the driver reports requesting the runtime window")
+    pixel_proof = [word.partition("=")[2] for word in args if word.startswith("iggt-scanout-verify=")]
+    if pixel_proof and pixel_proof != ["0"]:
+        requested = pixel_proof == ["1"] and stage == 4 and cache == ["2"]
+        check(report, "scanout pixel proof boot argument", "PASS" if requested else "FAIL",
+              pixel_proof, "one token set to 1 with stage 4 and experimental cache mode 2")
+        if requested:
+            for key in ("GTScanoutPixelProofRequested", "GTScanoutPixelProofPassed",
+                        "GTScanoutPixelProofBorderStable", "GTScanoutPixelProofMappingCurrentAtRead",
+                        "GTScanoutPixelProofWhiteAttempted"):
+                property_equals(report, properties, key, True)
+            for key in ("GTScanoutPixelProofExpectedPixels", "GTScanoutPixelProofSentinelMatches",
+                        "GTScanoutPixelProofWhiteMatches"):
+                property_equals(report, properties, key, 128 * 128)
+    elif properties.get("GTScanoutPixelProofRequested") is True:
+        check(report, "scanout pixel proof boot argument", "FAIL", pixel_proof,
+              "one token set to 1 when the driver reports requesting proof")
+    if cache and cache != ["0"]:
+        supported = (cache == ["1"] and stage == 2) or (cache == ["2"] and stage in (2, 3, 4))
+        check(report, "experimental cache mode", "PASS" if supported else "FAIL", cache,
+              "mode 1 for stage 2 or mode 2 for stages 2 through 4")
+    if experimental:
+        property_equals(report, properties, "GTExperimentalCacheMode", int(cache[0]))
+        for key in ("GTExperimentalCacheGtIdle", "GTExperimentalCacheBootstrapped",
+                    "GTExperimentalCacheRestored", "GTBringupDmaIdentityVerified",
+                    "GTBringupForcewakeReleaseVerified"):
+            property_equals(report, properties, key, True)
+        property_equals(report, properties, "GTExperimentalCachePendingRestoreMask", 0)
+        if stage >= 3 and not runtime_requested:
+            property_equals(report, properties, "GTExperimentalCacheOneShotReleased", True)
     property_equals(report, properties, "GTBlitterCopyCompleted", stage >= 3)
     if stage >= 2:
         property_equals(report, properties, "GTBringupMocsCaptureVerdict", 1)
@@ -128,8 +174,10 @@ def assess(entries, boot_args, stage):
             property_equals(report, properties, key, True)
         property_equals(report, properties, "GTBringupCsbWaitVerdict", 1)
     if stage == 4:
-        property_equals(report, properties, "GTScanoutMapped", True)
-        property_equals(report, properties, "GTScanoutMappingCurrent", True)
+        if experimental:
+            property_equals(report, properties, "GTExperimentalCacheScanoutVerifiedAtFill", True)
+        property_equals(report, properties, "GTScanoutMapped", not experimental)
+        property_equals(report, properties, "GTScanoutMappingCurrent", not experimental)
         property_equals(report, properties, "GTScanoutLiveVerdict", 1)
         property_equals(report, properties, "GTScanoutFillCompleted", True)
         property_equals(report, properties, "GTScanoutFillIOReturn", 0)

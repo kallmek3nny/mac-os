@@ -28,6 +28,11 @@
 //  DOCUMENTED, not yet measured on this hardware.
 //
 #define IG_PLANE_STRIDE_UNIT_LINEAR_DOCUMENTED  64u
+//  Since 2026-12-03 the DECODER knows the same fact (igFbStrideUnit() in
+//  IntelFramebuffer.hpp). Two spellings of one unit drift; this pins them.
+static_assert(IG_PLANE_STRIDE_UNIT_LINEAR_DOCUMENTED ==
+                  IG_FB_STRIDE_UNIT_LINEAR_DOCUMENTED,
+              "the linear stride unit a sink is programmed with is the one it is decoded with");
 
 //  Surface base must be page aligned: PLANE_SURF drops the low 12 bits.
 #define IG_PLANE_SURF_ALIGN                0x1000u

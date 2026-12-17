@@ -20,4 +20,14 @@ kern_return_t IOServiceClose(io_connect_t connection);
 kern_return_t IOConnectCallStructMethod(io_connect_t connection,unsigned int selector,
                                         const void *input,std::size_t inputSize,
                                         void *output,std::size_t *outputSize);
+// Shadow back-buffer mapping (iggt-blit --backbuffer-demo). Same shapes as the
+// LP64 declarations in Apple's IOKitLib.h.
+typedef unsigned long long mach_vm_address_t;
+typedef unsigned long long mach_vm_size_t;
+static const unsigned int kIOMapAnywhere=0x00000001u;
+kern_return_t IOConnectMapMemory64(io_connect_t connection,unsigned int memoryType,
+                                   task_port_t intoTask,mach_vm_address_t *atAddress,
+                                   mach_vm_size_t *ofSize,unsigned int options);
+kern_return_t IOConnectUnmapMemory64(io_connect_t connection,unsigned int memoryType,
+                                     task_port_t fromTask,mach_vm_address_t atAddress);
 #endif

@@ -229,13 +229,58 @@ static void testStride(void)
 {
     section("PLANE_STRIDE, 128-byte unit derived 2026-08-16");
 
-    checkU32("observed stride bytes", igFbStrideBytes(0x0000003Cu), 7680u);
-    checkU32("one unit",              igFbStrideBytes(0x00000001u), 128u);
-    checkU32("zero",                  igFbStrideBytes(0x00000000u), 0u);
+    //  The plane the unit was derived from: CTL 0x82009000, Tile Y. Since
+    //  2026-12-03 the decoder takes the CTL, because the unit is a property of
+    //  the plane's tiling and not of the register.
+    const IGFB32 tileY = 0x82009000u;
+    checkU32("observed stride bytes", igFbStrideBytes(tileY, 0x0000003Cu), 7680u);
+    checkU32("one unit",              igFbStrideBytes(tileY, 0x00000001u), 128u);
+    checkU32("zero",                  igFbStrideBytes(tileY, 0x00000000u), 0u);
     //  bit 12 is the far side of the 12-bit field.
-    checkU32("bit 12 excluded",       igFbStrideBytes(0x00001000u), 0u);
-    checkU32("full field",            igFbStrideBytes(0x00000FFFu), 524160u);
-    checkU32("high bits ignored",     igFbStrideBytes(0xFFFFF03Cu), 7680u);
+    checkU32("bit 12 excluded",       igFbStrideBytes(tileY, 0x00001000u), 0u);
+    checkU32("full field",            igFbStrideBytes(tileY, 0x00000FFFu), 524160u);
+    checkU32("high bits ignored",     igFbStrideBytes(tileY, 0xFFFFF03Cu), 7680u);
+
+    section("PLANE_STRIDE, the unit follows PLANE_CTL tiling (2026-12-03)");
+
+    //  Bare literals throughout. A LINEAR plane counts 64-byte chunks: the
+    //  firmware's linear 1920x1080x32 plane holds 120, and 120 * 64 == 7680.
+    //  With one 128 unit for every tiling this decoded to 15360 -- a doubled
+    //  pitch and a doubled extent on every plane stage 4 accepts.
+    const IGFB32 linear = 0x84000000u;   // enabled, XRGB_8888, tiling 0
+    const IGFB32 tileX  = 0x84000400u;   // tiling field (12:10) == 1
+    const IGFB32 tile4  = 0x84001400u;   // tiling field == 5 (Yf / Tile4)
+    checkU32("linear tiling code", igFbTiling(linear), 0u);
+    checkU32("X tiling code",      igFbTiling(tileX), 1u);
+    checkU32("Y tiling code",      igFbTiling(tileY), 4u);
+    checkU32("Tile4 tiling code",  igFbTiling(tile4), 5u);
+    checkU32("linear unit is 64",  igFbStrideUnit(linear), 64u);
+    checkU32("X unit is 512",      igFbStrideUnit(tileX), 512u);
+    checkU32("Y unit is 128",      igFbStrideUnit(tileY), 128u);
+    checkU32("unnamed tilings keep the measured unit", igFbStrideUnit(tile4), 128u);
+    checkU32("linear 1920x4 row: field 120", igFbStrideBytes(linear, 120u), 7680u);
+    checkU32("linear one unit",              igFbStrideBytes(linear, 1u), 64u);
+    checkU32("linear full field",            igFbStrideBytes(linear, 0x00000FFFu), 262080u);
+    checkU32("linear bit 12 excluded",       igFbStrideBytes(linear, 0x00001000u), 0u);
+    checkU32("X-tiled 1920x4 row: field 15", igFbStrideBytes(tileX, 15u), 7680u);
+    checkU32("X full field",                 igFbStrideBytes(tileX, 0x00000FFFu), 2096640u);
+    //  The defect, pinned from the other side: the SAME field means twice as
+    //  many bytes on a Tile-Y plane, so a decoder that ignores CTL is wrong for
+    //  one of the two no matter which unit it picks.
+    checkU32("field 120 on Tile Y is 15360", igFbStrideBytes(tileY, 120u), 15360u);
+    checkU32("field 60 on a linear plane is 3840", igFbStrideBytes(linear, 60u), 3840u);
+    //  Only the tiling field selects the unit: format, enable and the
+    //  compression bit do not.
+    checkU32("format bits do not change the unit", igFbStrideUnit(0x82000000u), 64u);
+    checkU32("a disabled linear plane still decodes", igFbStrideUnit(0x04000000u), 64u);
+    checkU32("compression alone is not a tiling", igFbStrideUnit(0x84008000u), 64u);
+    //  And the consumer: a linear plane whose stride field is the tight value
+    //  inherits, while the Tile-Y field value on a linear plane is SHORT of
+    //  the row and is refused (verdict 4 == IG_FB_INHERIT_STRIDE).
+    checkU32("linear plane, field 120, inherits",
+             igFbInheritable(linear, 120u, 0x0437077Fu), 0u);
+    checkU32("linear plane, field 60, is short of the row",
+             igFbInheritable(linear, 60u, 0x0437077Fu), 4u);
 
     //  A 64-byte unit is refuted by the same measurement: it would describe a
     //  960-pixel row on a lit 1920-pixel panel.
@@ -312,19 +357,27 @@ static void testSurfaceBytes(void)
 
     //  7680 * 1080 == 8294400.
     checkU32("observed surface bytes",
-             igFbSurfaceBytes(0x0000003Cu, 0x0437077Fu), 8294400u);
+             igFbSurfaceBytes(0x82009000u, 0x0000003Cu, 0x0437077Fu), 8294400u);
+    //  The same 1920x1080 surface as a LINEAR plane: field 120, 64-byte units.
+    checkU32("linear surface bytes",
+             igFbSurfaceBytes(0x84000000u, 120u, 0x0437077Fu), 8294400u);
+    checkU32("linear field 60 is half a surface, not a whole one",
+             igFbSurfaceBytes(0x84000000u, 60u, 0x0437077Fu), 4147200u);
     //  NOT width * bpp * height -- they coincide here only because the stride
     //  is tight, so a padded stride is checked too: 0x40 units == 8192 bytes.
     checkU32("padded stride is honoured",
-             igFbSurfaceBytes(0x00000040u, 0x0437077Fu), 8847360u);
+             igFbSurfaceBytes(0x82009000u, 0x00000040u, 0x0437077Fu), 8847360u);
     checkU32("zero stride refuses",
-             igFbSurfaceBytes(0x00000000u, 0x0437077Fu), 0u);
+             igFbSurfaceBytes(0x82009000u, 0x00000000u, 0x0437077Fu), 0u);
     //  Full 12-bit stride (524160) times 65536 rows overflows 32 bits and must
     //  refuse rather than wrap to a small plausible number.
     checkU32("overflow refuses",
-             igFbSurfaceBytes(0x00000FFFu, 0xFFFF0000u), 0u);
+             igFbSurfaceBytes(0x82009000u, 0x00000FFFu, 0xFFFF0000u), 0u);
+    //  The X unit is the largest (512): 2096640 * 65536 overflows too.
+    checkU32("overflow refuses on the widest unit",
+             igFbSurfaceBytes(0x84000400u, 0x00000FFFu, 0xFFFF0000u), 0u);
     checkU32("just under the ceiling",
-             igFbSurfaceBytes(0x00000001u, 0x00000000u), 128u);
+             igFbSurfaceBytes(0x82009000u, 0x00000001u, 0x00000000u), 128u);
 }
 
 //

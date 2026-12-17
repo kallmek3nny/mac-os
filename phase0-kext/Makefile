@@ -66,7 +66,7 @@ SOURCES      := NV3050Probe.cpp NVPeerMapperProbe.cpp NVGspQueueObserver.cpp \
 	NVGspRmImageStageService.cpp NVGspWprBootUcodeStageService.cpp NVGspWprMetaStageService.cpp \
 	NVVbiosCaptureService.cpp \
 	IntelDisplayProbe.cpp IntelFbPresentProbe.cpp IntelSinkCandidateService.cpp \
-	IntelGtProbe.cpp IntelGtBringup.cpp IntelGtBringupSurface.cpp IntelGtPersistentSurfaces.cpp IntelGtSurfaceStageService.cpp IntelGtFill.cpp IntelGtBlitUserClient.cpp IntelGtScanout.cpp
+	IntelGtProbe.cpp IntelGtBringup.cpp IntelGtBringupSurface.cpp IntelGtPersistentSurfaces.cpp IntelGtSurfaceStageService.cpp IntelGtFill.cpp IntelGtBlitUserClient.cpp IntelGtScanout.cpp IntelGtPresent.cpp
 OBJECTS      := $(SOURCES:%.cpp=$(BUILD_DIR)/%.o)
 
 #
@@ -79,6 +79,38 @@ OBJECTS      := $(SOURCES:%.cpp=$(BUILD_DIR)/%.o)
 #
 C_SOURCES    := NV3050Probe_info.c
 C_OBJECTS    := $(C_SOURCES:%.c=$(BUILD_DIR)/%.o)
+
+#
+# make gt-kext -- the Intel-GT-only bundle, build/IntelGtAccel.kext.
+#
+# OpenCore can only inject a kext whose OSBundleLibraries all live in the BOOT
+# kernel collection. com.apple.iokit.IOGraphicsFamily does not (measured on the
+# laptop, intel-handoff66.md), and exactly one translation unit in this tree
+# needs it: IntelFbPresentProbe.cpp, the IOFramebuffer subclass. The files
+# below are a CLOSED set -- they reference each other and nothing else in
+# SOURCES (measured with llvm-nm over a cross-compile of every object,
+# 2026-12-03) -- so they link into a bundle that depends on IOPCIFamily and the
+# KPIs only, which OpenCore can inject.
+#
+# The two bundles define the same IOKit classes (IntelGtBringup,
+# IntelGtBlitUserClient). NEVER enable both in one boot: the second to load is
+# refused for duplicate OSMetaClass names.
+#
+# tests/test_kext_gt_bundle.py pins: every GT_SOURCES entry is also in SOURCES,
+# no GT source includes an IOGraphicsFamily header, and IntelGtAccel-Info.plist
+# names neither IOGraphicsFamily nor any IOClass the six files do not register.
+#
+GT_KEXT_NAME   := IntelGtAccel
+GT_BUNDLE_ID   := local.nv3050.$(GT_KEXT_NAME)
+GT_VERSION     := 0.1.0
+GT_KEXT_BUNDLE := $(GT_KEXT_NAME).kext
+GT_BUILD_DIR   := $(BUILD_DIR)/gt
+GT_CONTENTS    := $(BUILD_DIR)/$(GT_KEXT_BUNDLE)/Contents
+GT_MACOS_DIR   := $(GT_CONTENTS)/MacOS
+GT_SOURCES     := IntelGtBringup.cpp IntelGtBringupSurface.cpp IntelGtPersistentSurfaces.cpp \
+	IntelGtFill.cpp IntelGtBlitUserClient.cpp IntelGtScanout.cpp IntelGtPresent.cpp
+GT_OBJECTS     := $(GT_SOURCES:%.cpp=$(BUILD_DIR)/%.o)
+GT_INFO_OBJECT := $(GT_BUILD_DIR)/$(GT_KEXT_NAME)_info.o
 
 # Capture the RTX 3050 VBIOS independently of the combined driver. This
 # bundle has no framebuffer dependency and does not include NV3050Probe,
@@ -268,6 +300,35 @@ $(BUILD_DIR)/%.o: %.c
 
 -include $(OBJECTS:.o=.d)
 -include $(C_OBJECTS:.o=.d)
+
+#
+# The GT-only bundle. Reuses the SAME object files as the full bundle for the
+# six shared translation units (one compile, two links) and compiles the
+# kmod_info record a second time under its own identity, because the record's
+# name must equal the bundle's CFBundleIdentifier.
+#
+.PHONY: gt-kext
+gt-kext: $(BUILD_DIR)/$(GT_KEXT_BUNDLE)
+
+$(BUILD_DIR)/$(GT_KEXT_BUNDLE): $(GT_MACOS_DIR)/$(GT_KEXT_NAME) $(GT_CONTENTS)/Info.plist
+	@echo "built $@"
+	@echo "*** OpenCore-injectable: depends on IOPCIFamily + KPIs only. ***"
+	@echo "*** Do NOT enable together with $(KEXT_BUNDLE) (duplicate classes). ***"
+
+$(GT_INFO_OBJECT): NV3050Probe_info.c Makefile
+	@mkdir -p $(GT_BUILD_DIR)
+	$(CC) $(CFLAGS) -DKEXT_BUNDLE_ID=$(GT_BUNDLE_ID) \
+		'-DKEXT_BUNDLE_VERSION="$(GT_VERSION)"' -c $< -o $@
+
+$(GT_MACOS_DIR)/$(GT_KEXT_NAME): $(GT_OBJECTS) $(GT_INFO_OBJECT)
+	@mkdir -p $(GT_MACOS_DIR)
+	$(CXX) $(LDFLAGS) -o $@ $(GT_OBJECTS) $(GT_INFO_OBJECT)
+	$(call check-loadable,$@)
+
+$(GT_CONTENTS)/Info.plist: IntelGtAccel-Info.plist Makefile
+	@mkdir -p $(GT_CONTENTS)
+	plutil -convert xml1 -o $@ $<
+	@plutil -lint $@
 
 .PHONY: nv-vbios-kext
 nv-vbios-kext: $(NV_VBIOS_EXECUTABLE) $(NV_VBIOS_CONTENTS)/Info.plist

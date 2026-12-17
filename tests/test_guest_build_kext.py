@@ -694,11 +694,7 @@ class RealPayloadTests(unittest.TestCase):
 
 
 REBUILD = ("rebuild it:\n"
-           "    tar -cf build-payload/kext-src.tar --exclude=build phase0-kext\n"
-           "    cp tools/guest-build-kext.sh build-payload/\n"
-           "    python tools/deliver-via-cd.py --add build-payload/kext-src.tar"
-           " --add build-payload/guest-build-kext.sh"
-           " --out build-payload/step7-payload.iso --vol-ident PAYLOAD --no-vmx")
+           "    python tools/build-step7-payload.py")
 
 
 class PayloadFreshnessTests(unittest.TestCase):
@@ -737,12 +733,15 @@ class PayloadFreshnessTests(unittest.TestCase):
         """Every file under phase0-kext/ except build/, as tar member names.
 
         Walked, not listed. ``build/`` is pruned in place rather than filtered
-        afterwards so a large host build tree is never read.
+        afterwards so a large host build tree is never read. Workspace backup
+        files are excluded because they are recovery copies rather than source.
         """
         found = {}
         for root, dirs, files in os.walk(self.KEXT):
             dirs[:] = [d for d in dirs if d != "build"]
             for name in files:
+                if ".bak-" in name:
+                    continue
                 full = os.path.join(root, name)
                 rel = os.path.relpath(full, _REPO).replace(os.sep, "/")
                 found[rel] = full

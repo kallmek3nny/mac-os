@@ -57,9 +57,9 @@ static inline IGU32 igGtPpgttPageOffset(IGU64 va)
 //   GEN12_PPGTT_PTE_PAT1    bit 4
 //   GEN12_PPGTT_PTE_PAT2    bit 7
 //
-// IntelGtBringup deliberately asks IODMACommand for a 46-bit mapping.  The
-// address ceiling below is therefore a DRIVER POLICY that matches that DMA
-// contract, not a claim that every Gen12 PPGTT implementation has this limit.
+// The generic encoder can represent 46-bit server addresses. The Tiger
+// Lake client target separately enforces HAW=39 before publishing a mapping
+// (Intel Tiger Lake PRM vol. 6 rev. 2, pp. 25, 30–36).
 // ---------------------------------------------------------------------------
 #define IG_GTPG_ENTRY_PRESENT_I915_0x1         0x1ull
 #define IG_GTPG_ENTRY_RW_I915_0x2              0x2ull
@@ -68,6 +68,8 @@ static inline IGU32 igGtPpgttPageOffset(IGU64 va)
 #define IG_GTPG_PAT2_I915_0x80                 0x80ull
 #define IG_GTPG_PAT_INDEX_COUNT_I915_8         8u
 #define IG_GTPG_DMA_ADDR_MASK_POLICY_46        0x00003FFFFFFFF000ull
+constexpr IGU32 IGGtTigerLakeClientAddressBits = 39u;
+constexpr IGU64 IGGtTigerLakeClientPageMask = (1ull<<IGGtTigerLakeClientAddressBits)-4096ull;
 #define IG_GTPG_ENTRY_INVALID                  0ull
 #define IG_GTPG_PAT_INVALID                    0xFFFFFFFFFFFFFFFFull
 
@@ -77,6 +79,12 @@ static inline bool igGtPpgttPageAddressOk(IGU64 address)
         return false;
     }
     return address <= IG_GTPG_DMA_ADDR_MASK_POLICY_46;
+}
+
+static inline bool igGtTigerLakeClientDmaRangeOk(IGU64 base, IGU64 bytes)
+{
+    const IGU64 limit=IGGtTigerLakeClientPageMask+4096ull;
+    return bytes!=0 && bytes<=limit && !(base & 4095ull) && base<=limit-bytes;
 }
 
 static inline bool igGtPpgttPatIndexOk(IGU32 patIndex)

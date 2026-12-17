@@ -65,16 +65,16 @@ static void testBcsDescriptor(void)
     std::printf("\n2. Tiger Lake BCS0 descriptor\n");
     checkU64("legacy64 first restore",
              igGtLrcBcs0Descriptor(0x1000ull, 1u, 3u, true),
-             0x200000200000111Dull);
+             0x600000200000111Dull);
     checkU64("legacy64 later restore",
              igGtLrcBcs0Descriptor(0x1000ull, 1u, 3u, false),
-             0x2000002000001119ull);
+             0x6000002000001119ull);
     checkU64("legacy32 first restore",
              igGtLrcBcs0Descriptor(0x1000ull, 1u, 1u, true),
-             0x200000200000110Dull);
+             0x600000200000110Dull);
     checkU64("largest LRCA/id",
              igGtLrcBcs0Descriptor(0xFFFFF000ull, 0x7FFu, 3u, true),
-             0x2000FFE0FFFFF11Dull);
+             0x6000FFE0FFFFF11Dull);
     checkU64("mode 2 refused",
              igGtLrcBcs0Descriptor(0x1000ull, 1u, 2u, true), 0ull);
     checkU64("unaligned LRCA refused",
@@ -84,7 +84,11 @@ static void testBcsDescriptor(void)
 
     const IGU64 desc = igGtLrcBcs0Descriptor(0x1000ull, 1u, 3u, true);
     checkU32("descriptor low dword", igGtxDescriptorLow(desc), 0x0000111Du);
-    checkU32("descriptor high carries BCS class", igGtxDescriptorHigh(desc), 0x20000020u);
+    checkU32("descriptor high carries BCS class", igGtxDescriptorHigh(desc), 0x60000020u);
+    //  Bits 63:61 of the descriptor are the HARDWARE engine class. COPY is 3
+    //  (intel_engine_types.h:34); 1 is the uAPI number and names video decode.
+    checkU32("class field is hardware COPY_ENGINE_CLASS", (IGU32)(desc >> 61), 3u);
+    checkU32("class constant is 3", IG_GTLRC_BCS_CLASS_I915_3, 3u);
 }
 
 static void testFirstBlock(void)

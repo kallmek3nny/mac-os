@@ -46,9 +46,20 @@
 //  does for a kext. __kernel_ptr_semantics is an annotation and is left out.
 //
 //  NARROWER: the 3-argument initWithTask overload, the KERNEL_PRIVATE
-//  IOUserClient2022 subclass, clientMemoryForType, the async-reference helpers
-//  and the rest of the class are not declared. phase0-kext overrides or calls
-//  only the members below.
+//  IOUserClient2022 subclass, the async-reference helpers and the rest of the
+//  class are not declared. phase0-kext overrides or calls only the members
+//  below.
+//
+//  clientMemoryForType was in that list until 2026-12-03. IntelGtBlitUserClient
+//  now overrides it for the shadow back buffer (IGGT_BACKBUFFER_MEMORY_TYPE),
+//  and an `override` on a member the shim does not declare is an error here
+//  that Apple's header would not give. Apple, under public: in class
+//  IOUserClient:
+//
+//      // memory will be released by user client when last map is destroyed
+//      virtual IOReturn clientMemoryForType( UInt32 type,
+//          IOOptionBits * options,
+//          IOMemoryDescriptor ** memory );
 //
 
 #ifndef NVSHIM_IOKIT_IOUSERCLIENT_H
@@ -152,6 +163,9 @@ public:
 
     virtual IOReturn clientClose(void);
     virtual IOReturn clientDied(void);
+
+    virtual IOReturn clientMemoryForType(UInt32 type, IOOptionBits *options,
+                                         IOMemoryDescriptor **memory);
 
     MIG_SERVER_ROUTINE virtual IOReturn
     externalMethod(UInt32 selector, IOExternalMethodArguments *arguments,

@@ -61,9 +61,43 @@ superseded banner explaining what actually blocked it — not the CD delivery
 channel every card was built around, but the guest having no toolchain at all.
 Do not open a card assuming its premise still holds.
 
-- `intel-handoff66.md` — latest Intel continuation: native macOS SSH and live
+- [Intel handoff 85](obsidian://open?path=D%3A%5Cnerd%20shit%5Cother%20projects%5Cvault%5Ccodex%5CProjects%5Cmac-os%5CIntel-RCS-3D-and-Metal%5C2026-12-09%20Intel%20handoff%2085%20QuartzCore%20CA%20OGL%20MetalContext%20Liquid%20Glass%20CABackdropLayer%20and%20WindowServer%20roadmap.md) records live Tiger Lake silicon rendering of Apple's real `QuartzCore` desktop compositor (`CARenderer` with `CABackdropLayer` Liquid Glass frosted blur, 4-pass GPU drop shadows, anti-aliased 24px rounded corners, zero-copy `CGImage` textures, `31` of `31` SkyLight and `175` of `180` QuartzCore shaders), fixes for `loginwindow` `MTLPixelFormatStencil8` pinwheel and `iconservicesagent` `GPUStartTime`, and the `IOAccelFindAccelerator` (`IOAccelTypes` and `IOAccelIndex`) roadmap for `WindowServer`.
+- [Intel handoff 84](obsidian://open?path=D%3A%5Cnerd%20shit%5Cother%20projects%5Cvault%5Ccodex%5CProjects%5Cmac-os%5CIntel-RCS-3D-and-Metal%5C2026-12-09%20Intel%20handoff%2084%20Persistent%20System-Wide%20Metal%20v3%20metallib%20LLVM%20AIR%20compiler%20and%20all-5-frameworks%20live%20silicon%20pass.md) records Persistent System-Wide Full Metal v3: zero-timeout multi-client kext (`16` isolated `24 MiB` `1080p` PPGTT arenas), in-process Apple `.metallib` + LLVM AIR bitcode to Tiger Lake `12p1` compiler (`1,236` of `1,239` shipping Tahoe CoreImage and SceneKit functions + live `1,024` bit-exact silicon lanes), `MTLCopyDeviceForRegistryID` (`_deviceWrapper`), full `MTLLibrarySPI`, `MTLFunctionSPI`, and `MTLComputePipelineStateSPI` conformance, and live `0`-crash verification across `RenderBox`, `VFX`, `CoreImage`, `SceneKit`, and `QuartzCore`.
+- [Intel handoff 83](obsidian://open?path=D%3A%5Cnerd%20shit%5Cother%20projects%5Cvault%5Ccodex%5CProjects%5Cmac-os%5CIntel-RCS-3D-and-Metal%5C2026-12-09%20Intel%20handoff%2083%20System-wide%20Full%20Metal%201080p%20per-client%20PPGTT%20CAMetalLayer%20and%20100pct%20MTLDeviceSPI.md) records System-Wide Full Metal v2: per-client isolated `24 MiB` `1920x1080` PPGTT arenas (`pd[16..27]`), persistent non-root multi-client mode (`iggt-full-metal-multi=1`), full `MTLDevice` (`137`) + `MTLDeviceSPI` (`427`) conformance, native QuartzCore `CAMetalLayer` + `NSWindow` interactive app, and two-step safe `/Users/kenny/iggt-system-metal` activation.
+- [Intel handoff 82](obsidian://open?path=D%3A%5Cnerd%20shit%5Cother%20projects%5Cvault%5Ccodex%5CProjects%5Cmac-os%5CIntel-RCS-3D-and-Metal%5C2026-12-09%20Intel%20handoff%2082%20Tiger%20Lake%20Full%20Metal%20MSL%20compiler%20720p%20HD%20and%20unified%20compute.md) records Tiger Lake Full Metal v1 physical silicon PASS: in-process MSL-to-GEN12 (`12p1`) shader compiler via `libiga_s64.a`, `1,024/1,024` custom MSL compute, `1280x720` custom MSL Mandelbrot + `IOSurface`, and 240 live `1280x720` Plasma/Wave/Phong 3D frames on eDP.
+- [Intel handoff 81](obsidian://open?path=D%3A%5Cnerd%20shit%5Cother%20projects%5Cvault%5Ccodex%5CProjects%5Cmac-os%5C2026-12-09%20Intel%20handoff%2081%20Live%20on-screen%20256x256%20Metal%203D%20cube%20candidate.md) records the physical silicon PASS of the live on-screen spinning 3D Metal cube (`181` RCS0 submissions: `256x256` offscreen pass plus `180` dual-subpass `512x512` direct-to-scanout `presentDrawable:` frames on `1920x1080` eDP at `4.64 ms` avg / `216 FPS` unpaced peak, `0` crashes, clean RCS release).
+- [Intel handoff 80](obsidian://open?path=D%3A%5Cnerd%20shit%5Cother%20projects%5Cvault%5Ccodex%5CProjects%5Cmac-os%5C2026-12-09%20Intel%20handoff%2080%20Metal%20RCS%20RGB%20pass%20and%203D%20render%20pipeline.md) records the physical silicon Metal smooth-RGB GPU triangle pass and the verified 7-pass Tiger Lake RCS 3D render-pass kext/Metal pipeline (`MTLBlitCommandEncoder`, depth, MVP, blending, 2D/lit textures, indexed 3D cube, Z-prepass, wireframe).
+- [Intel handoff 79](obsidian://open?path=D%3A%5Cnerd%20shit%5Cother%20projects%5Cvault%5Ccodex%5CProjects%5Cmac-os%5C2026-12-09%20Intel%20handoff%2079%20RCS%20triangle%20physical%20pass%20and%20Metal%20RGB%20path.md) records the physical silicon fixed-red RCS triangle pass and staged Metal smooth-RGB triangle candidate.
+- [Intel handoff 78](obsidian://open?path=D%3A%5Cnerd%20shit%5Cother%20projects%5Cvault%5Ccodex%5CProjects%5Cmac-os%5C2026-12-09%20Intel%20handoff%2078%20RCS%20triangle%20candidate%20build.md) records the isolated RCS triangle candidate build, Mesa 25.2.0 verification, and safe wrapper staging.
+- [Intel handoff 76](obsidian://open?path=D%3A%5Cnerd%20shit%5Cother%20projects%5Cvault%5Ccodex%5CProjects%5Cmac-os%5C2026-12-07%20Intel%20handoff%2076%20RCS%203D%20preamble.md) records the host-verified Tiger Lake 3D entry sequence and the remaining work for GPU shader execution.
+- [macOS crash capture](obsidian://open?path=D%3A%5Cnerd%20shit%5Cother%20projects%5Cvault%5Ccodex%5CProjects%5Cmac-os%5C2026-12-07%20Intel%20Metal%20crash%20capture.md) records the tested `.ips` capture and process sampling for the isolated triangle probe.
+- `intel-handoff75.md` — earlier Intel continuation (2026-12-07): bounded Metal
+  triangle API path with native tests. BCS-backed physical probe staged, host rasterization disclosed.
+- `intel-handoff74.md` — earlier Intel continuation (2026-12-06): offscreen Metal
+  clear passed on the laptop with 2,438 exact BGRA8 pixels and four retired BCS submissions.
+- `intel-handoff73.md` — earlier Intel continuation (2026-12-06): counted
+  compute and absolute-value shader passed on the laptop with 401 correct results and seven GPU jobs.
+- `intel-handoff72.md` — earlier Intel continuation (2026-12-06): identified
+  crashing Metal calls, restored process-local discovery, and verified bounded dispatch changes with a mock transport.
+- `intel-handoff71.md` — earlier Intel continuation (2026-12-06): installed
+  Metal plugin returned 576 correct GPU results. Login session crash captured and Stage 1 recovery verified.
+- `intel-handoff70.md` — physical public-API Metal compute run with process-local
+  discovery, 576 matching squares, and verified RCS release.
+- `intel-handoff69.md` — earlier Intel continuation (2026-12-05): candidate v2
+  reached the RCS doorbell but its fence timed out; Stage 1 EFI recovery is
+  staged, with the recovery reboot pending operator confirmation.
+- `intel-handoff68.md` — previous Intel continuation (2026-12-05): physical
+  laptop cache, copy/fill, and quiet scanout evidence, verified stage 1 recovery,
+  and the first render/Metal milestones. Links to `INTEL-GT-EXPERIMENTAL-CACHE.md`.
+- `intel-handoff67.md` — earlier Intel continuation (2026-12-03, written without
+  hardware access): the measured cause of OpenCore's "Invalid Parameter" (every
+  bundle lacked a `kmod_info` record) and its fix, the OpenCore-injectable
+  GT-only bundle (`make gt-kext`), `tools/check-kext-macho.py` to check a built
+  bundle before booting it, six pre-hardware defects an i915 audit found in the
+  stage 2-4 path, and the new stage-4 GPU present path (selectors 8-11).
+- `intel-handoff66.md` — earlier Intel continuation: native macOS SSH and live
   peripheral evidence; measured touchpad cache bug and initial GPU loader failures.
-- `intel-handoff65.md` — earlier Intel continuation: setup saved for kenny;
+- `intel-handoff65.md` — earlier Intel continuation: setup saved for user;
   measured ALC897 and installed/verified the peripheral EFI, first test boot pending.
 - `intel-handoff64.md` — earlier Intel continuation: complete peripheral test
   bundle ready, Bluetooth built, exact 25G342 KDK/symbol evidence recorded.
@@ -336,7 +370,7 @@ Do not open a card assuming its premise still holds.
   `phase0-kext/` byte-identical, FORTY SECOND image still current. §0 is the same
   finding as handoff31's arrived at one session later and it is worth knowing
   before anybody "makes an IOFramebuffer" a third time: **one already exists** —
-  `IntelFbPresentProbe`, wired into `SOURCES`, `Info.plist`,
+  `IntelFbPresentProbe`, wired into `SOURCES`, `phase0-kext/Info.plist`,
   `tests/kextshim/IOKit/graphics/IOFramebuffer.h`, with eleven overrides, a
   `presentable()` guard and a shape gate over it. Grep the tree before building
   the thing the tree already has.
@@ -477,7 +511,9 @@ Do not open a card assuming its premise still holds.
   time-critical rather than important: attaching an external display BEFORE the
   one boot makes Q3 answerable on a second pipe and converts several policy
   constants into measurements, and it cannot be done afterwards.
-- `3050-handoff53.md` — latest NVIDIA continuation: executable bootstrap tail,
+- `3050-handoff57.md` — latest NVIDIA continuation: read-only normal-boot
+  prefix reports the first FWSEC write before any callback or MMIO.
+- `3050-handoff53.md` — earlier NVIDIA continuation: executable bootstrap tail,
   source-correct 610 transport, and callback-validated init-done reception.
 - `3050-handoff52.md` — earlier NVIDIA continuation: the bounded normal-boot
   prefix coordinates FWSEC, GSP preparation and SEC2 with preflight/retention.

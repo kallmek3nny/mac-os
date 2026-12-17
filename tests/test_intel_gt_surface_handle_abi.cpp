@@ -31,7 +31,9 @@ static void checkTransportRefusal(const char *why,unsigned int selector,
 static void testTransport()
 {
     const struct { unsigned int selector,input,output; } methods[]={
-        {0,65552,65536},{1,20,65536},{2,16,8},{3,8,8},{4,16,8},{5,16,8},{6,24,8},{7,65564,8}
+        {0,65552,65536},{1,20,65536},{2,16,8},{3,8,8},{4,16,8},{5,16,8},{6,24,8},{7,65564,8},
+        // GPU present path (IntelGtPresent.cpp): scroll, back-buffer open/flush/close.
+        {8,32,8},{9,8,16},{10,24,8},{11,8,8}
     };
     for (const auto &method:methods) {
         const bool inDescriptor=method.input>4096;
@@ -77,7 +79,19 @@ static void testTransport()
     b.outputDescriptorBytes=0; b.outputDescriptorCapacity=0; b.outputInlineBytes=65536;
     checkTransportRefusal("large response cannot pretend to be in-band",0,b);
     b=copyTransport();
-    checkTransportRefusal("unknown selector rejected",8,b);
+    // The first selector past the table. This read 8 until selectors 8-11
+    // existed; a literal would then have been refused for its SIZE, not for
+    // being unknown, and the check would have kept passing while testing
+    // nothing. IGGT_SELECTOR_COUNT moves with the table.
+    checkTransportRefusal("unknown selector rejected",IGGT_SELECTOR_COUNT,b);
+    for (unsigned int selector=0; selector<IGGT_SELECTOR_COUNT; ++selector) {
+        IGGtBlitMethodShape known={};
+        checkTrue(igGtBlitMethodShape(selector,&known),"every selector below the count has a shape");
+    }
+    IGGtBlitMethodShape untouched={0x1111u,0x2222u};
+    checkTrue(!igGtBlitMethodShape(IGGT_SELECTOR_COUNT,&untouched),"the count itself has no shape");
+    checkTrue(untouched.inputBytes==0x1111u && untouched.outputBytes==0x2222u,
+              "an unknown selector leaves the shape untouched");
     checkTransportRefusal("maximal selector rejected",0xffffffffu,b);
     checkTrue(!igGtBlitTransportPlan(0,nullptr,&shape),"null transport description rejected");
     checkTrue(!igGtBlitTransportPlan(0,&b,nullptr),"null shape output rejected");
@@ -101,6 +115,47 @@ int main()
     checkTrue(IGGT_SCANOUT_COPY32_SELECTOR==7,"scanout upload selector is fixed");
     checkTrue(offsetof(IgGtScanoutCopy32Request,pixels)==28,"upload pixels follow seven fixed dwords");
     checkTrue(sizeof(IgGtScanoutCopy32Response)==8,"upload response has no address or pixel buffer");
+
+    // GPU present path: selectors, sizes and every field offset.
+    checkTrue(IGGT_SCANOUT_SCROLL32_SELECTOR==8,"scroll selector is fixed");
+    checkTrue(IGGT_BACKBUFFER_OPEN_SELECTOR==9,"back-buffer open selector is fixed");
+    checkTrue(IGGT_BACKBUFFER_FLUSH32_SELECTOR==10,"back-buffer flush selector is fixed");
+    checkTrue(IGGT_BACKBUFFER_CLOSE_SELECTOR==11,"back-buffer close selector is fixed");
+    checkTrue(IGGT_SELECTOR_COUNT==12,"selector count follows the last selector");
+    checkTrue(IGGT_PRESENT32_ABI_VERSION==1,"present ABI version is fixed");
+    checkTrue(IGGT_BACKBUFFER_MEMORY_TYPE==1u,"back-buffer memory type is fixed");
+    checkTrue(sizeof(IgGtScanoutScroll32Request)==32,"scroll request is eight dwords");
+    checkTrue(sizeof(IgGtScanoutScroll32Response)==8,"scroll response is two dwords");
+    checkTrue(offsetof(IgGtScanoutScroll32Request,srcX)==0,"scroll srcX at offset 0");
+    checkTrue(offsetof(IgGtScanoutScroll32Request,srcY)==4,"scroll srcY at offset 4");
+    checkTrue(offsetof(IgGtScanoutScroll32Request,dstX)==8,"scroll dstX at offset 8");
+    checkTrue(offsetof(IgGtScanoutScroll32Request,dstY)==12,"scroll dstY at offset 12");
+    checkTrue(offsetof(IgGtScanoutScroll32Request,width)==16,"scroll width at offset 16");
+    checkTrue(offsetof(IgGtScanoutScroll32Request,height)==20,"scroll height at offset 20");
+    checkTrue(offsetof(IgGtScanoutScroll32Request,reserved0)==24,"scroll reserved0 at offset 24");
+    checkTrue(offsetof(IgGtScanoutScroll32Request,reserved1)==28,"scroll reserved1 at offset 28");
+    checkTrue(offsetof(IgGtScanoutScroll32Response,completed)==0,"scroll completed at offset 0");
+    checkTrue(offsetof(IgGtScanoutScroll32Response,overlapped)==4,"scroll overlapped at offset 4");
+    checkTrue(sizeof(IgGtBackbufferOpenRequest)==8,"open request is two reserved dwords");
+    checkTrue(sizeof(IgGtBackbufferOpenResponse)==16,"open response is geometry only: no address");
+    checkTrue(offsetof(IgGtBackbufferOpenResponse,width)==0,"open width at offset 0");
+    checkTrue(offsetof(IgGtBackbufferOpenResponse,height)==4,"open height at offset 4");
+    checkTrue(offsetof(IgGtBackbufferOpenResponse,pitch)==8,"open pitch at offset 8");
+    checkTrue(offsetof(IgGtBackbufferOpenResponse,bytes)==12,"open bytes at offset 12");
+    checkTrue(sizeof(IgGtBackbufferFlush32Request)==24,"flush request is six dwords");
+    checkTrue(sizeof(IgGtBackbufferFlush32Response)==8,"flush response is two dwords");
+    checkTrue(offsetof(IgGtBackbufferFlush32Request,x)==0,"flush x at offset 0");
+    checkTrue(offsetof(IgGtBackbufferFlush32Request,y)==4,"flush y at offset 4");
+    checkTrue(offsetof(IgGtBackbufferFlush32Request,width)==8,"flush width at offset 8");
+    checkTrue(offsetof(IgGtBackbufferFlush32Request,height)==12,"flush height at offset 12");
+    checkTrue(offsetof(IgGtBackbufferFlush32Request,reserved0)==16,"flush reserved0 at offset 16");
+    checkTrue(offsetof(IgGtBackbufferFlush32Request,reserved1)==20,"flush reserved1 at offset 20");
+    checkTrue(offsetof(IgGtBackbufferFlush32Response,completed)==0,"flush completed at offset 0");
+    checkTrue(offsetof(IgGtBackbufferFlush32Response,reserved)==4,"flush reserved at offset 4");
+    checkTrue(sizeof(IgGtBackbufferCloseRequest)==8,"close request is two reserved dwords");
+    checkTrue(sizeof(IgGtBackbufferCloseResponse)==8,"close response is two dwords");
+    checkTrue(offsetof(IgGtBackbufferCloseResponse,released)==0,"close released at offset 0");
+    checkTrue(offsetof(IgGtBackbufferCloseResponse,reserved)==4,"close reserved at offset 4");
 
     checkTrue(sizeof(IgGtSurfaceAlloc32Request)==16,"alloc request is 16 bytes");
     checkTrue(sizeof(IgGtSurfaceAlloc32Response)==8,"alloc response is one opaque u64");

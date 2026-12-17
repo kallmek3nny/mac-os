@@ -89,6 +89,7 @@ DEFAULT_OUT_DIR = os.path.join(_REPO, "build-payload")
 # along, the guest's first `make` would find object files it did not produce and
 # either skip work or link against them.
 EXCLUDED_DIRS = ("build",)
+BACKUP_SUFFIX = ".bak-"
 
 DELIVER = os.path.join(_TOOLS, "deliver-via-cd.py")
 GUEST_SCRIPT = os.path.join(_TOOLS, SCRIPT_NAME)
@@ -113,6 +114,8 @@ def tree_members():
     for root, dirs, files in os.walk(root_dir):
         dirs[:] = [d for d in dirs if d not in EXCLUDED_DIRS]
         for name in files:
+            if BACKUP_SUFFIX in name:
+                continue
             full = os.path.join(root, name)
             rel = os.path.relpath(full, _REPO).replace(os.sep, "/")
             found.append((rel, full))

@@ -1,0 +1,22 @@
+CHANGES 2026-12-03 (cloud session, no hardware access)
+======================================================
+Apply: unzip this archive over the repository root (paths are repo-relative).
+Read first: intel-handoff67.md (Intel) and 3050-handoff54.md (NVIDIA).
+
+Nothing in this archive has run on the laptop. Verified here only by:
+  - cross-compiling all 23 kext translation units against real XNU headers
+    (clang + acidanthera/MacKernelSDK, -Werror) -- compile only, no link;
+  - 116/116 C++ host suites; Python gate 1962 tests with the same 22
+    redaction-caused failures the pristine archive has and no new ones;
+  - tools/check-registers.py 464/464; the kextshim syntax-gate commands for
+    all 19 gated shells.
+
+Next laptop attempt (details in intel-handoff67.md sections 4 and 8):
+  1. OpenCore: Kernel -> Quirks -> DisableIoMapper = true
+     (ioreg -l | grep -c AppleVTD must print 0).
+  2. In the build VM:  make clean && make gt-kext && make gt-blit-tool
+     The link must print "loadable: ... carries _kmod_info, __start, __stop".
+  3. On the host:  python tools/check-kext-macho.py IntelGtAccel.kext --opencore
+     Only a VERDICT: PASS bundle goes into EFI/OC/Kexts.
+  4. Inject IntelGtAccel.kext ONLY (not NV3050Probe.kext), boot iggt-bringup=1,
+     then 2, 3, 4. Do not set iggt-surface-install=1 yet.

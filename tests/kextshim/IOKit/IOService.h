@@ -142,6 +142,16 @@ public:
     static OSDictionary *serviceMatching(const char *className,
                                          OSDictionary *table = nullptr);
 
+    // Added 2026-12-03 for IntelGtBringup::dmaAddressSpaceProven(), which asks
+    // whether an AppleVTD service exists before programming any DMA address.
+    // Apple, public and static in class IOService:
+    //     static OSIterator * getMatchingServices( OSDictionary * matching );
+    // "An instance of an iterator over a set of IOService objects. To be
+    // released by the caller." (OSPtr<OSIterator> in newer SDKs; a raw pointer
+    // here, the same narrowing serviceMatching() above takes.) OSIterator is
+    // the shim's own class from IOKit/IORegistryEntry.h.
+    static OSIterator *getMatchingServices(OSDictionary *matching);
+
     virtual IOService *getProvider(void) const;
 
     //

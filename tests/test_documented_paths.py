@@ -119,6 +119,7 @@ DOCS = (
     "README.md",
     "PLAN.md",
     "HARDWARE.md",
+    "INTEL-GT-EXPERIMENTAL-CACHE.md",
     "PHASE4-GSP-BRINGUP.md",
     "PHASE1-GSP-NOTES.md",
     "PUBLISH-GSP-BRINGUP.md",

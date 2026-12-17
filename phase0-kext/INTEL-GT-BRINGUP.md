@@ -90,8 +90,40 @@ The source basis is recorded in `reference/i915/PROVENANCE.md`; the RCS and othe
 | 1 | Opens the 8086:9a68 provider only if no accelerator is attached, maps BAR0 and acquires GT and render forcewake (IntelGtBringup.cpp:827-849), then releases forcewake and registers (IntelGtBringup.cpp:854). The PCI open and BAR map are kept until stop(). | None. |
 | 2 | Stage 1 with forcewake kept, then claims BCS0, allocates the owned DMA pool, stages the persistent surface, installs the GGTT entries and builds the context (IntelGtBringup.cpp:855-858). cleanup() then restores all of it, or quarantines at a PPGTT restore it cannot prove (IntelGtBringup.cpp:775-788), and the service registers with `GTMemorySetupCompleted` (IntelGtBringup.cpp:859). Nothing is submitted. | None. |
 | 3 | Stage 2 without the cleanup, then one 32x32 self-test copy that must fence, retire through the CSB and match (IntelGtBringup.cpp:507-532, :873). A failure before the first submission cleans up and declines (IntelGtBringup.cpp:874). After a submission the service stays registered, even on failure (IntelGtBringup.cpp:883-886). | Stage 3 only, after the self-test completed: the user client (IntelGtBringup.cpp:656), copySurface32 (IntelGtBringup.cpp:684), the IntelGtFill.cpp entry point (:38) and the persistent-surface calls (IntelGtPersistentSurfaces.cpp:83, :127, :164, :201). |
-| 4 | Stage 3 with mapScanout() before the first submit. A refusal submits nothing, cleans up and stays registered. After the self-test retires, one 128x128 white fill goes into the inherited scanout. See Stage 4 below. | Administrator-only user client: selector 6 fills a rectangle; selector 7 uploads BGRA8 pixels to a compatible scanout. Offscreen copy/persistent-surface operations retain their stage-3 gates. |
+| 4 | Stage 3 with mapScanout() before the first submit. A refusal submits nothing, cleans up and stays registered. After the self-test retires, one 128x128 white fill goes into the inherited scanout. See Stage 4 below. | Administrator-only user client: selector 6 fills a rectangle; selector 7 uploads BGRA8 pixels to a compatible scanout. Offscreen copy/persistent-surface operations retain their stage-3 gates. Selectors 8-11 add GPU scroll and the shadow back buffer (present path section below); they change nothing at boot. |
 | 5 | Stage 3 plus the BCS0 interrupt (GT-2, t-b13634). armInterrupt() runs after buildContext() and before the first submit (IntelGtBringup.cpp:199-262, :864). It unmasks only the BCS0 user and context-switch bits (IntelGtBringup.cpp:56-58, :225-243) and sets the GT master enable only if it was off (IntelGtBringup.cpp:250-256). The self-test batch adds MI_USER_INTERRUPT after the fence store (IntelGtBringup.cpp:499-501). The fence and CSB waits sleep until the interrupt or 1 ms and keep their 1000-step bounds (IntelGtBringup.cpp:306-317, :539-579, :635-642). If arming fails, `GTIrqArmed` is false and the waits are the stage 3 IOSleep(1) polls (IntelGtBringup.cpp:307, :864). While quarantined the interrupt stays armed: restoreInterruptMasks() is release step 0 and runs only after cleanup()'s quarantine check (IntelGtBringup.cpp:758-763). | None. Every runtime entry point requires stage 3 or 4. |
+
+## Stage 4 present path: GPU scroll and a shadow back buffer (2026-12-03)
+
+Added without hardware access; cross-compiled against real XNU headers and host-tested only. Nothing here runs at boot: `start()` is unchanged at every stage, and every operation below happens only when an administrator client calls a selector at `iggt-bringup=4`.
+
+Selector 7 is not a present path. It stages 4 KiB of pixels per batch, so a 1920x1080 frame is 2032 synchronous submissions. The four new selectors make one batch move a whole rectangle:
+
+| Selector | Name | What one call does |
+| --- | --- | --- |
+| 8 | `IGGT_SCANOUT_SCROLL32_SELECTOR` | One `XY_SRC_COPY_BLT` copying a rectangle of the inherited scanout to another place on it. No pixel crosses the user/kernel boundary. |
+| 9 | `IGGT_BACKBUFFER_OPEN_SELECTOR` | Allocates a driver-owned BGRX8888 buffer with the scanout's exact width, height and pitch, maps it for the device, and hangs fresh leaf tables from private `pd[33..]` (the scanout window is `pd[1..32]`). Returns the geometry. The caller maps it with `IOConnectMapMemory64(IGGT_BACKBUFFER_MEMORY_TYPE)`. |
+| 10 | `IGGT_BACKBUFFER_FLUSH32_SELECTOR` | CLFLUSHes the rectangle, then one batch copies it from the back buffer to the same rectangle of the panel. A full-screen flush is one submission. |
+| 11 | `IGGT_BACKBUFFER_CLOSE_SELECTOR` | Clears `pd[33..]` with read-back and frees. Closing the connection does the same. |
+
+`IntelGtPresent.hpp` holds all of the arithmetic and is executed by `tests/test_intel_gt_present.cpp` (335 checks) against a literal-decode simulated blitter. `IntelGtPresent.cpp` is the IOKit shell; `tests/test_intel_gt_present_shape.py` pins its ordering (flush before submit, validation around every submit, PD cleared before anything is freed, ownership checks in the user client).
+
+Rules it keeps: no display register write, no GGTT write, no MMIO in `IntelGtPresent.cpp` at all, no user-supplied GPU address, refusal instead of clipping, `validateScanoutMapping()` before and after every submission, and quarantine instead of free when a PD clear cannot be read back. `cleanup()` releases the back buffer before the scanout tables.
+
+Unwitnessed and worth knowing before the first run:
+
+- An **overlapping** scroll (the two rectangles share pixels, i.e. every real scroll) relies on Intel's documented `XY_SRC_COPY_BLT` behaviour: the engine picks the copy direction. Nothing in `reference/i915/` exercises that and this project has never run it. The response reports `overlapped = 1` and `GTPresentScrollOverlapped` records which form the last scroll used. A non-overlapping scroll and every flush do not depend on it.
+- The back buffer's GPU leaves use the same UC PAT entry as every other surface here, and the kernel flushes the CPU cache for each rectangle before the GPU reads it. That is a conservative policy, not a measured requirement: upstream i915 documents shared-LLC platforms such as Tiger Lake as coherent for GPU access even with uncached objects (that text is not vendored here). The flush costs about 130,000 `CLFLUSH`es for a full 1080p rectangle and proportionally less for a damage rectangle. Measure `--backbuffer-demo`'s milliseconds per flush first; removing the flush is a hardware experiment, not a host edit.
+- `GTPresentDeviceMapperPresent` records whether the GPU sits behind an IOMMU mapper. Both cases are handled; only one will be exercised on the laptop.
+
+Userspace:
+
+```sh
+sudo ./build/iggt-blit --scanout-scroll 0 100 0 0 1920 980   # scroll the screen up 100 rows
+sudo ./build/iggt-blit --backbuffer-demo 300                 # full paint, then a bouncing box, damage flushes only
+```
+
+The demo prints the flush count and milliseconds per flush. WindowServer keeps drawing into the same framebuffer, so the picture is a visual proof and not a stable desktop.
 
 ## Stage 4: borrowed inherited scanout (t-d0bcef)
 

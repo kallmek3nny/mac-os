@@ -476,7 +476,7 @@ void IntelDisplayProbe::publishPlane(UInt32 pipe)
                                    (UInt32) (sizeof(sampled) / sizeof(sampled[0])));
 
     UInt32 verdict = igFbInheritable(ctl, stride, size);
-    UInt32 bytes   = igFbSurfaceBytes(stride, size);
+    UInt32 bytes   = igFbSurfaceBytes(ctl, stride, size);
 
     //
     // The range check bounds base + bytes, not just the base. A base inside the
@@ -537,7 +537,7 @@ void IntelDisplayProbe::publishPlane(UInt32 pipe)
     // the key below is named Scan rather than anything promising more.
     //
     UInt32 scan = igScanDescribe(surf,
-                                 igFbStrideBytes(stride),
+                                 igFbStrideBytes(ctl, stride),
                                  igFbSizeWidth(size),
                                  igFbSizeHeight(size),
                                  igFbBytesPerPixel(igFbFormat(ctl)),
@@ -549,7 +549,7 @@ void IntelDisplayProbe::publishPlane(UInt32 pipe)
           igInheritVerdictName(verdict),
           igFbSizeWidth(size), igFbSizeHeight(size),
           igFbBytesPerPixel(igFbFormat(ctl)),
-          igFbStrideBytes(stride),
+          igFbStrideBytes(ctl, stride),
           bytes,
           igFbSurfaceOffset(surf),
           rangeOk ? "ok" : "no",
@@ -582,7 +582,7 @@ void IntelDisplayProbe::publishPlane(UInt32 pipe)
         setProperty(key, (UInt64) igFbSizeHeight(size), 32);
 
     if (igPlaneKey(key, sizeof(key), pipe, "1-StrideBytes"))
-        setProperty(key, (UInt64) igFbStrideBytes(stride), 32);
+        setProperty(key, (UInt64) igFbStrideBytes(ctl, stride), 32);
 
     if (igPlaneKey(key, sizeof(key), pipe, "1-SurfaceBytes"))
         setProperty(key, (UInt64) bytes, 32);
@@ -635,7 +635,7 @@ void IntelDisplayProbe::publishPlane(UInt32 pipe)
     if (igScanUsable(scan) &&
         igPlaneKey(key, sizeof(key), pipe, "1-ScanExtent")) {
         setProperty(key,
-                    (UInt64) igScanExtentBytes(igFbStrideBytes(stride),
+                    (UInt64) igScanExtentBytes(igFbStrideBytes(ctl, stride),
                                                igFbSizeHeight(size)),
                     64);
     }
