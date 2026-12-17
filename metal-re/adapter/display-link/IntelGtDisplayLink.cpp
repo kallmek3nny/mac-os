@@ -43,9 +43,18 @@ static bool numberIs(IOService *service, const char *key, uint64_t expected) {
 }
 
 bool IntelGtDisplayLink::start(IOService *provider) {
-    if (!provider || !provider->metaCast("IntelGtAcceleratorBridge") ||
-        !numberIs(provider, "IntelGtBridgeABI", 1)) return false;
-    IOService *gt = provider->getProvider();
+    IOService *gt = nullptr;
+    if (provider && provider->metaCast("IntelGtAcceleratorBridge") &&
+        numberIs(provider, "IntelGtBridgeABI", 1)) {
+        gt = provider->getProvider();
+    } else if (provider && provider->metaCast("IntelGtNativeAccelerator") &&
+               numberIs(provider, "IntelGtNativeBridgeABI", 1)) {
+        IOService *native = provider->getProvider();
+        if (native && native->metaCast("IntelGtNativeTest") &&
+            numberIs(native, "IntelGtNativeTestABI", 1)) {
+            gt = native->getProvider();
+        }
+    }
     if (!gt || !gt->metaCast("IntelGtBringup") || !numberIs(gt, "GTBringupStage", 4) ||
         !numberIs(gt, "GTBringupMcrVendorId", 0x8086) ||
         !numberIs(gt, "GTBringupMcrDeviceId", 0x9a68) ||
@@ -149,7 +158,7 @@ void IntelGtDisplayLink::link(IOService *fb) {
             !numberIs(fb, "IGPresentRefresh16_16", 9446967)) return;
     } else {
         const char *name = fb->getName();
-        if (!name || strcmp(name, ".Display_boot") != 0) return;
+        if (!name || (strcmp(name, ".Display_boot") != 0 && strcmp(name, "IONDRVFramebuffer") != 0)) return;
     }
     IOReturn result = fb->runPropertyAction(publishPair, this, fb);
     if (result != kIOReturnSuccess) {

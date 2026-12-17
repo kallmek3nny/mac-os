@@ -278,7 +278,7 @@ def saved_prefix(path, header, targets):
             return
 
 
-def export(path, output, requested=(), recover=None, resume=None):
+def export(path, output, requested=(), recover=None, resume=None, prepare_database=None):
     """Stream per-function evidence. Only a finished stream has a coverage trailer."""
     import capstone as cs
 
@@ -291,6 +291,8 @@ def export(path, output, requested=(), recover=None, resume=None):
         import idautils
         import idaapi
 
+        if prepare_database:
+            prepare_database(data, regions)
         if recover:
             requested = recover(data, regions)
             if not requested:

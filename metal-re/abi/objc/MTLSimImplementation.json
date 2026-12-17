@@ -1,0 +1,284 @@
+{
+ "image": "/System/Library/PrivateFrameworks/MTLSimImplementation.framework/Versions/A/MTLSimImplementation",
+ "base": 140720547975168,
+ "scheme": "<sharedRegionStart base=0x7ff800000000>",
+ "stats": {
+  "classes": 2,
+  "class_fail": 0,
+  "methods": 28,
+  "method_fail": 0,
+  "protocols": 3,
+  "protocol_fail": 0,
+  "ivars": 2,
+  "ivar_fail": 0,
+  "properties": 9,
+  "categories": 0,
+  "selrefs": 0
+ },
+ "classes": [
+  {
+   "name": "MTLSimReplyAllocator",
+   "address": 140721426440160,
+   "ro": 140721393934576,
+   "superclass_addr": 140704261911024,
+   "superclass": "NSObject",
+   "flags": 16,
+   "instance_start": 8,
+   "instance_size": 16,
+   "methods": [
+    [
+     "dealloc",
+     "v16@0:8",
+     140720547979008
+    ],
+    [
+     "data",
+     "@16@0:8",
+     140720547979158
+    ],
+    [
+     "allocateOperationBytes:",
+     "*24@0:8Q16",
+     140720547979071
+    ]
+   ],
+   "class_methods": [],
+   "protocols": [],
+   "ivars": [
+    [
+     "_data",
+     "@\"NSObject<OS_dispatch_data>\"",
+     8,
+     8
+    ]
+   ],
+   "properties": [
+    [
+     "data",
+     "T@\"NSObject<OS_dispatch_data>\",R,V_data"
+    ]
+   ],
+   "metaclass": "MTLSimReplyAllocator"
+  },
+  {
+   "name": "DeserializationContext",
+   "address": 140721426440240,
+   "ro": 140721393935120,
+   "superclass_addr": 140704261911024,
+   "superclass": "NSObject",
+   "flags": 16,
+   "instance_start": 8,
+   "instance_size": 16,
+   "methods": [
+    [
+     "dealloc",
+     "v16@0:8",
+     140720547984061
+    ],
+    [
+     "functionWithFunctionRef:",
+     "@24@0:8Q16",
+     140720547984128
+    ],
+    [
+     "initWithDeserializer:",
+     "@24@0:8@16",
+     140720547983986
+    ]
+   ],
+   "class_methods": [],
+   "protocols": [],
+   "ivars": [
+    [
+     "_deserializer",
+     "@\"<MTLDeserializer>\"",
+     8,
+     8
+    ]
+   ],
+   "properties": [
+    [
+     "hash",
+     "TQ,R"
+    ],
+    [
+     "superclass",
+     "T#,R"
+    ],
+    [
+     "description",
+     "T@\"NSString\",R,C"
+    ],
+    [
+     "debugDescription",
+     "T@\"NSString\",?,R,C"
+    ]
+   ],
+   "metaclass": "DeserializationContext"
+  }
+ ],
+ "protocols": [
+  {
+   "name": "MTLDeserializerAllocator",
+   "address": 140721426440320,
+   "protocols": [],
+   "required_instance": [
+    [
+     "allocateOperationBytes:",
+     "*24@0:8Q16",
+     140720547997608
+    ]
+   ],
+   "required_class": [],
+   "optional_instance": [],
+   "optional_class": [],
+   "properties": []
+  },
+  {
+   "name": "NSObject",
+   "address": 140721426440416,
+   "protocols": [],
+   "required_instance": [
+    [
+     "release",
+     "Vv16@0:8",
+     140720547997632
+    ],
+    [
+     "isProxy",
+     "c16@0:8",
+     140720547997644
+    ],
+    [
+     "autorelease",
+     "@16@0:8",
+     140720547997656
+    ],
+    [
+     "class",
+     "#16@0:8",
+     140720547997668
+    ],
+    [
+     "conformsToProtocol:",
+     "c24@0:8@16",
+     140720547997680
+    ],
+    [
+     "description",
+     "@16@0:8",
+     140720547997692
+    ],
+    [
+     "hash",
+     "Q16@0:8",
+     140720547997704
+    ],
+    [
+     "isEqual:",
+     "c24@0:8@16",
+     140720547997716
+    ],
+    [
+     "isKindOfClass:",
+     "c24@0:8#16",
+     140720547997728
+    ],
+    [
+     "isMemberOfClass:",
+     "c24@0:8#16",
+     140720547997740
+    ],
+    [
+     "performSelector:",
+     "@24@0:8:16",
+     140720547997752
+    ],
+    [
+     "performSelector:withObject:",
+     "@32@0:8:16@24",
+     140720547997764
+    ],
+    [
+     "performSelector:withObject:withObject:",
+     "@40@0:8:16@24@32",
+     140720547997776
+    ],
+    [
+     "respondsToSelector:",
+     "c24@0:8:16",
+     140720547997788
+    ],
+    [
+     "retain",
+     "@16@0:8",
+     140720547997800
+    ],
+    [
+     "retainCount",
+     "Q16@0:8",
+     140720547997812
+    ],
+    [
+     "self",
+     "@16@0:8",
+     140720547997824
+    ],
+    [
+     "superclass",
+     "#16@0:8",
+     140720547997836
+    ],
+    [
+     "zone",
+     "^{_NSZone=}16@0:8",
+     140720547997848
+    ]
+   ],
+   "required_class": [],
+   "optional_instance": [
+    [
+     "debugDescription",
+     "@16@0:8",
+     140720547997872
+    ]
+   ],
+   "optional_class": [],
+   "properties": [
+    [
+     "hash",
+     "TQ,R"
+    ],
+    [
+     "superclass",
+     "T#,R"
+    ],
+    [
+     "description",
+     "T@\"NSString\",R,C"
+    ],
+    [
+     "debugDescription",
+     "T@\"NSString\",?,R,C"
+    ]
+   ]
+  },
+  {
+   "name": "MTLDeserializationContext",
+   "address": 140721426440512,
+   "protocols": [],
+   "required_instance": [
+    [
+     "functionWithFunctionRef:",
+     "@24@0:8Q16",
+     140720547997584
+    ]
+   ],
+   "required_class": [],
+   "optional_instance": [],
+   "optional_class": [],
+   "properties": []
+  }
+ ],
+ "categories": []
+}

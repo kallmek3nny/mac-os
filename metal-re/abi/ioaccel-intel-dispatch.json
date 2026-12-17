@@ -1,0 +1,945 @@
+[
+ {
+  "entry": "com.apple.iokit.IOAcceleratorFamily2",
+  "fixup_mode": "chained",
+  "collection_base": "0x0",
+  "candidates": 16,
+  "tables": {
+   "__ZZN15IOAccelContext214externalMethodEjP25IOExternalMethodArgumentsP24IOExternalMethodDispatchP8OSObjectPvE25enableBlockFencesDispatch": {
+    "address": "0x148b1550",
+    "layout": "dispatch",
+    "stride": 24,
+    "entries": 1,
+    "decoded": 1,
+    "failures": 0,
+    "selectors": [
+     {
+      "selector": 0,
+      "handler": "IOAccelContext2::s_enable_block_fences(IOAccelContext2*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1484b9cc",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     }
+    ]
+   },
+   "__ZZN17IOAccelSurfaceMTL14externalMethodEjP25IOExternalMethodArgumentsP24IOExternalMethodDispatchP8OSObjectPvE19newResourceDispatch": {
+    "address": "0x148b45f0",
+    "layout": "dispatch",
+    "stride": 24,
+    "entries": 1,
+    "decoded": 1,
+    "failures": 0,
+    "selectors": [
+     {
+      "selector": 0,
+      "handler": "IOAccelSurfaceMTL::s_set_shape(IOAccelSurfaceMTL*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14853cae",
+      "scalar_input_count": 2,
+      "structure_input_size": 4294967295,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     }
+    ]
+   },
+   "__ZZN17IOAccelGLContext212contextStartEvE19methodDispatchDescs": {
+    "address": "0x148b7190",
+    "layout": "dispatch",
+    "stride": 24,
+    "entries": 6,
+    "decoded": 6,
+    "failures": 0,
+    "selectors": [
+     {
+      "selector": 0,
+      "handler": "IOAccelGLContext2::s_set_surface(IOAccelGLContext2*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1485bbb6",
+      "scalar_input_count": 0,
+      "structure_input_size": 48,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 1,
+      "handler": "IOAccelGLContext2::s_set_surface_get_config_status(IOAccelGLContext2*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1485bbc4",
+      "scalar_input_count": 0,
+      "structure_input_size": 48,
+      "scalar_output_count": 0,
+      "structure_output_size": 40
+     },
+     {
+      "selector": 2,
+      "handler": "IOAccelGLContext2::s_set_swap_rect(IOAccelGLContext2*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1485bbd6",
+      "scalar_input_count": 4,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 3,
+      "handler": "IOAccelGLContext2::s_set_swap_interval(IOAccelGLContext2*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1485bc0e",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 4,
+      "handler": "IOAccelGLContext2::s_set_surface_volatile_state(IOAccelGLContext2*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1485bc30",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 5,
+      "handler": "IOAccelGLContext2::s_read_buffer(IOAccelGLContext2*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1485bc44",
+      "scalar_input_count": 0,
+      "structure_input_size": 32,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     }
+    ]
+   },
+   "__ZZN24IOAccelSharedUserClient214externalMethodEjP25IOExternalMethodArgumentsP24IOExternalMethodDispatchP8OSObjectPvE7methods": {
+    "address": "0x148bb0a0",
+    "layout": "dispatch",
+    "stride": 24,
+    "entries": 21,
+    "decoded": 2,
+    "failures": 0,
+    "selectors": [
+     {
+      "selector": 0,
+      "handler": "IOAccelSharedUserClient2::s_new_resource(IOAccelSharedUserClient2*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14870c02",
+      "scalar_input_count": 0,
+      "structure_input_size": 4294967295,
+      "scalar_output_count": 0,
+      "structure_output_size": 4294967295
+     },
+     {
+      "selector": 17,
+      "handler": "IOAccelSharedUserClient2::s_set_resources_purgeable(IOAccelSharedUserClient2*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14870fde",
+      "scalar_input_count": 1,
+      "structure_input_size": 4294967295,
+      "scalar_output_count": 0,
+      "structure_output_size": 4294967295
+     }
+    ]
+   },
+   "__ZZN14IOAccelSurface14externalMethodEjP25IOExternalMethodArgumentsP24IOExternalMethodDispatchP8OSObjectPvE19newResourceDispatch": {
+    "address": "0x148bd990",
+    "layout": "dispatch",
+    "stride": 24,
+    "entries": 1,
+    "decoded": 1,
+    "failures": 0,
+    "selectors": [
+     {
+      "selector": 0,
+      "handler": "IOAccelSurface::s_set_shape(IOAccelSurface*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14879cb6",
+      "scalar_input_count": 2,
+      "structure_input_size": 4294967295,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     }
+    ]
+   },
+   "__ZZN27IOAccelMemoryInfoUserClient14externalMethodEjP25IOExternalMethodArgumentsP24IOExternalMethodDispatchP8OSObjectPvE15gather_dispatch": {
+    "address": "0x148c2f80",
+    "layout": "dispatch",
+    "stride": 24,
+    "entries": 3,
+    "decoded": 3,
+    "failures": 0,
+    "selectors": [
+     {
+      "selector": 0,
+      "handler": "IOAccelMemoryInfoUserClient::s_gather_memory_data(OSObject*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1489505c",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 1,
+      "structure_output_size": 4294967295
+     },
+     {
+      "selector": 1,
+      "handler": "IOAccelMemoryInfoUserClient::s_gather_memory_data_totals(OSObject*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14895140",
+      "scalar_input_count": 0,
+      "structure_input_size": 4294967295,
+      "scalar_output_count": 0,
+      "structure_output_size": 112
+     },
+     {
+      "selector": 2,
+      "handler": "IOAccelMemoryInfoUserClient::s_purge_all_vid_memory(OSObject*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14895196",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     }
+    ]
+   },
+   "__ZN14IOAccelDevice214sDeviceMethodsE": {
+    "address": "0x148b2bb0",
+    "layout": "legacy",
+    "stride": 48,
+    "entries": 10,
+    "decoded": 10,
+    "failures": 0,
+    "selectors": [
+     {
+      "selector": 0,
+      "handler": "IOAccelDevice2::get_config(IOAccelDeviceConfigData*)",
+      "handler_address": "0x148503ce",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 2,
+      "count0": 0,
+      "count1": 64
+     },
+     {
+      "selector": 1,
+      "handler": "IOAccelDevice2::get_name(char*)",
+      "handler_address": "0x148504f2",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 2,
+      "count0": 0,
+      "count1": 64
+     },
+     {
+      "selector": 2,
+      "handler": "IOAccelDevice2::get_event_machine(IOAccelDeviceEventMachineData*)",
+      "handler_address": "0x1485052a",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 2,
+      "count0": 0,
+      "count1": 600
+     },
+     {
+      "selector": 3,
+      "handler": "IOAccelDevice2::get_surface_info(unsigned int, IOAccelDeviceSurfaceData*)",
+      "handler_address": "0x14850670",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 2,
+      "count0": 1,
+      "count1": 24
+     },
+     {
+      "selector": 4,
+      "handler": "IOAccelDevice2::set_stereo(unsigned int, unsigned int)",
+      "handler_address": "0x14850838",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 0,
+      "count0": 2,
+      "count1": 0
+     },
+     {
+      "selector": 5,
+      "handler": "IOAccelDevice2::get_next_global_object_id(IOAccelDeviceGlobalObjectIDData*)",
+      "handler_address": "0x14850844",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 2,
+      "count0": 0,
+      "count1": 8
+     },
+     {
+      "selector": 6,
+      "handler": "IOAccelDevice2::get_current_trace_filter(IOAccelDeviceTraceFilterData*)",
+      "handler_address": "0x1485086a",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 2,
+      "count0": 0,
+      "count1": 8
+     },
+     {
+      "selector": 7,
+      "handler": "IOAccelDevice2::get_device_info(IOAccelDeviceInfoReturnData*)",
+      "handler_address": "0x1485087a",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 2,
+      "count0": 0,
+      "count1": 24
+     },
+     {
+      "selector": 8,
+      "handler": "IOAccelDevice2::get_next_gid_group(IOAccelDeviceGIDGroupData*)",
+      "handler_address": "0x148508fa",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 2,
+      "count0": 0,
+      "count1": 16
+     },
+     {
+      "selector": 9,
+      "handler": "IOAccelDevice2::set_api_property(IOAccelDeviceAPIProperty*)",
+      "handler_address": "0x1485093e",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 3,
+      "count0": 16,
+      "count1": 4294967295
+     }
+    ]
+   },
+   "__ZN14IOAccelSurface20sSignalEventDispatchE": {
+    "address": "0x148bd5e8",
+    "layout": "dispatch",
+    "stride": 24,
+    "entries": 1,
+    "decoded": 1,
+    "failures": 0,
+    "selectors": [
+     {
+      "selector": 0,
+      "handler": "IOAccelSurface::s_signal_shared_event(IOAccelSurface*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1487735e",
+      "scalar_input_count": 3,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     }
+    ]
+   },
+   "__ZN15IOAccelContext215sContextMethodsE": {
+    "address": "0x148b13a0",
+    "layout": "legacy",
+    "stride": 48,
+    "entries": 8,
+    "decoded": 7,
+    "failures": 0,
+    "selectors": [
+     {
+      "selector": 0,
+      "handler": "IOAccelContext2::finish()",
+      "handler_address": "0x14849ae8",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 0,
+      "count0": 0,
+      "count1": 0
+     },
+     {
+      "selector": 1,
+      "handler": "IOAccelContext2::set_client_info(IOAccelClientInfo*, unsigned long long)",
+      "handler_address": "0x14849af6",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 4,
+      "count0": 0,
+      "count1": 4294967295
+     },
+     {
+      "selector": 2,
+      "handler": "IOAccelContext2::submit_data_buffers(IOAccelContextSubmitDataBuffersIn*, IOAccelContextSubmitDataBuffersOut*, unsigned long long, unsigned long long*)",
+      "handler_address": "0x14849b1e",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 3,
+      "count0": 136,
+      "count1": 4294967295
+     },
+     {
+      "selector": 3,
+      "handler": "IOAccelContext2::get_data_buffer(IOAccelContextGetDataBufferIn*, IOAccelContextGetDataBufferOut*, unsigned long long, unsigned long long*)",
+      "handler_address": "0x1484a490",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 3,
+      "count0": 8,
+      "count1": 4294967295
+     },
+     {
+      "selector": 4,
+      "handler": "IOAccelContext2::reclaim_resources()",
+      "handler_address": "0x1484a5dc",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 0,
+      "count0": 0,
+      "count1": 0
+     },
+     {
+      "selector": 5,
+      "handler": "IOAccelContext2::finish_fence_event(unsigned int)",
+      "handler_address": "0x1484a790",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 0,
+      "count0": 1,
+      "count1": 0
+     },
+     {
+      "selector": 7,
+      "handler": "IOAccelContext2::set_background_rendering(unsigned int)",
+      "handler_address": "0x1484a968",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 0,
+      "count0": 1,
+      "count1": 0
+     }
+    ]
+   },
+   "__ZN17IOAccel2DContext217s2DContextMethodsE": {
+    "address": "0x148aedc0",
+    "layout": "legacy",
+    "stride": 48,
+    "entries": 3,
+    "decoded": 3,
+    "failures": 0,
+    "selectors": [
+     {
+      "selector": 0,
+      "handler": "IOAccel2DContext2::set_surface(unsigned int, eIOAccelContextModeBits)",
+      "handler_address": "0x14845e80",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 0,
+      "count0": 2,
+      "count1": 0
+     },
+     {
+      "selector": 1,
+      "handler": "IOAccel2DContext2::finish(unsigned int)",
+      "handler_address": "0x148461b8",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 0,
+      "count0": 1,
+      "count1": 0
+     },
+     {
+      "selector": 2,
+      "handler": "IOAccel2DContext2::blit(IOAccel2DBlitCommand*, unsigned long long)",
+      "handler_address": "0x148462f2",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 4,
+      "count0": 0,
+      "count1": 4294967295
+     }
+    ]
+   },
+   "__ZN17IOAccelSurfaceMTL20sSignalEventDispatchE": {
+    "address": "0x148b4240",
+    "layout": "dispatch",
+    "stride": 24,
+    "entries": 1,
+    "decoded": 1,
+    "failures": 0,
+    "selectors": [
+     {
+      "selector": 0,
+      "handler": "IOAccelSurfaceMTL::s_signal_shared_event(IOAccelSurfaceMTL*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14852628",
+      "scalar_input_count": 3,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     }
+    ]
+   },
+   "__ZN19IOAccelCommandQueue20sCommandQueueMethodsE": {
+    "address": "0x148bf770",
+    "layout": "dispatch",
+    "stride": 24,
+    "entries": 6,
+    "decoded": 6,
+    "failures": 0,
+    "selectors": [
+     {
+      "selector": 0,
+      "handler": "IOAccelCommandQueue::s_set_notification_port(IOAccelCommandQueue*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14887654",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 1,
+      "handler": "IOAccelCommandQueue::s_submit_command_buffers(IOAccelCommandQueue*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1488766e",
+      "scalar_input_count": 0,
+      "structure_input_size": 4294967295,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 2,
+      "handler": "IOAccelCommandQueue::s_set_priority_and_background(IOAccelCommandQueue*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1488779e",
+      "scalar_input_count": 0,
+      "structure_input_size": 12,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 3,
+      "handler": "IOAccelCommandQueue::s_get_command_queue_info(IOAccelCommandQueue*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x148877b2",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 8
+     },
+     {
+      "selector": 4,
+      "handler": "IOAccelCommandQueue::s_set_quality_of_service(IOAccelCommandQueue*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x148877c8",
+      "scalar_input_count": 0,
+      "structure_input_size": 4,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 5,
+      "handler": "IOAccelCommandQueue::s_set_get_info(IOAccelCommandQueue*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x148877d8",
+      "scalar_input_count": 0,
+      "structure_input_size": 1028,
+      "scalar_output_count": 0,
+      "structure_output_size": 8
+     }
+    ]
+   },
+   "__ZN24IOAccelSharedUserClient214sSharedMethodsE": {
+    "address": "0x148bacb0",
+    "layout": "legacy",
+    "stride": 48,
+    "entries": 21,
+    "decoded": 21,
+    "failures": 0,
+    "selectors": [
+     {
+      "selector": 0,
+      "handler": "IOAccelSharedUserClient2::new_resource(IOAccelNewResourceArgs*, IOAccelNewResourceReturnData*, unsigned long long, unsigned int*)",
+      "handler_address": "0x1486ec0c",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 3,
+      "count0": 4294967295,
+      "count1": 4294967295
+     },
+     {
+      "selector": 1,
+      "handler": "IOAccelSharedUserClient2::delete_resource(unsigned int)",
+      "handler_address": "0x1486f870",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 0,
+      "count0": 1,
+      "count1": 0
+     },
+     {
+      "selector": 2,
+      "handler": "IOAccelSharedUserClient2::page_off_resource(IOAccelSharedPageoffResourceArgs*)",
+      "handler_address": "0x1486f986",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 4,
+      "count0": 0,
+      "count1": 8
+     },
+     {
+      "selector": 3,
+      "handler": "IOAccelSharedUserClient2::finish_object_event(unsigned int, unsigned int)",
+      "handler_address": "0x1486fba0",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 0,
+      "count0": 2,
+      "count1": 0
+     },
+     {
+      "selector": 4,
+      "handler": "IOAccelSharedUserClient2::set_resource_purgeable(unsigned int, eIOAccelResourcePurgeable, eIOAccelResourcePurgeable*)",
+      "handler_address": "0x1486fda2",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 0,
+      "count0": 2,
+      "count1": 1
+     },
+     {
+      "selector": 5,
+      "handler": "IOAccelSharedUserClient2::get_surface_info(unsigned int, unsigned int*, unsigned int*, unsigned int*, unsigned int*, unsigned int*)",
+      "handler_address": "0x1486ff00",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 0,
+      "count0": 1,
+      "count1": 5
+     },
+     {
+      "selector": 6,
+      "handler": "IOAccelSharedUserClient2::get_resource_info(unsigned int, IOAccelGetResourceInfoReturnData*, unsigned int*)",
+      "handler_address": "0x148700d6",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 2,
+      "count0": 1,
+      "count1": 4294967295
+     },
+     {
+      "selector": 7,
+      "handler": "IOAccelSharedUserClient2::create_shmem(unsigned int, IOAccelDeviceShmemData*)",
+      "handler_address": "0x148701e2",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 2,
+      "count0": 1,
+      "count1": 16
+     },
+     {
+      "selector": 8,
+      "handler": "IOAccelSharedUserClient2::destroy_shmem(unsigned int)",
+      "handler_address": "0x148702a2",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 0,
+      "count0": 1,
+      "count1": 0
+     },
+     {
+      "selector": 9,
+      "handler": "IOAccelSharedUserClient2::get_shared_info(IOAccelSharedGetInfoReturnData*)",
+      "handler_address": "0x14870348",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 2,
+      "count0": 0,
+      "count1": 16
+     },
+     {
+      "selector": 10,
+      "handler": "IOAccelSharedUserClient2::setup_dirty_ring(IOAccelSharedSetupDirtyRingReturnData*)",
+      "handler_address": "0x14870432",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 2,
+      "count0": 0,
+      "count1": 24
+     },
+     {
+      "selector": 11,
+      "handler": "IOAccelSharedUserClient2::process_dirty_commands()",
+      "handler_address": "0x148704e0",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 0,
+      "count0": 0,
+      "count1": 0
+     },
+     {
+      "selector": 12,
+      "handler": "IOAccelSharedUserClient2::allocate_fence_memory(unsigned long long*, unsigned long long*)",
+      "handler_address": "0x1487057c",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 3,
+      "count0": 8,
+      "count1": 8
+     },
+     {
+      "selector": 13,
+      "handler": "IOAccelSharedUserClient2::create_mtlevent(unsigned long long*, IOAccelCreateMTLEventResult*)",
+      "handler_address": "0x14870634",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 3,
+      "count0": 8,
+      "count1": 24
+     },
+     {
+      "selector": 14,
+      "handler": "IOAccelSharedUserClient2::destroy_mtlevent(unsigned int)",
+      "handler_address": "0x148706ec",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 0,
+      "count0": 1,
+      "count1": 0
+     },
+     {
+      "selector": 15,
+      "handler": "IOAccelSharedUserClient2::get_memory_data(IOAccelMemoryData*)",
+      "handler_address": "0x14870792",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 2,
+      "count0": 0,
+      "count1": 48
+     },
+     {
+      "selector": 16,
+      "handler": "IOAccelSharedUserClient2::disconnect_peer(unsigned int)",
+      "handler_address": "0x14870834",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 0,
+      "count0": 1,
+      "count1": 0
+     },
+     {
+      "selector": 17,
+      "handler": "IOAccelSharedUserClient2::set_resources_purgeable(unsigned int const*, eIOAccelResourcePurgeable, eIOAccelResourcePurgeable*, int)",
+      "handler_address": "0x148708da",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 3,
+      "count0": 4294967295,
+      "count1": 4294967295
+     },
+     {
+      "selector": 18,
+      "handler": "IOAccelSharedUserClient2::get_resource_offset(unsigned long long*, unsigned long long*)",
+      "handler_address": "0x148708e6",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 3,
+      "count0": 16,
+      "count1": 8
+     },
+     {
+      "selector": 19,
+      "handler": "IOAccelSharedUserClient2::get_allocated_size(IOAccelAllocatedSize*)",
+      "handler_address": "0x148709fc",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 2,
+      "count0": 0,
+      "count1": 8
+     },
+     {
+      "selector": 20,
+      "handler": "IOAccelSharedUserClient2::set_resource_owner_identity(IOAccelResourceSetResourceOwnerIdentityData*)",
+      "handler_address": "0x14870aa2",
+      "target_word": 0,
+      "this_adjustment": 0,
+      "flags": 3,
+      "count0": 16,
+      "count1": 0
+     }
+    ]
+   },
+   "__ZN27IOAccelGLDrawableUserClient15sMethodDispatchE": {
+    "address": "0x148b1570",
+    "layout": "dispatch",
+    "stride": 24,
+    "entries": 6,
+    "decoded": 6,
+    "failures": 0,
+    "selectors": [
+     {
+      "selector": 0,
+      "handler": "IOAccelGLDrawableUserClient::s_set_surface(IOAccelGLDrawableUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1484e78e",
+      "scalar_input_count": 0,
+      "structure_input_size": 48,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 1,
+      "handler": "IOAccelGLDrawableUserClient::s_set_surface_get_config_status(IOAccelGLDrawableUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1484e79c",
+      "scalar_input_count": 0,
+      "structure_input_size": 48,
+      "scalar_output_count": 0,
+      "structure_output_size": 40
+     },
+     {
+      "selector": 2,
+      "handler": "IOAccelGLDrawableUserClient::s_set_swap_rect(IOAccelGLDrawableUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1484e7ae",
+      "scalar_input_count": 4,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 3,
+      "handler": "IOAccelGLDrawableUserClient::s_set_swap_interval(IOAccelGLDrawableUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1484e7e6",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 4,
+      "handler": "IOAccelGLDrawableUserClient::s_signal_shared_event(IOAccelGLDrawableUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1484e808",
+      "scalar_input_count": 3,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 5,
+      "handler": "IOAccelGLDrawableUserClient::s_create_mach_port_from_iosurface(IOAccelGLDrawableUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1484e828",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 1,
+      "structure_output_size": 0
+     }
+    ]
+   }
+  }
+ },
+ {
+  "entry": "com.apple.driver.AppleIntelICLGraphics",
+  "fixup_mode": "chained",
+  "collection_base": "0x0",
+  "candidates": 2,
+  "tables": {}
+ },
+ {
+  "entry": "com.apple.driver.AppleIntelICLLPGraphicsFramebuffer",
+  "fixup_mode": "chained",
+  "collection_base": "0x0",
+  "candidates": 1,
+  "tables": {
+   "__ZN27ApplePMTGraphicsInformation8sMethodsE": {
+    "address": "0x14321d70",
+    "layout": "dispatch",
+    "stride": 24,
+    "entries": 12,
+    "decoded": 12,
+    "failures": 0,
+    "selectors": [
+     {
+      "selector": 0,
+      "handler": "AppleIntelFramebufferController::pmtGetGPUInfo(OSObject*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1428ebd2",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 20
+     },
+     {
+      "selector": 1,
+      "handler": "AppleIntelFramebufferController::pmtGetPStateFreqTable(OSObject*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1428ec6a",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 128
+     },
+     {
+      "selector": 2,
+      "handler": "AppleIntelFramebufferController::pmtGetPStateResidency(OSObject*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1428ed76",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 264
+     },
+     {
+      "selector": 3,
+      "handler": "AppleIntelFramebufferController::pmtGetCStateNames(OSObject*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1428efd6",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 64
+     },
+     {
+      "selector": 4,
+      "handler": "AppleIntelFramebufferController::pmtGetCStateResidency(OSObject*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1428f07e",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 72
+     },
+     {
+      "selector": 5,
+      "handler": "AppleIntelFramebufferController::pmtGetMiscCntrNum(OSObject*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1428f2ea",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 1,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 6,
+      "handler": "AppleIntelFramebufferController::pmtGetMiscCntrInfo(OSObject*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1428f346",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 36
+     },
+     {
+      "selector": 7,
+      "handler": "AppleIntelFramebufferController::pmtGetMiscCntr(OSObject*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14290024",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 24
+     },
+     {
+      "selector": 8,
+      "handler": "AppleIntelFramebufferController::pmtTakeCPStateResidencySnapshot(OSObject*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1428f1d0",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 9,
+      "handler": "AppleIntelFramebufferController::pmtGetPStateResidencyDiff(OSObject*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1428ee52",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 264
+     },
+     {
+      "selector": 10,
+      "handler": "AppleIntelFramebufferController::pmtGetCStateResidencyDiff(OSObject*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1428f11c",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 72
+     },
+     {
+      "selector": 11,
+      "handler": "AppleIntelFramebufferController::pmtGetPStateResidencyDiffAbs(OSObject*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1428ef2e",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 256
+     }
+    ]
+   }
+  }
+ }
+]

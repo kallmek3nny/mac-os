@@ -5,8 +5,9 @@
 namespace IntelGtConnection {
 using U32 = unsigned int;
 using U64 = unsigned long long;
-enum : U32 { Device = 5, Shared = 6, Queue = 8 };
+enum : U32 { DisplayPipe = 4, Device = 5, Shared = 6, Queue = 8 };
 enum : U32 { Page = 4096, Entries = 1024, RecordBytes = 16, RingBytes = Entries * RecordBytes };
+constexpr U32 IntelPrivateBytes=40;
 
 // IOAccelDeviceCreateWithAPIProperty reads one stamp immediately at creation.
 // This synchronous adapter has a single, initially idle timeline.
@@ -20,11 +21,13 @@ struct Config {
     U32 flags, deviceFlags;
     U64 textureBytes, videoBytes;
     U32 acceleratorID, reserved;
-    U64 sharedBytes, vendor, peerGroup;
+    // IOAccelDevice+0x290 = sharedBytes, +0x298 = maxResourceBytes (IOAccelDeviceGetMaxResourceSize).
+    U64 sharedBytes, maxResourceBytes, peerGroup;
     U32 peerIndex, peerCount;
 };
 struct DeviceInfo { U64 traceID, communicationPage; U32 length, reserved; };
 struct SharedInfo { U64 clientID, state; };
+struct GidGroup { U64 first, count; };
 struct Ring { U64 consumer, producer, records; };
 // IOAccelerator 73DFBA90, IOAccelCommandQueueCreateWithQoS, 0x7ff80f46d5b1.
 // The path and QoS are descriptive only. They never establish ownership.
@@ -55,10 +58,16 @@ inline HardwareInfo targetInfo() {
     hw.revision=1;
     hw.pciID=0x9a688086;
     hw.eus=hw.maxEU=16;
+    // fPixelShaderDispatchers (offset 0x3c, index 9): 1 PSD for our single
+    // subslice; zero triggers divide-by-zero in MTLIGRenderPipelineState.
+    hw.shaderLimits[9]=1;
     hw.maxMHz=1450;
     hw.minMHz=350;
     hw.subslices=hw.slices=1;
+    hw.l3KB=1536;
     hw.banks=4;
+    hw.threadsPerEU=7;
+    hw.timestampHz=19200000;
     return hw;
 }
 static_assert(sizeof(Events)==600 && __builtin_offsetof(Events,offsets)==88, "event layout");
@@ -85,6 +94,8 @@ struct Client {
     U64 bytes;
     U64 sharedID;
     bool registered;
+    // The read-only consumer page and writable pages may be mapped apart.
+    U64 producerBase=0;
 };
 enum class Result { Success, Unsupported, Invalid, Unavailable };
 
@@ -96,8 +107,12 @@ inline bool ready(const Client &client) {
     if (!client.id) return false;
     if (client.type==Queue) return !client.userBase && !client.bytes;
     const U32 span=mappingBytes(client.type);
-    return span && client.userBase && !(client.userBase&(Page-1)) && client.bytes==span &&
-           client.userBase<=~0ULL-span;
+    if (!span || !client.userBase || (client.userBase&(Page-1)) || client.bytes!=span ||
+        client.userBase>~0ULL-span) return false;
+    if (!client.producerBase) return true;
+    return client.type==Shared && !(client.producerBase&(Page-1)) &&
+           client.producerBase<=~0ULL-(span-Page) &&
+           (client.producerBase>=client.userBase+Page || client.producerBase+span-Page<=client.userBase);
 }
 
 // Both the replay and the IOKit owner check provider and task identity before
@@ -141,6 +156,12 @@ inline Result call(const Client &client, U32 selector, const void *in, U64 inByt
     if (!mappingBytes(client.type) && client.type!=Queue) return Result::Unsupported;
     if (!ready(client)) return Result::Unavailable;
     if (client.type==Queue) {
+        // Selector 2: IOAccelCommandQueueSetPriorityAndBackground (12-byte input, 0 output;
+        // called by CoreImage, QuartzCore, AppKit and WindowServer).
+        if (selector==2) {
+            if (!client.sharedID || !client.registered) return Result::Unavailable;
+            return in && inBytes==12 && !outBytes ? Result::Success : Result::Invalid;
+        }
         if (selector!=5) return Result::Unsupported;
         if (!client.sharedID || !client.registered) return Result::Unavailable;
         if (!in || inBytes!=sizeof(QueueInfo)) return Result::Invalid;
@@ -151,7 +172,16 @@ inline Result call(const Client &client, U32 selector, const void *in, U64 inByt
     if (inBytes) return Result::Invalid;
     if (client.type==Device) {
         switch (selector) {
-            case 0: return reply(Config{},out,outBytes);
+            case 0: {
+                Config cfg={};
+                // Bit 10 = isLowPower, Bit 12 = hasUnifiedMemory (verified from MTLIOAccelDevice).
+                cfg.flags=(1u<<10)|(1u<<12);
+                cfg.textureBytes=256ULL*1024*1024;
+                cfg.videoBytes=1536ULL*1024*1024;
+                cfg.sharedBytes=1536ULL*1024*1024;
+                cfg.maxResourceBytes=256ULL*1024*1024;
+                return reply(cfg,out,outBytes);
+            }
             case 1: {
                 const char name[64]="IntelGt Tiger Lake (connection test)";
                 return reply(name,out,outBytes);
@@ -161,7 +191,7 @@ inline Result call(const Client &client, U32 selector, const void *in, U64 inByt
                 events.stamps=client.userBase;
                 // IGAccelResource::initClientShared zeroes five qwords at
                 // ClientSharedRO + 0x108. The texture constructor uses +0x24.
-                events.parameters[0]=40;
+                events.parameters[0]=IntelPrivateBytes;
                 events.count=1;
                 return reply(events,out,outBytes);
             }
@@ -171,7 +201,10 @@ inline Result call(const Client &client, U32 selector, const void *in, U64 inByt
         }
     }
     if (selector==9) return reply(SharedInfo{client.id,client.userBase+8},out,outBytes);
-    if (selector==10) return reply(Ring{client.userBase,client.userBase+Page,client.userBase+2*Page},out,outBytes);
+    if (selector==10) {
+        const U64 producer=client.producerBase ? client.producerBase : client.userBase+Page;
+        return reply(Ring{client.userBase,producer,producer+Page},out,outBytes);
+    }
     // This diagnostic client has no GPU virtual allocations or scratch address.
     if (selector==0x101) return reply(MemoryInfo{},out,outBytes);
     return Result::Unsupported;

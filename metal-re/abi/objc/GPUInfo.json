@@ -1,0 +1,21 @@
+{
+ "image": "/System/Library/PrivateFrameworks/GPUInfo.framework/Versions/A/GPUInfo",
+ "base": 140707685507072,
+ "scheme": "<sharedRegionStart base=0x7ff800000000>",
+ "stats": {
+  "classes": 0,
+  "class_fail": 0,
+  "methods": 0,
+  "method_fail": 0,
+  "protocols": 0,
+  "protocol_fail": 0,
+  "ivars": 0,
+  "ivar_fail": 0,
+  "properties": 0,
+  "categories": 0,
+  "selrefs": 0
+ },
+ "classes": [],
+ "protocols": [],
+ "categories": []
+}

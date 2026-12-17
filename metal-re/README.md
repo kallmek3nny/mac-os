@@ -43,14 +43,31 @@ AGX scheduling and the live layout checks for the newer builds.
 | `tools/metal_recovery.py` | checks 26B131 Metal switch tables and recovers missing function bodies from a temporary IDA database |
 | `tools/metal_coverage.py` | reconciles the Metal instruction maps with compact unwind records, landing pads and switch targets |
 | `tools/metal_tailcalls.py` | re-decompiles arm64e Metal, IOGPU and G13G wrappers using verified cache targets and Objective-C signatures |
+| `tools/metal_tail_lines.py` | traces shared wrapper exits to the corresponding pseudocode lines |
 | `tools/metal_features.py` | replays the Metal feature predicates, initializer, family lookup and table accessors on 26B131 |
+| `tools/metal_feature_versions.py` | compares Metal feature identifiers and labels across macOS releases |
+| `tools/mtlcompiler_symbols.py` | compares compiler symbols and Objective-C metadata in UUID-matched surveys |
 | `tools/agx_25g83.py` | verifies switch tables, Objective-C stub boundaries and the large BVH listing in the 25G83 G13G driver |
 | `tools/agx_shader_cache.py` | replays G13G shader selection and compares the 26B131 driver kernel tables with compute archives |
 | `tools/metal_listings.py` | exports searchable pseudocode and a checked address and line index from a Metal SQLite database |
+| `tools/metal_corpus.py` | verifies whole-image maps and retries, indexes listings by image and 64-bit address, and checks retrieved bodies |
+| `tools/metal_retry.py` | restores the 25G83 mapped-memory method and repairs five Intel compiler listings on database copies |
 | `tools/compiler_recovery.py` | retries 26B131 GPUCompilerImpl decompilations with corrected callee types, dispatch bounds and function size limits |
 | `tools/compiler_coverage.py` | merges verified GPUCompilerImpl instructions, switch metadata, displaced decodes and padding into a byte coverage report |
+| `tools/compiler_emit_image.py` | replays AIRNT image selection, ownership transfer, cleanup and return values on arm64e and Rosetta |
+| `tools/compiler_printer.py` | decompiles the two 26B131 GPUCompilerImpl AIRR node printers in control-flow regions |
+| `tools/compiler_printer_index.py` | checks printer coverage, recovers Rosetta import stubs and exports searchable compiler listings |
+| `tools/compiler_printer_replay.py` | compares the arm64e and Rosetta reflection printers on synthetic nodes and shipped compute archives |
+| `tools/airr_reflection.py` | decodes all 256 measured AIRR node kinds in 26B131 using the standalone `tools/airr_schema.json` table |
+| `tools/airr_layout.py` | regenerates the AIRR schema and compares populated field values with both compiler printers |
+| `tools/airr_versions.py` | replays macOS 26 Tahoe AIRR printers, diffs the reflection schema against macOS 27 Golden Gate and checks wire compatibility on shipped compute archives |
+| `tools/corpus_coverage.py` | computes exact deduplicated byte and line coverage across the 34-image corpus from verified maps and SQLite indexes |
+| `tools/corpus_starts.py` | recovers missing dyld function starts, oversized failed listings, interrupted selected prefixes and the 25G342 AIRR printer regions |
+| `tools/llvm_map.py` | recovers missing LLVM functions from dyld starts and verifies complete records in frozen export prefixes |
 | `tools/air_intrinsics.py` | compares AIR names, overloads and versioned function IDs across both 26B131 compilers and identifies intersection declarations |
 | `tools/air_runtime.py` | checks the driver runtime name directories against their LLVM definitions and resolves direct AIR calls by version |
+| `tools/agx_recovery.py` | recovers G13G driver functions and exception handlers, checks their exits and indexes original and recovered listings |
+| `tools/metal_calls.py` | resolves direct ARM64 calls and tail branches to dyld imports, Objective-C selectors and platform resolvers in a new index |
 | `tools/kc_datasym.py` | decodes a plain data table of chained function pointers out of a kernel collection entry (stride and pointer offset selectable) and names every target — how AMD's GL token table was recovered |
 | `tools/vtable_slot.py` | resolves a vtable slot in a kernel collection to the function it points at, decoding the chained fixups |
 | `tools/kext_abi.py` | emits the dispatch tables of a kernel entry as Markdown, with unresolved handlers named as counts rather than guesses |

@@ -59,6 +59,16 @@
 #define IGGT_FULL_FLAG_FLUSH_TEX         0x00000200u /* CLFLUSH dirty texture range before GPU runs */
 #define IGGT_FULL_FLAG_FLUSH_CODE        0x00000400u /* CLFLUSH custom shader range before GPU runs */
 #define IGGT_FULL_FLAG_GPU_CLEAR         0x00000800u /* Clear color+depth on GPU via Sub-pass 0 quad */
+#define IGGT_FULL_FLAG_TEX_EXTENDED      0x00001000u /* Reuse unused DEPTH+TEX (12 MiB @ 0x0800000) for up to 1920x1080 sampled textures (!DEPTH_ENABLE) */
+#define IGGT_FULL_FLAG_CLEAR_F32         0x00002000u /* Use exact IEEE-754 binary32 RGBA clearColorRgbaBits[4] for Sub-pass 0 GPU clear */
+#define IGGT_FULL_TEX_EXT_OFFSET         IGGT_FULL_DEPTH_OFFSET
+#define IGGT_FULL_TEX_EXT_BYTES          (IGGT_FULL_DEPTH_BYTES + IGGT_FULL_TEX_BYTES)
+
+/* Extended Gen12 3D_Prim_Topo_Type values (TRILIST=4 and TRISTRIP=5 live in IntelGtRcs3dRenderABI.h) */
+#define IGGT_TOPO_POINTLIST              1u
+#define IGGT_TOPO_LINELIST               2u
+#define IGGT_TOPO_LINESTRIP              3u
+#define IGGT_TOPO_TRIFAN                 6u
 
 /* Per-draw flags in IgGtFullDrawCmd.drawFlags */
 #define IGGT_FULL_DRAW_CUSTOM_VS         0x00000001u
@@ -66,9 +76,63 @@
 #define IGGT_FULL_DRAW_VS_EXTRA_UNIFORMS 0x00000004u /* Push 4 GRFs (r2..r5): mvp + vsParams */
 #define IGGT_FULL_DRAW_PS_PUSH_CONSTANTS 0x00000008u /* Push 2 GRFs (r4..r5): psParams via 3DSTATE_CONSTANT_PS */
 #define IGGT_FULL_DRAW_USE_TEX           0x00000010u /* Bind BTI 1 sampled texture */
+#define IGGT_FULL_DRAW_PS_EXTRA_CONSTANTS 0x00000020u /* Push 4 GRFs (r4..r7): psParams + psParamsExtra */
+#define IGGT_FULL_DRAW_RT_READ           0x00000040u /* PS uses hdc.rc RT Read (0x044B4100); emit RT cache flush before draw */
 
-/* Compute dispatch flags */
+/* Compute dispatch flags (strictly disjoint from IGGT_RENDER_FLAG_* and IGGT_FULL_FLAG_*) */
 #define IGGT_FULL_COMPUTE_SIMD16         0x00000100u
+#define IGGT_FULL_COMPUTE_SIMD32         0x00000200u
+#define IGGT_FULL_COMPUTE_BIND_TEX       0x00010000u /* Bind 2D RENDER_SURFACE_STATE texture(s) in BTI 2..7 */
+#define IGGT_FULL_COMPUTE_RAW_INDIRECT   0x00020000u /* Use caller-staged UNI indirect buffer (per-thread + cross-thread CURBE) */
+#define IGGT_FULL_COMPUTE_TEX_TILEY      0x00040000u /* Bound compute 2D texture(s) use hardware TileY (YMAJOR) layout */
+#define IGGT_FULL_COMPUTE_SAMPLER_UNORM  0x00080000u /* Compute SAMPLER_STATE DW3 bit 10 NonNormalizedCoordinateEnable (CoreImage 2D CGImage) */
+#define IGGT_FULL_COMPUTE_SAMPLER_NEAREST 0x00100000u /* Compute SAMPLER_STATE DW0 NEAREST filter (default LINEAR) */
+#define IGGT_FULL_COMPUTE_SAMPLER_BORDER  0x00200000u /* Compute SAMPLER_STATE DW3 CLAMP_BORDER (clamp-to-zero) */
+
+/* Extended Gen12 SAMPLER_STATE address mode (WRAP=0, MIRROR=1, CLAMP=2 live in IntelGtRcs3dRenderABI.h) */
+#define IGGT_ADDR_CLAMP_BORDER           4u
+
+/* Verified Intel Gen12 RENDER_SURFACE_STATE surface formats (0 defaults to BGRA8_UNORM = 0x0C0). */
+#define IGGT_SURF_FMT_RGBA16_UNORM       0x080u /* 8 bpp */
+#define IGGT_SURF_FMT_RGBA16_SNORM       0x081u /* 8 bpp */
+#define IGGT_SURF_FMT_RGBA16_FLOAT       0x084u /* 8 bpp */
+#define IGGT_SURF_FMT_RG32_FLOAT         0x085u /* 8 bpp */
+#define IGGT_SURF_FMT_BGRA8_UNORM        0x0C0u /* 4 bpp */
+#define IGGT_SURF_FMT_BGRA8_SRGB         0x0C1u /* 4 bpp */
+#define IGGT_SURF_FMT_RGB10A2_UNORM      0x0C2u /* 4 bpp */
+#define IGGT_SURF_FMT_RGBA8_UNORM        0x0C7u /* 4 bpp */
+#define IGGT_SURF_FMT_RGBA8_SRGB         0x0C8u /* 4 bpp */
+#define IGGT_SURF_FMT_RGBA8_SINT         0x0C9u /* 4 bpp */
+#define IGGT_SURF_FMT_RGBA8_UINT         0x0CAu /* 4 bpp */
+#define IGGT_SURF_FMT_RGBA8_SNORM        0x0CBu /* 4 bpp */
+#define IGGT_SURF_FMT_RG16_UNORM         0x0CCu /* 4 bpp */
+#define IGGT_SURF_FMT_RG16_SNORM         0x0CFu /* 4 bpp */
+#define IGGT_SURF_FMT_RG16_FLOAT         0x0D0u /* 4 bpp */
+#define IGGT_SURF_FMT_BGR10A2_UNORM      0x0D1u /* 4 bpp */
+#define IGGT_SURF_FMT_RG11B10_FLOAT      0x0D3u /* 4 bpp */
+#define IGGT_SURF_FMT_R32_SINT           0x0D6u /* 4 bpp */
+#define IGGT_SURF_FMT_R32_UINT           0x0D7u /* 4 bpp */
+#define IGGT_SURF_FMT_R32_FLOAT          0x0D8u /* 4 bpp */
+#define IGGT_SURF_FMT_RG8_UNORM          0x106u /* 2 bpp */
+#define IGGT_SURF_FMT_RG8_SNORM          0x109u /* 2 bpp */
+#define IGGT_SURF_FMT_R16_UNORM          0x10Au /* 2 bpp */
+#define IGGT_SURF_FMT_R16_SNORM          0x10Bu /* 2 bpp */
+#define IGGT_SURF_FMT_R16_FLOAT          0x10Eu /* 2 bpp */
+#define IGGT_SURF_FMT_R8_UNORM           0x140u /* 1 bpp */
+#define IGGT_SURF_FMT_R8_SNORM           0x141u /* 1 bpp */
+#define IGGT_SURF_FMT_R8_UINT            0x143u /* 1 bpp */
+#define IGGT_SURF_FMT_A8_UNORM           0x144u /* 1 bpp */
+
+struct IgGtFullExtraTex {
+    unsigned int enabled;
+    unsigned int texOffset;
+    unsigned int texWidth;
+    unsigned int texHeight;
+    unsigned int texPitchBytes;
+    unsigned int texFormat;
+    unsigned int samplerFilter;
+    unsigned int samplerAddrMode;
+};
 
 struct IgGtFullDrawCmd {
     unsigned int vertexStart;
@@ -114,18 +178,28 @@ struct IgGtFullDrawCmd {
     unsigned int texOffset;    /* Offset inside IGGT_FULL_TEX_OFFSET, multiple of 64 */
     unsigned int texWidth;     /* 1..1024 when USE_TEX */
     unsigned int texHeight;    /* 1..1024 when USE_TEX */
-    unsigned int texPitchBytes;/* >= texWidth*4, multiple of 64, <= 4096 */
+    unsigned int texPitchBytes;/* >= texWidth*bpp, multiple of 64, <= 8192 */
+    unsigned int texFormat;    /* 0 or IGGT_SURF_FMT_* (0 defaults to BGRA8_UNORM) */
     unsigned int vsMvpBits[16];
     unsigned int vsParamsBits[16];
+    unsigned int vsParamsExtBits[32]; /* Optional VS GRFs 4..7 (128B) when vsConstGrfs > 4 (up to 8 GRFs / 256B total) */
     unsigned int psParamsBits[16];
+    unsigned int psParamsExtraBits[16];
+    unsigned int psParamsExtBits[96]; /* Optional GRFs 4..15 (384B) when psConstGrfs > 4 (up to 16 GRFs / 512B total) */
+    unsigned int sbeAttrs;            /* 0 defaults to 4, else 1..16 SBE interpolated attributes */
+    unsigned int vsConstGrfs;         /* 0 uses legacy flag length (2/4), else 1..8 VS push constant GRFs */
+    unsigned int psConstGrfs;         /* 0 uses legacy flag length (2/4), else 1..16 PS push constant GRFs */
+    struct IgGtFullExtraTex extraTex[3]; /* Optional extra sampled textures bound at BTI 3, 4, 5 + samplers 1..3 */
 };
 
 struct IgGtFullRenderRequest {
-    unsigned int width;          /* 1..1280 */
-    unsigned int height;         /* 1..720 */
+    unsigned int width;          /* 1..1920 */
+    unsigned int height;         /* 1..1080 */
+    unsigned int colorFormat;    /* 0 or IGGT_SURF_FMT_* (0 defaults to BGRA8_UNORM) */
     unsigned int loadAction;     /* IGGT_LOAD_ACTION_CLEAR or LOAD */
-    unsigned int clearColor;     /* BGRA8 */
-    unsigned int clearDepthBits; /* binary32 [0.0..1.0] */
+    unsigned int clearColor;           /* Linear BGRA8 fallback */
+    unsigned int clearColorRgbaBits[4];/* Exact linear IEEE-754 binary32 {r,g,b,a} when IGGT_FULL_FLAG_CLEAR_F32 */
+    unsigned int clearDepthBits;       /* binary32 [0.0..1.0] */
     unsigned int flags;          /* IGGT_RENDER_FLAG_* | IGGT_HIGHRES_FLAG_* | IGGT_FULL_FLAG_* */
     unsigned int presentX;       /* Multiple of 16 */
     unsigned int presentY;
@@ -164,9 +238,26 @@ struct IgGtFullComputeRequest {
     unsigned int outBufBytes;    /* 4..2097152, multiple of 4 */
     unsigned int groupCountX;    /* 1..4096 */
     unsigned int groupCountY;    /* 1..256 */
-    unsigned int threadsPerGroup;/* 1..16 (1 thread = 8 or 16 SIMD lanes) */
-    unsigned int flags;          /* IGGT_RENDER_FLAG_RELEASE_AFTER | IGGT_FULL_FLAG_FLUSH_CODE | IGGT_FULL_COMPUTE_SIMD16 */
+    unsigned int threadsPerGroup;/* 1..32 (1 thread = 8, 16, or 32 SIMD lanes) */
+    unsigned int flags;          /* IGGT_RENDER_FLAG_RELEASE_AFTER | IGGT_FULL_FLAG_FLUSH_CODE | IGGT_FULL_COMPUTE_* */
     unsigned int paramsBits[16]; /* 64 bytes of compute uniforms pushed via CURBE into r1..r2 */
+    /* Optional 2D texture bindings for CoreImage / Metal compute kernels (when IGGT_FULL_COMPUTE_BIND_TEX set): */
+    unsigned int texOffset;      /* Primary (output/UAV) 2D texture offset inside TEX arena (multiple of 64) */
+    unsigned int texWidth;       /* 1..1024 */
+    unsigned int texHeight;      /* 1..1024 */
+    unsigned int texPitchBytes;  /* Multiple of 64, <= 8192 */
+    unsigned int texFormat;      /* 0 or IGGT_SURF_FMT_* */
+    unsigned int texBti;         /* Binding table index (2..7, e.g. CoreImage BTI 4) */
+    unsigned int texInOffset;    /* Optional secondary (input) 2D texture offset inside TEX arena */
+    unsigned int texInWidth;     /* 0 if unused, else 1..1024 */
+    unsigned int texInHeight;    /* 0 if unused, else 1..1024 */
+    unsigned int texInPitchBytes;/* Multiple of 64, <= 8192 */
+    unsigned int texInFormat;    /* 0 or IGGT_SURF_FMT_* */
+    unsigned int texInBti;       /* Binding table index (2..7, distinct from texBti) */
+    /* Optional raw GPGPU_WALKER indirect payload in UNI arena (when IGGT_FULL_COMPUTE_RAW_INDIRECT set): */
+    unsigned int indirectDataBytes; /* 32..16384, multiple of 32 */
+    unsigned int curbeReadRegs;     /* IDD DW5[31:16] ConstantURBEntryReadLength (1..32 GRFs) */
+    unsigned int crossThreadRegs;   /* IDD DW7[4:0] CrossThreadConstantDataReadLength (0..32 GRFs) */
 };
 
 struct IgGtFullComputeResponse {

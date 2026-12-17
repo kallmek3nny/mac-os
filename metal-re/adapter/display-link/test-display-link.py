@@ -213,18 +213,47 @@ int main() {
     IntelGtDisplayLink failed;
     assert(!failed.start(&bridge) && fb.refs==1 && fb.props.empty());
     assert(!callbacks[0] && !callbacks[1] && !callbacks[2] && pci.refs==1 && bridge.refs==1);
-    puts("PASS IntelGtPanel timing and ownership, boot fallback, late name, conflicts, partial setup and detach");
+    failConnect=false;
+    existing=nullptr;
+    existingConnect=nullptr;
+
+    // Native Apple MTLIGAccelDevice stack: IOPCIDevice -> IntelGtBringup -> IntelGtNativeTest -> IntelGtNativeAccelerator
+    IOService nativeSvc("IntelGtNativeTest",&gt), nativeAccel("IntelGtNativeAccelerator",&nativeSvc);
+    resolved=&nativeAccel;
+    // Refuse missing ABI properties
+    { IntelGtDisplayLink bad; assert(!bad.start(&nativeAccel)); }
+    nativeAccel.number("IntelGtNativeBridgeABI",1);
+    { IntelGtDisplayLink bad; assert(!bad.start(&nativeAccel)); }
+    nativeSvc.number("IntelGtNativeTestABI",2);
+    { IntelGtDisplayLink bad; assert(!bad.start(&nativeAccel)); }
+    nativeSvc.number("IntelGtNativeTestABI",1);
+    IntelGtDisplayLink nativeLink;
+    assert(nativeLink.start(&nativeAccel));
+    publish(fb);
+    assert(fb.refs==2 && fb.props.size()==2);
+    assert(dynamic_cast<OSNumber *>(fb.getProperty(kIOAccelIndexKey))->value==0);
+    assert(dynamic_cast<OSString *>(fb.getProperty(kIOAccelTypesKey))->value=="IOService:/IGPU/GT/bridge");
+    nativeLink.stop(&nativeAccel);
+    assert(fb.refs==1 && fb.props.empty() && pci.refs==1 && nativeAccel.refs==1 && nativeSvc.refs==1);
+    puts("PASS IntelGtPanel + IntelGtNativeAccelerator timing and ownership, boot fallback, late name, conflicts, partial setup and detach");
 }
 '''
 
 if __name__ == '__main__':
+    import shutil, sys
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
         for header in ('IOKit/IOService.h', 'IOKit/IOLocks.h', 'IOKit/graphics/IOGraphicsInterfaceTypes.h',
                        'libkern/c++/OSNumber.h', 'libkern/c++/OSString.h'):
             (work / header).parent.mkdir(parents=True, exist_ok=True)
             (work / header).touch()
-        subprocess.run(['clang++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
-                        '-I', str(work), '-I', str(ROOT), '-x', 'c++', '-', '-o', str(work / 'test-link')],
-                       input=FIXTURE, text=True, check=True, cwd=work)
-        subprocess.run([work / 'test-link'], check=True)
+        cxx = shutil.which('clang++') or shutil.which('g++')
+        if not cxx:
+            raise SystemExit('Neither clang++ nor g++ found on PATH')
+        exe = work / ('test-link.exe' if sys.platform == 'win32' else 'test-link')
+        flags = [cxx, '-std=c++17', '-Wall', '-Wextra', '-Werror']
+        if Path(cxx).stem.lower().startswith('clang'):
+            flags += ['-fsanitize=address,undefined']
+        flags += ['-I', str(work), '-I', str(ROOT), '-x', 'c++', '-', '-o', str(exe)]
+        subprocess.run(flags, input=FIXTURE, text=True, check=True, cwd=work)
+        subprocess.run([exe], check=True)

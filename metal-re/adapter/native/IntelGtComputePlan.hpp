@@ -1,0 +1,440 @@
+// SPDX-License-Identifier: MIT
+// Decode and validate a 25G342 AppleIntelICLGraphicsMTLDriver compute
+// command stream (0x40000 / 0x40002 / 0x40001) into a bounded Gen11 kernel,
+// GPGPU_WALKER grid geometry, and rebased CURBE buffer table.
+#pragma once
+#include "IntelGtBlitPlan.hpp"
+
+namespace IntelGtConnection {
+struct ComputeBinding {
+    U32 resID;
+    U32 arenaOffset;
+    U32 copyBytes;
+    bool writable;
+    bool isDriverUniform;
+};
+
+struct ComputeTexBinding {
+    U32 resID;
+    U32 width, height, pitch, bpp, genFormat;
+    U32 bti;
+    bool isTileY;
+    bool writable;
+};
+
+struct ComputePlan {
+    enum : U32 {
+        MaxKernelBytes   = 16 * 1024,
+        MaxCurbeDwords   = 64,       // up to 8 GRFs (256B) of cross-thread CURBE (r4..r11)
+        MaxIndirectBytes = 16 * 1024,// raw GPGPU_WALKER indirect buffer (cross-thread + per-thread GRFs)
+        MaxBindings      = 16,
+        ArenaDataVA      = 0x03400000u,
+        ArenaDataBytes   = 2 * 1024 * 1024,
+        UniformCopyCap   = 16 * 1024,
+    };
+    U32 kernelBytes;
+    unsigned char kernel[MaxKernelBytes];
+    U32 curbeDwords;
+    U32 curbe[MaxCurbeDwords];
+    U32 iddCurbeReadRegs;
+    U32 iddCrossThreadRegs;
+    U32 indirectBytes;
+    unsigned char indirectData[MaxIndirectBytes];
+    bool useRawIndirect;
+    // Per-thread r1 (local_id_x) and r2 (local_id_y) words captured directly from
+    // Apple's GPGPU_WALKER indirect payload for tpg==1 dispatches (SIMD8/16/32).
+    U32 localR1[8];
+    U32 localR2[8];
+    bool hasLocalPayload;
+    U32 bindingCount;
+    ComputeBinding bindings[MaxBindings];
+    ComputeTexBinding texOut;
+    ComputeTexBinding texIn;
+    U32 arenaUsed;
+    U32 groupCountX, groupCountY, threadsPerGroup;
+    U32 simdWidth;
+    bool simd16;
+    bool simd32;
+    bool samplerUnorm;
+    bool samplerNearest;
+    bool samplerBorder;
+    bool valid;
+};
+
+inline bool isComputeTexFormatSupported(U32 genFormat, U32 bpp) {
+    return stage4SurfaceFormatSupported(genFormat, bpp);
+}
+
+// Check if a 16-byte Gen11 instruction is an EOT send/sends (opcode 0x31/0x32/0x33/0x34, EOT bit 127).
+inline bool isGen11Eot(const unsigned char *inst) {
+    const U32 dw0 = readWord(inst);
+    const U32 dw3 = readWord(inst + 12);
+    const U32 op = dw0 & 0x7Fu;
+    const bool compacted = ((dw0 >> 29) & 1u) != 0u;
+    const bool eot = ((dw3 >> 31) & 1u) != 0u;
+    return !compacted && (op == 0x31u || op == 0x32u || op == 0x33u || op == 0x34u) && eot;
+}
+
+template<class Mapping>
+bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan &out) {
+    out.valid = false;
+    out.kernelBytes = 0;
+    out.curbeDwords = 0;
+    out.iddCurbeReadRegs = 0;
+    out.iddCrossThreadRegs = 0;
+    out.indirectBytes = 0;
+    out.useRawIndirect = false;
+    out.bindingCount = 0;
+    out.texOut = {};
+    out.texIn = {};
+    out.arenaUsed = 0;
+    out.simdWidth = 8u;
+    out.simd16 = false;
+    out.simd32 = false;
+    out.samplerUnorm = false;
+    out.samplerNearest = false;
+    out.samplerBorder = false;
+    if (s.count != 1 || !s.scheduled || !s.completed || s.scheduled == s.completed || s.commands == s.segments)
+        return false;
+    const auto *listReg = pool.list(s.segments);
+    const auto *cmdReg  = pool.list(s.commands);
+    if (!listReg || !cmdReg || listReg->bytes < 40 || cmdReg->bytes < 92) return false;
+    U32 segOff = 0u;
+    if (listReg->bytes >= 64u && readWord(listReg->cpu + 12) == 0x40000001u) segOff = 24u;
+    const unsigned char *header = listReg->cpu + segOff;
+    const U32 segBytes = U32(listReg->bytes - segOff);
+    if (segBytes < 40u) return false;
+    const U32 seq = readWord(header);
+    const U32 nSub = readWord(header + 8);
+    const U32 outerFlags = readWord(header + 12);
+    const U32 totalSegBytes = outerFlags & 0x0FFFFFFFu;
+    const U32 cmdStart = readWord(header + 24), cmdEnd = readWord(header + 28);
+    const U32 count = readWord(header + 32), count2 = readWord(header + 36);
+    const U32 sub0Bytes = 24u + count * 88u;
+    if (seq < 2 || readWord(header + 4) || (nSub != 1u && nSub != 2u) ||
+        !(outerFlags >> 31) || totalSegBytes < 40u || totalSegBytes > segBytes ||
+        readWord(header + 16) != seq + 1u || readWord(header + 20) ||
+        cmdStart > cmdEnd || cmdEnd > cmdReg->bytes || (cmdStart % 4) || (cmdEnd % 4) ||
+        count < 7 || count > MaxResources || count != count2 || 16u + sub0Bytes > totalSegBytes)
+        return false;
+    if (nSub == 1u && 16u + sub0Bytes != totalSegBytes) return false;
+    // If CoreImage appends an empty trailing render sub-segment (sub[1]: 0x10000 + 0x10001 only), validate it strictly.
+    if (nSub == 2u) {
+        const U32 sub1Off = 16u + sub0Bytes;
+        if (sub1Off + 24u > totalSegBytes) return false;
+        const unsigned char *s1 = header + sub1Off;
+        const U32 s1Start = readWord(s1 + 8), s1End = readWord(s1 + 12), s1Cnt = readWord(s1 + 16);
+        if (readWord(s1) != seq + 2u || readWord(s1 + 4) || s1Cnt != 2u || s1Cnt != readWord(s1 + 20) ||
+            sub1Off + 24u + s1Cnt * 88u != totalSegBytes ||
+            s1Start > s1End || s1End > cmdReg->bytes || (s1End - s1Start) != 68u)
+            return false;
+        const unsigned char *c1 = cmdReg->cpu + s1Start;
+        if (readWord(c1) != 0x10000u || readWord(c1 + 4) != 28u ||
+            readWord(c1 + 28) != 0x10001u || readWord(c1 + 32) != 40u)
+            return false;
+    }
+
+    const U32 end = cmdEnd - cmdStart;
+    if (end < 92u) return false;
+    const unsigned char *cmd = cmdReg->cpu + cmdStart;
+    if (readWord(cmd) != 0x40000u || readWord(cmd + 4) != 28u) return false;
+    for (U32 i = 8; i < 28; i += 4) if (readWord(cmd + i)) return false;
+
+    U32 dynRef = ~0u, instRef = ~0u, surfRef = ~0u, batchEndDw = 0u;
+    bool sawEnd = false;
+    struct TexBindTok { U32 slot, surfOff; };
+    TexBindTok texToks[8] = {};
+    U32 texTokCount = 0u;
+    for (U32 pos = 28u; pos + 8u <= end; ) {
+        const U32 tok = readWord(cmd + pos), sz = readWord(cmd + pos + 4);
+        if (sz < 12u || pos + sz > end || (sz % 4)) return false;
+        if (tok == 0x40002u && sz == 36u) {
+            dynRef  = readWord(cmd + pos + 12);
+            surfRef = readWord(cmd + pos + 16);
+            instRef = readWord(cmd + pos + 20);
+        } else if (tok == 0x40004u && sz >= 56u) {
+            // Bytes +18..+19 are uninitialized padding in 25G342; count is 16-bit at +16.
+            // Entry 0..cnt-1 use a 32-byte stride (total 24 + cnt*32: 56B for 1, 88B for 2).
+            const U32 cnt = readWord(cmd + pos + 16) & 0xFFFFu;
+            const U32 stride = (cnt && 24u + cnt * 32u == sz) ? 32u :
+                               ((cnt && 32u + cnt * 24u == sz) ? 24u : 0u);
+            if (!cnt || !stride) return false;
+            for (U32 k = 0u; k < cnt; ++k) {
+                const U32 eOff = pos + 32u + k * stride;
+                if (eOff + 16u > pos + sz) return false;
+                const U32 ref    = readWord(cmd + eOff);
+                const U32 btiVal = readWord(cmd + eOff + 12u) >> 16;
+                if ((ref % 8) || ref / 8 >= count) return false;
+                if (texTokCount < 8u) texToks[texTokCount++] = {ref / 8, btiVal};
+            }
+        } else if (tok == 0x40001u && sz == 28u) {
+            if (pos + sz != end) return false;
+            batchEndDw = readWord(cmd + pos + 12);
+            sawEnd = true;
+        } else {
+            return false;
+        }
+        pos += sz;
+    }
+    if (!sawEnd || dynRef == ~0u || instRef == ~0u ||
+        (dynRef % 8) || dynRef / 8 >= count || (instRef % 8) || instRef / 8 >= count ||
+        (surfRef != ~0u && ((surfRef % 8) || surfRef / 8 >= count)) || !batchEndDw)
+        return false;
+
+    auto slotID = [&](U32 slot) -> U32 { return readWord(header + 40 + slot * 88); };
+    auto slotAcc = [&](U32 slot) -> U32 { return readWord(header + 40 + slot * 88 + 72); };
+
+    U32 batchBytes = 0, dynBytes = 0, instBytes = 0, surfBytes = 0;
+    const unsigned char *batch = pool.driverBytesOf(slotID(0), batchBytes);
+    const unsigned char *dyn   = pool.driverBytesOf(slotID(dynRef / 8), dynBytes);
+    const unsigned char *inst  = pool.driverBytesOf(slotID(instRef / 8), instBytes);
+    const unsigned char *surf  = (surfRef != ~0u) ? pool.driverBytesOf(slotID(surfRef / 8), surfBytes) : nullptr;
+    if (!batch || !dyn || !inst || U64(batchEndDw + 1) * 4 > batchBytes) return false;
+
+    // Locate MEDIA_INTERFACE_DESCRIPTOR_LOAD (0x70020002 or 0x70020004) and GPGPU_WALKER (0x7105000d).
+    U32 iddOff = 0, walkerOff = 0, walkerCount = 0;
+    bool hasIdd = false;
+    for (U32 off = 0; off + 16 <= batchEndDw * 4; off += 4) {
+        const U32 w = readWord(batch + off);
+        if ((w & 0xFFFF0000u) == 0x70020000u) {
+            iddOff = readWord(batch + off + 12);
+            hasIdd = true;
+        } else if (w == 0x7105000du && off + 60 <= batchEndDw * 4) {
+            walkerOff = off;
+            ++walkerCount;
+        }
+    }
+    if (!hasIdd || walkerCount != 1 || iddOff + 32 > dynBytes) return false;
+
+    const U32 ksp = readWord(dyn + iddOff);
+    const U32 sampOff = readWord(dyn + iddOff + 12) & ~0x1Fu;
+    if (sampOff && sampOff + 16u <= dynBytes) {
+        const U32 sm0 = readWord(dyn + sampOff + 0u);
+        const U32 sm3 = readWord(dyn + sampOff + 12u);
+        out.samplerUnorm   = ((sm3 >> 10) & 1u) != 0u;
+        out.samplerNearest = (((sm0 >> 17) & 7u) == 0u);
+        out.samplerBorder  = (((sm3 >> 6) & 7u) == 4u);
+    }
+    const U32 btRaw = readWord(dyn + iddOff + 16);
+    const U32 btOff = btRaw & ~0x1Fu;
+    const U32 btCount = btRaw & 0x1Fu;
+    const U32 curbeReadRegs = readWord(dyn + iddOff + 20) >> 16; // ConstantURBEntryReadLength (in GRFs)
+    const U32 crossThreadRegs = readWord(dyn + iddOff + 28) & 0x1Fu;
+    const U32 ilen = readWord(batch + walkerOff + 8);
+    const U32 iaddr = readWord(batch + walkerOff + 12);
+    const U32 w4 = readWord(batch + walkerOff + 16);
+    const U32 simdMode = (w4 >> 30) & 3u; // 0=SIMD8, 1=SIMD16, 2=SIMD32
+    const U32 tpg = (w4 & 0x3Fu) + 1u;
+    const U32 gx = readWord(batch + walkerOff + 28);
+    const U32 gy = readWord(batch + walkerOff + 40);
+    const U32 gz = readWord(batch + walkerOff + 48);
+    if (simdMode > 2u || !gx || gx > 4096u || !gy || gy > 256u || gz != 1u ||
+        !tpg || tpg > 32u || (simdMode == 0u && tpg > 1u && gy > 1u) ||
+        iaddr + ilen > dynBytes || ilen < 32u) return false;
+
+    // Extract Gen11 EU kernel binary from inst[ksp..] up through its EOT instruction
+    // (advancing 8 bytes for compacted instructions, 16 bytes for uncompressed).
+    if (ksp >= instBytes || (ksp & 15u)) return false;
+    U32 klen = 0;
+    bool foundEot = false;
+    while (ksp + klen + 8 <= instBytes && klen < ComputePlan::MaxKernelBytes) {
+        const U32 dw0 = readWord(inst + ksp + klen);
+        if ((dw0 >> 29) & 1u) {
+            klen += 8;
+            continue;
+        }
+        if (ksp + klen + 16 > instBytes) break;
+        if (isGen11Eot(inst + ksp + klen)) {
+            klen += 16;
+            foundEot = true;
+            break;
+        }
+        klen += 16;
+    }
+    if (!foundEot || klen < 32u || klen > ComputePlan::MaxKernelBytes) return false;
+    __builtin_memcpy(out.kernel, inst + ksp, klen);
+    out.kernelBytes = klen;
+
+    // Cross-thread CURBE spans crossThreadRegs GRFs (fallback: 3 GRFs = r4..r6) at dyn[iaddr].
+    U32 cRegs = crossThreadRegs ? crossThreadRegs : (curbeReadRegs ? curbeReadRegs : 3u);
+    if (cRegs > ComputePlan::MaxCurbeDwords / 8u) cRegs = ComputePlan::MaxCurbeDwords / 8u;
+    if (cRegs * 32u > ilen) cRegs = ilen / 32u;
+    if (!cRegs) return false;
+    out.curbeDwords = cRegs * 8u;
+    for (U32 i = 0; i < out.curbeDwords; ++i) out.curbe[i] = readWord(dyn + iaddr + i * 4u);
+    out.hasLocalPayload = false;
+    __builtin_memset(out.localR1, 0, sizeof(out.localR1));
+    __builtin_memset(out.localR2, 0, sizeof(out.localR2));
+    // For single-thread threadgroups (tpg==1), capture Apple's exact per-thread local ID
+    // GRFs right after the cross-thread CURBE (r1 at +cRegs*32, r2 at +(cRegs+1)*32 or +(cRegs+2)*32).
+    if (tpg == 1u && (cRegs + 1u) * 32u <= ilen) {
+        const U32 perOff = iaddr + cRegs * 32u;
+        for (U32 i = 0; i < 8u; ++i) out.localR1[i] = readWord(dyn + perOff + i * 4u);
+        if ((cRegs + 3u) * 32u <= ilen) {
+            // In 2D SIMD16 dispatches, Apple lays out per-thread payload as (r1, r_pad=0, r2)
+            // when r1+32 is zero and r1+64 is non-zero; otherwise r2 is immediately at r1+32.
+            bool midZero = true, farNZ = false;
+            for (U32 i = 0; i < 8u; ++i) {
+                if (readWord(dyn + perOff + 32u + i * 4u)) midZero = false;
+                if (readWord(dyn + perOff + 64u + i * 4u)) farNZ = true;
+            }
+            const U32 r2Off = (midZero && farNZ) ? (perOff + 64u) : (perOff + 32u);
+            for (U32 i = 0; i < 8u; ++i) out.localR2[i] = readWord(dyn + r2Off + i * 4u);
+        } else if ((cRegs + 2u) * 32u <= ilen) {
+            for (U32 i = 0; i < 8u; ++i) out.localR2[i] = readWord(dyn + perOff + 32u + i * 4u);
+        }
+        out.hasLocalPayload = true;
+    }
+
+    // Helper: add or look up a bound resource in our Stage 4 PPGTT Data Arena (0x03400000+).
+    auto mapBinding = [&](U32 resID, U32 resLen, bool writable, bool isUniform, U32 &outOff) -> bool {
+        for (U32 k = 0; k < out.bindingCount; ++k) {
+            if (out.bindings[k].resID == resID) {
+                outOff = out.bindings[k].arenaOffset;
+                return true;
+            }
+        }
+        if (out.bindingCount >= ComputePlan::MaxBindings) return false;
+        const U32 copyLen = isUniform ? (resLen < ComputePlan::UniformCopyCap ? resLen : ComputePlan::UniformCopyCap) : resLen;
+        const U32 aligned = (copyLen + 63u) & ~63u;
+        if (!aligned || aligned > ComputePlan::ArenaDataBytes - out.arenaUsed) return false;
+        outOff = out.arenaUsed;
+        out.bindings[out.bindingCount++] = {resID, outOff, copyLen, writable, isUniform};
+        out.arenaUsed += aligned;
+        return true;
+    };
+
+    // Rebase every 64-bit buffer VA in CURBE inside [ScratchVA + Page, ScratchVA + PoolBytes)
+    // against slot[1] (setBytes uniform staging buffer) and user buffers slot[7..count-1].
+    // Note: ScratchVA + 1 (0x100000001) can appear as adjacent (y=1, z=1) threadgroup dims!
+    auto rebaseOneVa = [&](U64 va, U64 &outNewVa) -> bool {
+        if (va < ScratchVA + Page || va >= ScratchVA + PoolBytes) {
+            outNewVa = va;
+            return true;
+        }
+        for (U32 slot = 1; slot < count; ++slot) {
+            if (slot == dynRef / 8 || slot == instRef / 8 || (surfRef != ~0u && slot == surfRef / 8)) continue;
+            const U32 rid = slotID(slot);
+            const U64 baseVA = pool.vaOf(rid);
+            const bool isUniform = (slot == 1);
+            U32 rlen = 0;
+            if (isUniform) {
+                if (!pool.driverBytesOf(rid, rlen)) continue;
+            } else {
+                rlen = pool.sizeOf(rid);
+                if (!rlen) continue;
+            }
+            if (!baseVA || va < baseVA || va >= baseVA + rlen) continue;
+            const U64 delta = va - baseVA;
+            if (isUniform && delta >= ComputePlan::UniformCopyCap) return false;
+            U32 arenaOff = 0;
+            const bool writable = !isUniform && ((slotAcc(slot) & 1u) != 0u);
+            if (!mapBinding(rid, rlen, writable, isUniform, arenaOff)) return false;
+            outNewVa = U64(ComputePlan::ArenaDataVA) + arenaOff + delta;
+            return true;
+        }
+        return false; // unknown high VA in CURBE -> refuse cleanly!
+    };
+    for (U32 q = 0; q + 1 < out.curbeDwords; q += 2) {
+        const U64 va = U64(out.curbe[q]) | (U64(out.curbe[q + 1]) << 32);
+        U64 newVA = va;
+        if (!rebaseOneVa(va, newVA)) return false;
+        out.curbe[q]     = U32(newVA & 0xffffffffu);
+        out.curbe[q + 1] = U32(newVA >> 32);
+    }
+
+    // Resolve optional 0x40004 2D texture bindings (e.g. CoreImage typed surface write BTI 4
+    // and sampled CGImage 2D input texture BTI 5, or standalone MSL texture(0) at BTI 0/1
+    // when useRawIndirect uses A64 stateless pointers for buffers rather than BTI 0/1!).
+    const bool useRawIndir = (simdMode > 0u) || (tpg > 1u && gy > 1u);
+    const U32 minTexBti = useRawIndir ? 0u : 2u;
+    if (texTokCount && surf) {
+        U32 usedBtiMask = 0u;
+        auto matchSurf2d = [&](U32 bti, const ResourceMeta &tm) -> bool {
+            const U32 maxBti = (btCount && btCount < 8u) ? btCount : 8u;
+            if (bti < minTexBti || bti >= maxBti || (usedBtiMask & (1u << bti)) || btOff + bti * 4u + 4u > surfBytes)
+                return false;
+            const U32 ssOff = readWord(surf + btOff + bti * 4u);
+            if ((ssOff & 63u) || ssOff + 64u > surfBytes) return false;
+            const U32 dw0 = readWord(surf + ssOff + 0u);
+            const U32 dw2 = readWord(surf + ssOff + 8u);
+            if ((dw0 >> 29) != 1u) return false; // must be SURFTYPE_2D
+            const U32 fmt = (dw0 >> 18) & 0x1FFu;
+            const U32 w = (dw2 & 0x3FFFu) + 1u;
+            const U32 h = ((dw2 >> 16) & 0x3FFFu) + 1u;
+            return fmt == tm.genFormat && w == tm.width && h == tm.height;
+        };
+        for (U32 ti = 0u; ti < texTokCount; ++ti) {
+            const U32 tid = slotID(texToks[ti].slot);
+            const ResourceMeta tm = pool.metaOf(tid);
+            if (!tid || !tm.transferable ||
+                !tm.width || !tm.height || tm.width > 1024u || tm.height > 1024u ||
+                !isComputeTexFormatSupported(tm.genFormat, tm.bpp) ||
+                U64(tm.width) * tm.bpp > tm.pitch)
+                return false;
+            if (tm.isTileY) {
+                if ((tm.pitch & 127u) || U64((tm.height + 31u) & ~31u) * tm.pitch > tm.length) return false;
+            } else {
+                if (U64(tm.height) * tm.pitch > tm.length) return false;
+            }
+            U32 bti = texToks[ti].surfOff;
+            const U32 maxBti = (btCount && btCount < 8u) ? btCount : 8u;
+            bool btiOk = false;
+            if (bti >= 2u && bti < maxBti && !(usedBtiMask & (1u << bti)) && btOff + bti * 4u + 4u <= surfBytes) {
+                const U32 ssOff = readWord(surf + btOff + bti * 4u);
+                if ((ssOff & 63u) == 0u && ssOff + 64u <= surfBytes) btiOk = true;
+            }
+            if (!btiOk) {
+                for (U32 cand = minTexBti; cand < maxBti; ++cand) {
+                    if (matchSurf2d(cand, tm)) { bti = cand; btiOk = true; break; }
+                }
+            }
+            if (!btiOk) return false;
+            usedBtiMask |= (1u << bti);
+            const U32 acc = slotAcc(texToks[ti].slot);
+            // Output texture carries a direct BTI hint (>=minTexBti) and lacks bit 5 (0x20, sampled/read-only flag).
+            const bool isWriteOut = ((acc & 1u) != 0u) && ((acc & 0x20u) == 0u || !out.texOut.resID) &&
+                                    (texToks[ti].surfOff >= minTexBti || !out.texOut.resID);
+            if (isWriteOut && !out.texOut.resID) {
+                out.texOut = {tid, tm.width, tm.height, tm.pitch, tm.bpp, tm.genFormat, bti, tm.isTileY, true};
+            } else if (!out.texIn.resID && bti != out.texOut.bti) {
+                out.texIn = {tid, tm.width, tm.height, tm.pitch, tm.bpp, tm.genFormat, bti, tm.isTileY, false};
+            }
+        }
+    }
+
+    out.iddCurbeReadRegs   = curbeReadRegs ? curbeReadRegs : cRegs;
+    out.iddCrossThreadRegs = crossThreadRegs;
+    const U32 fullCrossRegs = crossThreadRegs ? crossThreadRegs : (curbeReadRegs ? curbeReadRegs : 3u);
+    out.useRawIndirect     = (simdMode > 0u) || (tpg > 1u && gy > 1u) || (fullCrossRegs > ComputePlan::MaxCurbeDwords / 8u);
+    if (out.useRawIndirect) {
+        if (ilen < 32u || ilen > ComputePlan::MaxIndirectBytes || (ilen & 31u) != 0u ||
+            out.iddCurbeReadRegs > 32u || out.iddCrossThreadRegs > 32u)
+            return false;
+        __builtin_memcpy(out.indirectData, dyn + iaddr, ilen);
+        const U32 copyCurbeBytes = (out.curbeDwords * 4u <= ilen) ? (out.curbeDwords * 4u) : ilen;
+        __builtin_memcpy(out.indirectData, out.curbe, copyCurbeBytes);
+        // Rebase any wide cross-thread CURBE buffer VAs beyond 8 GRFs (dwords 64..fullCrossRegs*8) in-place!
+        const U32 totalCrossDw = (fullCrossRegs * 8u <= ilen / 4u) ? (fullCrossRegs * 8u) : (ilen / 4u);
+        for (U32 q = out.curbeDwords; q + 1u < totalCrossDw; q += 2u) {
+            const U64 va = U64(readWord(out.indirectData + q * 4u)) |
+                           (U64(readWord(out.indirectData + (q + 1u) * 4u)) << 32);
+            U64 newVA = va;
+            if (!rebaseOneVa(va, newVA)) return false;
+            const U32 lo = U32(newVA & 0xffffffffu), hi = U32(newVA >> 32);
+            __builtin_memcpy(out.indirectData + q * 4u, &lo, 4u);
+            __builtin_memcpy(out.indirectData + (q + 1u) * 4u, &hi, 4u);
+        }
+        out.indirectBytes = ilen;
+    }
+    if (!out.bindingCount && !out.texOut.resID) return false;
+    out.groupCountX = gx;
+    out.groupCountY = gy;
+    out.threadsPerGroup = tpg;
+    out.simdWidth = 8u << simdMode;
+    out.simd16 = (simdMode == 1u);
+    out.simd32 = (simdMode == 2u);
+    out.valid = true;
+    return true;
+}
+} // namespace IntelGtConnection

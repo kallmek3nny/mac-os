@@ -1,0 +1,110 @@
+# Token tables for the six kernel-side dispatcher ranges.
+#
+# One row per token; `case` labels that share a body are expanded so every token appears once.
+#
+#   min_size   the bound the arm enforces against the command end, from either spelling of the
+#              comparison (`a5 - a4 < N` or `a5 - a4 >= N`); blank means the arm carries none.
+#   offsets    byte positions the group's body dereferences from the command pointer (`a4`).
+#   note       `refused` -- the arm is nothing but `return 10;`, so the token is rejected before
+#              any read. `var-list` -- the length check is the variable form `8*count + N`.
+#
+# Provenance:
+#   ICL render  IntelMTLRenderFunctions::execute   0x14187c5c   AppleIntelICLGraphics
+#   ICL blit    IntelMTLBlitFunctions::execute     0x14169b98 arms
+#   ICL compute IntelMTLComputeFunctions::execute  0x14169b98 arms
+#   KBL render  IntelMTLRenderFunctions::execute   0x1437c501   AppleIntelKBLGraphics
+#   KBL blit    IntelMTLBlitFunctions::execute     0x14386680
+#   KBL compute IntelMTLComputeFunctions::execute  0x14399718
+#
+# Counts: ICL-blit=6, ICL-compute=9, ICL-render=34, KBL-blit=8, KBL-compute=7, KBL-render=24.
+# Refused: ICL-render=6.
+#
+generation	class	token	min_size	offsets	note
+ICL	render	0x10000	28		
+ICL	render	0x10001		24,32	var-list
+ICL	render	0x10002	20	12,16	
+ICL	render	0x10003	32		
+ICL	render	0x10004	20	16,24	
+ICL	render	0x10005	16	12	
+ICL	render	0x10006	40		
+ICL	render	0x10007	24		
+ICL	render	0x10008	36		
+ICL	render	0x10009	20	16,20	
+ICL	render	0x1000a	32		
+ICL	render	0x1000b	24		
+ICL	render	0x1000c	20	16	
+ICL	render	0x1000d	20	16	
+ICL	render	0x1000e	20		
+ICL	render	0x1000f	20		
+ICL	render	0x10010	20	16	
+ICL	render	0x10011	20		
+ICL	render	0x10012	20		
+ICL	render	0x10013	40		
+ICL	render	0x10014	16	12	
+ICL	render	0x10015			refused
+ICL	render	0x10016			refused
+ICL	render	0x10019			refused
+ICL	render	0x1001a			refused
+ICL	render	0x1001b			refused
+ICL	render	0x1001c			refused
+ICL	render	0x10017	16		
+ICL	render	0x10018	20	12	
+ICL	render	0x1001d	16	12,16	
+ICL	render	0x1001e	16	12	
+ICL	render	0x1001f	14	12	
+ICL	render	0x10020	48		
+ICL	render	0x10021			
+ICL	blit	0x30000		12	
+ICL	blit	0x30001		32,36,40,44	
+ICL	blit	0x30002		4,12,20,24	
+ICL	blit	0x30003			
+ICL	blit	0x30004		5,12,16	var-list
+ICL	blit	0x30005			
+ICL	compute	0x40000			
+ICL	compute	0x40001		12,16,24,26,28	
+ICL	compute	0x40002		12,32	
+ICL	compute	0x40003		12	
+ICL	compute	0x40004		16	
+ICL	compute	0x40005		12,16	var-list
+ICL	compute	0x40006		12,16	
+ICL	compute	0x40007		12,16,20	var-list
+ICL	compute	0x40008			
+KBL	render	0x10000	28		
+KBL	render	0x10001		20,24,1956,1958	var-list
+KBL	render	0x10002	20	12,16	
+KBL	render	0x10003	32		
+KBL	render	0x10004		14	
+KBL	render	0x10005		8,12	
+KBL	render	0x10006	28		
+KBL	render	0x10007	24		
+KBL	render	0x10008	52		
+KBL	render	0x10009		12,14,24	var-list
+KBL	render	0x1000a	28		
+KBL	render	0x1000b	20		
+KBL	render	0x1000c	32		
+KBL	render	0x1000d		12	
+KBL	render	0x1000e		12	
+KBL	render	0x1000f	20		
+KBL	render	0x10010	20		
+KBL	render	0x10011		12,16	var-list
+KBL	render	0x10012	24		
+KBL	render	0x10013	24		
+KBL	render	0x10014	44		
+KBL	render	0x10015	16		
+KBL	render	0x10016	20	12,16	
+KBL	render	0x10017			
+KBL	blit	0x20000	16	12	
+KBL	blit	0x20001	56	16,24,36,40,44,48,52,53,54	
+KBL	blit	0x20002	32	4,12,16,20,24,28	
+KBL	blit	0x20003	80	16,24,28,32,36,40,44,48,52,56,60,64,68,72,74,76,77,78,80	
+KBL	blit	0x20004	208	16,24,120	
+KBL	blit	0x20005	104	13,16,32,40,72	
+KBL	blit	0x20006	16	12,16,20	
+KBL	blit	0x20007			
+KBL	compute	0x30000			
+KBL	compute	0x30001		12,16,20,24,26,28	var-list
+KBL	compute	0x30002		12,32	
+KBL	compute	0x30003		12	
+KBL	compute	0x30004		14	var-list
+KBL	compute	0x30005		12,16	var-list
+KBL	compute	0x30006			

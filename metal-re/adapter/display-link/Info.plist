@@ -22,6 +22,15 @@
             <key>IOPropertyMatch</key>
             <dict><key>IntelGtBridgeABI</key><integer>1</integer></dict>
         </dict>
+        <key>IntelGtNativeDisplayLink</key>
+        <dict>
+            <key>CFBundleIdentifier</key><string>local.nv3050.IntelGtDisplayLink</string>
+            <key>IOClass</key><string>IntelGtDisplayLink</string>
+            <key>IOProviderClass</key><string>IntelGtNativeAccelerator</string>
+            <key>IOMatchCategory</key><string>IntelGtDisplayLink</string>
+            <key>IOPropertyMatch</key>
+            <dict><key>IntelGtNativeBridgeABI</key><integer>1</integer></dict>
+        </dict>
     </dict>
 </dict>
 </plist>

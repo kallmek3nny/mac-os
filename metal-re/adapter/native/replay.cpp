@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Linked ONLY into the standalone test executable. The replay owns one
-// device/shared/queue triple, backed entirely by memory in that process.
+// device/shared/queue triple, backed entirely by memory in that process
+// plus live IOSurfaces when the plug-in wraps an external IOSurfaceID.
 #include <IOKit/IOKitLib.h>
+#include <IOSurface/IOSurface.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <cstdio>
@@ -10,10 +12,14 @@
 #include <initializer_list>
 #include <sys/mman.h>
 #include <dispatch/dispatch.h>
-#include "IntelGtBlitPlan.hpp"
+#include "IntelGtComputePlan.hpp"
+#include "IntelGtRenderPlan.hpp"
 
 using namespace IntelGtConnection;
 extern bool transfer(const Transfer &op, const void *src, void *dst);
+extern bool executeCompute(const ComputePlan &plan, unsigned char *const *bindingPtrs);
+extern bool executeRender(const RenderPlan &plan, unsigned char *targetPixels,
+                          const unsigned char *const *vsBufPtrs, const unsigned char *const *psTexPtrs);
 namespace {
 struct Slot {
     Client client;
@@ -29,15 +35,65 @@ unsigned opened,closed;
 unsigned optionalQueries;
 IOAsyncCallback completion;
 void *refcon;
-struct Allocation { void *storage; U64 bytes; };
-Allocation resources[MaxResources];
-Allocation commandPages[32];
-unsigned created,destroyed;
-unsigned createdPages;
-U64 used;
-// The test address space starts with a scratch page. Buffer VAs follow it.
-constexpr U64 virtualBase=0x100000000ULL;
-alignas(Page) unsigned char scratch[Page];
+struct Mapping {
+    Region region;
+    IOSurfaceRef surface=nullptr;
+    void close() {
+        if (surface) {
+            IOSurfaceUnlock(surface,0,nullptr);
+            CFRelease(surface);
+            surface=nullptr;
+        }
+        if (region.cpu && munmap(region.cpu,region.bytes)) abort();
+        region={};
+    }
+    bool readExternalRows(U64, U32, unsigned char *, U32, U32, U32) const { return false; }
+    bool writeExternalRows(U64, U32, const unsigned char *, U32, U32, U32) const { return false; }
+    bool readExternalDownsampled(U64, U32, U32, U32, U32, U32, unsigned char *, U32, U32, U32, unsigned char *) const { return false; }
+};
+bool openMapping(Mapping &map, U32 length) {
+    void *p=mmap(nullptr,length,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON,-1,0);
+    if (p==MAP_FAILED) return false;
+    map.region={static_cast<unsigned char *>(p),reinterpret_cast<U64>(p),length};
+    return true;
+}
+bool openIOSurface(Mapping &map, const SurfaceRequest &req, unsigned char *&dataPtr, U64 &dataUser, U32 &actualBytes) {
+    IOSurfaceRef surf=IOSurfaceLookup(req.surfaceID);
+    if (!surf) return false;
+    const size_t w=IOSurfaceGetWidth(surf), h=IOSurfaceGetHeight(surf);
+    const size_t pitch=IOSurfaceGetBytesPerRow(surf), bpp=IOSurfaceGetBytesPerElement(surf);
+    const size_t alloc=IOSurfaceGetAllocSize(surf);
+    if (w!=req.width || h!=req.height || pitch!=req.pitch || bpp!=req.bpp ||
+        alloc<req.allocBytes || alloc>PoolBytes) {
+        CFRelease(surf);
+        return false;
+    }
+    if (IOSurfaceLock(surf,0,nullptr)!=kIOReturnSuccess) {
+        CFRelease(surf);
+        return false;
+    }
+    auto *base=static_cast<unsigned char *>(IOSurfaceGetBaseAddress(surf));
+    if (!base || !openMapping(map,Page)) {
+        IOSurfaceUnlock(surf,0,nullptr);
+        CFRelease(surf);
+        return false;
+    }
+    map.surface=surf;
+    dataPtr=base;
+    dataUser=reinterpret_cast<U64>(base);
+    actualBytes=U32(alloc);
+    return true;
+}
+bool openUserPtr(Mapping &map, const UserPtrRequest &req, unsigned char *&dataPtr) {
+    if (!req.userAddress || !req.allocBytes || !openMapping(map,Page)) return false;
+    dataPtr=reinterpret_cast<unsigned char *>(req.userAddress);
+    return true;
+}
+Storage<Mapping> pool;
+Work work;
+ComputePlan computePlan;
+RenderPlan renderPlan;
+unsigned destroyed;
 
 void stopAt(const char *reason) {
     fprintf(stderr,"Unsupported replay operation: %s\n",reason);
@@ -47,32 +103,28 @@ void stopAt(const char *reason) {
 }
 
 kern_return_t allocateBuffer(const void *in, size_t bytes, void *out, size_t *size) {
-    ResourceRequest args={};
-    const bool accepted=parseResource(in,bytes,args);
-    printf("buffer %u kind=%#x shape=%#x options=%#x external=%d length=%llu\n",created+1,
-           args.kind,args.shape,args.options,!!args.external,args.length);
-    if (!accepted || !out || !size || *size!=sizeof(ResourceReply)) stopAt("buffer request");
-    const U64 length=(args.length+Page-1)&~U64(Page-1);
-    if (created==MaxResources || length>PoolBytes-used) stopAt("buffer budget");
-    auto &item=resources[created];
-    item.bytes=length+Page;
-    item.storage=mmap(nullptr,item.bytes,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON,-1,0);
-    if (item.storage==MAP_FAILED) stopAt("mmap");
-    initResource(item.storage,++created);
-    // This virtual range exists only in the test's address model. It is never
-    // submitted to hardware. The CPU address is an actual mapping in this task.
-    auto response=describeResource(reinterpret_cast<U64>(item.storage),virtualBase+Page+used,
-                                   length,0x200000000ULL+created);
-    used+=length;
-    memcpy(out,&response,sizeof(response));
+    if (!size) stopAt("buffer request");
+    const U64 trace=0x200000001ULL+pool.bufferCount;
+    if (in && bytes==IntelRequestBytes) {
+        const U32 kind=readReqWord(in,0);
+        if (kind==IOSurfaceKind) {
+            if (pool.allocateSurface(in,bytes,out,*size,trace,openIOSurface)!=Result::Success)
+                stopAt("iosurface request");
+            return KERN_SUCCESS;
+        }
+        if (kind==UserPtrBufferKind || kind==UserPtrKind) {
+            if (pool.allocateUserPtr(in,bytes,out,*size,trace,openUserPtr)!=Result::Success)
+                stopAt("userptr request");
+            return KERN_SUCCESS;
+        }
+    }
+    if (pool.allocate(in,bytes,out,*size,trace,openMapping)!=Result::Success)
+        stopAt("buffer request");
     return KERN_SUCCESS;
 }
 
 kern_return_t freeBuffer(U64 id) {
-    if (!id || id>created || !resources[id-1].storage) return kIOReturnBadArgument;
-    auto &item=resources[id-1];
-    if (munmap(item.storage,item.bytes)) abort();
-    item={};
+    if (pool.remove(false,id)!=Result::Success) return kIOReturnBadArgument;
     ++destroyed;
     return KERN_SUCCESS;
 }
@@ -135,7 +187,7 @@ kern_return_t structures(mach_port_t port, uint32_t selector, const void *in, si
     printf("type %u selector %#x in=%zu out=%zu\n",client.type,selector,bytes,size ? *size : 0);
     if (client.type==Shared && !selector) return allocateBuffer(in,bytes,out,size);
     if (client.type==Shared && selector==0x101 && !bytes && size && *size==sizeof(MemoryInfo)) {
-        const MemoryInfo memory={virtualBase,PoolBytes};
+        const MemoryInfo memory={ScratchVA,PoolBytes};
         memcpy(out,&memory,sizeof(memory));
         return KERN_SUCCESS;
     }
@@ -148,16 +200,7 @@ kern_return_t structures(mach_port_t port, uint32_t selector, const void *in, si
 }
 
 kern_return_t storage(U64 length, void *out, size_t *size) {
-    if (createdPages>=32 || !length || length>PoolBytes-used || !out || !size || *size!=sizeof(ShmemReply))
-        stopAt("command storage");
-    auto &item=commandPages[createdPages];
-    item.bytes=(length+Page-1)&~U64(Page-1);
-    item.storage=mmap(nullptr,item.bytes,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON,-1,0);
-    if (item.storage==MAP_FAILED) stopAt("command mapping");
-    ShmemReply result{reinterpret_cast<U64>(item.storage),U32(item.bytes),++createdPages};
-    used+=item.bytes;
-    printf("command storage %u bytes=%u\n",result.id,result.bytes);
-    memcpy(out,&result,sizeof(result));
+    if (!size || pool.createList(length,out,*size,openMapping)!=Result::Success) stopAt("command storage");
     return KERN_SUCCESS;
 }
 
@@ -166,13 +209,14 @@ kern_return_t scalars(mach_port_t port, uint32_t selector, const uint64_t *in, u
     auto *slot=lookup(port);
     if (!slot) return IOConnectCallScalarMethod(port,selector,in,count,out,nout);
     if (!slot->open) return kIOReturnNotReady;
-    if (slot->client.type==Shared && selector==8 && in && count==1 && (!nout || !*nout) &&
-        in[0] && in[0]<=createdPages && commandPages[in[0]-1].storage) {
-        auto &item=commandPages[in[0]-1];
-        if (munmap(item.storage,item.bytes)) abort();
-        item={};
+    if (slot->client.type==Shared && selector==4 && in && count==2 && out && nout && *nout==1) {
+        U64 prev=2;
+        if (pool.setPurgeable(in[0],in[1],prev)!=Result::Success) return kIOReturnBadArgument;
+        out[0]=prev;
         return KERN_SUCCESS;
     }
+    if (slot->client.type==Shared && selector==8 && in && count==1 && (!nout || !*nout))
+        return pool.remove(true,in[0])==Result::Success ? KERN_SUCCESS : kIOReturnBadArgument;
     printf("unsupported scalar type %u selector %#x count=%u\n",slot->client.type,selector,count);
     return kIOReturnUnsupported;
 }
@@ -184,32 +228,57 @@ kern_return_t submit(const void *data, size_t bytes) {
     if (!data || bytes!=sizeof(Submission) || !completion || !refcon) return kIOReturnBadArgument;
     Submission request;
     memcpy(&request,data,sizeof(request));
-    if (request.count!=1 || !request.scheduled || !request.completed ||
-        !request.commands || request.commands>createdPages || !request.segments ||
-        request.segments>createdPages || request.commands==request.segments) return kIOReturnBadArgument;
-    const auto &list=commandPages[request.segments-1];
-    const auto &commands=commandPages[request.commands-1];
-    BlitPlan plan={};
-    auto sizeOf=[](U32 id)->U64 {
-        return id && id<=created && resources[id-1].storage ? resources[id-1].bytes-Page : 0;
-    };
-    if (!planBlits(list.storage,list.bytes,commands.storage,commands.bytes,sizeOf,plan)) {
-        fprintf(stderr,"Unsupported command stream\n");
-        return kIOReturnUnsupported;
-    }
-    auto pointer=[](Range r) { return static_cast<unsigned char *>(resources[r.id-1].storage)+Page+r.offset; };
+    bool ran=false;
     const U64 start=mach_absolute_time();
-    for (U32 i=0;i<plan.count;++i) {
-        const auto &op=plan.ops[i];
-        if (!transfer(op,op.src.id ? pointer(op.src) : nullptr,pointer(op.dst))) return kIOReturnIOError;
+    if (work.prepare(request,pool)) {
+        if (!work.run(pool,transfer)) return kIOReturnIOError;
+        ran=true;
+    } else if (planCompute(request,pool,computePlan)) {
+        unsigned char *ptrs[ComputePlan::MaxBindings]={};
+        for (U32 k=0;k<computePlan.bindingCount;++k) {
+            const auto &b=computePlan.bindings[k];
+            if (b.isDriverUniform) {
+                U32 dlen=0;
+                ptrs[k]=const_cast<unsigned char *>(pool.driverBytesOf(b.resID,dlen));
+            } else {
+                ptrs[k]=pool.bytesOf(b.resID);
+            }
+            if (!ptrs[k]) return kIOReturnIOError;
+        }
+        if (!executeCompute(computePlan,ptrs)) return kIOReturnIOError;
+        ran=true;
+    } else if (planRender(request,pool,renderPlan)) {
+        unsigned char *targetPx=pool.bytesOf(renderPlan.targetID);
+        const unsigned char *vsPtrs[RenderPlan::MaxDraws]={};
+        const unsigned char *texPtrs[RenderPlan::MaxDraws]={};
+        for (U32 d=0;d<renderPlan.drawCount;++d) {
+            if (renderPlan.draws[d].vsBufID) {
+                const auto *p=pool.bytesOf(renderPlan.draws[d].vsBufID);
+                if (!p) return kIOReturnIOError;
+                vsPtrs[d]=p+renderPlan.draws[d].vsBufOffset;
+            }
+            if (renderPlan.draws[d].psTexID) {
+                const auto *p=pool.bytesOf(renderPlan.draws[d].psTexID);
+                if (!p) return kIOReturnIOError;
+                texPtrs[d]=p+renderPlan.draws[d].psTexOffset;
+            }
+        }
+        if (!targetPx || !executeRender(renderPlan,targetPx,vsPtrs,texPtrs)) return kIOReturnIOError;
+        ran=true;
+    }
+    if (!ran) {
+        fprintf(stderr,"Unsupported command stream flags=%#x count=%u commands=%u segments=%u\n",
+                request.flags,request.count,request.commands,request.segments);
+        return kIOReturnUnsupported;
     }
     const U64 end=mach_absolute_time();
     auto callback=completion;
     auto context=refcon;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
         for (U64 cookie : {request.scheduled,request.completed}) {
-            void *args[]={reinterpret_cast<void *>(cookie),nullptr,reinterpret_cast<void *>(start),
-                reinterpret_cast<void *>(start>>32),reinterpret_cast<void *>(end),reinterpret_cast<void *>(end>>32),nullptr};
+            const Notification message(cookie,start,end);
+            void *args[7];
+            for (int i=0;i<7;++i) args[i]=reinterpret_cast<void *>(message.words[i]);
             callback(context,KERN_SUCCESS,args,7);
         }
     });
@@ -221,6 +290,12 @@ kern_return_t generic(mach_port_t port, uint32_t selector, const uint64_t *in, u
     auto *slot=lookup(port);
     if (!slot) return IOConnectCallMethod(port,selector,in,count,data,bytes,out,nout,reply,size);
     if (!slot->open) return kIOReturnNotReady;
+    if (slot->client.type==Shared && selector==4 && in && count==2 && !bytes && out && nout && *nout==1) {
+        U64 prev=2;
+        if (pool.setPurgeable(in[0],in[1],prev)!=Result::Success) return kIOReturnBadArgument;
+        out[0]=prev;
+        return KERN_SUCCESS;
+    }
     if (slot->client.type==Shared && selector==7 && in && count==1 && !bytes && (!nout || !*nout))
         return storage(in[0],reply,size);
     if (slot->client.type==Queue && selector==1 && slot->client.registered && !count &&
@@ -280,9 +355,8 @@ void startReplay(io_service_t port, const char *fault) {
     triggered=false;
     completion=nullptr;
     refcon=nullptr;
-    opened=closed=created=destroyed=optionalQueries=0;
-    used=0;
-    memset(scratch,0,sizeof(scratch));
+    opened=closed=destroyed=optionalQueries=0;
+    pool.reset();
     target=port;
 }
 
@@ -291,13 +365,12 @@ bool finishReplay(bool requireQueue, bool intel) {
     if (intel) {
         // The vendor device retains its startup heaps. Only the OS may
         // reclaim outstanding mappings at process exit. Keep the model live.
-        printf("Intel plug-in before process exit: open=%u released=%u buffers=%u released=%u bytes=%llu\n",
-               opened,closed,created,destroyed,used);
-        return opened==3 && slots[2].client.registered && slots[2].calls==(1u<<5) && created>=9;
+        printf("Intel plug-in before process exit: open=%u released=%u buffers=%u released=%u live bytes=%u\n",
+               opened,closed,pool.bufferCount,destroyed,pool.used);
+        return opened==3 && slots[2].client.registered && slots[2].calls==(1u<<5) && pool.bufferCount>=7;
     }
     target=0;
-    bool valid=opened && opened==closed && (!*failure || triggered) && created==destroyed;
-    if (created) printf("buffers=%u released=%u mapped data=%llu\n",created,destroyed,used);
+    bool valid=opened && opened==closed && (!*failure || triggered) && pool.bufferCount==destroyed && !pool.used;
     if (requireQueue) valid=valid && opened==3 && slots[0].calls==((1u<<9)|(1u<<7)|7u) &&
         slots[1].calls==((1u<<9)|(1u<<10)) && slots[2].calls==(1u<<5);
     for (auto &slot : slots) {

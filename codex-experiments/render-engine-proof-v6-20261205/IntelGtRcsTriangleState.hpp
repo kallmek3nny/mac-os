@@ -10,8 +10,8 @@
 struct IgGtRcsTriangleState {
     IGU32 renderSurface[16];
     IGU32 bindingTable[1];
-    float sfClipViewport[16];
-    float ccViewport[2];
+    IGU32 sfClipViewport[16];
+    IGU32 ccViewport[2];
     IGU32 sfClipViewportPointer[2];
     IGU32 ccViewportPointer[2];
     IGU32 drawingRectangle[4];
@@ -44,11 +44,12 @@ static const IGU32 IG_GTRT_CC_VIEWPORT_OFFSET = 128u;
 static const IGU32 IG_GTRT_VS_OFFSET = 0u;
 static const IGU32 IG_GTRT_PS_OFFSET = 192u;
 
-// With the viewport below, the diagonal misses every pixel center.
-static const float IG_GTRT_VERTICES[IG_GTRT_VERTEX_COUNT][2] = {
-    { -1.0f, -1.0f },
-    {  1.0f, -1.0f },
-    { -1.0f,  0.5f },
+// IEEE binary32 words. With the viewport below, the diagonal misses every
+// pixel center. The kernel does not need floating-point instructions.
+static const IGU32 IG_GTRT_VERTICES[IG_GTRT_VERTEX_COUNT][2] = {
+    { 0xBF800000u, 0xBF800000u }, // -1, -1
+    { 0x3F800000u, 0xBF800000u }, //  1, -1
+    { 0xBF800000u, 0x3F000000u }, // -1,  0.5
 };
 
 static inline bool igGtRcsTriangleComposeState(IgGtRcsTriangleState *out,
@@ -67,7 +68,8 @@ static inline bool igGtRcsTriangleComposeState(IgGtRcsTriangleState *out,
     static_assert(IG_GTRT_PITCH_BYTES >= IG_GTRT_WIDTH * 4u, "BGRA8 row fits");
     static_assert(IG_GTRT_PITCH_BYTES * IG_GTRT_HEIGHT <= IG_GTRT_TARGET_PAGE_BYTES,
                   "target fits");
-    static_assert(sizeof(float) == sizeof(IGU32), "viewport uses 32-bit floats");
+    static_assert(IG_GTRT_WIDTH == 21u && IG_GTRT_HEIGHT == 17u,
+                  "the fixed viewport words must match the target");
     static_assert(sizeof(IG_GTRT_VERTICES[0]) == IG_GTRT_VERTEX_STRIDE_BYTES,
                   "vertex layout matches fetch");
     static_assert(sizeof(IG_GTRT_VERTICES) <= IG_GTRT_TARGET_PAGE_BYTES, "vertices fit");
@@ -88,11 +90,11 @@ static inline bool igGtRcsTriangleComposeState(IgGtRcsTriangleState *out,
           static_cast<IGU32>(renderAddress), static_cast<IGU32>(renderAddress >> 32) },
         { IG_GTRT_RENDER_SURFACE_OFFSET }, // Pixel shader BTI 0.
         { // SF_CLIP_VIEWPORT. Flip Y so the target has a top-left origin.
-          IG_GTRT_WIDTH / 2.0f, -static_cast<float>(IG_GTRT_HEIGHT) / 2.0f, 1.0f,
-          IG_GTRT_WIDTH / 2.0f, IG_GTRT_HEIGHT / 2.0f, 0.0f,
-          0.0f, 0.0f, -1.0f, 1.0f, -1.0f, 1.0f,
-          0.0f, IG_GTRT_WIDTH - 1.0f, 0.0f, IG_GTRT_HEIGHT - 1.0f },
-        { 0.0f, 1.0f }, // CC_VIEWPORT, depth range.
+          0x41280000u, 0xC1080000u, 0x3F800000u, // Scale (10.5, -8.5, 1).
+          0x41280000u, 0x41080000u, 0u,          // Translate (10.5, 8.5, 0).
+          0u, 0u, 0xBF800000u, 0x3F800000u, 0xBF800000u, 0x3F800000u,
+          0u, 0x41A00000u, 0u, 0x41800000u }, // Inclusive viewport (0..20, 0..16).
+        { 0u, 0x3F800000u }, // CC_VIEWPORT, depth range 0..1.
         { 0x78210000u, IG_GTRT_SF_CLIP_VIEWPORT_OFFSET },
         { 0x78230000u, IG_GTRT_CC_VIEWPORT_OFFSET },
         { 0x79000002u, 0u, ((IG_GTRT_HEIGHT - 1u) << 16) | (IG_GTRT_WIDTH - 1u),
@@ -137,8 +139,9 @@ struct IgGtRcsTriangleMismatch {
 
 // Call only after render-cache flush and retirement. Reports the first bad
 // dword, including row padding and the unused tail of the private page.
-static inline bool igGtRcsTriangleCheckTarget(const IGU32 *target, IGU32 dwords,
-                                               IgGtRcsTriangleMismatch *mismatch)
+static inline bool igGtRcsTriangleCheckTarget(const volatile IGU32 *target, IGU32 dwords,
+                                               IgGtRcsTriangleMismatch *mismatch,
+                                               bool drawn = true)
 {
     if (mismatch) *mismatch = {IG_GTRT_TARGET_PAGE_BYTES, 0u, 0u};
     if (!target || dwords < IG_GTRT_TARGET_DWORDS) return false;
@@ -153,15 +156,15 @@ static inline bool igGtRcsTriangleCheckTarget(const IGU32 *target, IGU32 dwords,
             // center coordinates by two to keep the comparison exact.
             const IGU32 x = 2u * column + 1u;
             const IGU32 yFromBottom = 2u * (IG_GTRT_HEIGHT - row) - 1u;
-            const bool covered = 3u * IG_GTRT_HEIGHT * x +
+            const bool covered = drawn && (3u * IG_GTRT_HEIGHT * x +
                                  4u * IG_GTRT_WIDTH * yFromBottom <
-                                 6u * IG_GTRT_WIDTH * IG_GTRT_HEIGHT;
+                                 6u * IG_GTRT_WIDTH * IG_GTRT_HEIGHT);
             expected = covered ? IG_GTRT_DRAW_BGRA : IG_GTRT_CLEAR_BGRA;
         }
-        if (target[index] != expected) {
+        const IGU32 actual = target[index];
+        if (actual != expected) {
             if (mismatch) {
-                *mismatch = {index * static_cast<IGU32>(sizeof(IGU32)), expected,
-                             target[index]};
+                *mismatch = {index * static_cast<IGU32>(sizeof(IGU32)), expected, actual};
             }
             return false;
         }

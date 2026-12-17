@@ -15,10 +15,14 @@ struct Range { U32 id, offset; };
 struct Transfer {
     Range src, dst;
     U32 length, fill;
+    U32 rowBytes, rows;
+    U32 srcPitch, dstPitch;
 };
 struct BlitPlan {
-    enum : U32 { Limit=32, MaxBytes=128*1024 };
+    enum : U32 { Limit=32, MaxBytes=128*1024, MaxTransferBytes=16*1024*1024 };
+    enum : U32 { MaxList=40+MaxResources*88, MaxCommands=28+Limit*112+40 };
     U32 count;
+    bool isNoOp;
     Transfer ops[Limit];
 };
 
@@ -28,35 +32,377 @@ inline U32 readWord(const unsigned char *p) {
     return word;
 }
 
+inline float readFloat(const unsigned char *p) {
+    float v;
+    __builtin_memcpy(&v,p,sizeof(v));
+    return v;
+}
+
+inline U32 floatToUnorm8(float v, bool srgb) {
+    if (v<=0.0f) return 0u;
+    if (v>=1.0f) return 255u;
+    if (srgb) {
+        if (v<=0.0031308f) v*=12.92f;
+        else {
+            // Rational/Newton-free pow(v, 1/2.4) avoided in kernel; use fast
+            // IEEE-754 exp2/log2 approximation or exact piecewise? Wait: kernel
+            // cannot link libm powf! Implement exact dependency-free pow(x,1/2.4).
+            // Compute ln(v) via range reduction to [0.707, 1.414], then exp(ln(v)/2.4).
+            int e=0;
+            float m=v;
+            while (m<0.70710678f) { m*=2.0f; --e; }
+            while (m>1.41421356f) { m*=0.5f; ++e; }
+            const float t=(m-1.0f)/(m+1.0f);
+            const float t2=t*t;
+            const float lnM=2.0f*t*(1.0f+t2*(0.33333333f+t2*(0.2f+t2*(0.14285714f+t2*0.11111111f))));
+            const float x=(lnM+float(e)*0.69314718f)/2.4f;
+            // exp(x) for x in [-6, 0] via range reduction x = k*ln2 + r
+            const int k=int(x/0.69314718f-0.5f);
+            const float r=x-float(k)*0.69314718f;
+            float p=1.0f+r*(1.0f+r*(0.5f+r*(0.16666667f+r*(0.04166667f+r*0.00833333f))));
+            for (int i=0;i<-k;++i) p*=0.5f;
+            for (int i=0;i<k;++i) p*=2.0f;
+            v=1.055f*p-0.055f;
+            if (v<0.0f) v=0.0f;
+            if (v>1.0f) v=1.0f;
+        }
+    }
+    const U32 q=U32(v*255.0f+0.5f);
+    return q>255u ? 255u : q;
+}
+
+inline U32 packClearPixel(float r, float g, float b, float a, U32 genFormat) {
+    const bool srgb=(genFormat==GenFmtBGRA8sRGB || genFormat==GenFmtRGBA8sRGB);
+    const U32 R=floatToUnorm8(r,srgb), G=floatToUnorm8(g,srgb), B=floatToUnorm8(b,srgb), A=floatToUnorm8(a,false);
+    if (genFormat==GenFmtRGBA8Unorm || genFormat==GenFmtRGBA8sRGB) return (A<<24)|(B<<16)|(G<<8)|R;
+    return (A<<24)|(R<<16)|(G<<8)|B; // BGRA8Unorm / BGRA8Unorm_sRGB
+}
+
+inline U32 floatToUnormN(float v, U32 maxN) {
+    if (v<=0.0f) return 0u;
+    if (v>=1.0f) return maxN;
+    const U32 q=U32(v*float(maxN)+0.5f);
+    return q>maxN ? maxN : q;
+}
+
+inline bool packUniformClearDword(float r, float g, float b, float a,
+                                  U32 c0, U32 c1, U32 c2, U32 c3,
+                                  U32 genFormat, U32 &outFill) {
+    if (genFormat==GenFmtBGRA8Unorm || genFormat==GenFmtBGRA8sRGB ||
+        genFormat==GenFmtRGBA8Unorm || genFormat==GenFmtRGBA8sRGB) {
+        outFill=packClearPixel(r,g,b,a,genFormat);
+        return true;
+    }
+    if (genFormat==GenFmtR32Float) { outFill=c0; return true; }
+    if (genFormat==GenFmtR8Unorm) {
+        const U32 R=floatToUnorm8(r,false);
+        outFill=R|(R<<8)|(R<<16)|(R<<24);
+        return true;
+    }
+    if (genFormat==GenFmtRG8Unorm) {
+        const U32 R=floatToUnorm8(r,false), G=floatToUnorm8(g,false);
+        const U32 rg=R|(G<<8);
+        outFill=rg|(rg<<16);
+        return true;
+    }
+    if (genFormat==GenFmtRGB10A2Unorm || genFormat==GenFmtBGR10A2Unorm) {
+        const U32 R=floatToUnormN(r,1023u), G=floatToUnormN(g,1023u);
+        const U32 B=floatToUnormN(b,1023u), A=floatToUnormN(a,3u);
+        outFill=(genFormat==GenFmtRGB10A2Unorm)
+            ? ((A<<30)|(B<<20)|(G<<10)|R)
+            : ((A<<30)|(R<<20)|(G<<10)|B);
+        return true;
+    }
+    if (genFormat==GenFmtRGBA16Float && c0==0u && c1==0u && c2==0u && c3==0u) {
+        outFill=0u;
+        return true;
+    }
+    return false;
+}
+
+inline bool isFiniteFloat(float v) {
+    U32 bits;
+    __builtin_memcpy(&bits,&v,sizeof(bits));
+    return (bits&0x7f800000u)!=0x7f800000u;
+}
+
+// Strict verifier for a pure MTLLoadActionClear render pass emitted by the
+// 25G342 Intel plug-in (0x10000, 0x10005, 0x10003, 0x10004, 0x10001).
+// Rejects any draw pass with custom geometry, extra 3DPRIMITIVEs, or non-RECTLIST topology.
+template<class MetaOf, class DriverOf>
+bool planRenderClear(const unsigned char *header, U32 count, const unsigned char *cmd, U32 end,
+                     MetaOf metaOf, DriverOf driverOf, BlitPlan &plan) {
+    if (end!=176 || count<7) return false;
+    auto word=[&](U32 pos, U32 offset) { return readWord(cmd+pos+offset); };
+    // Exact 5-token sequence: 0x10000(28), 0x10005(28), 0x10003(32), 0x10004(48), 0x10001(40).
+    if (word(0,0)!=0x10000 || word(0,4)!=28 ||
+        word(28,0)!=0x10005 || word(28,4)!=28 ||
+        word(56,0)!=0x10003 || word(56,4)!=32 ||
+        word(88,0)!=0x10004 || word(88,4)!=48 ||
+        word(136,0)!=0x10001 || word(136,4)!=40) return false;
+    for (U32 i=8;i<28;i+=4) if (word(0,i)) return false;
+    const U32 vbBatchDw=word(28,8), vbCount=word(28,12), vbRef=word(28,16), vbOff=word(28,20), vbLen=word(28,24);
+    const U32 rtCount=word(88,16), rtRef=word(88,32);
+    const U32 drawEndDw=word(136,8), batchEndDw=word(136,12);
+    if (vbCount!=1 || vbLen<vbOff || (vbLen-vbOff)!=96u || (vbOff%4) || rtCount!=1 ||
+        (vbRef%8) || vbRef/8>=count || (rtRef%8) || rtRef/8<2 || rtRef/8>=count ||
+        vbBatchDw+7>=drawEndDw || drawEndDw>=batchEndDw) return false;
+    // Resolve target linear or TileY texture (access 0x03 = render-target write).
+    const auto *rtEntry=header+40+(rtRef/8)*88;
+    const U32 rtID=readWord(rtEntry), rtAcc=readWord(rtEntry+72);
+    if (!rtID || rtID==readWord(header+40) || rtID==readWord(header+128) || rtAcc!=0x03) return false;
+    const ResourceMeta meta=metaOf(rtID);
+    if (!meta.transferable || !meta.width || !meta.height || !supportedLinearFormat(meta.genFormat,meta.bpp) ||
+        meta.length!=readWord(rtEntry+24) || readWord(rtEntry+28) ||
+        U64(meta.width)*meta.bpp>meta.pitch) return false;
+    if (meta.isTileY) {
+        if ((meta.pitch & 127u) || U64((meta.height+31u)&~31u)*meta.pitch>meta.length) return false;
+    } else {
+        if (U64(meta.height)*meta.pitch>meta.length) return false;
+    }
+    // Validate the batch buffer (slot 0) has RECTLIST topology and a single 3-vertex 3DPRIMITIVE.
+    const U32 batchID=readWord(header+40);
+    U32 batchBytes=0;
+    const unsigned char *batch=driverOf(batchID,batchBytes);
+    if (!batch || U64(batchEndDw+1)*4>batchBytes) return false;
+    if (readWord(batch+vbBatchDw*4)!=0x78080003u ||
+        readWord(batch+(vbBatchDw+5)*4)!=0x784b0000u ||
+        readWord(batch+(vbBatchDw+6)*4)!=0x0000000fu) return false;
+    // Walk 3DPRIMITIVE occurrences across the entire batch [0..batchEndDw].
+    U32 primCount=0;
+    bool validPrim=false;
+    for (U32 dw=0;dw<batchEndDw;++dw) {
+        const U32 op=readWord(batch+dw*4);
+        if ((op&0xffff0000u)==0x7b000000u) {
+            ++primCount;
+            if (op==0x7b000008u && dw>vbBatchDw && dw+10<=drawEndDw &&
+                readWord(batch+(dw+1)*4)==0u &&
+                readWord(batch+(dw+2)*4)==3u &&
+                readWord(batch+(dw+3)*4)==0u &&
+                readWord(batch+(dw+4)*4)==1u) validPrim=true;
+        }
+    }
+    if (primCount!=1 || !validPrim) return false;
+    // Inspect the 3 RECTLIST clear vertices (3 * 32 bytes = 96 bytes) in the driver VB.
+    const auto *vbEntry=header+40+(vbRef/8)*88;
+    const U32 vbID=readWord(vbEntry);
+    U32 vbBytes=0;
+    const unsigned char *vb=driverOf(vbID,vbBytes);
+    if (!vb || U64(vbOff)+96>vbBytes) return false;
+    const unsigned char *v=vb+vbOff;
+    const float w=float(meta.width), h=float(meta.height);
+    const float expectedPos[3][4]={{w,h,0.0f,1.0f},{0.0f,h,0.0f,1.0f},{0.0f,0.0f,0.0f,1.0f}};
+    for (U32 i=0;i<3;++i) {
+        for (U32 c=0;c<4;++c)
+            if (readFloat(v+i*32+c*4)!=expectedPos[i][c]) return false;
+    }
+    const U32 c0=readWord(v+16), c1=readWord(v+20), c2=readWord(v+24), c3=readWord(v+28);
+    for (U32 i=1;i<3;++i) {
+        if (readWord(v+i*32+16)!=c0 || readWord(v+i*32+20)!=c1 ||
+            readWord(v+i*32+24)!=c2 || readWord(v+i*32+28)!=c3) return false;
+    }
+    const float r=readFloat(v+16), g=readFloat(v+20), b=readFloat(v+24), a=readFloat(v+28);
+    if (!isFiniteFloat(r) || !isFiniteFloat(g) || !isFiniteFloat(b) || !isFiniteFloat(a)) return false;
+    U32 fillDword=0u;
+    if (!packUniformClearDword(r,g,b,a,c0,c1,c2,c3,meta.genFormat,fillDword)) return false;
+    Transfer op={};
+    op.dst={rtID,0};
+    op.fill=fillDword;
+    if (meta.isTileY) {
+        // Uniform 32-bit solid pattern is invariant under Intel TileY permutation!
+        const U64 total=U64((meta.height+31u)&~31u)*meta.pitch;
+        if (!total || total>BlitPlan::MaxTransferBytes || (total%32u)!=0u) return false;
+        op.rowBytes=op.dstPitch=op.length=U32(total);
+        op.rows=1u;
+    } else {
+        const U64 rowBytes64=U64(meta.width)*meta.bpp;
+        const U64 total=rowBytes64*meta.height;
+        if (!rowBytes64 || rowBytes64>MaxTexturePitch || (rowBytes64%4u)!=0u ||
+            total>BlitPlan::MaxTransferBytes) return false;
+        const U32 rowBytes=U32(rowBytes64);
+        op.rowBytes=rowBytes;
+        op.rows=meta.height;
+        op.dstPitch=meta.pitch;
+        op.length=U32(total);
+        if (meta.pitch==rowBytes && !(total%32u)) {
+            op.rowBytes=U32(total);
+            op.rows=1u;
+            op.dstPitch=U32(total);
+        }
+    }
+    plan.ops[0]=op;
+    plan.count=1;
+    plan.isNoOp=false;
+    return true;
+}
+
+// Strict verifier for a full-surface 3D-engine IOSurface->IOSurface copy (0x30001)
+// emitted by the 25G342 Intel plug-in when row width exceeds the 2D BLT fast-copy limit
+// (e.g. 1920x1080 BGRA8). Rejects any partial/shader/multi-draw stream.
+template<class MetaOf, class DriverOf>
+bool planBlit3dSurfaceCopy(const unsigned char *header, U32 count, const unsigned char *cmd, U32 end,
+                           MetaOf metaOf, DriverOf driverOf, BlitPlan &plan) {
+    if (end!=184 || count<8) return false;
+    auto word=[&](U32 pos, U32 offset) { return readWord(cmd+pos+offset); };
+    // Exact 5-token sequence: 0x10000(28), 0x10003(32), 0x30001(56), 0x10005(28), 0x10001(40).
+    if (word(0,0)!=0x10000 || word(0,4)!=28 ||
+        word(28,0)!=0x10003 || word(28,4)!=32 ||
+        word(60,0)!=0x30001 || word(60,4)!=56 ||
+        word(116,0)!=0x10005 || word(116,4)!=28 ||
+        word(144,0)!=0x10001 || word(144,4)!=40) return false;
+    for (U32 i=8;i<28;i+=4) if (word(0,i)) return false;
+    if (word(60,52)!=0x00030000u) return false; // tex -> tex only
+    const U32 srcRef=word(60,32), dstRef=word(60,36);
+    const U32 vbBatchDw=word(116,8), vbCount=word(116,12), vbRef=word(116,16), vbOff=word(116,20), vbLen=word(116,24);
+    const U32 drawEndDw=word(144,8), batchEndDw=word(144,12);
+    if (vbCount!=1 || vbLen!=96 || (vbOff%4) ||
+        (srcRef%8) || srcRef/8<2 || srcRef/8>=count ||
+        (dstRef%8) || dstRef/8<2 || dstRef/8>=count ||
+        (vbRef%8) || vbRef/8>=count || vbBatchDw+7>=drawEndDw || drawEndDw>=batchEndDw) return false;
+    const auto *srcEntry=header+40+(srcRef/8)*88;
+    const auto *dstEntry=header+40+(dstRef/8)*88;
+    const U32 srcID=readWord(srcEntry), srcAcc=readWord(srcEntry+72);
+    const U32 dstID=readWord(dstEntry), dstAcc=readWord(dstEntry+72);
+    if (!srcID || !dstID || srcID==dstID ||
+        srcID==readWord(header+40) || srcID==readWord(header+128) ||
+        dstID==readWord(header+40) || dstID==readWord(header+128) ||
+        (srcAcc!=0x04 && srcAcc!=0x05) || dstAcc!=0x05) return false;
+    const ResourceMeta srcMeta=metaOf(srcID), dstMeta=metaOf(dstID);
+    if (!srcMeta.transferable || srcMeta.isTileY || !dstMeta.transferable || dstMeta.isTileY ||
+        !srcMeta.width || !srcMeta.height || srcMeta.width!=dstMeta.width || srcMeta.height!=dstMeta.height ||
+        srcMeta.bpp!=dstMeta.bpp || srcMeta.genFormat!=dstMeta.genFormat ||
+        srcMeta.length!=readWord(srcEntry+24) || readWord(srcEntry+28) ||
+        dstMeta.length!=readWord(dstEntry+24) || readWord(dstEntry+28)) return false;
+    const U64 rowBytes=U64(srcMeta.width)*srcMeta.bpp;
+    const U64 total=rowBytes*srcMeta.height;
+    if (!rowBytes || (rowBytes%4) || rowBytes>srcMeta.pitch || rowBytes>dstMeta.pitch ||
+        U64(srcMeta.height)*srcMeta.pitch>srcMeta.length || U64(dstMeta.height)*dstMeta.pitch>dstMeta.length ||
+        total>BlitPlan::MaxTransferBytes) return false;
+    // Validate batch buffer: 3DSTATE_VERTEX_BUFFERS at vbBatchDw, RECTLIST topology, single 3-vertex 3DPRIMITIVE.
+    U32 batchBytes=0;
+    const unsigned char *batch=driverOf(readWord(header+40),batchBytes);
+    if (!batch || U64(batchEndDw+1)*4>batchBytes || readWord(batch+vbBatchDw*4)!=0x78080003u) return false;
+    U32 primCount=0;
+    bool validPrim=false, hasRectlist=false;
+    for (U32 dw=0;dw<batchEndDw;++dw) {
+        const U32 op=readWord(batch+dw*4);
+        if (op==0x784b0000u && dw>vbBatchDw && dw+1<drawEndDw && readWord(batch+(dw+1)*4)==0x0000000fu)
+            hasRectlist=true;
+        if ((op&0xffff0000u)==0x7b000000u) {
+            ++primCount;
+            if (op==0x7b000008u && dw>vbBatchDw && dw+10<=drawEndDw &&
+                readWord(batch+(dw+1)*4)==0u && readWord(batch+(dw+2)*4)==3u &&
+                readWord(batch+(dw+3)*4)==0u && readWord(batch+(dw+4)*4)==1u) validPrim=true;
+        }
+    }
+    if (!hasRectlist || primCount!=1 || !validPrim) return false;
+    // Validate 3-vertex fullscreen RECTLIST copy geometry in VB (allowing 4x RGBA32 coalesced width).
+    const auto *vbEntry=header+40+(vbRef/8)*88;
+    U32 vbBytes=0;
+    const unsigned char *vb=driverOf(readWord(vbEntry),vbBytes);
+    if (!vb || U64(vbOff)+96>vbBytes) return false;
+    const unsigned char *v=vb+vbOff;
+    const float h=float(srcMeta.height);
+    const float wFull=float(srcMeta.width);
+    const float w4=(srcMeta.bpp==4 && !(srcMeta.width%4)) ? float(srcMeta.width/4) : -1.0f;
+    const float w0=readFloat(v+0);
+    if (w0!=wFull && w0!=w4) return false;
+    // v0: dst=(w0, h), src=(w0, h); v1: dst=(0, h), src=(0, h); v2: dst=(0, 0), src=(0, 0).
+    if (readFloat(v+4)!=h || readFloat(v+24)!=w0 || readFloat(v+28)!=h ||
+        readFloat(v+32)!=0.0f || readFloat(v+36)!=h || readFloat(v+56)!=0.0f || readFloat(v+60)!=h ||
+        readFloat(v+64)!=0.0f || readFloat(v+68)!=0.0f || readFloat(v+88)!=0.0f || readFloat(v+92)!=0.0f)
+        return false;
+    Transfer op={};
+    op.src={srcID,0};
+    op.dst={dstID,0};
+    op.length=U32(total);
+    if (srcMeta.pitch==rowBytes && dstMeta.pitch==rowBytes && !(total%32)) {
+        op.rowBytes=op.srcPitch=op.dstPitch=U32(total);
+        op.rows=1;
+    } else {
+        op.rowBytes=U32(rowBytes);
+        op.rows=srcMeta.height;
+        op.srcPitch=srcMeta.pitch;
+        op.dstPitch=dstMeta.pitch;
+    }
+    plan.ops[0]=op;
+    plan.count=1;
+    plan.isNoOp=false;
+    return true;
+}
+
 // Based on the Intel plug-in's v2 segment list, with 88-byte records and
 // resource references in units of eight. Resolve each use against an owned
-// buffer. Data in the two driver-internal buffers is never executed here.
-template<class SizeOf> bool planBlits(const void *list, U64 listBytes, const void *commands,
-                                     U64 commandBytes, SizeOf sizeOf, BlitPlan &plan) {
+// buffer or linear IOSurface texture. Driver-internal buffers are never written.
+template<class MetaOf, class DriverOf>
+bool planBlitsEx(const void *list, U64 listBytes, const void *commands,
+                 U64 commandBytes, MetaOf metaOf, DriverOf driverOf, BlitPlan &plan) {
     plan.count=0;
+    plan.isNoOp=false;
     if (!list || !commands || listBytes<40) return false;
-    const auto *header=static_cast<const unsigned char *>(list);
-    const auto *cmd=static_cast<const unsigned char *>(commands);
-    U32 count=readWord(header+32), end=readWord(header+28);
-    if (readWord(header)!=2 || readWord(header+4) || readWord(header+8)!=1 ||
-        readWord(header+16)!=3 || readWord(header+20) || readWord(header+24) ||
-        count<3 || count>MaxResources || count!=readWord(header+36) ||
-        40+count*88>listBytes || readWord(header+12)!=(0x80000000u|(40+count*88)) ||
-        end>commandBytes || end<68 || end%4) return false;
-    auto resolve=[&](U32 ref, U32 offset, U32 length, bool write, Range &range) {
-        if (ref%8 || ref/8<2 || ref/8>=count || !length || length>BlitPlan::MaxBytes ||
-            length%32 || offset%4) return false;
+    const auto *rawList=static_cast<const unsigned char *>(list);
+    const auto *rawCmd=static_cast<const unsigned char *>(commands);
+    // Skip optional 24-byte 0x40000001 prefix segment (e.g. QuartzCore/AppKit label/event segment).
+    U32 segOff=0;
+    if (listBytes>=64 && readWord(rawList+12)==0x40000001u) segOff=24u;
+    const auto *header=rawList+segOff;
+    const U64 segBytes=listBytes-segOff;
+    if (segBytes<40) return false;
+    const U32 seq=readWord(header);
+    const U32 cmdStart=readWord(header+24), cmdEnd=readWord(header+28), count=readWord(header+32);
+    if (seq<2 || (seq&1) || readWord(header+4) || readWord(header+8)!=1 ||
+        readWord(header+16)!=seq+1 || readWord(header+20) ||
+        cmdStart>cmdEnd || cmdEnd>commandBytes || (cmdStart%4) || (cmdEnd%4) ||
+        count<1 || count>MaxResources || count!=readWord(header+36) ||
+        40+count*88>segBytes || readWord(header+12)!=(0x80000000u|(40+count*88))) return false;
+    const U32 end=cmdEnd-cmdStart;
+    if (end>BlitPlan::MaxCommands) return false;
+    const auto *cmd=rawCmd+cmdStart;
+    // Empty command buffer commit (e.g. QuartzCore/AppKit fence-only submit: rc>=1, end==0).
+    if (!end) {
+        plan.isNoOp=true;
+        return true;
+    }
+    if (count<2 || end<68) return false;
+    // Empty synchronizeResource: command buffer (0x10000 + 0x10001 only, zero vendor batch).
+    if (end==68 && readWord(cmd)==0x10000 && readWord(cmd+4)==28 &&
+        readWord(cmd+28)==0x10001 && readWord(cmd+32)==40 &&
+        readWord(cmd+36)==0 && readWord(cmd+40)==56 && readWord(cmd+44)==1 &&
+        (!readWord(cmd+48) || readWord(cmd+48)==0x800u)) {
+        for (unsigned i=8;i<28;i+=4) if (readWord(cmd+i)) return false;
+        for (unsigned i=52;i<68;i+=4) if (readWord(cmd+i)) return false;
+        plan.isNoOp=true;
+        return true;
+    }
+    // Check for verified pure MTLLoadActionClear render pass or 0x30001 3D full-surface copy.
+    if (end==176 && readWord(cmd+28)==0x10005)
+        return planRenderClear(header,count,cmd,end,metaOf,driverOf,plan);
+    if (end==184 && readWord(cmd+28)==0x10003 && readWord(cmd+60)==0x30001)
+        return planBlit3dSurfaceCopy(header,count,cmd,end,metaOf,driverOf,plan);
+    if (count<3) return false;
+    auto resolveResource=[&](U32 ref, bool write, U32 &outID, ResourceMeta &outMeta) {
+        if (ref%8 || ref/8<2 || ref/8>=count) return false;
         const auto *entry=header+40+(ref/8)*88;
         const U32 id=readWord(entry), access=readWord(entry+72);
         if (!id || id==readWord(header+40) || id==readWord(header+128) ||
             (access!=0x15 && (write || access!=0x14))) return false;
-        const U64 bytes=sizeOf(id);
-        if (!bytes || bytes!=readWord(entry+24) || readWord(entry+28) ||
-            offset>bytes || length>bytes-offset) return false;
+        const ResourceMeta meta=metaOf(id);
+        if (!meta.transferable || meta.isTileY || !meta.length || meta.length!=readWord(entry+24) || readWord(entry+28))
+            return false;
+        outID=id;
+        outMeta=meta;
+        return true;
+    };
+    auto resolve=[&](U32 ref, U32 offset, U32 length, bool write, Range &range) {
+        U32 id=0;
+        ResourceMeta meta={};
+        if (!length || length>BlitPlan::MaxTransferBytes || length%32 || offset%4 ||
+            !resolveResource(ref,write,id,meta) || meta.isIOSurface ||
+            offset>meta.length || length>meta.length-offset) return false;
         range={id,offset};
         return true;
     };
-    // The supported path has no inline Gen11 batch outside the blit tokens.
+    // The supported blit path has no inline Gen11 batch outside the blit tokens.
     if (readWord(cmd)!=0x10000 || readWord(cmd+4)!=28) return false;
     for (unsigned i=8;i<28;i+=4) if (readWord(cmd+i)) return false;
     U32 n=0, pos=28;
@@ -65,8 +411,9 @@ template<class SizeOf> bool planBlits(const void *list, U64 listBytes, const voi
         const U32 token=word(0), size=word(4);
         if (size>end-pos || size<12 || word(8)) return false;
         if (token==0x10001) {
-            if (size!=40 || size!=end-pos || !n || word(12)!=56 || word(16)!=1) return false;
-            for (U32 i=20;i<40;i+=4) if (word(i)) return false;
+            if (size!=40 || size!=end-pos || !n || word(12)!=56 || word(16)!=1 ||
+                (word(20) && word(20)!=0x800u) || word(24) || word(28) || word(32) ||
+                (word(36) && word(36)!=0x10000u)) return false;
             plan.count=n;
             return true;
         }
@@ -75,26 +422,146 @@ template<class SizeOf> bool planBlits(const void *list, U64 listBytes, const voi
         if (token==0x30002 && size==48) {
             // One contiguous 32-bit fill rectangle, no partial leading row.
             if (word(20)!=16384 || word(28)!=4 || word(32) || word(36) || !word(40) ||
-                word(40)>4096 || !word(44) || word(44)>8 || (word(44)>1 && word(40)!=4096)) return false;
+                word(40)>4096 || !word(44) || word(44)>1024 || (word(44)>1 && word(40)!=4096)) return false;
+            const U64 len=U64(word(40))*word(44)*4;
+            if (len>BlitPlan::MaxTransferBytes) return false;
             op.fill=word(16);
-            op.length=word(40)*word(44)*4;
+            op.length=op.rowBytes=op.dstPitch=U32(len);
+            op.rows=1;
             if (!resolve(word(12),word(24),op.length,true,op.dst)) return false;
         } else if (token==0x30003 && size==112) {
-            // One linear source/destination pair. Other tiling and rectangle
-            // layouts require a different stride calculation.
-            for (U32 i=12;i<32;i+=4) if (word(i)) return false;
-            for (U32 i=80;i<104;i+=4) if (word(i)) return false;
-            const U32 width=word(104), height=word(108);
-            if (!width || width>4096 || !height || height>32 || word(72)!=0x143 ||
-                (word(76)>>16)!=1 || word(44)!=width || word(52)!=width ||
-                word(60)!=width || word(68)!=width || word(48)!=height+1 || word(64)!=height+1) return false;
-            op.length=width*height;
-            if (!resolve(word(32),word(40),op.length,false,op.src) ||
-                !resolve(word(36),word(56),op.length,true,op.dst) || op.src.id==op.dst.id) return false;
+            // word(12) carries cross-engine cache-flush flags (0x01 after render, 0x10 after compute).
+            if ((word(12)&~0x1fu) || word(16) || word(20) || word(28)) return false;
+            const U32 mode=word(80);
+            if (mode==0) {
+                // Linear buffer-to-buffer copy.
+                if (word(24)) return false;
+                for (U32 i=84;i<104;i+=4) if (word(i)) return false;
+                const U32 width=word(104), height=word(108);
+                // Bytes +76, +77, and +79 are uninitialized padding in the 25G342 layout;
+                // bpp lives in byte +78 ((word(76)>>16)&0xff).
+                if (!width || width>4096 || !height || height>4096 || word(72)!=GenFmtR8Uint ||
+                    ((word(76)>>16)&0xffu)!=1 || word(44)!=width || word(52)!=width ||
+                    word(60)!=width || word(68)!=width || word(48)!=height+1 || word(64)!=height+1) return false;
+                const U64 len=U64(width)*height;
+                if (len>BlitPlan::MaxTransferBytes) return false;
+                op.length=op.rowBytes=op.srcPitch=op.dstPitch=U32(len);
+                op.rows=1;
+                if (!resolve(word(32),word(40),op.length,false,op.src) ||
+                    !resolve(word(36),word(56),op.length,true,op.dst) || op.src.id==op.dst.id) return false;
+            } else if (mode==0x10000u || mode==0x20000u || mode==0x30000u) {
+                // Linear 2D buffer<->texture and texture<->texture rectangle copy
+                // (IOSurface-backed textures and linear buffer-backed textures).
+                if (word(84)) return false;
+                const U32 genFmt=word(72), bpp=(word(76)>>16)&0xffu;
+                if (!supportedLinearFormat(genFmt,bpp)) return false;
+                const U32 srcOff=word(40), srcW=word(44), srcH=word(48), srcPitch=word(52);
+                const U32 dstOff=word(56), dstW=word(60), dstH=word(64), dstPitch=word(68);
+                const U32 srcX=word(88), srcY=word(92), dstX=word(96), dstY=word(100);
+                const U32 copyW=word(104), copyH=word(108);
+                if (!copyW || copyW>MaxTextureDim || !copyH || copyH>MaxTextureDim ||
+                    !srcW || srcW>MaxTextureDim || !srcH || srcH>MaxTextureDim ||
+                    !dstW || dstW>MaxTextureDim || !dstH || dstH>MaxTextureDim ||
+                    srcX>srcW || copyW>srcW-srcX || srcY>srcH || copyH>srcH-srcY ||
+                    dstX>dstW || copyW>dstW-dstX || dstY>dstH || copyH>dstH-dstY) return false;
+                const U64 rowBytes=U64(copyW)*bpp;
+                const U64 totalBytes=rowBytes*copyH;
+                if (!rowBytes || rowBytes>MaxTexturePitch || (rowBytes%4) ||
+                    totalBytes>BlitPlan::MaxTransferBytes ||
+                    srcPitch<U64(srcW)*bpp || srcPitch>MaxTexturePitch ||
+                    dstPitch<U64(dstW)*bpp || dstPitch>MaxTexturePitch) return false;
+                U32 srcID=0, dstID=0;
+                ResourceMeta srcMeta={}, dstMeta={};
+                if (!resolveResource(word(32),false,srcID,srcMeta) ||
+                    !resolveResource(word(36),true,dstID,dstMeta)) return false;
+                if (srcMeta.isIOSurface &&
+                    (srcW!=srcMeta.width || srcH!=srcMeta.height || srcPitch!=srcMeta.pitch || bpp!=srcMeta.bpp))
+                    return false;
+                if (dstMeta.isIOSurface &&
+                    (dstW!=dstMeta.width || dstH!=dstMeta.height || dstPitch!=dstMeta.pitch || bpp!=dstMeta.bpp))
+                    return false;
+                const U64 srcStart=U64(srcOff)+U64(srcY)*srcPitch+U64(srcX)*bpp;
+                const U64 srcEnd=srcStart+U64(copyH-1)*srcPitch+rowBytes;
+                const U64 dstStart=U64(dstOff)+U64(dstY)*dstPitch+U64(dstX)*bpp;
+                const U64 dstEnd=dstStart+U64(copyH-1)*dstPitch+rowBytes;
+                if (srcStart>srcMeta.length || srcEnd>srcMeta.length ||
+                    dstStart>dstMeta.length || dstEnd>dstMeta.length) return false;
+                if (srcID==dstID && !(dstEnd<=srcStart || srcEnd<=dstStart)) return false;
+                op.src={srcID,U32(srcStart)};
+                op.dst={dstID,U32(dstStart)};
+                op.length=U32(totalBytes);
+                if (srcPitch==rowBytes && dstPitch==rowBytes && !(totalBytes%32)) {
+                    op.rowBytes=op.srcPitch=op.dstPitch=U32(totalBytes);
+                    op.rows=1;
+                } else {
+                    op.rowBytes=U32(rowBytes);
+                    op.rows=copyH;
+                    op.srcPitch=srcPitch;
+                    op.dstPitch=dstPitch;
+                }
+            } else return false;
         } else return false;
         plan.ops[n++]=op;
         pos+=size;
     }
     return false;
 }
+
+// Backward-compatible overload for buffer-only unit tests.
+template<class SizeOf> bool planBlits(const void *list, U64 listBytes, const void *commands,
+                                     U64 commandBytes, SizeOf sizeOf, BlitPlan &plan) {
+    auto metaOf=[&](U32 id)->ResourceMeta {
+        const U32 sz=U32(sizeOf(id));
+        return sz ? ResourceMeta{sz,0,0,0,0,0,true,false,false} : ResourceMeta{};
+    };
+    auto noDriver=[](U32, U32 &len)->const unsigned char * { len=0; return nullptr; };
+    return planBlitsEx(list,listBytes,commands,commandBytes,metaOf,noDriver,plan);
+}
+
+// Copy the mutable lists once before validation. The session lock protects
+// handle lifetime, while the producer can still change individual words.
+struct Work {
+    unsigned char list[BlitPlan::MaxList], commands[BlitPlan::MaxCommands];
+    BlitPlan plan;
+    template<class Mapping> bool prepare(const Submission &s, const Storage<Mapping> &pool) {
+        plan.count=0;
+        plan.isNoOp=false;
+        if (s.count!=1 || !s.scheduled || !s.completed || s.scheduled==s.completed || s.commands==s.segments)
+            return false;
+        const auto *a=pool.list(s.segments), *b=pool.list(s.commands);
+        if (!a || !b || a->bytes<sizeof(list) || b->bytes<sizeof(commands)) return false;
+        __builtin_memcpy(list,a->cpu,sizeof(list));
+        __builtin_memcpy(commands,b->cpu,sizeof(commands));
+        return planBlitsEx(list,sizeof(list),commands,sizeof(commands),
+                           [&](U32 id){ return pool.metaOf(id); },
+                           [&](U32 id, U32 &len){ return pool.driverBytesOf(id,len); },
+                           plan);
+    }
+    template<class Mapping, class Run> bool run(const Storage<Mapping> &pool, Run transfer) const {
+        if (plan.isNoOp && !plan.count) return true;
+        for (U32 i=0;i<plan.count;++i) {
+            const auto &op=plan.ops[i];
+            auto *dst=pool.bytesOf(op.dst.id), *src=pool.bytesOf(op.src.id);
+            if (!dst || (op.src.id && !src) ||
+                !transfer(op,src ? src+op.src.offset : nullptr,dst+op.dst.offset)) return false;
+        }
+        return plan.count!=0;
+    }
+    template<class Mapping, class Run> bool runIO(const Storage<Mapping> &pool, Run transfer) const {
+        if (plan.isNoOp && !plan.count) return true;
+        for (U32 i=0;i<plan.count;++i) {
+            const auto &op=plan.ops[i];
+            if (!pool.sizeOf(op.dst.id) || (op.src.id && !pool.sizeOf(op.src.id)) ||
+                !transfer(op)) return false;
+        }
+        return plan.count!=0;
+    }
+};
+
+// IOAccelFenceMachine callback arguments on Tahoe x86_64.
+struct Notification {
+    U64 words[7];
+    Notification(U64 cookie, U64 start, U64 end)
+        : words{cookie,0,U32(start),start>>32,U32(end),end>>32,0} {}
+};
 } // namespace IntelGtConnection

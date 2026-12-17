@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: MIT
 #include "IntelGtBlitPlan.hpp"
+#include "IntelGtGen11Translate.hpp"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
 
 using namespace IntelGtConnection;
+
+static void writeReqWord(unsigned char *raw, U32 off, U32 val) {
+    std::memcpy(raw+off,&val,sizeof(val));
+}
 
 static void testTransfers() {
     // The two synthetic handles deliberately differ from their list indices.
@@ -27,10 +32,18 @@ static void testTransfers() {
     auto sizeOf=[](U32 id) { return (id==8 || id==9) ? 65536u : 0u; };
     BlitPlan plan={};
     auto decode=[&]() { return planBlits(list,sizeof(list),commands,sizeof(commands),sizeOf,plan); };
-    assert(decode() && plan.count==2);
+    assert(decode() && plan.count==2 && !plan.isNoOp);
     const auto &fill=plan.ops[0], &copy=plan.ops[1];
     assert(!fill.src.id && fill.dst.id==9 && fill.dst.offset==192 && fill.fill==0x73737373 && fill.length==2048);
     assert(copy.src.id==9 && copy.src.offset==64 && copy.dst.id==8 && copy.dst.offset==384 && copy.length==4096);
+    // Multi-submit sequence numbers: 4/5, 6/7, 100/101 succeed; odd or mismatched rejected.
+    for (U32 seq : {4u, 6u, 100u}) {
+        list[0]=seq; list[4]=seq+1;
+        assert(decode() && plan.count==2);
+    }
+    list[0]=3; list[4]=4; assert(!decode());
+    list[0]=4; list[4]=6; assert(!decode());
+    list[0]=2; list[4]=3;
     for (unsigned cut=0;cut<sizeof(commands);++cut)
         assert(!planBlits(list,sizeof(list),commands,cut,sizeOf,plan) && !plan.count);
     for (unsigned cut=0;cut<sizeof(list);++cut)
@@ -55,6 +68,193 @@ static void testTransfers() {
     refuse(commands[49],19); // extra vendor batch at end of an otherwise recognized list
     commands[33]=65536-4096;
     assert(decode());
+    // Byte +79 in 0x30003 (+76 dword) carries uninitialized stack padding in 25G342;
+    // bpp is byte +78 only. Verify 0x65016665 decodes while bpp=2 refuses.
+    commands[38]=0x65016665u;
+    assert(decode());
+    commands[38]=0x65026665u;
+    assert(!decode());
+    commands[38]=0x00010000u;
+
+    // Empty synchronizeResource: command buffer (2 entries, 0x10000 + 0x10001).
+    U32 syncList[54]={8,0,1,0x800000d8,9,0,0,68,2,2};
+    syncList[10]=11; syncList[32]=12;
+    U32 syncCmd[]={0x10000,28,0,0,0,0,0, 0x10001,40,0,56,1,0,0,0,0,0};
+    assert(planBlits(syncList,sizeof(syncList),syncCmd,sizeof(syncCmd),sizeOf,plan) && plan.isNoOp && !plan.count);
+    syncCmd[9]=1; // non-zero batch length must refuse
+    assert(!planBlits(syncList,sizeof(syncList),syncCmd,sizeof(syncCmd),sizeOf,plan));
+
+    // Linear 2D texture/IOSurface blits (buf->surf, surf->surf, surf->buf) with subrects & strides.
+    auto metaOf=[](U32 id)->ResourceMeta {
+        if (id==10) return {16384,0,0,0,0,0,true,false,false};
+        if (id==8 || id==9) return {8192,64,32,256,4,GenFmtBGRA8Unorm,true,true,false};
+        return {};
+    };
+    auto noDriver=[](U32,U32 &len)->const unsigned char * { len=0; return nullptr; };
+    U32 tlist[98]={4,0,1,0x80000188,5,0,0,180,4,4};
+    tlist[10]=11; tlist[32]=12; tlist[54]=10; tlist[76]=8;
+    tlist[60]=16384; tlist[82]=8192;
+    tlist[72]=0x14; tlist[94]=0x15;
+    U32 tcmd[]={
+        0x10000,28,0,0,0,0,0,
+        0x30003,112,0,0,0,0,0,0,
+        16,24, 512,48,16,192, 0,64,32,256,
+        GenFmtBGRA8Unorm,0x00040000,0x00010000,0, 0,0, 8,4, 32,16,
+        0x10001,40,0,56,1,0,0,0,0,0
+    };
+    assert(planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),metaOf,noDriver,plan) && plan.count==1);
+    assert(plan.ops[0].src.id==10 && plan.ops[0].src.offset==512 &&
+           plan.ops[0].dst.id==8 && plan.ops[0].dst.offset==4*256+8*4 &&
+           plan.ops[0].rowBytes==128 && plan.ops[0].rows==16 &&
+           plan.ops[0].srcPitch==192 && plan.ops[0].dstPitch==256);
+    // Out-of-bounds subrect & wrong IOSurface pitch & unsupported format must refuse.
+    tcmd[33]=57; assert(!planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),metaOf,noDriver,plan));
+    tcmd[33]=32; tcmd[24]=512; assert(!planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),metaOf,noDriver,plan));
+    tcmd[24]=256; tcmd[25]=0x999; assert(!planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),metaOf,noDriver,plan));
+    tcmd[25]=GenFmtBGRA8Unorm;
+    // surf->surf (mode=0x30000)
+    tlist[54]=8; tlist[60]=8192; tlist[76]=9; tlist[82]=8192;
+    tcmd[17]=0; tcmd[18]=64; tcmd[19]=32; tcmd[20]=256;
+    tcmd[27]=0x30000; tcmd[29]=8; tcmd[30]=4; tcmd[31]=16; tcmd[32]=8; tcmd[33]=32; tcmd[34]=16;
+    assert(planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),metaOf,noDriver,plan) && plan.count==1);
+    assert(plan.ops[0].src.offset==4*256+8*4 && plan.ops[0].dst.offset==8*256+16*4);
+    // Same-surface overlap refused!
+    tlist[76]=8;
+    assert(!planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),metaOf,noDriver,plan));
+
+    // Verified MTLLoadActionClear render pass + negative controls!
+    U32 batchBuf[256]={};
+    batchBuf[10]=0x78080003u; // 3DSTATE_VERTEX_BUFFERS
+    batchBuf[15]=0x784b0000u; // 3DSTATE_VF_TOPOLOGY
+    batchBuf[16]=0x0000000fu; // RECTLIST
+    batchBuf[40]=0x7b000008u; // 3DPRIMITIVE
+    batchBuf[42]=3u;          // vertexCount = 3
+    batchBuf[44]=1u;          // instanceCount = 1
+    float clearVerts[24]={
+        64.0f,32.0f,0.0f,1.0f, 0.25f,0.5f,0.75f,1.0f,
+         0.0f,32.0f,0.0f,1.0f, 0.25f,0.5f,0.75f,1.0f,
+         0.0f, 0.0f,0.0f,1.0f, 0.25f,0.5f,0.75f,1.0f,
+    };
+    auto driverOf=[&](U32 id, U32 &len)->const unsigned char * {
+        if (id==11) { len=sizeof(batchBuf); return reinterpret_cast<const unsigned char *>(batchBuf); }
+        if (id==14) { len=sizeof(clearVerts); return reinterpret_cast<const unsigned char *>(clearVerts); }
+        len=0; return nullptr;
+    };
+    U32 clist[10+7*22]={2,0,1,0x80000000u|(40+7*88),3,0,0,176,7,7};
+    clist[10+0*22]=11; clist[10+1*22]=12; clist[10+5*22]=14; clist[10+6*22]=8;
+    clist[10+6*22+6]=8192; clist[10+6*22+18]=0x03;
+    U32 ccmd[44]={
+        0x10000,28,0,0,0,0,0,
+        0x10005,28,10,1,40,0,96,
+        0x10003,32,20,8,24,16,32,0,
+        0x10004,48,30,16,1,0,0,0,48,0x00010040,0x00010000,0x02010000,
+        0x10001,40,51,60,1,2,0x800,0,0,0x10000
+    };
+    assert(planBlitsEx(clist,sizeof(clist),ccmd,sizeof(ccmd),metaOf,driverOf,plan) && plan.count==1);
+    assert(!plan.ops[0].src.id && plan.ops[0].dst.id==8 && plan.ops[0].fill==0xff4080bfu && plan.ops[0].length==8192);
+    // Non-IOSurface linear MTLTexture (RGBA8sRGB) must also pass planRenderClear cleanly!
+    auto metaLinSrgb=[&](U32 id)->ResourceMeta {
+        if (id==8) return {8192,64,32,256,4,GenFmtRGBA8sRGB,true,false,false};
+        return metaOf(id);
+    };
+    assert(planBlitsEx(clist,sizeof(clist),ccmd,sizeof(ccmd),metaLinSrgb,driverOf,plan) && plan.count==1);
+    assert(plan.ops[0].dst.id==8 && (plan.ops[0].fill & 0xffu) > 0x70u); // sRGB R(0.25) ~ 0x89 > linear 0x40!
+    // Wave 14d: TileY uniform clear + R8Unorm + RG8Unorm + R32Float + RGB10A2Unorm + zero RGBA16Float!
+    auto metaTileYClear=[&](U32 id)->ResourceMeta {
+        if (id==8) return {8192,64,32,256,4,GenFmtBGRA8Unorm,true,false,true};
+        return metaOf(id);
+    };
+    assert(planBlitsEx(clist,sizeof(clist),ccmd,sizeof(ccmd),metaTileYClear,driverOf,plan) && plan.count==1);
+    assert(plan.ops[0].rows==1u && plan.ops[0].length==8192u && plan.ops[0].fill==0xff4080bfu);
+    auto metaR8Clear=[&](U32 id)->ResourceMeta {
+        if (id==8) return {8192,64,32,256,1,GenFmtR8Unorm,true,false,false};
+        return metaOf(id);
+    };
+    assert(planBlitsEx(clist,sizeof(clist),ccmd,sizeof(ccmd),metaR8Clear,driverOf,plan) && plan.count==1);
+    assert(plan.ops[0].fill==0x40404040u && plan.ops[0].rowBytes==64u && plan.ops[0].rows==32u);
+    auto metaRG8Clear=[&](U32 id)->ResourceMeta {
+        if (id==8) return {8192,64,32,256,2,GenFmtRG8Unorm,true,false,false};
+        return metaOf(id);
+    };
+    assert(planBlitsEx(clist,sizeof(clist),ccmd,sizeof(ccmd),metaRG8Clear,driverOf,plan) && plan.count==1);
+    assert(plan.ops[0].fill==0x80408040u && plan.ops[0].rowBytes==128u);
+    auto metaR32FClear=[&](U32 id)->ResourceMeta {
+        if (id==8) return {8192,64,32,256,4,GenFmtR32Float,true,false,false};
+        return metaOf(id);
+    };
+    assert(planBlitsEx(clist,sizeof(clist),ccmd,sizeof(ccmd),metaR32FClear,driverOf,plan) && plan.count==1);
+    assert(plan.ops[0].fill==0x3e800000u); // exact binary32 0.25f!
+    auto meta10A2Clear=[&](U32 id)->ResourceMeta {
+        if (id==8) return {8192,64,32,256,4,GenFmtRGB10A2Unorm,true,false,false};
+        return metaOf(id);
+    };
+    assert(planBlitsEx(clist,sizeof(clist),ccmd,sizeof(ccmd),meta10A2Clear,driverOf,plan) && plan.count==1);
+    assert((plan.ops[0].fill>>30)==3u && (plan.ops[0].fill & 0x3ffu)==256u); // A=3, R=0.25*1023~256
+    // RGBA16F non-zero clear refuses cleanly; exact zero RGBA16F clear passes!
+    auto meta16FClear=[&](U32 id)->ResourceMeta {
+        if (id==8) return {16384,64,32,512,8,GenFmtRGBA16Float,true,false,false};
+        return metaOf(id);
+    };
+    clist[10+6*22+6]=16384;
+    assert(!planBlitsEx(clist,sizeof(clist),ccmd,sizeof(ccmd),meta16FClear,driverOf,plan));
+    float savedClear[12];
+    for (int vi=0;vi<3;++vi) for (int c=0;c<4;++c) { savedClear[vi*4+c]=clearVerts[vi*8+4+c]; clearVerts[vi*8+4+c]=0.0f; }
+    assert(planBlitsEx(clist,sizeof(clist),ccmd,sizeof(ccmd),meta16FClear,driverOf,plan) && plan.ops[0].fill==0u && plan.ops[0].length==16384u);
+    for (int vi=0;vi<3;++vi) for (int c=0;c<4;++c) clearVerts[vi*8+4+c]=savedClear[vi*4+c];
+    clist[10+6*22+6]=8192;
+    // Negative controls: extra 3DPRIMITIVE, wrong topology, non-matching vertex color, wrong vertex position!
+    batchBuf[52]=0x7b000008u;
+    assert(!planBlitsEx(clist,sizeof(clist),ccmd,sizeof(ccmd),metaOf,driverOf,plan));
+    batchBuf[52]=0;
+    batchBuf[16]=0x00000004u; // TRILIST instead of RECTLIST
+    assert(!planBlitsEx(clist,sizeof(clist),ccmd,sizeof(ccmd),metaOf,driverOf,plan));
+    batchBuf[16]=0x0000000fu;
+    clearVerts[12]=0.9f; // vertex 1 color differs
+    assert(!planBlitsEx(clist,sizeof(clist),ccmd,sizeof(ccmd),metaOf,driverOf,plan));
+    clearVerts[12]=0.25f;
+    clearVerts[0]=63.0f; // not fullscreen
+    assert(!planBlitsEx(clist,sizeof(clist),ccmd,sizeof(ccmd),metaOf,driverOf,plan));
+    clearVerts[0]=64.0f;
+    assert(planBlitsEx(clist,sizeof(clist),ccmd,sizeof(ccmd),metaOf,driverOf,plan));
+
+    // Verified 0x30001 3D full-surface IOSurface->IOSurface copy (1920x1080 RGBA32 coalesced w=480).
+    auto meta1080=[](U32 id)->ResourceMeta {
+        if (id==8 || id==9) return {1920u*1080u*4u,1920,1080,7680,4,GenFmtBGRA8Unorm,true,true,false};
+        return {};
+    };
+    float blitVerts[24]={
+        480.0f,1080.0f,1.0f,1.0f, 0.0f,0.0f,480.0f,1080.0f,
+          0.0f,1080.0f,0.0f,1.0f, 0.0f,0.0f,  0.0f,1080.0f,
+          0.0f,   0.0f,0.0f,0.0f, 0.0f,0.0f,  0.0f,   0.0f,
+    };
+    auto driver1080=[&](U32 id, U32 &len)->const unsigned char * {
+        if (id==11) { len=sizeof(batchBuf); return reinterpret_cast<const unsigned char *>(batchBuf); }
+        if (id==12) { len=sizeof(blitVerts); return reinterpret_cast<const unsigned char *>(blitVerts); }
+        len=0; return nullptr;
+    };
+    U32 blist[10+8*22]={2,0,1,0x80000000u|(40+8*88),3,0,0,184,8,8};
+    blist[10+0*22]=11; blist[10+1*22]=12;
+    blist[10+6*22]=8;  blist[10+6*22+6]=1920u*1080u*4u; blist[10+6*22+18]=0x04;
+    blist[10+7*22]=9;  blist[10+7*22+6]=1920u*1080u*4u; blist[10+7*22+18]=0x05;
+    U32 bcmd[46]={
+        0x10000,28,0,0,0,0,0,
+        0x10003,32,5,16,32,24,40,0,
+        0x30001,56,8,24,0,0,0,0, 48,56,0x10000,0x10040,0,0x30000,
+        0x10005,28,10,1,8,0,96,
+        0x10001,40,51,60,1,0,0,0,0,0
+    };
+    assert(planBlitsEx(blist,sizeof(blist),bcmd,sizeof(bcmd),meta1080,driver1080,plan) &&
+           plan.count==1 && plan.ops[0].src.id==8 && plan.ops[0].dst.id==9 &&
+           plan.ops[0].length==1920u*1080u*4u);
+    blitVerts[0]=479.0f; // partial/wrong width must refuse
+    assert(!planBlitsEx(blist,sizeof(blist),bcmd,sizeof(bcmd),meta1080,driver1080,plan));
+    blitVerts[0]=480.0f;
+    bcmd[28]=0x10000; // non tex->tex mode must refuse
+    assert(!planBlitsEx(blist,sizeof(blist),bcmd,sizeof(bcmd),meta1080,driver1080,plan));
+    bcmd[28]=0x30000;
+    assert(planBlitsEx(blist,sizeof(blist),bcmd,sizeof(bcmd),meta1080,driver1080,plan));
+
+    // ResourceRequest + IOSurfaceResource parsing tests.
     unsigned char raw[IntelRequestBytes]={};
     ResourceRequest r{};
     r.shape=0x01000101; r.options=0x470; r.length=PoolBytes;
@@ -72,11 +272,436 @@ static void testTransfers() {
     assert(!parse());
     r.kind=0; r.shape=0x04000101; r.options=0x430;
     assert(parse() && !parseResource(raw,sizeof(raw)-1,r));
-    std::puts("PASS blit ranges, resource ownership, partial streams and allocation bounds");
+
+    // IOSurface kind=0x82 request parsing positive + negative controls.
+    std::memset(raw,0,sizeof(raw));
+    writeReqWord(raw,0x000,IOSurfaceKind);
+    writeReqWord(raw,0x008,(100u<<16)|200u);
+    writeReqWord(raw,0x00c,1u);
+    writeReqWord(raw,0x020,ColorShape);
+    writeReqWord(raw,0x024,DriverStorage);
+    writeReqWord(raw,0x040,47u);
+    writeReqWord(raw,0x070,1024u);
+    writeReqWord(raw,0x080,(4u<<16)|1u);
+    writeReqWord(raw,0x084,0x000300c0u);
+    writeReqWord(raw,0xe78,1024u);
+    writeReqWord(raw,0xe80,GenFmtBGRA8Unorm);
+    SurfaceRequest sr={};
+    assert(parseIOSurfaceResource(raw,sizeof(raw),sr) && sr.surfaceID==47 && sr.width==200 &&
+           sr.height==100 && sr.pitch==1024 && sr.bpp==4 && sr.genFormat==GenFmtBGRA8Unorm && sr.allocBytes==102400);
+    writeReqWord(raw,0x070,512u); // pitch < width*bpp
+    assert(!parseIOSurfaceResource(raw,sizeof(raw),sr));
+    writeReqWord(raw,0x070,1024u);
+    writeReqWord(raw,0xe80,GenFmtRGBA8Unorm); // tail format mismatch
+    assert(!parseIOSurfaceResource(raw,sizeof(raw),sr));
+
+    std::puts("PASS blit ranges, 2D textures, IOSurface, render clear, sync, multi-submit and bounds");
+}
+
+static void testGen11Translate() {
+    const std::string sample=
+        "L0:\n"
+        "(W) mov (8|M0) r2.0<1>:ud r0.0<1;1,0>:ud\n"
+        "(W) or (1|M0) cr0.0<1>:ud cr0.0<0;1,0>:ud 0x4C0:uw {Switch}\n"
+        "(W) mul (1|M0) r3.0<1>:d r6.0<0;1,0>:d r2.1<0;1,0>:d {Compacted}\n"
+        "(W) mov (1|M0) r8.0<1>:uq r4.3<0;1,0>:uq\n"
+        "(W) mov (1|M0) dbg0.0<1>:ud 0:w {Switch}\n"
+        "    add (8|M0) r9.0<1>:q r4.0<0;1,0>:q r5.0<8;8,1>:d\n"
+        "    send (8|M0) r11:d r9:f 0xC 0x041401FF // read\n"
+        "    sends (8|M0) null:ud r7 r11 0x4C 0x040681FF // write\n"
+        "(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n";
+    const U32 curbe[24]={0x03400000u,0u,0x03401000u,0u,0u,0u,0u,0u, 0,0,0,0,0,0,0,0, 16u,1u,1u,0,0,0,0,0};
+    std::string out;
+    assert(translateGen11ToGen12Asm(sample,curbe,24,2,1,out));
+    assert(out.find("cr0.0")==std::string::npos && out.find("dbg0.0")==std::string::npos);
+    assert(out.find("{Switch}")==std::string::npos && out.find("{Compacted}")==std::string::npos);
+    assert(out.find("mul (1|M0) r122.0<1>:ud r6.0<0;1,0>:uw r2.3<0;1,0>:uw")!=std::string::npos);
+    assert(out.find("shl (1|M0) r122.0<1>:ud r122.0<0;1,0>:ud 16:uw")!=std::string::npos);
+    assert(out.find("mul (1|M0) r122.1<1>:ud r6.0<0;1,0>:ud r2.2<0;1,0>:uw")!=std::string::npos);
+    assert(out.find("add (1|M0) r3.0<1>:ud r122.1<0;1,0>:ud r122.0<0;1,0>:ud")!=std::string::npos);
+    assert(out.find("mov (1|M0) r8.0<1>:ud r4.6<0;1,0>:ud")!=std::string::npos);
+    assert(out.find("mov (1|M0) r8.1<1>:ud r4.7<0;1,0>:ud")!=std::string::npos);
+    assert(out.find("add (8|M0) r9.0<2>:ud r4.0<0;1,0>:ud r5.0<8;8,1>:ud")!=std::string::npos);
+    assert(out.find("send.dc1 (8|M0) r11 r9 null 0x0 0x041401FF")!=std::string::npos);
+    assert(out.find("send.dc1 (8|M0) null r7 r11 0x40 0x040681FF")!=std::string::npos);
+    assert(out.find("send.ts (8|M0) null r127 null 0x0 0x02000010 {EOT}")!=std::string::npos);
+    // Verify Gen11 (mul acc0, mach) 32x32->32 idiom lowers with zero mach instructions!
+    const std::string mulMach=
+        "(W) mul (8|M0) acc0.0<1>:d r12.0<0;1,0>:d r7.0<2;1,0>:uw\n"
+        "mach (8|M0) r13.0<1>:d r12.0<0;1,0>:d r7.0<8;8,1>:d\n"
+        "(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n";
+    assert(translateGen11ToGen12Asm(mulMach,curbe,24,1,32,out));
+    assert(out.find("mach")==std::string::npos);
+    assert(out.find("mul (8|M0) acc0.0<1>:ud r12.0<0;1,0>:ud r7.0<16;8,2>:uw")!=std::string::npos);
+    assert(out.find("mul (8|M0) r126.0<1>:ud r12.0<0;1,0>:uw r7.1<16;8,2>:uw")!=std::string::npos);
+    assert(out.find("shl (8|M0) r126.0<1>:ud r126.0<8;8,1>:ud 16:uw")!=std::string::npos);
+    assert(out.find("add (8|M0) r13.0<1>:ud acc0.0<8;8,1>:ud r126.0<8;8,1>:ud")!=std::string::npos);
+    // Negative controls: missing EOT, unknown SFID, standalone mach, unhandled :q, 32x32 SIMD8 mul must refuse.
+    assert(!translateGen11ToGen12Asm("(W) mov (8|M0) r2.0<1>:ud r0.0<1;1,0>:ud\n",curbe,24,1,1,out));
+    assert(!translateGen11ToGen12Asm("(W) send (8|M0) null r127:f 0x2F 0x02000010 {EOT}\n",curbe,24,1,1,out));
+    assert(!translateGen11ToGen12Asm("mach (8|M0) r13.0<1>:d r12.0<0;1,0>:d r7.0<8;8,1>:d\n(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n",curbe,24,1,1,out));
+    assert(!translateGen11ToGen12Asm("mul (8|M0) r13.0<1>:d r12.0<8;8,1>:d r7.0<8;8,1>:d\n(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n",curbe,24,1,1,out));
+    assert(!translateGen11ToGen12Asm("add (16|M0) r10.0<1>:d r6.0<0;1,0>:d r1.0<16;16,1>:uw\n(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n",curbe,24,1,1,out));
+    assert(!translateGen11ToGen12Asm("add (8|M16) r37.0<1>:d r37.0<8;8,1>:d r12.0<8;8,1>:d\n(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n",curbe,24,1,1,out));
+    // SIMD16 control-flow translation (jmpi/break/while + M8 mach lowering) succeeds when simd16=true.
+    const std::string simd16Sample=
+        "L0:\n"
+        "(W&~f0.1) jmpi L40\n"
+        "L40:\n"
+        "(W) mul (8|M8) acc0.0<1>:d r14.0<0;1,0>:d r10.0<2;1,0>:uw\n"
+        "mach (8|M8) r45.0<1>:d r14.0<0;1,0>:d r10.0<8;8,1>:d\n"
+        "sends (16|M0) null:w r46 r34 0x8C 0x080691FF\n"
+        "(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n";
+    assert(!translateGen11ToGen12Asm(simd16Sample,curbe,24,1,64,out,false));
+    assert(translateGen11ToGen12Asm(simd16Sample,curbe,24,1,64,out,true));
+    assert(out.find("mach")==std::string::npos && out.find("jmpi L40")!=std::string::npos &&
+           out.find("send.dc1 (16|M0) null r46 r34 0x80 0x080691FF")!=std::string::npos);
+    // 3D Gen11 VS + PS translation rules (URB write, VS A64 buffer read, PS sampler BTI remap, GRF prologues).
+    const std::string vsSample=
+        "L0:\n"
+        "(W) mov (1|M0) dbg0.0<1>:ud 0:w {Switch}\n"
+        "send (8|M0) r114:f r0:f 0xC 0x02406001\n"
+        "sends (8|M0) null:ud r1 r6 0x206 0x02080007\n"
+        "sends (8|M0) null:ud r127 r119 0x226 0x02080027 {EOT}\n";
+    RenderTranslateOptions vsOpts={1u,1u,0x03500000u,1u,0u};
+    assert(translateGen11RenderShaderAsm(vsSample,true,vsOpts,out));
+    assert(out.find("L_IGGT_VS_PROLOGUE:")==std::string::npos); // Stage 4 delivers exact vsConstGrfs=1 -> r3 directly!
+    assert(out.find("0x03500000:ud")!=std::string::npos);
+    assert(out.find("send.dc1 (8|M0) r114 r100 null 0x0 0x044460ff")!=std::string::npos);
+    assert(out.find("send.urb (8|M0) null r127 r119 0x200 0x02080027 {EOT}")!=std::string::npos);
+    RenderTranslateOptions vsZeroC={0u,1u,0x03500000u,1u,0u};
+    assert(translateGen11RenderShaderAsm(vsSample,true,vsZeroC,out));
+    assert(out.find("mov (8|M0) r2.0<1>:ud r4.0<8;8,1>:ud")!=std::string::npos);
+    assert(out.find("mov (8|M0) r5.0<1>:ud r7.0<8;8,1>:ud")!=std::string::npos);
+    RenderTranslateOptions vsNoBuf={1u,1u,0u,0u,0u};
+    assert(!translateGen11RenderShaderAsm(vsSample,true,vsNoBuf,out));
+    const std::string psSample=
+        "L0:\n"
+        "(W) mad (8|M0) acc0.0<1>:nf r5.3<0;0>:f r2.0<8;1>:f r5.0<0>:f\n"
+        "sends (8|M0) r6:f r0 r123 0x42 0x02420011\n"
+        "sendsc (8|M0) null:ud r124 null 0x25 0x08031400 {EOT}\n";
+    RenderTranslateOptions psOpts={1u,1u,0u,0u,0x11u};
+    assert(translateGen11RenderShaderAsm(psSample,false,psOpts,out));
+    assert(out.find("L_IGGT_PS_PROLOGUE:")==std::string::npos);
+    assert(out.find("send.smpl (8|M0) r6 r0 r123 0x40 0x02420001")!=std::string::npos);
+    assert(out.find("sendc.rc (8|M0) null r124 null 0x0 0x08031400 {EOT}")!=std::string::npos);
+    RenderTranslateOptions psShifted={1u,1u,0u,0u,0x11u,false,0u,6u};
+    assert(translateGen11RenderShaderAsm(psSample,false,psShifted,out));
+    assert(out.find("mov (8|M0) r8.0<1>:ud r6.0<8;8,1>:ud")!=std::string::npos);
+    assert(out.find("mov (8|M0) r7.0<1>:ud r5.0<8;8,1>:ud")!=std::string::npos);
+    assert(out.find("mov (8|M0) r6.0<1>:ud r4.0<8;8,1>:ud")!=std::string::npos);
+    // QuartzCore 3-element HW vertex fetch (pos+uv+col) & 2-attribute PS prologue (r8..r11 <- r4..r7) + TileY math!
+    RenderTranslateOptions qcVs3={3u,2u,0x03500000u,0u,0u,true,3u,0u};
+    const std::string qcVsSample="L0:\nsends (8|M0) null:ud r127 r119 0x226 0x02080007 {EOT}\n";
+    assert(translateGen11RenderShaderAsm(qcVsSample,true,qcVs3,out));
+    assert(out.find("shl (8|M0) r102.0<1>:ud r5.0<8;8,1>:ud 6:ud")!=std::string::npos);
+    assert(out.find("send.dc1 (8|M0) r5 r100 null 0x0 0x044460FF")!=std::string::npos);
+    assert(out.find("send.dc1 (8|M0) r9 r100 null 0x0 0x04246CFF")!=std::string::npos);
+    assert(out.find("send.dc1 (8|M0) r11 r100 null 0x0 0x044460FF")!=std::string::npos);
+    RenderTranslateOptions qcPs2={0u,2u,0u,0u,0u,false,0u,8u};
+    const std::string qcPsSample="L0:\nsendsc (8|M0) null:ud r124 null 0x25 0x48031400 {EOT}\n";
+    assert(translateGen11RenderShaderAsm(qcPsSample,false,qcPs2,out));
+    assert(out.find("mov (8|M0) r11.0<1>:ud r7.0<8;8,1>:ud")!=std::string::npos);
+    assert(out.find("mov (8|M0) r8.0<1>:ud r4.0<8;8,1>:ud")!=std::string::npos);
+    assert(tileYOffset(0,0,1024)==0 && tileYOffset(0,1,1024)==16 && tileYOffset(16,0,1024)==512 && tileYOffset(128,0,1024)==4096);
+    // Liquid Glass 4-element HW VS + Gaussian blur scalar dc0 -> dc1 A64 read + BTI 0x12 remap!
+    RenderTranslateOptions lgVs4={3u,3u,0x03500000u,0u,0u,true,4u,0u,0u,0u};
+    assert(translateGen11RenderShaderAsm(qcVsSample,true,lgVs4,out));
+    assert(out.find("send.dc1 (8|M0) r13 r100 null 0x0 0x044460FF")!=std::string::npos);
+    const std::string blurPsSample=
+        "L0:\n"
+        "(W) send (1|M0) r77 r76:f 0xA 0x02110410\n"
+        "sends (8|M0) r31:w r9 r10 0x42 0x42420012\n"
+        "math.fdiv (8|M0) r81.0<1>:hf r81.0<8;8,1>:hf r86.0<8;8,1>:hf\n"
+        "(W) send (1|M0) r88 r87:f 0xA 0x02110411\n"
+        "sendsc (8|M0) null:ud r124 null 0x25 0x48031400 {EOT}\n";
+    RenderTranslateOptions blurOpts={3u,1u,0u,0u,0x12u,false,0u,4u,0x03580000u,0x03581000u};
+    assert(translateGen11RenderShaderAsm(blurPsSample,false,blurOpts,out));
+    assert(out.find("L_IGGT_PS_PROLOGUE:")==std::string::npos);
+    assert(out.find("math.inv (8|M0) r98.0<1>:hf r98.0<8;8,1>:hf")!=std::string::npos);
+    assert(out.find("mul (8|M0) r81.0<1>:hf r81.0<8;8,1>:hf r98.0<8;8,1>:hf")!=std::string::npos);
+    assert(out.find("send.dc1 (1|M0) r77 r100 null 0x0 0x041404ff")!=std::string::npos);
+    assert(out.find("send.dc1 (1|M0) r88 r100 null 0x0 0x041404ff")!=std::string::npos);
+    assert(out.find("send.smpl (8|M0) r31 r9 r10 0x40 0x42420001")!=std::string::npos);
+    // Verify (2|M0) dc0 read + dc0 read targeting r100 automatically selects a collision-free GRF pair (r122..r123):
+    const std::string blurPsR100=
+        "L0:\n"
+        "(W) send (2|M0) r101 r104:f 0xA 0x02110410\n"
+        "(W) send (1|M0) r100 r97:f 0xA 0x02110411\n"
+        "sendsc (8|M0) null:ud r124 null 0x25 0x48031400 {EOT}\n";
+    assert(translateGen11RenderShaderAsm(blurPsR100,false,blurOpts,out));
+    assert(out.find("send.dc1 (2|M0) r101 r122 null 0x0 0x041404ff")!=std::string::npos);
+    assert(out.find("send.dc1 (1|M0) r100 r122 null 0x0 0x041404ff")!=std::string::npos);
+    // SceneKit Lambert VE(2) {3,3} -> 0x043468FF xyz fetches into r6..r8 and r9..r11, plus 2-GRF normal move + grf=2 const move:
+    RenderTranslateOptions scnVs={4u,1u,0x03500000u,0u,0u,true,2u,0u,0u,0u,0x33u};
+    assert(translateGen11RenderShaderAsm(qcVsSample,true,scnVs,out));
+    assert(out.find("send.dc1 (8|M0) r6 r100 null 0x0 0x043468FF")!=std::string::npos);
+    assert(out.find("send.dc1 (8|M0) r9 r100 null 0x0 0x043468FF")!=std::string::npos);
+    RenderTranslateOptions scnPs={1u,0u,0u,0u,0u,false,0u,2u,0u,0u,0u};
+    const std::string scnConstPs="L0:\nmov (8|M0) r124.0<1>:f r2.0<0;1,0>:f\nsendsc (8|M0) null:ud r124 null 0x25 0x08031400 {EOT}\n";
+    assert(translateGen11RenderShaderAsm(scnConstPs,false,scnPs,out));
+    assert(out.find("mov (8|M0) r2.0<1>:ud r4.0<8;8,1>:ud")!=std::string::npos);
+
+    // Wave 13/14: RenderBox/WindowServer 2344B VS (:q/:uq -> (4|M0)/(4|M4) preserving predicates + allowA64 gate),
+    // single-RT PS bound at BTI 1 (456B/904B -> BTI 0), branched dual-RT PS (RT0 + RT1 -> BTI 2 SURFTYPE_NULL),
+    // and RT read (msgType 0x0D) rejection!
+    {
+        const std::string vsA64Sample=
+            "L0:\n"
+            "(W) add (1|M0) r2.2<1>:q r2.1<0;1,0>:q 32:w\n"
+            "mov (8|M0) r55.0<1>:uq r2.2<0;1,0>:uq\n"
+            "add (8|M0) r9.0<1>:q r55.0<4;4,1>:q r8.0<8;8,1>:d\n"
+            "send (8|M0) r11:d r9:f 0xC 0x041401FF\n"
+            "(~f0.0) mov (8|M0) r55.0<1>:uq r9.0<4;4,1>:uq\n"
+            "sends (8|M0) null:ud r127 r119 0x226 0x02080027 {EOT}\n";
+        RenderTranslateOptions vsA64Off={3u,6u,0x03400000u,1u,0u,false,0u,0u,0u,0u,0u,false};
+        assert(!translateGen11RenderShaderAsm(vsA64Sample,true,vsA64Off,out)); // allowA64=false must reject!
+        RenderTranslateOptions vsA64On={3u,6u,0x03400000u,1u,0u,false,0u,0u,0u,0u,0u,true};
+        assert(translateGen11RenderShaderAsm(vsA64Sample,true,vsA64On,out));
+        assert(out.find("L_IGGT_VS_PROLOGUE:")==std::string::npos); // exact vsConstGrfs=3 delivers r5..r8 directly!
+        assert(out.find("(~f0.0) mov (4|M0) r55.0<2>:ud r9.0<8;4,2>:ud")!=std::string::npos);
+        assert(out.find("(~f0.0) mov (4|M4) r56.0<2>:ud r10.0<8;4,2>:ud")!=std::string::npos);
+        assert(out.find("send.dc1 (8|M0) r11 r9 null 0x0 0x041401ff")!=std::string::npos);
+
+        // 32x32 integer multiply lowering in Render shaders ((1|M0) + (8|M0) exact A*B_lo + ((A_lo*B_hi)<<16))
+        // plus 6-GRF VS push constants (vsConstGrfs=6 -> vidReg=r8)!
+        const std::string vsMul32=
+            "L0:\n"
+            "(W) mul (1|M0) r3.0<1>:ud r2.0<0;1,0>:ud r2.1<0;1,0>:ud\n"
+            "mul (8|M0) r10.0<1>:d r11.0<8;8,1>:d r12.0<8;8,1>:d\n"
+            "sends (8|M0) null:ud r127 r119 0x226 0x02080027 {EOT}\n";
+        RenderTranslateOptions vs6Opts={6u,1u,0x03500000u,0u,0u,true,2u,0u};
+        assert(translateGen11RenderShaderAsm(vsMul32,true,vs6Opts,out));
+        assert(out.find("shl (8|M0) r102.0<1>:ud r8.0<8;8,1>:ud 6:ud")!=std::string::npos); // vidReg = 2 + 6 = r8!
+        assert(out.find("shl (1|M0) r98.0<1>:ud r98.0<0;1,0>:ud 16:uw")!=std::string::npos);
+        assert(out.find("mul (8|M0) r100.0<1>:ud r11.0<16;8,2>:uw r12.1<16;8,2>:uw")!=std::string::npos);
+        assert(out.find("add (8|M0) r10.0<1>:ud r101.0<8;8,1>:ud r100.0<8;8,1>:ud")!=std::string::npos);
+        // Negative control: 32x32 mul with flagMod must still be rejected cleanly
+        const std::string vsBadMul="L0:\nmul (8|M0) (lt)f0.0 r10.0<1>:d r11.0<8;8,1>:d r12.0<8;8,1>:d\nsends (8|M0) null:ud r127 r119 0x226 0x02080027 {EOT}\n";
+        assert(!translateGen11RenderShaderAsm(vsBadMul,true,vs6Opts,out));
+
+        // Single-RT PS writing ONLY BTI 1 (456B/904B shape) -> remapped to RT0 (BTI 0)
+        const std::string psOnlyRt1=
+            "L0:\n"
+            "sendsc (8|M0) null:ud r122 r124 0x125 0x440B1401 {EOT}\n";
+        RenderTranslateOptions psDef={};
+        assert(translateGen11RenderShaderAsm(psOnlyRt1,false,psDef,out));
+        assert(out.find("sendc.rc (8|M0) null r122 r124 0x100 0x440b1400 {EOT}")!=std::string::npos);
+
+        // Branched/predicated dual-RT PS (RT0 + RT1 EOT) -> RT0 stays BTI 0, RT1 remaps to BTI 2 (SURFTYPE_NULL)!
+        const std::string psDualRt=
+            "L0:\n"
+            "(f0.0) sendc (8|M0) null r114:f 0x5 0x48030200\n"
+            "sendsc (8|M0) null:ud r122 r124 0x125 0x440B1401 {EOT}\n";
+        assert(translateGen11RenderShaderAsm(psDualRt,false,psDef,out));
+        assert(out.find("(f0.0) sendc.rc (8|M0) null r114 null 0x0 0x48030200\n")!=std::string::npos);
+        assert(out.find("sendc.rc (8|M0) null r122 r124 0x100 0x440b1402 {EOT}")!=std::string::npos);
+
+        // 1936B PS programmable blend: RT0+RT1 reads + dc0 BTI 0x10 + :q/:uq A64 dc1 + sampler BTI 0x12 + predicated RT0 + RT1 EOT!
+        const std::string psProgBlend=
+            "L0:\n"
+            "sendc (8|M0) r11 r5:f 0x5 0x044B4101\n"
+            "(W) send (1|M0) r7 r4:f 0xA 0x02110410\n"
+            "sendc (8|M0) r17 r21:f 0x5 0x044B4100\n"
+            "(W) mov (1|M0) r4.1<1>:uq r8.1<0;1,0>:uq\n"
+            "(W) add (1|M0) r4.1<1>:q r4.1<0;1,0>:q 16:w\n"
+            "(W) send (1|M0) r34 r32:f 0xC 0x041408FF\n"
+            "sends (8|M0) r50:w r48 r49 0x42 0x42320012\n"
+            "(f0.0) sendc (8|M0) null r80:f 0x5 0x48030200\n"
+            "sendsc (8|M0) null:ud r121 r123 0x165 0x440B1401 {EOT}\n";
+        RenderTranslateOptions psPbOpts={4u,1u,0u,0u,0x12u,false,0u,0u,0x03500000u,0u,0u,true};
+        bool hasRtRead=false;
+        assert(translateGen11RenderShaderAsm(psProgBlend,false,psPbOpts,out,&hasRtRead) && hasRtRead);
+        assert(out.find("sendc.rc (8|M0) r11 r5 null 0x0 0x044b4102")!=std::string::npos); // RT1 read -> SURFTYPE_NULL(BTI 2)
+        assert(out.find("sendc.rc (8|M0) r17 r21 null 0x0 0x044b4100")!=std::string::npos); // RT0 read -> RT0(BTI 0)
+        assert(out.find("send.smpl (8|M0) r50 r48 r49 0x40 0x42320001")!=std::string::npos); // BTI 0x12 -> TEX0(BTI 1)
+        assert(out.find("sendc.rc (8|M0) null r121 r123 0x140 0x440b1402 {EOT}")!=std::string::npos); // RT1 write -> BTI 2
+
+        // Multi-texture PS (up to 4 packed Apple BTIs -> Stage 4 BTIs 1, 3, 4, 5 + samplers 0..3)!
+        const std::string psMultiTex=
+            "L0:\n"
+            "sends (8|M0) r10:w r4 r5 0x42 0x42420011\n"
+            "sends (8|M0) r14:w r4 r5 0x42 0x42420112\n"
+            "sends (8|M0) r18:w r4 r5 0x42 0x42420202\n"
+            "sends (8|M0) r22:w r4 r5 0x42 0x42420319\n"
+            "sendsc (8|M0) null:ud r124 null 0x25 0x48031400 {EOT}\n";
+        RenderTranslateOptions psMtOpts={};
+        psMtOpts.psTexBti = 0x11u | (0x12u << 8) | (0x02u << 16) | (0x19u << 24);
+        bool mtRtRead=true;
+        assert(translateGen11RenderShaderAsm(psMultiTex,false,psMtOpts,out,&mtRtRead) && !mtRtRead);
+        assert(out.find("send.smpl (8|M0) r10 r4 r5 0x40 0x42420001")!=std::string::npos);
+        assert(out.find("send.smpl (8|M0) r14 r4 r5 0x40 0x42420103")!=std::string::npos);
+        assert(out.find("send.smpl (8|M0) r18 r4 r5 0x40 0x42420204")!=std::string::npos);
+        assert(out.find("send.smpl (8|M0) r22 r4 r5 0x40 0x42420305")!=std::string::npos);
+        // Negative controls: unmapped BTI or samplerIdx >= 4 must be rejected!
+        psMtOpts.psTexBti = 0x11u | (0x12u << 8) | (0x02u << 16); // missing 0x19
+        assert(!translateGen11RenderShaderAsm(psMultiTex,false,psMtOpts,out));
+        const std::string psBadSamp="L0:\nsends (8|M0) r10:w r4 r5 0x42 0x42420411\nsendsc (8|M0) null:ud r124 null 0x25 0x48031400 {EOT}\n";
+        assert(!translateGen11RenderShaderAsm(psBadSamp,false,psMtOpts,out));
+    }
+
+    // CoreImage CISepiaTone SIMD32 compute shader: 64-bit imm add (:q + 64:w), M16/M24 lanes,
+    // math.pow -> math.log + mul + math.exp, and typed surface write BTI 4!
+    const std::string ciCsSample=
+        "L0:\n"
+        "(W) add (1|M0) r8.0<1>:q r7.0<0;1,0>:q 64:w\n"
+        "(W) send (4|M0) r9 r8:f 0xC 0x021D08FF\n"
+        "add (16|M16) r98.0<1>:d r5.0<0;1,0>:d r2.0<16;16,1>:uw\n"
+        "(W) mad (2|M0) r47.0<1>:f r2.0<2;1>:f r38.0<2;1>:f r104.0<2;1>:f\n"
+        "(~f1.0) if (32|M0) L2728 L2728\n"
+        "(W) math.pow (4|M0) r17.0<1>:f (abs)r3.0<4;4,1>:f 4.166667e-01:f\n"
+        "sends (8|M0) null:ud r50 r78 0x14C 0x02035004\n"
+        "sends (8|M24) null:ud r53 r93 0x14C 0x02035004\n"
+        "L2728:\n"
+        "(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n";
+    // Must be REJECTED under SIMD8 and SIMD16, ACCEPTED under SIMD32!
+    assert(!translateGen11ToGen12Asm(ciCsSample,curbe,4,1,1,out,false));
+    assert(!translateGen11ToGen12Asm(ciCsSample,curbe,4,1,1,out,true));
+    assert(translateGen11ToGen12Asm(ciCsSample,curbe,4,32,1,out,false,nullptr,nullptr,32u,true));
+    assert(out.find("L_IGGT_PROLOGUE:")==std::string::npos);
+    assert(out.find("mad (2|M0) r47.0<1>:f r2.0<1;1>:f r38.0<1;1>:f r104.0<1>:f")!=std::string::npos);
+    assert(out.find("add (1|M0) r8.0<1>:ud r7.0<0;1,0>:ud 64:ud")!=std::string::npos);
+    assert(out.find("mov (1|M0) r8.1<1>:ud r7.1<0;1,0>:ud")!=std::string::npos);
+    assert(out.find("addc") == std::string::npos);
+    assert(out.find("math.log (4|M0) r122.0<1>:f (abs)r3.0<4;4,1>:f")!=std::string::npos);
+    assert(out.find("mul (4|M0) r122.0<1>:f r122.0<4;4,1>:f 4.166667e-01:f")!=std::string::npos);
+    assert(out.find("math.exp (4|M0) r17.0<1>:f r122.0<4;4,1>:f")!=std::string::npos);
+    assert(out.find("send.dc1 (8|M24) null r53 r93 0x140 0x02035004")!=std::string::npos);
+
+    // 3D shader math.pow + (mul acc0, mach) lowering!
+    const std::string ps3dMathSample=
+        "L0:\n"
+        "(W) mul (8|M0) acc0.0<1>:d r20.0<8;8,1>:d r21.0<2;1,0>:uw\n"
+        "(W) mach (8|M0) r22.0<1>:d r20.0<8;8,1>:d r21.0<8;8,1>:d\n"
+        "math.pow.sat (8|M0) r124.0<1>:f r20.0<8;8,1>:f 2.2:f\n"
+        "sendsc (8|M0) null:ud r124 null 0x25 0x08031400 {EOT}\n";
+    RenderTranslateOptions opt3dMath={0u,1u,0u,0u,0u,false,0u,4u,0u,0u,0u};
+    assert(translateGen11RenderShaderAsm(ps3dMathSample,false,opt3dMath,out));
+    assert(out.find("shl (8|M0) r98.0<1>:ud r98.0<8;8,1>:ud 16:uw")!=std::string::npos);
+    assert(out.find("math.exp.sat (8|M0) r124.0<1>:f r98.0<8;8,1>:f")!=std::string::npos);
+    // Verify RenderBox Gen11 math.invm + madm IEEE-754 float division macro lowers cleanly to Gen12p1!
+    const std::string invmSample=
+        "L0:\n"
+        "math.invm (8|M0) (eo)f0.0 r12.mme0:f r11.nomme:f r14.nomme:f\n"
+        "(~f0.0) if (8|M0) L560 L576\n"
+        "madm (8|M0) r13.mme1:f r16.nomme:f r11.nomme:f r12.mme0:f\n"
+        "L560:\nL576:\nendif (8|M0) L592\nL592:\n"
+        "sendc (8|M0) null:ud r124 0x25 0x08031000 {EOT}\n";
+    RenderTranslateOptions rbOpts{};
+    std::string rbOut;
+    assert(translateGen11RenderShaderAsm(invmSample,false,rbOpts,rbOut));
+    assert(rbOut.find("math.invm")==std::string::npos && rbOut.find("madm")==std::string::npos);
+    assert(rbOut.find("math.inv (8|M0)")!=std::string::npos && rbOut.find("f0.0<1>:uw 0xFFFF:uw")!=std::string::npos);
+    // Negative control: bare madm without math.invm must be rejected!
+    const std::string bareMadm=
+        "L0:\n"
+        "madm (8|M0) r13.mme1:f r16.nomme:f r11.nomme:f r12.mme0:f\n"
+        "sendc (8|M0) null:ud r124 0x25 0x08031000 {EOT}\n";
+    assert(!translateGen11RenderShaderAsm(bareMadm,false,rbOpts,rbOut));
+
+    // Verify VS dc0 byte-gathering read (WindowServer 2344B VS) lowers cleanly to Tiger Lake dc1 A64!
+    const std::string vsDc0Sample=
+        "L0:\n"
+        "(W) mov (2|M0) r9.0<1>:ud 0x400:uv\n"
+        "(W) send (2|M0) r2 r9:f 0xA 0x02110801\n"
+        "(W) send (8|M0) null r127 0x26 0x04030000 {EOT}\n";
+    RenderTranslateOptions vsDc0Opts{};
+    vsDc0Opts.vsBufBaseVa=0x03500000u; vsDc0Opts.vsBufBti=1u;
+    std::string vsDc0Out;
+    assert(translateGen11RenderShaderAsm(vsDc0Sample,true,vsDc0Opts,vsDc0Out));
+    assert(vsDc0Out.find("send.dc1 (2|M0) r2 r")!=std::string::npos &&
+           vsDc0Out.find("0x041408ff")!=std::string::npos);
+
+    // Wave 14d: Gen11 lrp / lrp.sat, math.rsqrtm, SIMD16/32 math.invm scratch safety (<r124),
+    // broadcast :q add in 3D Render, negative imm :q add in Compute, and VS HW A64 prologue r100/r102 dodge!
+    {
+        const std::string lrpRsqrtPs=
+            "L0:\n"
+            "lrp (8|M0) (sat)r10.0<1>:f r2.3<0;0>:f r12.0<8;1>:f -r13.0<0>:f\n"
+            "math.rsqrtm (8|M0) (eo)f0.1 r20.mme0:f r14.nomme:f\n"
+            "(~f0.1) if (8|M0) L100 L110\n"
+            "madm (8|M0) r21.mme1:f r0.nomme:f r14.nomme:f r20.mme0:f\n"
+            "L100:\nL110:\nendif (8|M0) L120\nL120:\n"
+            "add (8|M0) r30.0<1>:q r4.1<0;1,0>:q r8.0<8;8,1>:d\n"
+            "(W) add (1|M0) r32.0<1>:uq r4.2<0;1,0>:uq r5.3<0;1,0>:ud\n"
+            "send (8|M0) r34:d r30:f 0xC 0x041401FF\n"
+            "sendc (8|M0) null:ud r124 0x25 0x08031000 {EOT}\n";
+        RenderTranslateOptions lrOpts={};
+        lrOpts.allowA64=true;
+        std::string lrOut;
+        assert(translateGen11RenderShaderAsm(lrpRsqrtPs,false,lrOpts,lrOut));
+        assert(lrOut.find("lrp")==std::string::npos && lrOut.find("rsqrtm")==std::string::npos && lrOut.find("madm")==std::string::npos);
+        assert(lrOut.find("add (8|M0) r98.0<1>:f r12.0<8;8,1>:f r13.0<0;1,0>:f")!=std::string::npos); // --r13 folded!
+        assert(lrOut.find("mad (8|M0) (sat)r10.0<1>:f -r13.0<0;0>:f r98.0<8;1>:f r2.3<0>:f")!=std::string::npos);
+        assert(lrOut.find("math.rsqt (8|M0) r20.0<1>:f r14.0<8;8,1>:f")!=std::string::npos);
+        assert(lrOut.find("f0.1<1>:uw 0xFFFF:uw")!=std::string::npos);
+        assert(lrOut.find("add (4|M0) r30.0<2>:ud r4.2<0;1,0>:ud r8.0<4;4,1>:d")!=std::string::npos);
+        assert(lrOut.find("add (4|M4) r31.0<2>:ud r4.2<0;1,0>:ud r8.4<4;4,1>:d")!=std::string::npos);
+        assert(lrOut.find("add (1|M0) r32.0<1>:ud r4.4<0;1,0>:ud r5.3<0;1,0>:ud")!=std::string::npos);
+        // Negative control: malformed lrp without regions must refuse cleanly (not pass raw lrp through!)
+        assert(!translateGen11RenderShaderAsm("L0:\nlrp (8|M0) r10.0<1>:f 1.0:f r12.0<8;1>:f r13.0<1>:f\nsendc (8|M0) null:ud r124 0x25 0x08031000 {EOT}\n",false,lrOpts,lrOut));
+
+        // Compute SIMD32 math.invm + lrp + negative immediate :q add (must allocate 4-GRF scratch < r124, NEVER clobber r126/r127!)
+        const std::string compW14d=
+            "L0:\n"
+            "math.invm (32|M0) (eo)f0.0 r40.mme0:f r44.nomme:f r48.nomme:f\n"
+            "madm (32|M0) r52.mme1:f r44.nomme:f r48.nomme:f r40.mme0:f\n"
+            "lrp (16|M0) r20.0<1>:f r22.0<8;1>:f r24.0<8;1>:f r26.0<1>:f\n"
+            "add (8|M0) r60.0<1>:q r4.0<0;1,0>:q -16:w\n"
+            "(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n";
+        std::string cwOut;
+        assert(translateGen11ToGen12Asm(compW14d,curbe,24,1,1,cwOut,false,nullptr,nullptr,32u,true));
+        assert(cwOut.find("math.invm")==std::string::npos && cwOut.find("lrp")==std::string::npos);
+        assert(cwOut.find("math.inv (32|M0) r120.0<1>:f")!=std::string::npos); // 4-GRF block r120..r123, never touches r126/r127!
+        assert(cwOut.find("f0.0<1>:ud 0xFFFFFFFF:ud")!=std::string::npos);
+        assert(cwOut.find("add (16|M0) r122.0<1>:f")!=std::string::npos); // 2-GRF even block r122..r123!
+        assert(cwOut.find("add (8|M0) r60.0<2>:d r4.0<0;1,0>:d -16:d")!=std::string::npos);
+
+        // VS HW A64 prologue must dodge r100 and r102 when the shader body uses them!
+        const std::string vsCollide=
+            "L0:\n"
+            "mov (8|M0) r100.0<1>:f r102.0<8;8,1>:f\n"
+            "sends (8|M0) null:ud r127 r119 0x226 0x02080027 {EOT}\n";
+        RenderTranslateOptions vsColOpts={4u,1u,0x03500000u,0u,0u,true,2u,0u};
+        std::string vcOut;
+        assert(translateGen11RenderShaderAsm(vsCollide,true,vsColOpts,vcOut));
+        assert(vcOut.find("L_IGGT_VS_HW_A64_PROLOGUE:")!=std::string::npos);
+        assert(vcOut.find("shl (8|M0) r102") == std::string::npos);
+        assert(vcOut.find("mov (8|M0) r100.0<2>:ud") == std::string::npos);
+
+        // Wave 14e: shared :q/:uq pointer ops (in-place sign-extend mov :q :d, zero-extend mov :uq :ud,
+        // conditional sel :uq, small shl :uq, and 3D Render 64-bit add :q :q :q + negative control)!
+        const std::string qOpsPs=
+            "L0:\n"
+            "mov (8|M0) r20.0<1>:q r20.0<8;8,1>:d\n"
+            "(W) mov (1|M0) r22.0<1>:uq r7.2<0;1,0>:ud\n"
+            "(f0.0) sel (8|M0) r24.0<1>:uq r20.0<4;4,1>:uq r4.1<0;1,0>:uq\n"
+            "shl (8|M0) r26.0<1>:uq r24.0<4;4,1>:uq 4:uw\n"
+            "add (8|M0) r28.0<1>:q r4.0<0;1,0>:q r26.0<4;4,1>:q\n"
+            "(W) add (1|M0) r30.0<1>:q r4.0<0;1,0>:q r22.0<0;1,0>:uq\n"
+            "send (8|M0) r34:d r28:f 0xC 0x041401FF\n"
+            "sendc (8|M0) null:ud r124 0x25 0x08031000 {EOT}\n";
+        std::string qoOut;
+        assert(translateGen11RenderShaderAsm(qOpsPs,false,lrOpts,qoOut));
+        assert(qoOut.find(":q")==std::string::npos && qoOut.find(":uq")==std::string::npos);
+        assert(qoOut.find("mov (8|M0) r98.0<1>:d r20.0<8;8,1>:d")!=std::string::npos); // in-place aliasing copied to scratch!
+        assert(qoOut.find("asr (4|M0) r20.1<2>:d r98.0<4;4,1>:d 31:d")!=std::string::npos);
+        assert(qoOut.find("mov (1|M0) r22.0<1>:ud r7.2<0;1,0>:ud")!=std::string::npos);
+        assert(qoOut.find("(f0.0) sel (4|M0) r24.0<2>:ud r20.0<8;4,2>:ud r4.2<0;1,0>:ud")!=std::string::npos);
+        assert(qoOut.find("(f0.0) sel (4|M4) r25.1<2>:ud r21.1<8;4,2>:ud r4.3<0;1,0>:ud")!=std::string::npos);
+        assert(qoOut.find("shl (4|M0) r26.0<2>:ud r24.0<8;4,2>:ud 4:uw")!=std::string::npos);
+        assert(qoOut.find("add (4|M0) r28.0<2>:ud r4.0<0;1,0>:ud r26.0<8;4,2>:ud")!=std::string::npos);
+        assert(qoOut.find("add (1|M0) r30.0<1>:ud r4.0<0;1,0>:ud r22.0<0;1,0>:ud")!=std::string::npos);
+        // Negative control: shl :uq by >16 must refuse cleanly!
+        assert(!translateGen11RenderShaderAsm("L0:\nshl (8|M0) r26.0<1>:uq r24.0<4;4,1>:uq 24:uw\nsendc (8|M0) null:ud r124 0x25 0x08031000 {EOT}\n",false,lrOpts,qoOut));
+    }
+
+    std::puts("PASS Gen11->Gen12p1 EU ISA translation rules, 3D VS/PS/VB/Tex/QuartzCore/Blur/LiquidGlass/SceneKit/CoreImage-SIMD32/TileY, mach/pow/q lowering and legality negative controls");
 }
 
 int main() {
     testTransfers();
+    testGen11Translate();
     alignas(Page) SharedPages pages;
     alignas(Page) U32 stamps[Page/sizeof(U32)];
     std::memset(&pages,0x77,sizeof(pages));
@@ -119,7 +744,7 @@ int main() {
     assert(call(device,10,nullptr,0,&ring,sizeof(ring))==Result::Unsupported);
     U32 hw[162]={};
     assert(call(device,0x18,nullptr,0,hw,sizeof(hw))==Result::Success);
-    assert(hw[0]==1 && hw[2]==0x9a688086u && hw[5]==16 && hw[18]==1 && hw[20]==1);
+    assert(hw[0]==1 && hw[2]==0x9a688086u && hw[5]==16 && hw[15]==1 && hw[18]==1 && hw[20]==1);
     assert(call(shared,0x18,nullptr,0,hw,sizeof(hw))==Result::Unsupported);
     assert(call(device,0x101,nullptr,0,hw,16)==Result::Unsupported);
     assert(call(shared,0x101,nullptr,0,hw,16)==Result::Success && !hw[0] && !hw[2]);
@@ -135,6 +760,13 @@ int main() {
     assert(call(queue,1,&request,sizeof(request),&result,8)==Result::Unsupported);
     assert(result==0xcccccccc);
     assert(call(queue,5,&request,sizeof(request),&result,8)==Result::Success && result==queue.id);
+    // Queue selector 2: IOAccelCommandQueueSetPriorityAndBackground (12B in, 0 out).
+    U32 prio[3]={0,0,0};
+    assert(call(queue,2,prio,sizeof(prio),nullptr,0)==Result::Success);
+    assert(call(queue,2,prio,sizeof(prio)-4,nullptr,0)==Result::Invalid);
+    // Device selector 8 remains unsupported so MTLIGAccelCommandQueue uses its default even seq counter.
+    GidGroup gids={};
+    assert(call(device,8,nullptr,0,&gids,sizeof(gids))==Result::Unsupported);
     // Refusals leave the entire output unchanged, including the partially valid prefix.
     unsigned char output[608];
     for (unsigned i=0;i<=sizeof(output);++i) {
@@ -144,4 +776,632 @@ int main() {
         for (auto b : output) assert(b==0x89);
     }
     std::puts("PASS connection layouts, stamp/ring ownership, queue order, unsupported work and reply lengths");
+
+    // End-to-end host tests for FP16/vertex unpacking, multi-bpp TileY round-trip,
+    // CoreImage SIMD32 + 0x40004 + nSub=2 compute planning, and SceneKit/Viewport/Scissor/
+    // Sampler/BlendOp/Multi-format (RGBA16F RT + R8 Tex + D32F Reverse-Z) render planning!
+    {
+        // 1) Pure-integer fp16ToF32Bits & unpackHwElement (half4, rg8, r8)
+        auto f32b=[](float v) { U32 u=0; std::memcpy(&u,&v,4); return u; };
+        assert(fp16ToF32Bits(0x0000)==0x00000000u); // +0.0
+        assert(fp16ToF32Bits(0x8000)==0x80000000u); // -0.0
+        assert(fp16ToF32Bits(0x3C00)==f32b(1.0f));
+        assert(fp16ToF32Bits(0xBC00)==f32b(-1.0f));
+        assert(fp16ToF32Bits(0x3800)==f32b(0.5f));
+        assert(fp16ToF32Bits(0x7BFF)==f32b(65504.0f));
+        assert(fp16ToF32Bits(0x0001)==0x33800000u); // subnormal 2^-24
+        unsigned char hvtx[16]={};
+        const unsigned short h4[4]={0x3C00,0x3800,0xBC00,0x4000}; // 1.0, 0.5, -1.0, 2.0
+        std::memcpy(hvtx,h4,8);
+        hvtx[8]=255; hvtx[9]=0; hvtx[10]=128;
+        U32 ub[4]={};
+        assert(unpackHwElement(hvtx,16,{0x087u,0u},ub) &&
+               ub[0]==f32b(1.0f) && ub[1]==f32b(0.5f) && ub[2]==f32b(-1.0f) && ub[3]==f32b(2.0f));
+        assert(unpackHwElement(hvtx,16,{0x106u,8u},ub) && ub[0]==f32b(1.0f) && ub[1]==f32b(0.0f));
+        assert(unpackHwElement(hvtx,16,{0x140u,10u},ub) && ub[0]==f32b(128.0f/255.0f));
+        assert(hwElemGrfCount(0x040u)==3u && hwElemGrfCount(0x087u)==4u &&
+               hwElemGrfCount(0x106u)==2u && hwElemGrfCount(0x140u)==1u);
+
+        // 2) Multi-bpp TileY round-trip (odd widths for bpp=1, 2, 4, 8!)
+        for (U32 bpp : {1u, 2u, 4u, 8u}) {
+            const U32 w=17u, h=35u;
+            const U32 linPitch=w*bpp;
+            const U32 tyPitch=((w*bpp+127u)&~127u);
+            const U32 tyRows=((h+31u)&~31u);
+            std::vector<unsigned char> src(linPitch*h), ty(tyPitch*tyRows,0xAA), dst(linPitch*h,0x55);
+            for (size_t i=0;i<src.size();++i) src[i]=static_cast<unsigned char>((i*37u+bpp*13u)&0xFFu);
+            copyLinearToTileY(src.data(),linPitch,ty.data(),tyPitch,w,h,bpp);
+            copyTileYToLinear(ty.data(),tyPitch,dst.data(),linPitch,w,h,bpp);
+            assert(src==dst);
+        }
+
+        // Helper Storage<HostMapping> for full planCompute & planRender testing
+        struct HostMap {
+            mutable std::vector<unsigned char> buf;
+            Region region{};
+            void close() { buf.clear(); region={}; }
+            void alloc(U32 bytes) {
+                buf.assign(bytes,0);
+                region={buf.data(),U64(0x1000000ULL),bytes};
+            }
+            bool readExternalRows(U64 off, U32 srcPitch, unsigned char *dst, U32 dstPitch, U32 rowBytes, U32 rows) const {
+                if (!rows || !rowBytes) return true;
+                if (off>buf.size() || U64(rows-1u)*srcPitch+rowBytes>buf.size()-off) return false;
+                for (U32 y=0;y<rows;++y) std::memcpy(dst+U64(y)*dstPitch,buf.data()+off+U64(y)*srcPitch,rowBytes);
+                return true;
+            }
+            bool writeExternalRows(U64 off, U32 dstPitch, const unsigned char *src, U32 srcPitch, U32 rowBytes, U32 rows) const {
+                if (!rows || !rowBytes) return true;
+                if (off>buf.size() || U64(rows-1u)*dstPitch+rowBytes>buf.size()-off) return false;
+                for (U32 y=0;y<rows;++y) std::memcpy(buf.data()+off+U64(y)*dstPitch,src+U64(y)*srcPitch,rowBytes);
+                return true;
+            }
+            bool readExternalDownsampled(U64, U32, U32, U32, U32, U32, unsigned char *, U32, U32, U32, unsigned char *) const { return false; }
+        };
+        auto *pool=new Storage<HostMap>();
+        pool->reset();
+        auto addBuf=[&](U32 len, bool drv, bool xfer, bool tileY, U32 w, U32 h, U32 pitch, U32 bpp, U32 fmt) -> U32 {
+            const U32 idx=pool->bufferCount++;
+            auto &b=pool->buffers[idx];
+            b.map.alloc(Page+len);
+            b.gpuVA=ScratchVA+Page+U64(idx)*0x100000ULL;
+            b.length=len; b.width=w; b.height=h; b.pitch=pitch; b.bpp=bpp; b.genFormat=fmt;
+            b.isDriverBuffer=drv; b.transferable=xfer; b.isIOSurface=false; b.isTileY=tileY;
+            return idx+1u;
+        };
+        auto addList=[&](U32 bytes) -> U32 {
+            const U32 idx=pool->listCount++;
+            pool->lists[idx].alloc(bytes);
+            return idx+1u;
+        };
+        auto writeU32=[](unsigned char *p, U32 off, U32 v) { std::memcpy(p+off,&v,4); };
+        auto writeF32=[](unsigned char *p, U32 off, float v) { std::memcpy(p+off,&v,4); };
+
+        // 3) CoreImage SIMD32 + 0x40004 (BTI 4 TileY texture) + nSub=2 (empty trailing render) planCompute test!
+        const U32 ciBatchID=addBuf(4096,true,false,false,0,0,0,0,0);
+        const U32 ciUniID  =addBuf(4096,true,false,false,0,0,0,0,0);
+        const U32 ciDynID  =addBuf(16384,true,false,false,0,0,0,0,0);
+        const U32 ciInstID =addBuf(16384,true,false,false,0,0,0,0,0);
+        const U32 ciSurfID =addBuf(4096,true,false,false,0,0,0,0,0);
+        const U32 ciAuxID  =addBuf(4096,true,false,false,0,0,0,0,0);
+        const U32 ciTexID  =addBuf(512*128,false,true,true,128,128,512,4,GenFmtBGRA8Unorm);
+        // Populate Gen11 EOT compute kernel at inst+0x2000 (32 bytes = 2 uncompacted instructions, 2nd has EOT bit 127)
+        auto *ciInst=pool->buffers[ciInstID-1].map.buf.data()+Page;
+        writeU32(ciInst,0x2000,0x00000001u); // nop/mov
+        writeU32(ciInst,0x2010,0x00000031u); // uncompacted send (op=0x31)
+        writeU32(ciInst,0x201c,0x80000000u); // EOT bit 127
+        // Populate IDD at dyn+0x20c0 and CURBE at dyn+0x2100 pointing to ciUniID
+        auto *ciDyn=pool->buffers[ciDynID-1].map.buf.data()+Page;
+        writeU32(ciDyn,0x20c0+0,0x2000u);      // ksp
+        writeU32(ciDyn,0x20c0+16,0x100u);      // btOff = 0x100
+        writeU32(ciDyn,0x20c0+20,2u<<16);      // curbeReadRegs=2
+        writeU32(ciDyn,0x20c0+28,2u);          // crossThreadRegs=2
+        const U64 uniVa=pool->vaOf(ciUniID);
+        writeU32(ciDyn,0x2100+0,U32(uniVa));
+        writeU32(ciDyn,0x2100+4,U32(uniVa>>32));
+        // Binding table at surf+0x100: BTI 4 -> 0xC0 (exact Apple CoreImage surface state offset)
+        auto *ciSurf=pool->buffers[ciSurfID-1].map.buf.data()+Page;
+        writeU32(ciSurf,0x100+4*4,0x00C0u);
+        // Compute batch: MEDIA_INTERFACE_DESCRIPTOR_LOAD (0x70020004) + GPGPU_WALKER SIMD32 (0x7105000d)
+        auto *ciBatch=pool->buffers[ciBatchID-1].map.buf.data()+Page;
+        writeU32(ciBatch,0,0x70020004u); writeU32(ciBatch,12,0x20c0u);
+        writeU32(ciBatch,24,0x7105000du);
+        writeU32(ciBatch,24+8,64u); writeU32(ciBatch,24+12,0x2100u);
+        writeU32(ciBatch,24+16,(2u<<30)|31u); // SIMD32, tpg=32
+        writeU32(ciBatch,24+28,4u); writeU32(ciBatch,24+40,16u); writeU32(ciBatch,24+48,1u);
+        // Build nSub=2 segment list + command buffer (sub[0]=compute with 0x40004, sub[1]=empty render)
+        const U32 ciSegID=addList(4096), ciCmdID=addList(4096);
+        auto *cs=pool->lists[ciSegID-1].region.cpu;
+        auto *cc=pool->lists[ciCmdID-1].region.cpu;
+        const U32 rc0=8u, rc1=2u;
+        const U32 sub0Sz=24u+rc0*88u, sub1Sz=24u+rc1*88u, totSeg=16u+sub0Sz+sub1Sz;
+        writeU32(cs,0,2u); writeU32(cs,8,2u); writeU32(cs,12,0x80000000u|totSeg);
+        // sub[0] header @16: cmd=[0..148)
+        writeU32(cs,16,3u); writeU32(cs,24,0u); writeU32(cs,28,148u); writeU32(cs,32,rc0); writeU32(cs,36,rc0);
+        const U32 s0Ids[8]={ciBatchID,ciUniID,ciDynID,ciSurfID,ciInstID,ciAuxID,ciAuxID,ciTexID};
+        for (U32 k=0;k<rc0;++k) {
+            writeU32(cs,40+k*88,s0Ids[k]);
+            writeU32(cs,40+k*88+24,pool->buffers[s0Ids[k]-1].length);
+            writeU32(cs,40+k*88+72,(k==7) ? 0x03u : 0x01u); // texOut writable!
+        }
+        // sub[1] header @16+sub0Sz: empty render cmd=[148..216)
+        writeU32(cs,16+sub0Sz,4u); writeU32(cs,16+sub0Sz+8,148u); writeU32(cs,16+sub0Sz+12,216u);
+        writeU32(cs,16+sub0Sz+16,rc1); writeU32(cs,16+sub0Sz+20,rc1);
+        writeU32(cs,16+sub0Sz+24,ciBatchID); writeU32(cs,16+sub0Sz+24+88,ciUniID);
+        // sub[0] commands: 0x40000(28) + 0x40002(36) + 0x40004(56) + 0x40001(28) = 148B
+        writeU32(cc,0,0x40000u); writeU32(cc,4,28u);
+        writeU32(cc,28,0x40002u); writeU32(cc,32,36u);
+        writeU32(cc,28+12,2*8); writeU32(cc,28+16,3*8); writeU32(cc,28+20,4*8);
+        writeU32(cc,64,0x40004u); writeU32(cc,68,56u); writeU32(cc,64+16,1u);
+        writeU32(cc,64+32,7*8); writeU32(cc,64+40,0x10000u); writeU32(cc,64+44,(4u<<16)|6u);
+        writeU32(cc,120,0x40001u); writeU32(cc,124,28u); writeU32(cc,120+12,40u);
+        // sub[1] empty render commands: 0x10000(28) + 0x10001(40) = 68B
+        writeU32(cc,148,0x10000u); writeU32(cc,152,28u);
+        writeU32(cc,176,0x10001u); writeU32(cc,180,40u);
+        Submission ciSub={0,1,ciCmdID,ciSegID,11,22};
+        auto *cplan=new ComputePlan();
+        assert(planCompute(ciSub,*pool,*cplan) && cplan->valid);
+        assert(cplan->simd32 && cplan->simdWidth==32u && cplan->threadsPerGroup==32u);
+        assert(cplan->useRawIndirect && cplan->indirectBytes==64u &&
+               cplan->iddCurbeReadRegs==2u && cplan->iddCrossThreadRegs==2u);
+        assert(readWord(cplan->indirectData)==ComputePlan::ArenaDataVA &&
+               readWord(cplan->indirectData+4)==0u);
+        assert(cplan->groupCountX==4u && cplan->groupCountY==16u);
+        assert(cplan->texOut.resID==ciTexID && cplan->texOut.bti==4u && cplan->texOut.isTileY && cplan->texOut.writable);
+        // Zero surface-state offset (BTI 4 -> surf+0x00, e.g. single-texture MSL compute) must also bind cleanly!
+        writeU32(ciSurf,0x100+4*4,0x0000u);
+        assert(planCompute(ciSub,*pool,*cplan) && cplan->texOut.resID==ciTexID && cplan->texOut.bti==4u);
+        writeU32(ciSurf,0x100+4*4,0x00C0u);
+        // Dirty upper 16 bits in 0x40004 count word (observed 0x4c000001 on 25G342) must still parse cleanly!
+        writeU32(cc,64+16,0x4c000001u);
+        assert(planCompute(ciSub,*pool,*cplan) && cplan->texOut.resID==ciTexID && cplan->texOut.bti==4u);
+        writeU32(cc,64+16,1u);
+        // Negative control: corrupt sub[1] token -> must refuse!
+        writeU32(cc,148,0x10099u);
+        assert(!planCompute(ciSub,*pool,*cplan));
+        writeU32(cc,148,0x10000u);
+
+        // 3b) 2-texture CoreImage 0x40004(88) (32-byte entry stride: BTI 4 BGRA8 out + BTI 5 RGBA8 sampled CGImage in)!
+        const U32 ciInTexID=addBuf(512*128,false,true,true,128,128,512,4,GenFmtRGBA8Unorm);
+        writeU32(ciSurf,0x100+5*4,0x0100u);
+        writeU32(ciSurf,0x0100u+0u,(1u<<29)|(GenFmtRGBA8Unorm<<18)|(1u<<16)|(1u<<14)|(3u<<12));
+        writeU32(ciSurf,0x0100u+8u,(127u<<16)|127u);
+        const U32 ci2SegID=addList(4096), ci2CmdID=addList(4096);
+        auto *cs2=pool->lists[ci2SegID-1].buf.data(), *cc2=pool->lists[ci2CmdID-1].buf.data();
+        const U32 sub0Sz2=24+9*88;
+        writeU32(cs2,0,2u); writeU32(cs2,8,1u); writeU32(cs2,12,0x80000000u|(16u+sub0Sz2));
+        writeU32(cs2,16,3u); writeU32(cs2,24,0u); writeU32(cs2,28,180u); writeU32(cs2,32,9u); writeU32(cs2,36,9u);
+        const U32 ci2Slots[9]={ciBatchID,ciUniID,ciDynID,ciSurfID,ciInstID,ciBatchID,ciUniID,ciTexID,ciInTexID};
+        const U32 ci2Acc[9]  ={0x26,0x6,0x6,0x6,0x6,0x6,0x6,0x7,0x27};
+        for (U32 i=0;i<9;++i) { writeU32(cs2,40+i*88,ci2Slots[i]); writeU32(cs2,40+i*88+72,ci2Acc[i]); }
+        writeU32(cc2,0,0x40000u); writeU32(cc2,4,28u);
+        writeU32(cc2,28,0x40002u); writeU32(cc2,32,36u);
+        writeU32(cc2,28+12,2*8); writeU32(cc2,28+16,3*8); writeU32(cc2,28+20,4*8);
+        writeU32(cc2,64,0x40004u); writeU32(cc2,68,88u); writeU32(cc2,64+16,2u);
+        writeU32(cc2,64+32,7*8); writeU32(cc2,64+44,(4u<<16)|6u);
+        writeU32(cc2,64+64,8*8); writeU32(cc2,64+76,8u); // btiHint=0 -> resolved via surf BTI[5] SURFTYPE_2D match!
+        writeU32(cc2,152,0x40001u); writeU32(cc2,156,28u); writeU32(cc2,152+12,40u);
+        Submission ci2Sub={0,1,ci2CmdID,ci2SegID,13,24};
+        assert(planCompute(ci2Sub,*pool,*cplan) && cplan->valid);
+        assert(cplan->texOut.resID==ciTexID && cplan->texOut.bti==4u && cplan->texOut.writable);
+        assert(cplan->texIn.resID==ciInTexID && cplan->texIn.bti==5u && !cplan->texIn.writable &&
+               cplan->texIn.genFormat==GenFmtRGBA8Unorm);
+
+        // 3c) BISECT 3 k_tex layout: btCount=2 (BTI 0 = SURFTYPE_BUFFER, BTI 1 = SURFTYPE_2D TileY BGRA8)!
+        const U32 b3DynID=addBuf(16384,true,false,false,0,0,0,0,0);
+        const U32 b3SurfID=addBuf(4096,true,false,false,0,0,0,0,0);
+        auto *b3Dyn=pool->buffers[b3DynID-1].map.buf.data()+Page;
+        auto *b3Surf=pool->buffers[b3SurfID-1].map.buf.data()+Page;
+        writeU32(b3Dyn,0x20c0+0,0x2000u);
+        writeU32(b3Dyn,0x20c0+16,0x100u|2u); // btOff=0x100, btCount=2
+        writeU32(b3Dyn,0x20c0+20,2u<<16);
+        writeU32(b3Dyn,0x20c0+28,2u);
+        const U64 b3UniVa=pool->vaOf(ciUniID);
+        writeU32(b3Dyn,0x2100+0,U32(b3UniVa)); writeU32(b3Dyn,0x2100+4,U32(b3UniVa>>32));
+        writeU32(b3Surf,0x100+0*4,0x0040u); // BTI 0 = SURFTYPE_BUFFER
+        writeU32(b3Surf,0x0040u+0u,0x87FD4000u);
+        writeU32(b3Surf,0x100+1*4,0x0080u); // BTI 1 = SURFTYPE_2D BGRA8 128x128 TileY
+        writeU32(b3Surf,0x0080u+0u,(1u<<29)|(GenFmtBGRA8Unorm<<18)|(1u<<16)|(1u<<14)|(3u<<12));
+        writeU32(b3Surf,0x0080u+8u,(127u<<16)|127u);
+        const U32 b3SegID=addList(4096), b3CmdID=addList(4096);
+        auto *b3s=pool->lists[b3SegID-1].buf.data(), *b3c=pool->lists[b3CmdID-1].buf.data();
+        const U32 b3SubSz=24+8*88;
+        writeU32(b3s,0,2u); writeU32(b3s,8,1u); writeU32(b3s,12,0x80000000u|(16u+b3SubSz));
+        writeU32(b3s,16,3u); writeU32(b3s,24,0u); writeU32(b3s,28,148u); writeU32(b3s,32,8u); writeU32(b3s,36,8u);
+        const U32 b3Slots[8]={ciBatchID,ciUniID,b3DynID,b3SurfID,ciInstID,ciBatchID,ciUniID,ciTexID};
+        const U32 b3Acc[8]  ={0x26,0x6,0x6,0x6,0x6,0x6,0x6,0x7};
+        for (U32 i=0;i<8;++i) { writeU32(b3s,40+i*88,b3Slots[i]); writeU32(b3s,40+i*88+72,b3Acc[i]); }
+        writeU32(b3c,0,0x40000u); writeU32(b3c,4,28u);
+        writeU32(b3c,28,0x40002u); writeU32(b3c,32,36u);
+        writeU32(b3c,28+12,2*8); writeU32(b3c,28+16,3*8); writeU32(b3c,28+20,4*8);
+        writeU32(b3c,64,0x40004u); writeU32(b3c,68,56u); writeU32(b3c,64+16,1u);
+        writeU32(b3c,64+32,7*8); writeU32(b3c,64+44,0u); // btiHint=0 -> must resolve BTI 1 SURFTYPE_2D!
+        writeU32(b3c,120,0x40001u); writeU32(b3c,124,28u); writeU32(b3c,120+12,40u);
+        Submission b3Sub={0,1,b3CmdID,b3SegID,15,26};
+        assert(planCompute(b3Sub,*pool,*cplan) && cplan->valid);
+        assert(cplan->texOut.resID==ciTexID && cplan->texOut.bti==1u && cplan->texOut.writable);
+        // Negative control: if BTI 1 is SURFTYPE_BUFFER instead of SURFTYPE_2D, refuse instead of silently dropping tex!
+        writeU32(b3Surf,0x0080u+0u,0x87FD4000u);
+        assert(!planCompute(b3Sub,*pool,*cplan));
+        // 3d) Wave 14c: linear non-IOSurface read-only texture (BISECT 3 k_tex: acc=0x14 -> texIn only, texOut==0!)
+        writeU32(b3Surf,0x0080u+0u,(1u<<29)|(GenFmtBGRA8Unorm<<18)|(1u<<16)|(1u<<14));
+        const U32 linTexID=addBuf(512*128,false,true,false,128,128,512,4,GenFmtBGRA8Unorm);
+        writeU32(b3s,40+7*88,linTexID); writeU32(b3s,40+7*88+72,0x14u); // read-only linear non-IOSurface texture!
+        writeU32(b3Dyn,0x20c0+12,0x2200u); // SAMPLER_STATE @0x2200: NEAREST + UNORM + CLAMP_BORDER(4)
+        writeU32(b3Dyn,0x2200+0,0u);
+        writeU32(b3Dyn,0x2200+12,(1u<<10)|(4u<<6)|(4u<<3)|4u);
+        assert(planCompute(b3Sub,*pool,*cplan) && cplan->valid);
+        assert(cplan->texOut.resID==0u && cplan->texIn.resID==linTexID &&
+               cplan->texIn.bti==1u && !cplan->texIn.isTileY && !cplan->texIn.writable);
+        assert(cplan->samplerUnorm && cplan->samplerNearest && cplan->samplerBorder);
+        // 3e) Wave 14e: wide cross-thread CURBE (>8 GRFs, crossThreadRegs=10) rebases GRF 9 buffer VA in indirectData!
+        writeU32(b3Dyn,0x20c0+20,10u<<16);
+        writeU32(b3Dyn,0x20c0+28,10u);
+        writeU32(b3Dyn,0x2100+0,0u); writeU32(b3Dyn,0x2100+4,0u); // clear GRF 0 VA
+        writeU32(b3Dyn,0x2100+288,U32(b3UniVa)); writeU32(b3Dyn,0x2100+292,U32(b3UniVa>>32)); // GRF 9 VA!
+        writeU32(ciBatch,24+8,384u); // ilen = 384B (12 GRFs)
+        assert(planCompute(b3Sub,*pool,*cplan) && cplan->valid && cplan->useRawIndirect);
+        assert(readWord(cplan->indirectData+288u)==ComputePlan::ArenaDataVA &&
+               readWord(cplan->indirectData+292u)==0u);
+        writeU32(ciBatch,24+8,64u);
+        delete cplan;
+
+        // 4) End-to-end planRender: RGBA16F TileY RT + R8 TileY Tex + Reverse-Z D32F + Custom Viewport +
+        //    Scissor + Sampler NEAREST/CLAMP + BlendOp + ColorWriteMask + even vbIdx=18 VE(2) {vec3, half4}!
+        const U32 rBatchID=addBuf(4096,true,false,false,0,0,0,0,0);
+        const U32 rClrVbID=addBuf(4096,true,false,false,0,0,0,0,0);
+        const U32 rInstID =addBuf(4096,true,false,false,0,0,0,0,0);
+        const U32 rDynID  =addBuf(4096,true,false,false,0,0,0,0,0);
+        const U32 rSurfID =addBuf(4096,true,false,false,0,0,0,0,0);
+        const U32 rRtID   =addBuf(1024*128,false,true,true,128,128,1024,8,GenFmtRGBA16Float);
+        const U32 rTexID  =addBuf(128*64,false,true,true,64,64,128,1,GenFmtR8Unorm);
+        const U32 rDepthID=addBuf(512*128,false,false,true,128,128,512,4,0xd8u);
+        const U32 rVbID   =addBuf(4096,false,true,false,0,0,0,0,0);
+        const U32 rIbID   =addBuf(4096,false,true,false,0,0,0,0,0);
+        // Populate VS @0x00 and PS @0x40 (each 16B uncompacted EOT send)
+        auto *rInst=pool->buffers[rInstID-1].map.buf.data()+Page;
+        writeU32(rInst,0x00,0x00000033u); writeU32(rInst,0x0c,0x80000000u);
+        writeU32(rInst,0x40,0x00000034u); writeU32(rInst,0x4c,0x80000000u);
+        // Populate dynamic state: SF_CLIP_VIEWPORT @0x40 (16,8,96x64), CC_VIEWPORT @0x80 (0.1..0.9),
+        // SCISSOR @0xA0 (20,12..100,68), BLEND @0xC0 (writeDisable=8, colOp=1, alpOp=2), SAMPLER @0x100 (NEAREST+CLAMP)
+        auto *rDyn=pool->buffers[rDynID-1].map.buf.data()+Page;
+        writeF32(rDyn,0x40+0,48.0f);  writeF32(rDyn,0x40+4,-32.0f);
+        writeF32(rDyn,0x40+12,64.0f); writeF32(rDyn,0x40+16,40.0f);
+        writeF32(rDyn,0x80+0,0.1f);   writeF32(rDyn,0x80+4,0.9f);
+        writeU32(rDyn,0xA0+0,(12u<<16)|20u); writeU32(rDyn,0xA0+4,(68u<<16)|100u);
+        writeU32(rDyn,0xC0+4,0x8u | (1u<<18) | (2u<<5));
+        writeU32(rDyn,0x100+0,0u); writeU32(rDyn,0x100+12,(2u<<6)); // Mag=NEAREST(0), TCX=CLAMP(2)
+        // Binding table at surf+0x100: BTI 0x11 -> 0x10040
+        auto *rSurf=pool->buffers[rSurfID-1].map.buf.data()+Page;
+        writeU32(rSurf,0x100+0x11*4,0x10040u);
+        // Clear VB (192B, Reverse-Z cz=0.0f)
+        auto *rClr=pool->buffers[rClrVbID-1].map.buf.data()+Page;
+        const float clrVerts[3][8]={{2.0f,4.0f,0.0f,1.0f,0.1f,0.2f,0.3f,1.0f},
+                                    {0.0f,4.0f,0.0f,1.0f,0.1f,0.2f,0.3f,1.0f},
+                                    {0.0f,0.0f,0.0f,1.0f,0.1f,0.2f,0.3f,1.0f}};
+        std::memcpy(rClr,clrVerts,sizeof(clrVerts));
+        // Build 3D render batch
+        auto *rb=pool->buffers[rBatchID-1].map.buf.data()+Page;
+        U32 bo=0;
+        auto emit=[&](std::initializer_list<U32> ws) { for (U32 v : ws) { writeU32(rb,bo,v); bo+=4; } };
+        emit({0x78040001u, 0x00000000u, 0u}); // 3DSTATE_CLEAR_PARAMS z=0.0f
+        emit({0x784b0000u, 0x0fu}); // RECTLIST clear
+        emit({0x7b000008u, 0u, 3u, 0u, 1u, 0u, 0u, 0u, 0u, 0u}); // clear draw
+        emit({0x78210000u, 0x40u}); // SF_CLIP_VP
+        emit({0x78230000u, 0x80u}); // CC_VP
+        emit({0x780f0000u, 0xA0u}); // SCISSOR
+        emit({0x78240000u, 0xC1u}); // BLEND
+        emit({0x782f0000u, 0x100u}); // SAMPLER_PS
+        emit({0x782a0000u, 0x100u}); // BTI_PS
+        emit({0x78500003u, (3u<<16)|(1u<<21)|(1u<<1), 0u, 0u, 0u}); // RASTER: CULL_BACK + scissorEn=1
+        emit({0x784e0002u, 0xF3u, 0u, 0u}); // WM_DS: Reverse-Z GEQUAL(7) + test + write
+        emit({0x784d0000u, (1u<<29)|(3u<<14)|(19u<<9)|(1u<<24)|(19u<<19)}); // PS_BLEND
+        emit({0x78080003u, (18u<<26)|20u, 0u, 0u, 4096u}); // VB idx=18 stride=20
+        emit({0x78090003u, (18u<<26)|(1u<<25)|(0x040u<<16)|0u, 0x11130000u,
+                           (18u<<26)|(1u<<25)|(0x087u<<16)|12u, 0x11110000u}); // VE(2): vec3 + half4
+        emit({0x780a0003u, (1u<<8), 0u, 0u, 4096u}); // IB U16
+        emit({0x781f0004u, (1u<<22), 0u, 0u, 0u, 0u}); // SBE attrs=1
+        emit({0x78100007u, 0x00u, 0u, 0u, 0u, 0u, 0u, 1u, 0u}); // VS@0x00 en=1
+        emit({0x7820000au, 0x40u, 0u, 0u, 0u, 0u, 1u, (4u<<16), 0u, 0u, 0u, 0u}); // PS@0x40 simd8=1 grf=4
+        emit({0x784b0000u, 4u}); // TRILIST
+        emit({0x7b000008u, 0x100u, 36u, 0u, 1u, 0u, 0u, 0u, 0u, 0u}); // indexed 36-vert draw
+        emit({0x05000000u});
+        // Build segment list & command buffer for planRender
+        const U32 rSegID=addList(4096), rCmdID=addList(4096);
+        auto *rs=pool->lists[rSegID-1].region.cpu;
+        auto *rc=pool->lists[rCmdID-1].region.cpu;
+        const U32 rRes[10]={rBatchID,rClrVbID,rInstID,rDynID,rSurfID,rRtID,rTexID,rDepthID,rVbID,rIbID};
+        const U32 rSubSz=24u+10u*88u;
+        writeU32(rs,0,2u); writeU32(rs,8,1u); writeU32(rs,12,0x80000000u|(16u+rSubSz));
+        writeU32(rs,16,3u); writeU32(rs,24,0u);
+        for (U32 k=0;k<10u;++k) {
+            writeU32(rs,40+k*88,rRes[k]);
+            writeU32(rs,40+k*88+24,pool->buffers[rRes[k]-1].length);
+            writeU32(rs,40+k*88+72,(k==5) ? 0x03u : 0x01u);
+        }
+        U32 cp=0;
+        auto tok=[&](std::initializer_list<U32> ws) { for (U32 v : ws) { writeU32(rc,cp,v); cp+=4; } };
+        tok({0x10000u,28u, 0,0,0,0,0});
+        tok({0x10003u,32u, 0, 2*8, 3*8, 4*8, 0, 0}); // inst=2, dyn=3, surf=4
+        tok({0x1000bu,24u, 0, 7*8, 0, 0});           // depth=7
+        tok({0x10006u,40u, 0, 7*8, 0,0,0,0,0,0});
+        tok({0x10018u,20u, 0, 7*8, 0});
+        tok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0,0,0}); // RT=5
+        tok({0x10005u,28u, 0, 1u, 1*8, 0u, 192u});        // clearVB=1 (192B)
+        tok({0x10005u,28u, 4u, 1u, 8*8, 0u, 4096u});      // meshVB=8
+        tok({0x10007u,24u, 4u, 9*8, 4096u, 0u});          // IB=9
+        tok({0x10009u,48u, 4u, 0, 1u, 0,0,0, 6*8, 0x10040u, 0,0}); // psTex=6
+        tok({0x10001u,40u, bo/4, bo/4, 1,0,0,0,0,0});
+        writeU32(rs,28,cp); writeU32(rs,32,10u); writeU32(rs,36,10u);
+        Submission rSub={0,1,rCmdID,rSegID,33,44};
+        auto *rplan=new RenderPlan();
+        assert(planRender(rSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u);
+        const auto &dr=rplan->draws[0];
+        assert(dr.targetID==rRtID && dr.targetGenFormat==GenFmtRGBA16Float && dr.targetBpp==8u);
+        assert(dr.doClear && dr.hasClearRgba &&
+               dr.clearRgbaBits[0]==f32b(0.1f) && dr.clearRgbaBits[1]==f32b(0.2f) &&
+               dr.clearRgbaBits[2]==f32b(0.3f) && dr.clearRgbaBits[3]==f32b(1.0f));
+        assert(dr.hasDepth && dr.depthTestEnable && dr.depthWriteEnable && dr.depthCompareOp==7u && dr.clearDepthBits==0u);
+        assert(dr.customViewport && dr.vpOriginX==16u && dr.vpOriginY==8u && dr.vpWidth==96u && dr.vpHeight==64u);
+        assert(dr.vpMinDepthBits==f32b(0.1f) && dr.vpMaxDepthBits==f32b(0.9f));
+        assert(dr.scissorEnable && dr.scissorMinX==20u && dr.scissorMinY==12u && dr.scissorMaxX==100u && dr.scissorMaxY==68u);
+        assert(dr.colorBlendOp==1u && dr.alphaBlendOp==2u && dr.colorWriteDisableMask==0x8u);
+        assert(dr.psTexID==rTexID && dr.psTexGenFormat==GenFmtR8Unorm && dr.psTexBpp==1u);
+        assert(dr.samplerFilter==0u && dr.samplerAddrMode==2u);
+        assert(dr.isHwVertexFetch && dr.hwElemCount==2u && dr.hwElemMask==0x43u && dr.hwVbStride==20u && dr.isIndexed);
+
+        // 4b) Wave 13/14 planRender: wide sbeAttrs=6 + psConstGrfs=11 (CATextLayer), vsA64/psA64 client VA detection,
+        //     and BTI priority (vsBufBti=1 preferred over 25; psTexBti=2 preferred over 25)!
+        const U32 wConstID=addBuf(4096,true,false,false,0,0,0,0,0);
+        const U32 wA64ID  =addBuf(4096,false,true,false,0,0,0,0,0);
+        const U32 wTex25ID=addBuf(128*64,false,true,true,64,64,128,1,GenFmtR8Unorm);
+        const U64 wConstVa=pool->vaOf(wConstID);
+        const U64 wA64Va  =pool->vaOf(wA64ID)+64u;
+        const U64 wDrvA64Va=wConstVa+512u; // driver staging buffer (slot[1] setFragmentBytes!) pointer!
+        auto *wConst=pool->buffers[wConstID-1].map.buf.data()+Page;
+        writeU32(wConst,8,U32(wA64Va)); writeU32(wConst,12,U32(wA64Va>>32));             // VS q=1 -> user buffer wA64Va
+        writeU32(wConst,256+16,U32(wDrvA64Va)); writeU32(wConst,256+20,U32(wDrvA64Va>>32)); // PS q=2 -> driver buffer slot[1]!
+        writeU32(wConst,256+320,0x3f800000u); // GRF 10 dword 0 (inside 11-GRF PS push constants!)
+        // Binding tables: vsBt @0x200 (BTI 1=0x20040, BTI 25=0x20080), psBt @0x300 (BTI 2=0x30040, BTI 25=0x30080)
+        writeU32(rSurf,0x200+1*4,0x20040u);
+        writeU32(rSurf,0x200+25*4,0x20080u);
+        writeU32(rSurf,0x300+2*4,0x30040u);
+        writeU32(rSurf,0x300+25*4,0x30080u);
+        const U32 wBatchID=addBuf(4096,true,false,false,0,0,0,0,0);
+        auto *wb=pool->buffers[wBatchID-1].map.buf.data()+Page;
+        U32 wbo=0;
+        auto wemit=[&](std::initializer_list<U32> ws) { for (U32 v : ws) { writeU32(wb,wbo,v); wbo+=4; } };
+        wemit({0x78260000u, 0x200u}); // BTI_VS
+        wemit({0x782a0000u, 0x300u}); // BTI_PS
+        wemit({0x78150009u, 6u, 0u, U32(wConstVa), U32(wConstVa>>32), 0,0,0,0,0,0}); // 6-GRF VS push constants!
+        wemit({0x78170009u, 11u, 0u, U32(wConstVa+256u), U32((wConstVa+256u)>>32), 0,0,0,0,0,0}); // 11-GRF PS push constants
+        wemit({0x781f0004u, (6u<<22), 0u, 0u, 0u, 0u}); // SBE attrs=6
+        wemit({0x78100007u, 0x00u, 0u, 0u, 0u, 0u, 0u, 1u, 0u});
+        wemit({0x7820000au, 0x40u, 0u, 0u, 0u, 0u, 1u, (4u<<16), 0u, 0u, 0u, 0u});
+        wemit({0x784b0000u, 4u});
+        wemit({0x7b000008u, 0u, 6u, 0u, 40u, 5u, 0u, 0u, 0u, 0u}); // instanced: 6 verts x 40 instances, startInstance=5!
+        wemit({0x05000000u});
+        const U32 wSegID=addList(4096), wCmdID=addList(4096);
+        auto *ws=pool->lists[wSegID-1].region.cpu, *wc=pool->lists[wCmdID-1].region.cpu;
+        const U32 wRes[10]={wBatchID,wConstID,rInstID,rDynID,rSurfID,rRtID,rTexID,wTex25ID,wA64ID,rVbID};
+        const U32 wSubSz=24u+10u*88u;
+        writeU32(ws,0,2u); writeU32(ws,8,1u); writeU32(ws,12,0x80000000u|(16u+wSubSz));
+        writeU32(ws,16,3u); writeU32(ws,24,0u);
+        for (U32 k=0;k<10u;++k) {
+            writeU32(ws,40+k*88,wRes[k]);
+            writeU32(ws,40+k*88+24,pool->buffers[wRes[k]-1].length);
+            writeU32(ws,40+k*88+72,(k==5) ? 0x03u : 0x01u);
+        }
+        U32 wcp=0;
+        auto wtok=[&](std::initializer_list<U32> ws2) { for (U32 v : ws2) { writeU32(wc,wcp,v); wcp+=4; } };
+        wtok({0x10000u,28u, 0,0,0,0,0});
+        wtok({0x10003u,32u, 0, 2*8, 3*8, 4*8, 0, 0});
+        wtok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0,0,0});
+        // Bind BOTH BTI 1 (wA64ID) and BTI 25 (rVbID) on VS; BOTH BTI 2 (rTexID) and BTI 25 (wTex25ID) on PS;
+        // plus a multi-VB 0x10005(40) token with vbCnt=2!
+        wtok({0x10005u,40u, 0, 2u, 8*8, 0u, 4096u, 9*8, 0u, 4096u});
+        wtok({0x1000du,44u, 0, 0, 2u, 8*8, 0x20040u, 0u, 9*8, 0x20080u, 0u});
+        wtok({0x10009u,72u, 0, 0, 2u, 0,0,0, 6*8, 0x30040u, 0,0, 0,0, 7*8, 0x30080u, 0,0});
+        wtok({0x10001u,40u, wbo/4, wbo/4, 1,0,0,0,0,0});
+        writeU32(ws,28,wcp); writeU32(ws,32,10u); writeU32(ws,36,10u);
+        Submission wSub={0,1,wCmdID,wSegID,55,66};
+        assert(planRender(wSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u);
+        const auto &wdr=rplan->draws[0];
+        assert(wdr.sbeAttrs==6u && wdr.vsConstGrfs==6u && wdr.psConstGrfs==11u && wdr.psConstBits[80]==0x3f800000u);
+        assert(wdr.vertexCount==6u && wdr.instanceCount==40u && wdr.startInstance==5u);
+        assert(wdr.vsA64Count==1u && wdr.vsA64BufID[0]==wA64ID && wdr.vsA64ConstQ[0]==1u);
+        assert(wdr.psA64Count==1u && wdr.psA64BufID[0]==wConstID && wdr.psA64ConstQ[0]==2u);
+        assert(wdr.vsBufID==wA64ID && wdr.vsBufBti==1u);
+        assert(wdr.psTexID==rTexID && wdr.psTexBti==2u);
+        assert(wdr.psExtraTexCount==1u && wdr.psExtraTex[0].id==wTex25ID && wdr.psExtraTex[0].bti==25u);
+
+        // 4c) Wave 14c: empty scissor skips draw (not rendered unclipped!), 4-pointer A64 + 5th overflow refusal,
+        //     and extended unpackHwElement formats (R32F, RG16F, RG16Unorm, RG16Snorm, RGBA16Unorm, RGBA8Snorm, R16F, R8Snorm)!
+        {
+            unsigned char ev[32]={};
+            const float f1=0.75f; std::memcpy(ev+0,&f1,4);
+            const unsigned short h0=0x3800u, h1=0xBC00u; // 0.5f, -1.0f
+            std::memcpy(ev+4,&h0,2); std::memcpy(ev+6,&h1,2);
+            const unsigned short u0=65535u, u1=0u;
+            std::memcpy(ev+8,&u0,2); std::memcpy(ev+10,&u1,2);
+            const short s0=-32768, s1=32767;
+            std::memcpy(ev+12,&s0,2); std::memcpy(ev+14,&s1,2);
+            ev[16]=static_cast<unsigned char>(-128); ev[17]=127; ev[18]=0; ev[19]=64;
+            U32 ub[4]={};
+            assert(hwElemGrfCount(GenFmtR32Float)==1u && unpackHwElement(ev,32,{GenFmtR32Float,0u},ub) && ub[0]==f32b(0.75f));
+            assert(hwElemGrfCount(GenFmtRG16Float)==2u && unpackHwElement(ev,32,{GenFmtRG16Float,4u},ub) &&
+                   ub[0]==f32b(0.5f) && ub[1]==f32b(-1.0f));
+            assert(hwElemGrfCount(GenFmtR16Float)==1u && unpackHwElement(ev,32,{GenFmtR16Float,4u},ub) && ub[0]==f32b(0.5f));
+            assert(hwElemGrfCount(GenFmtRG16Unorm)==2u && unpackHwElement(ev,32,{GenFmtRG16Unorm,8u},ub) &&
+                   ub[0]==f32b(1.0f) && ub[1]==f32b(0.0f));
+            assert(hwElemGrfCount(GenFmtRG16Snorm)==2u && unpackHwElement(ev,32,{GenFmtRG16Snorm,12u},ub) &&
+                   ub[0]==f32b(-1.0f) && ub[1]==f32b(1.0f));
+            assert(hwElemGrfCount(GenFmtRGBA8Snorm)==4u && unpackHwElement(ev,32,{GenFmtRGBA8Snorm,16u},ub) &&
+                   ub[0]==f32b(-1.0f) && ub[1]==f32b(1.0f));
+            assert(hwElemGrfCount(GenFmtR8Snorm)==1u && unpackHwElement(ev,32,{GenFmtR8Snorm,16u},ub) && ub[0]==f32b(-1.0f));
+
+            // 4 A64 pointers in VS push constants succeed; 5th matched pointer refuses cleanly!
+            for (U32 q=0;q<4u;++q) { writeU32(wConst,q*8u,U32(wA64Va+q*16u)); writeU32(wConst,q*8u+4u,U32(wA64Va>>32)); }
+            assert(planRender(wSub,*pool,*rplan) && rplan->draws[0].vsA64Count==4u);
+            writeU32(wConst,4u*8u,U32(wA64Va+64u)); writeU32(wConst,4u*8u+4u,U32(wA64Va>>32));
+            assert(!planRender(wSub,*pool,*rplan));
+            writeU32(wConst,4u*8u,0u); writeU32(wConst,4u*8u+4u,0u);
+
+            // Empty scissor rect on rSub (minX=20 > maxX=10) skips draw -> 0 draws -> planRender returns false cleanly!
+            writeU32(rDyn,0xA0+4,(68u<<16)|10u);
+            assert(!planRender(rSub,*pool,*rplan));
+            writeU32(rDyn,0xA0+4,(68u<<16)|100u);
+            // Sampler CLAMP_BORDER(4, clampToZero) & MIRROR(1) preserved verbatim by planRender!
+            writeU32(rDyn,0x100+12,(4u<<6));
+            assert(planRender(rSub,*pool,*rplan) && rplan->draws[0].samplerAddrMode==4u);
+            writeU32(rDyn,0x100+12,(1u<<6));
+            assert(planRender(rSub,*pool,*rplan) && rplan->draws[0].samplerAddrMode==1u);
+            writeU32(rDyn,0x100+12,(2u<<6));
+            assert(planRender(rSub,*pool,*rplan) && rplan->drawCount==1u);
+
+            // External (bytesOf==nullptr) TileY round-trip (writeLinearToTileY -> readTileYToLinear & readTileYDownsampled)!
+            const U32 tyW=72u, tyH=40u, tyPitch=384u, tyBpp=4u, tyAlloc=64u*tyPitch;
+            const U32 extTyID=addBuf(tyAlloc,false,true,true,tyW,tyH,tyPitch,tyBpp,GenFmtBGRA8Unorm);
+            auto &extSlot=pool->buffers[extTyID-1];
+            extSlot.isExternal=true;
+            extSlot.externalData=nullptr; // force streamed readData/writeData path!
+            // Populate external backing buffer via HostMap's backing memory
+            extSlot.map.buf.assign(tyAlloc,0u);
+            extSlot.map.region={extSlot.map.buf.data(),0x500000u,tyAlloc};
+            std::vector<unsigned char> linSrc(tyH*tyW*tyBpp), linOut(tyH*tyW*tyBpp,0), dsOut((tyH/2)*(tyW/2)*tyBpp,0);
+            for (U32 y=0;y<tyH;++y)
+                for (U32 x=0;x<tyW;++x) {
+                    const U32 px=0xFF000000u | ((y*7u & 0xFFu)<<16) | ((x*3u & 0xFFu)<<8) | ((x^y)&0xFFu);
+                    std::memcpy(linSrc.data()+(y*tyW+x)*4u,&px,4u);
+                }
+            std::vector<unsigned char> tileScratch(8192u); // tiny 2-tile scratch forces multi-chunk streaming!
+            assert(pool->writeLinearToTileY(extTyID,0u,tyPitch,linSrc.data(),tyW*tyBpp,tyW,tyH,tyBpp,
+                                            tileScratch.data(),U32(tileScratch.size())));
+            // Verify raw backing bytes match exact hardware tileYOffset layout!
+            U32 refPx=0, rawPx=0;
+            std::memcpy(&refPx,linSrc.data()+(35u*tyW+67u)*4u,4u);
+            std::memcpy(&rawPx,extSlot.map.buf.data()+tileYOffset(67u*4u,35u,tyPitch),4u);
+            assert(rawPx==refPx);
+            assert(pool->readTileYToLinear(extTyID,0u,tyPitch,linOut.data(),tyW*tyBpp,tyW,tyH,tyBpp,
+                                           tileScratch.data(),U32(tileScratch.size())));
+            assert(linOut==linSrc);
+            assert(pool->readTileYDownsampled(extTyID,0u,tyPitch,tyW,tyH,2u,tyBpp,dsOut.data(),(tyW/2)*tyBpp,
+                                              tyW/2,tyH/2,tileScratch.data(),U32(tileScratch.size())));
+            for (U32 y=0;y<tyH/2;++y)
+                for (U32 x=0;x<tyW/2;++x)
+                    assert(!std::memcmp(dsOut.data()+(y*(tyW/2)+x)*4u,linSrc.data()+((y*2u)*tyW+(x*2u))*4u,4u));
+
+            // 4d) Wave 14e: Multi-VB hardware vertex fetch (vbi=0 stride=12 vec3 pos in rVbID, vbi=1 stride=8 vec2 UV in wA64ID)!
+            const U32 mBatchID=addBuf(4096,true,false,false,0,0,0,0,0);
+            auto *mb=pool->buffers[mBatchID-1].map.buf.data()+Page;
+            U32 mbo=0;
+            auto memit=[&](std::initializer_list<U32> ws2) { for (U32 v : ws2) { writeU32(mb,mbo,v); mbo+=4; } };
+            const U32 vbPktDw=mbo/4u;
+            // 3DSTATE_VERTEX_BUFFERS with 2 entries: vbi=0 stride=12, vbi=1 stride=8 (1 + 2*4 = 9 dwords -> hdr=0x78080007)
+            memit({0x78080007u, (0u<<26)|12u, 0,0,4096u, (1u<<26)|8u, 0,0,4096u});
+            memit({0x78090003u, (0u<<26)|(1u<<25)|(0x040u<<16)|0u, 0x11130000u,
+                                (1u<<26)|(1u<<25)|(0x085u<<16)|0u, 0x11330000u});
+            memit({0x781f0004u, (1u<<22), 0,0,0,0});
+            memit({0x78100007u, 0x00u, 0,0,0,0, 0,1u,0});
+            memit({0x7820000au, 0x40u, 0,0,0,0, 1u,(4u<<16), 0,0,0,0});
+            memit({0x784b0000u, 4u});
+            memit({0x7b000008u, 0u, 6u, 0u, 1u, 0u, 0u, 0,0,0});
+            memit({0x05000000u});
+            const U32 mSegID=addList(4096), mCmdID=addList(4096);
+            auto *ms=pool->lists[mSegID-1].region.cpu, *mc=pool->lists[mCmdID-1].region.cpu;
+            const U32 mRes[8]={mBatchID,wConstID,rInstID,rDynID,rSurfID,rRtID,rVbID,wA64ID};
+            const U32 mSubSz=24u+8u*88u;
+            writeU32(ms,0,2u); writeU32(ms,8,1u); writeU32(ms,12,0x80000000u|(16u+mSubSz));
+            writeU32(ms,16,3u); writeU32(ms,24,0u);
+            for (U32 k=0;k<8u;++k) {
+                writeU32(ms,40+k*88,mRes[k]);
+                writeU32(ms,40+k*88+24,pool->buffers[mRes[k]-1].length);
+                writeU32(ms,40+k*88+72,(k==5) ? 0x03u : 0x01u);
+            }
+            U32 mcp=0;
+            auto mtok=[&](std::initializer_list<U32> ws2) { for (U32 v : ws2) { writeU32(mc,mcp,v); mcp+=4; } };
+            mtok({0x10000u,28u, 0,0,0,0,0});
+            mtok({0x10003u,32u, 0, 2*8, 3*8, 4*8, 0, 0});
+            mtok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0,0,0});
+            mtok({0x10005u,40u, vbPktDw, 2u, 6*8, 0u, 4096u, 7*8, 16u, 4096u}); // entry 0=rVbID@0, entry 1=wA64ID@16!
+            mtok({0x10001u,40u, mbo/4, mbo/4, 1,0,0,0,0,0});
+            writeU32(ms,28,mcp); writeU32(ms,32,8u); writeU32(ms,36,8u);
+            Submission mSub={0,1,mCmdID,mSegID,77,88};
+            assert(planRender(mSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u);
+            const auto &mdr=rplan->draws[0];
+            assert(mdr.isHwVertexFetch && mdr.hwVbCount==2u && mdr.hwElemCount==2u);
+            assert(mdr.hwVbs[0].id==rVbID && mdr.hwVbs[0].stride==12u && mdr.hwVbs[0].offset==0u);
+            assert(mdr.hwVbs[1].id==wA64ID && mdr.hwVbs[1].stride==8u && mdr.hwVbs[1].offset==16u);
+            assert(mdr.hwElems[0].vbSlot==0u && mdr.hwElems[1].vbSlot==1u);
+        }
+        delete rplan;
+        pool->reset();
+        // 5) Storage<HostMap> WindowServer-scale budget (>24 MiB), slot recycling & VA wraparound!
+        {
+            auto *wsPool=new Storage<HostMap>();
+            wsPool->reset();
+            unsigned char req[IntelRequestBytes]={};
+            ResourceRequest rr={}; rr.shape=BufferShape; rr.options=DriverStorage; rr.length=Page;
+            std::memcpy(req,&rr,sizeof(rr));
+            ResourceReply rep={};
+            auto fakeOpen=[](HostMap &m, U32 bytes)->bool { m.alloc(bytes); return true; };
+            // Fill all MaxResources slots, free slot 7, verify next allocation recycles slot 7 cleanly!
+            for (U32 i=0;i<MaxResources;++i)
+                assert(wsPool->allocate(req,sizeof(req),&rep,sizeof(rep),i+1u,fakeOpen)==Result::Success);
+            assert(wsPool->allocate(req,sizeof(req),&rep,sizeof(rep),9999u,fakeOpen)==Result::Unavailable);
+            assert(wsPool->remove(false,7u)==Result::Success);
+            assert(wsPool->allocate(req,sizeof(req),&rep,sizeof(rep),10000u,fakeOpen)==Result::Success);
+            assert(wsPool->vaOf(7u)>=ScratchVA+Page);
+            // Verify VA wraparound reuses freed VA space cleanly!
+            wsPool->reset();
+            wsPool->nextVA=PoolBytes-Page-Page; // only 1 page left before wrap
+            assert(wsPool->allocate(req,sizeof(req),&rep,sizeof(rep),1u,fakeOpen)==Result::Success); // uses last page
+            assert(wsPool->allocate(req,sizeof(req),&rep,sizeof(rep),2u,fakeOpen)==Result::Success); // wraps to ScratchVA+Page!
+            assert(wsPool->vaOf(2u)==ScratchVA+Page);
+            // Verify IOSurface with PrivateBit|UntrackedBit, RGBA16F (0x084) & R8 (tailPitch=128) parse cleanly!
+            unsigned char sreq[IntelRequestBytes]={};
+            writeReqWord(sreq,0x000,IOSurfaceKind); writeReqWord(sreq,0x008,(64u<<16)|64u);
+            writeReqWord(sreq,0x00c,1u); writeReqWord(sreq,0x020,ColorShape);
+            writeReqWord(sreq,0x024,DriverStorage|PrivateBit|UntrackedBit); writeReqWord(sreq,0x040,99u);
+            writeReqWord(sreq,0x070,256u); writeReqWord(sreq,0x080,(4u<<16)|1u);
+            writeReqWord(sreq,0x084,0x000300c0u); writeReqWord(sreq,0xe78,256u);
+            writeReqWord(sreq,0xe80,GenFmtBGRA8Unorm);
+            SurfaceRequest psr={};
+            assert(parseIOSurfaceResource(sreq,sizeof(sreq),psr) && psr.surfaceID==99u);
+            // RGBA16Float IOSurface (sh=0x08000101, fmt=0x084)
+            writeReqWord(sreq,0x020,0x08000101u); writeReqWord(sreq,0x070,512u);
+            writeReqWord(sreq,0x080,(8u<<16)|1u); writeReqWord(sreq,0x084,0x00030084u);
+            writeReqWord(sreq,0xe78,512u); writeReqWord(sreq,0xe80,GenFmtRGBA16Float);
+            assert(parseIOSurfaceResource(sreq,sizeof(sreq),psr) && psr.bpp==8u && psr.genFormat==GenFmtRGBA16Float);
+            // R8Unorm 64x64 IOSurface (pitch=64, tailPitch=128)
+            writeReqWord(sreq,0x020,0x01000101u); writeReqWord(sreq,0x070,64u);
+            writeReqWord(sreq,0x080,(1u<<16)|1u); writeReqWord(sreq,0x084,0x00030140u);
+            writeReqWord(sreq,0xe78,128u); writeReqWord(sreq,0xe80,GenFmtR8Unorm);
+            assert(parseIOSurfaceResource(sreq,sizeof(sreq),psr) && psr.bpp==1u && psr.pitch==64u);
+            // 2-bpp IOSurfaces (shape=0x02000101: B5G6R5, R16Uint, YCrCbNormal) + 4/8/16-bpp Gen formats
+            writeReqWord(sreq,0x020,0x02000101u); writeReqWord(sreq,0x070,128u);
+            writeReqWord(sreq,0x080,(2u<<16)|1u); writeReqWord(sreq,0x084,0x0003010cu);
+            writeReqWord(sreq,0xe78,128u); writeReqWord(sreq,0xe80,GenFmtR16Uint);
+            assert(parseIOSurfaceResource(sreq,sizeof(sreq),psr) && psr.bpp==2u && psr.genFormat==GenFmtR16Uint);
+            writeReqWord(sreq,0x084,0x00030182u); writeReqWord(sreq,0xe80,GenFmtYCrCbNormal);
+            assert(parseIOSurfaceResource(sreq,sizeof(sreq),psr) && psr.bpp==2u && psr.genFormat==GenFmtYCrCbNormal);
+            assert(formatBpp(GenFmtB5G6R5Unorm)==2u && formatBpp(GenFmtR32Uint)==4u &&
+                   formatBpp(GenFmtRG32Float)==8u && formatBpp(GenFmtRGBA32Float)==16u);
+            // Untracked, Mipmap, Cube, RGBA16F, RG8, MTLHeap allocations all parse cleanly!
+            unsigned char wreq[IntelRequestBytes]={};
+            ResourceRequest wr={};
+            wr.length=65536;
+            wr.shape=0x08000101u; wr.options=DriverStorage|PrivateBit|UntrackedBit;
+            std::memcpy(wreq,&wr,sizeof(wr));
+            assert(parseResource(wreq,sizeof(wreq),wr));
+            wr.shape=0x04000401u; wr.options=DriverStorage|PrivateBit; // 4 mip levels
+            std::memcpy(wreq,&wr,sizeof(wr));
+            assert(parseResource(wreq,sizeof(wreq),wr));
+            wr.shape=0x04000106u; // cubemap (6 faces)
+            std::memcpy(wreq,&wr,sizeof(wr));
+            assert(parseResource(wreq,sizeof(wreq),wr));
+            wr.shape=0x01000101u; wr.options=ApplicationBuffer|UntrackedBit; // Untracked MTLBuffer
+            std::memcpy(wreq,&wr,sizeof(wr));
+            assert(parseResource(wreq,sizeof(wreq),wr));
+            // newBufferWithBytesNoCopy (kind=0x80) parses & allocates cleanly!
+            unsigned char ureq[IntelRequestBytes]={};
+            writeReqWord(ureq,0x000,UserPtrBufferKind);
+            writeReqWord(ureq,0x020,BufferShape);
+            writeReqWord(ureq,0x024,ApplicationBuffer|UntrackedBit);
+            U64 fakeAddr=0x10c9f8000ULL, fakeLen=16384ULL;
+            std::memcpy(ureq+0x40,&fakeAddr,8); std::memcpy(ureq+0x58,&fakeLen,8);
+            UserPtrRequest upr={};
+            assert(parseUserPtrResource(ureq,sizeof(ureq),upr) && upr.isBuffer &&
+                   upr.userAddress==fakeAddr && upr.allocBytes==16384u);
+            // setPurgeable state tracking
+            U64 prevP=0;
+            assert(wsPool->setPurgeable(2u,3u,prevP)==Result::Success && prevP==2u);
+            assert(wsPool->setPurgeable(2u,2u,prevP)==Result::Success && prevP==3u);
+            assert(wsPool->setPurgeable(2u,5u,prevP)==Result::Invalid);
+            wsPool->reset();
+            delete wsPool;
+        }
+        delete pool;
+        std::puts("PASS end-to-end planCompute(CoreImage SIMD32+0x40004+nSub=2) & planRender(RGBA16F+R8+D32F+Viewport+Scissor+Sampler+BlendOp+Half4)");
+    }
 }

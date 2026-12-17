@@ -1,0 +1,362 @@
+[
+ {
+  "name": "Metal",
+  "path": "/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
+  "status": "ok",
+  "base": 140703350140928,
+  "stats": {
+   "classes": 341,
+   "class_fail": 0,
+   "methods": 7766,
+   "method_fail": 0,
+   "protocols": 90,
+   "protocol_fail": 0,
+   "ivars": 1760,
+   "ivar_fail": 0,
+   "properties": 2834,
+   "categories": 2,
+   "selrefs": 0
+  },
+  "seconds": 0.1
+ },
+ {
+  "name": "MetalTools",
+  "path": "/System/Library/PrivateFrameworks/MetalTools.framework/Versions/A/MetalTools",
+  "status": "ok",
+  "base": 140703169445888,
+  "stats": {
+   "classes": 195,
+   "class_fail": 0,
+   "methods": 6881,
+   "method_fail": 0,
+   "protocols": 101,
+   "protocol_fail": 0,
+   "ivars": 859,
+   "ivar_fail": 0,
+   "properties": 2360,
+   "categories": 0,
+   "selrefs": 0
+  },
+  "seconds": 0.1
+ },
+ {
+  "name": "MetalSerializer",
+  "path": "/System/Library/PrivateFrameworks/MetalSerializer.framework/Versions/A/MetalSerializer",
+  "status": "ok",
+  "base": 140720566456320,
+  "stats": {
+   "classes": 15,
+   "class_fail": 0,
+   "methods": 1147,
+   "method_fail": 0,
+   "protocols": 16,
+   "protocol_fail": 0,
+   "ivars": 92,
+   "ivar_fail": 0,
+   "properties": 93,
+   "categories": 0,
+   "selrefs": 0
+  },
+  "seconds": 0.0
+ },
+ {
+  "name": "MetalFX",
+  "path": "/System/Library/Frameworks/MetalFX.framework/Versions/A/MetalFX",
+  "status": "ok",
+  "base": 140716216512512,
+  "stats": {
+   "classes": 12,
+   "class_fail": 0,
+   "methods": 424,
+   "method_fail": 0,
+   "protocols": 6,
+   "protocol_fail": 0,
+   "ivars": 209,
+   "ivar_fail": 0,
+   "properties": 228,
+   "categories": 1,
+   "selrefs": 0
+  },
+  "seconds": 0.0
+ },
+ {
+  "name": "MTLCompiler",
+  "path": "/System/Library/PrivateFrameworks/MTLCompiler.framework/Versions/32024/MTLCompiler",
+  "status": "ok",
+  "base": 140720546938880,
+  "stats": {
+   "classes": 0,
+   "class_fail": 0,
+   "methods": 0,
+   "method_fail": 0,
+   "protocols": 0,
+   "protocol_fail": 0,
+   "ivars": 0,
+   "ivar_fail": 0,
+   "properties": 0,
+   "categories": 0,
+   "selrefs": 0
+  },
+  "seconds": 0.0
+ },
+ {
+  "name": "MTLCompilerHelper",
+  "path": "/System/Library/PrivateFrameworks/MTLCompiler.framework/Versions/32024/Libraries/libMTLCompilerHelper.dylib",
+  "status": "ok",
+  "base": 140720546930688,
+  "stats": {
+   "classes": 0,
+   "class_fail": 0,
+   "methods": 0,
+   "method_fail": 0,
+   "protocols": 0,
+   "protocol_fail": 0,
+   "ivars": 0,
+   "ivar_fail": 0,
+   "properties": 0,
+   "categories": 0,
+   "selrefs": 0
+  },
+  "seconds": 0.0
+ },
+ {
+  "name": "MTLSimImplementation",
+  "path": "/System/Library/PrivateFrameworks/MTLSimImplementation.framework/Versions/A/MTLSimImplementation",
+  "status": "ok",
+  "base": 140720547975168,
+  "stats": {
+   "classes": 2,
+   "class_fail": 0,
+   "methods": 28,
+   "method_fail": 0,
+   "protocols": 3,
+   "protocol_fail": 0,
+   "ivars": 2,
+   "ivar_fail": 0,
+   "properties": 9,
+   "categories": 0,
+   "selrefs": 0
+  },
+  "seconds": 0.0
+ },
+ {
+  "name": "IOAccelerator",
+  "path": "/System/Library/PrivateFrameworks/IOAccelerator.framework/Versions/A/IOAccelerator",
+  "status": "ok",
+  "base": 140703350104064,
+  "stats": {
+   "classes": 1,
+   "class_fail": 0,
+   "methods": 8,
+   "method_fail": 0,
+   "protocols": 0,
+   "protocol_fail": 0,
+   "ivars": 4,
+   "ivar_fail": 0,
+   "properties": 1,
+   "categories": 0,
+   "selrefs": 0
+  },
+  "seconds": 0.0
+ },
+ {
+  "name": "IOGPU",
+  "path": "/System/Library/PrivateFrameworks/IOGPU.framework/Versions/A/IOGPU",
+  "status": "ok",
+  "base": 140707479769088,
+  "stats": {
+   "classes": 40,
+   "class_fail": 0,
+   "methods": 1458,
+   "method_fail": 0,
+   "protocols": 19,
+   "protocol_fail": 0,
+   "ivars": 212,
+   "ivar_fail": 0,
+   "properties": 631,
+   "categories": 2,
+   "selrefs": 0
+  },
+  "seconds": 0.0
+ },
+ {
+  "name": "AGXCompilerCore",
+  "path": "/System/Library/PrivateFrameworks/AGXCompilerCore.framework/Versions/A/AGXCompilerCore",
+  "status": "ok",
+  "base": 140707585421312,
+  "stats": {
+   "classes": 0,
+   "class_fail": 0,
+   "methods": 0,
+   "method_fail": 0,
+   "protocols": 0,
+   "protocol_fail": 0,
+   "ivars": 0,
+   "ivar_fail": 0,
+   "properties": 0,
+   "categories": 0,
+   "selrefs": 0
+  },
+  "seconds": 0.0
+ },
+ {
+  "name": "IntelICLMTLDriver",
+  "path": "/System/Library/Extensions/AppleIntelICLGraphicsMTLDriver.bundle/Contents/MacOS/AppleIntelICLGraphicsMTLDriver",
+  "status": "ok",
+  "base": 140716085440512,
+  "stats": {
+   "classes": 36,
+   "class_fail": 0,
+   "methods": 2322,
+   "method_fail": 0,
+   "protocols": 58,
+   "protocol_fail": 0,
+   "ivars": 355,
+   "ivar_fail": 0,
+   "properties": 1305,
+   "categories": 0,
+   "selrefs": 0
+  },
+  "seconds": 0.0
+ },
+ {
+  "name": "IntelKBLMTLDriver",
+  "path": "/System/Library/Extensions/AppleIntelKBLGraphicsMTLDriver.bundle/Contents/MacOS/AppleIntelKBLGraphicsMTLDriver",
+  "status": "ok",
+  "base": 140716014010368,
+  "stats": {
+   "classes": 36,
+   "class_fail": 0,
+   "methods": 2319,
+   "method_fail": 0,
+   "protocols": 58,
+   "protocol_fail": 0,
+   "ivars": 351,
+   "ivar_fail": 0,
+   "properties": 1305,
+   "categories": 0,
+   "selrefs": 0
+  },
+  "seconds": 0.0
+ },
+ {
+  "name": "AMDMTLBronzeDriver",
+  "path": "/System/Library/Extensions/AMDMTLBronzeDriver.bundle/Contents/MacOS/AMDMTLBronzeDriver",
+  "status": "ok",
+  "base": 140716150882304,
+  "stats": {
+   "classes": 36,
+   "class_fail": 0,
+   "methods": 2250,
+   "method_fail": 0,
+   "protocols": 50,
+   "protocol_fail": 0,
+   "ivars": 88,
+   "ivar_fail": 0,
+   "properties": 1236,
+   "categories": 0,
+   "selrefs": 0
+  },
+  "seconds": 0.0
+ },
+ {
+  "name": "AMDRadeonX6000MTLDriver",
+  "path": "/System/Library/Extensions/AMDRadeonX6000MTLDriver.bundle/Contents/MacOS/AMDRadeonX6000MTLDriver",
+  "status": "ok",
+  "base": 140716160266240,
+  "stats": {
+   "classes": 59,
+   "class_fail": 0,
+   "methods": 2676,
+   "method_fail": 0,
+   "protocols": 69,
+   "protocol_fail": 0,
+   "ivars": 129,
+   "ivar_fail": 0,
+   "properties": 1336,
+   "categories": 0,
+   "selrefs": 0
+  },
+  "seconds": 0.0
+ },
+ {
+  "name": "GPUCompiler",
+  "path": "/System/Library/PrivateFrameworks/GPUCompiler.framework/Versions/32023/Libraries/libGPUCompiler.dylib",
+  "status": "ok",
+  "base": 140716521373696,
+  "stats": {
+   "classes": 0,
+   "class_fail": 0,
+   "methods": 0,
+   "method_fail": 0,
+   "protocols": 0,
+   "protocol_fail": 0,
+   "ivars": 0,
+   "ivar_fail": 0,
+   "properties": 0,
+   "categories": 0,
+   "selrefs": 0
+  },
+  "seconds": 0.0
+ },
+ {
+  "name": "libairutility",
+  "path": "/System/Library/PrivateFrameworks/GPUCompiler.framework/Versions/A/Libraries/libairutility.dylib",
+  "status": "ok",
+  "base": 140716115390464,
+  "stats": {
+   "classes": 0,
+   "class_fail": 0,
+   "methods": 0,
+   "method_fail": 0,
+   "protocols": 0,
+   "protocol_fail": 0,
+   "ivars": 0,
+   "ivar_fail": 0,
+   "properties": 0,
+   "categories": 0,
+   "selrefs": 0
+  },
+  "seconds": 0.0
+ },
+ {
+  "name": "GPUInfo",
+  "path": "/System/Library/PrivateFrameworks/GPUInfo.framework/Versions/A/GPUInfo",
+  "status": "ok",
+  "base": 140707685507072,
+  "stats": {
+   "classes": 0,
+   "class_fail": 0,
+   "methods": 0,
+   "method_fail": 0,
+   "protocols": 0,
+   "protocol_fail": 0,
+   "ivars": 0,
+   "ivar_fail": 0,
+   "properties": 0,
+   "categories": 0,
+   "selrefs": 0
+  },
+  "seconds": 0.0
+ },
+ {
+  "name": "GPUWrangler",
+  "path": "/System/Library/PrivateFrameworks/GPUWrangler.framework/Versions/A/GPUWrangler",
+  "status": "ok",
+  "base": 140703445946368,
+  "stats": {
+   "classes": 0,
+   "class_fail": 0,
+   "methods": 0,
+   "method_fail": 0,
+   "protocols": 0,
+   "protocol_fail": 0,
+   "ivars": 0,
+   "ivar_fail": 0,
+   "properties": 0,
+   "categories": 0,
+   "selrefs": 0
+  },
+  "seconds": 0.0
+ }
+]

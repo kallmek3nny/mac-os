@@ -1,0 +1,2237 @@
+// SPDX-License-Identifier: MIT
+// Native Tiger Lake Metal service (child of IntelGtBringup).
+// Implements Apple's IOAccelerator Device(5)/Shared(6)/Queue(8) protocol with
+// zero-copy BootKC IOSurface support, GPU blits/clears, and in-kernel Gen11 ->
+// Gen12p1 shader cache + root translator daemon (0x4947) for programmable
+// Compute and 3D Render execution on physical Tiger Lake Stage 4 silicon.
+#ifndef IGGT_NATIVE_HOST_TEST
+#include "IntelGtBringup.hpp"
+#include <IOKit/IOLocks.h>
+#include <IOKit/IOWorkLoop.h>
+#include <IOKit/IOTimerEventSource.h>
+#include <kern/clock.h>
+#include <kern/task.h>
+#include <kern/task_ref.h>
+#include <libkern/c++/OSBoolean.h>
+#include <libkern/c++/OSDictionary.h>
+#include <libkern/c++/OSNumber.h>
+#include <libkern/c++/OSSerialize.h>
+#include <pexpert/pexpert.h>
+#include <sys/proc.h>
+
+// Non-virtual external C++ symbols exported by com.apple.iokit.IOSurface in
+// Tahoe 25G342 BootKernelExtensions.kc (verified via kc_symbols.py and machine-code inspection).
+class IOSurface : public OSObject {
+public:
+    size_t getWidth() const;
+    size_t getHeight() const;
+    size_t getBytesPerRow() const;
+    size_t getBytesPerElement() const;
+    size_t getAllocSize() const;
+    uint32_t getPlaneCount() const;
+    IOMemoryDescriptor *getMemoryDescriptor() const;
+};
+class IOSurfaceRoot : public IOService {
+public:
+    static IOSurfaceRoot *root();
+    IOSurface *lookupSurface(uint32_t surfaceID, task_t task);
+};
+#endif
+#include "IntelGtExecution.hpp"
+#include "IntelGtComputePlan.hpp"
+#include "IntelGtRenderPlan.hpp"
+#include "IntelGtTranslatorABI.h"
+
+using namespace IntelGtConnection;
+
+namespace {
+struct Guard {
+    IOLock *lock;
+    explicit Guard(IOLock *l) : lock(l) { IOLockLock(l); }
+    ~Guard() { IOLockUnlock(lock); }
+};
+
+struct ShaderCacheEntry {
+    bool valid;
+    U64 hashLo, hashHi;
+    U32 stage, gen11Bytes, gen12Bytes, replyFlags;
+    unsigned char gen12[IGGT_TRANS_MAX_SHADER_BYTES];
+};
+
+struct ShaderCache {
+    enum : U32 { Slots = 128 };
+    U32 nextVictim;
+    ShaderCacheEntry entries[Slots];
+};
+
+inline void fnvMix(const void *data, size_t bytes, U64 &hLo, U64 &hHi) {
+    const auto *p = static_cast<const unsigned char *>(data);
+    for (size_t i = 0; i < bytes; ++i) {
+        hLo ^= p[i];
+        hLo *= 0x100000001b3ULL;
+        hHi ^= U64(p[i]) + (i & 0xFFu);
+        hHi *= 0x9e3779b97f4a7c15ULL;
+        hHi ^= hHi >> 29;
+    }
+}
+
+inline void hashTranslateJob(const IgGtTranslateJob &job, U64 &hLo, U64 &hHi) {
+    hLo = 0xcbf29ce484222325ULL;
+    hHi = 0x84222325cbf29ce4ULL;
+    fnvMix(&job.stage, sizeof(job.stage), hLo, hHi);
+    fnvMix(&job.gen11Bytes, sizeof(job.gen11Bytes), hLo, hHi);
+    fnvMix(&job.curbeDwords, sizeof(job.curbeDwords), hLo, hHi);
+    fnvMix(&job.threadsPerGroup, sizeof(job.threadsPerGroup), hLo, hHi);
+    fnvMix(&job.groupCountY, sizeof(job.groupCountY), hLo, hHi);
+    fnvMix(&job.simd16, sizeof(job.simd16), hLo, hHi);
+    fnvMix(job.localR1, sizeof(job.localR1), hLo, hHi);
+    fnvMix(job.localR2, sizeof(job.localR2), hLo, hHi);
+    if (job.curbeDwords && job.curbeDwords <= IGGT_TRANS_MAX_CURBE_DWORDS)
+        fnvMix(job.curbe, job.curbeDwords * sizeof(U32), hLo, hHi);
+    fnvMix(&job.constGrfs, sizeof(job.constGrfs), hLo, hHi);
+    fnvMix(&job.sbeAttrs, sizeof(job.sbeAttrs), hLo, hHi);
+    fnvMix(&job.vsBufBaseVa, sizeof(job.vsBufBaseVa), hLo, hHi);
+    fnvMix(&job.vsBufBti, sizeof(job.vsBufBti), hLo, hHi);
+    fnvMix(&job.psTexBti, sizeof(job.psTexBti), hLo, hHi);
+    fnvMix(job.reserved, sizeof(job.reserved), hLo, hHi);
+    if (job.gen11Bytes && job.gen11Bytes <= IGGT_TRANS_MAX_SHADER_BYTES)
+        fnvMix(job.gen11, job.gen11Bytes, hLo, hHi);
+}
+
+struct Mapping {
+    Region region;
+    IOBufferMemoryDescriptor *buffer;
+    IOMemoryMap *mapping;
+    IOSurface *surface;
+    IOMemoryDescriptor *surfaceDesc;
+    IOOptionBits surfaceDir;
+    bool surfacePrepared;
+    bool ownsDesc;
+    bool isReadOnly;
+    IOMemoryMap *surfaceUserMap;
+
+    static bool mdIsPurged(IOMemoryDescriptor *md) {
+        if (!md) return true;
+        IOOptionBits oldState=0;
+        return md->setPurgeable(kIOMemoryPurgeableKeepCurrent,&oldState)==kIOReturnSuccess &&
+               oldState==kIOMemoryPurgeableEmpty;
+    }
+
+    void close() {
+        region={};
+        if (surfaceUserMap) {
+            surfaceUserMap->unmap();
+            surfaceUserMap->release();
+            surfaceUserMap=nullptr;
+        }
+        if (surfacePrepared && surfaceDesc) {
+            surfaceDesc->complete(surfaceDir ? surfaceDir : IOOptionBits(kIODirectionInOut));
+            surfacePrepared=false;
+        }
+        if (ownsDesc && surfaceDesc) {
+            surfaceDesc->release();
+            ownsDesc=false;
+        }
+        surfaceDesc=nullptr;
+        surfaceDir=0;
+        isReadOnly=false;
+        OSSafeReleaseNULL(surface);
+        if (mapping) {
+            mapping->unmap();
+            mapping->release();
+            mapping=nullptr;
+        }
+        OSSafeReleaseNULL(buffer);
+    }
+    bool open(task_t task, U32 length, bool readOnly=false) {
+        if (!task || !length || (length&(Page-1)) || buffer || mapping || surface) return false;
+        buffer=IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,kIODirectionInOut|kIOMemoryKernelUserShared,
+                                                          length,Page);
+        if (!buffer) return false;
+        auto *base=static_cast<unsigned char *>(buffer->getBytesNoCopy());
+        if (base && buffer->getLength()==length) {
+            bzero(base,length);
+            IOOptionBits options=kIOMapAnywhere;
+            if (readOnly) options|=kIOMapReadOnly;
+            mapping=buffer->createMappingInTask(task,0,options,0,length);
+            if (mapping && mapping->getAddressTask()==task && mapping->getLength()==length &&
+                mapping->getAddress() && !(mapping->getAddress()&(Page-1))) {
+                region={base,mapping->getAddress(),length};
+                return true;
+            }
+        }
+        close();
+        return false;
+    }
+    bool openSurface(task_t task, const SurfaceRequest &req, unsigned char *&dataPtr,
+                     U64 &dataUser, U32 &actualBytes) {
+        dataPtr=nullptr;
+        if (!task || buffer || mapping || surface) return false;
+        auto *root=IOSurfaceRoot::root();
+        if (!root) return false;
+        surface=root->lookupSurface(req.surfaceID,task);
+        if (!surface) return false;
+        const auto w=surface->getWidth(), h=surface->getHeight();
+        const auto pitch=surface->getBytesPerRow(), bpp=surface->getBytesPerElement();
+        const auto alloc=surface->getAllocSize();
+        const auto planes=surface->getPlaneCount();
+        auto *md=surface->getMemoryDescriptor();
+        if (w==req.width && h==req.height && pitch==req.pitch && bpp==req.bpp && planes<=1 &&
+            alloc>=req.allocBytes && alloc<=PoolBytes && md && md->getLength()>=alloc) {
+            isReadOnly=false;
+            surfaceUserMap=md->createMappingInTask(task,0,kIOMapAnywhere,0,alloc);
+            if (!surfaceUserMap) {
+                surfaceUserMap=md->createMappingInTask(task,0,kIOMapAnywhere|kIOMapReadOnly,0,alloc);
+                isReadOnly=true;
+            }
+            if (surfaceUserMap && surfaceUserMap->getAddressTask()==task &&
+                surfaceUserMap->getLength()==alloc && surfaceUserMap->getAddress() &&
+                !(surfaceUserMap->getAddress()&(Page-1))) {
+                buffer=IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,kIODirectionInOut|kIOMemoryKernelUserShared,
+                                                                  Page,Page);
+                auto *meta=buffer ? static_cast<unsigned char *>(buffer->getBytesNoCopy()) : nullptr;
+                if (meta && buffer->getLength()==Page) {
+                    bzero(meta,Page);
+                    mapping=buffer->createMappingInTask(task,0,kIOMapAnywhere,0,Page);
+                    if (mapping && mapping->getAddressTask()==task && mapping->getLength()==Page &&
+                        mapping->getAddress() && !(mapping->getAddress()&(Page-1))) {
+                        region={meta,mapping->getAddress(),Page};
+                        dataPtr=nullptr;
+                        dataUser=surfaceUserMap->getAddress();
+                        actualBytes=U32(alloc);
+                        return true;
+                    }
+                }
+            }
+        }
+        close();
+        return false;
+    }
+    bool openUserPtr(task_t task, const UserPtrRequest &req, unsigned char *&dataPtr) {
+        dataPtr=nullptr;
+        if (!task || !req.userAddress || !req.allocBytes || buffer || mapping || surface || surfaceDesc) return false;
+        IOOptionBits dir=req.isBuffer ? kIODirectionInOut : kIODirectionOut;
+        auto *md=IOMemoryDescriptor::withAddressRange(req.userAddress,req.allocBytes,dir,task);
+        if (!md) return false;
+        if (md->prepare(dir)!=kIOReturnSuccess) {
+            md->release();
+            if (!req.isBuffer) return false;
+            dir=kIODirectionOut;
+            md=IOMemoryDescriptor::withAddressRange(req.userAddress,req.allocBytes,dir,task);
+            if (!md) return false;
+            if (md->prepare(dir)!=kIOReturnSuccess) {
+                md->release();
+                return false;
+            }
+        }
+        surfaceDesc=md;
+        surfaceDir=dir;
+        ownsDesc=true;
+        surfacePrepared=true;
+        isReadOnly=(dir==kIODirectionOut);
+        buffer=IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,kIODirectionInOut|kIOMemoryKernelUserShared,
+                                                          Page,Page);
+        auto *meta=buffer ? static_cast<unsigned char *>(buffer->getBytesNoCopy()) : nullptr;
+        if (meta && buffer->getLength()==Page) {
+            bzero(meta,Page);
+            mapping=buffer->createMappingInTask(task,0,kIOMapAnywhere,0,Page);
+            if (mapping && mapping->getAddressTask()==task && mapping->getLength()==Page &&
+                mapping->getAddress() && !(mapping->getAddress()&(Page-1))) {
+                region={meta,mapping->getAddress(),Page};
+                dataPtr=nullptr;
+                return true;
+            }
+        }
+        close();
+        return false;
+    }
+    bool readExternalRows(U64 baseOff, U32 srcPitch, unsigned char *dst, U32 dstPitch,
+                          U32 rowBytes, U32 rows) const {
+        if (!rows || !rowBytes) return true;
+        if (!dst || srcPitch<rowBytes || dstPitch<rowBytes) return false;
+        const U64 needed=U64(rows-1u)*srcPitch+rowBytes;
+        IOMemoryDescriptor *md=nullptr;
+        bool tempPrepare=false;
+        if (surface) {
+            md=surface->getMemoryDescriptor();
+            if (!md || baseOff>md->getLength() || needed>md->getLength()-baseOff || mdIsPurged(md)) return false;
+            if (md->prepare(kIODirectionOut)!=kIOReturnSuccess) return false;
+            tempPrepare=true;
+        } else if (surfaceDesc && surfacePrepared) {
+            md=surfaceDesc;
+            if (baseOff>md->getLength() || needed>md->getLength()-baseOff || mdIsPurged(md)) return false;
+        } else {
+            return false;
+        }
+        bool ok=true;
+        if (rows==1u || (srcPitch==rowBytes && dstPitch==rowBytes)) {
+            const U64 total=U64(rowBytes)*rows;
+            ok=(md->readBytes(baseOff,dst,total)==total);
+        } else {
+            for (U32 y=0;y<rows;++y) {
+                if (md->readBytes(baseOff+U64(y)*srcPitch,dst+U64(y)*dstPitch,rowBytes)!=rowBytes) {
+                    ok=false;
+                    break;
+                }
+            }
+        }
+        if (tempPrepare) md->complete(kIODirectionOut);
+        return ok;
+    }
+    bool writeExternalRows(U64 baseOff, U32 dstPitch, const unsigned char *src, U32 srcPitch,
+                           U32 rowBytes, U32 rows) const {
+        if (isReadOnly) return false;
+        if (!rows || !rowBytes) return true;
+        if (!src || srcPitch<rowBytes || dstPitch<rowBytes) return false;
+        const U64 needed=U64(rows-1u)*dstPitch+rowBytes;
+        IOMemoryDescriptor *md=nullptr;
+        bool tempPrepare=false;
+        if (surface) {
+            md=surface->getMemoryDescriptor();
+            if (!md || baseOff>md->getLength() || needed>md->getLength()-baseOff || mdIsPurged(md)) return false;
+            if (md->prepare(kIODirectionInOut)!=kIOReturnSuccess) return false;
+            tempPrepare=true;
+        } else if (surfaceDesc && surfacePrepared) {
+            md=surfaceDesc;
+            if (baseOff>md->getLength() || needed>md->getLength()-baseOff || mdIsPurged(md)) return false;
+        } else {
+            return false;
+        }
+        bool ok=true;
+        if (rows==1u || (srcPitch==rowBytes && dstPitch==rowBytes)) {
+            const U64 total=U64(rowBytes)*rows;
+            ok=(md->writeBytes(baseOff,src,total)==total);
+        } else {
+            for (U32 y=0;y<rows;++y) {
+                if (md->writeBytes(baseOff+U64(y)*dstPitch,src+U64(y)*srcPitch,rowBytes)!=rowBytes) {
+                    ok=false;
+                    break;
+                }
+            }
+        }
+        if (tempPrepare) md->complete(kIODirectionInOut);
+        return ok;
+    }
+    bool readExternalDownsampled(U64 baseOff, U32 srcPitch, U32 srcW, U32 srcH, U32 ds, U32 tbpp,
+                                 unsigned char *dst, U32 dstPitch, U32 dstW, U32 dstH,
+                                 unsigned char *rowScratch) const {
+        if (!dst || !rowScratch || !ds || !tbpp || !srcW || !srcH || !dstW || !dstH) return false;
+        const U32 srcRowBytes=srcW*tbpp;
+        const U64 needed=U64(srcH-1u)*srcPitch+srcRowBytes;
+        IOMemoryDescriptor *md=nullptr;
+        bool tempPrepare=false;
+        if (surface) {
+            md=surface->getMemoryDescriptor();
+            if (!md || baseOff>md->getLength() || needed>md->getLength()-baseOff || mdIsPurged(md)) return false;
+            if (md->prepare(kIODirectionOut)!=kIOReturnSuccess) return false;
+            tempPrepare=true;
+        } else if (surfaceDesc && surfacePrepared) {
+            md=surfaceDesc;
+            if (baseOff>md->getLength() || needed>md->getLength()-baseOff || mdIsPurged(md)) return false;
+        } else {
+            return false;
+        }
+        bool ok=true;
+        for (U32 ty=0;ty<dstH;++ty) {
+            const U32 sy=(ty*ds<srcH) ? (ty*ds) : (srcH-1u);
+            if (md->readBytes(baseOff+U64(sy)*srcPitch,rowScratch,srcRowBytes)!=srcRowBytes) {
+                ok=false;
+                break;
+            }
+            unsigned char *dstRow=dst+U64(ty)*dstPitch;
+            for (U32 txp=0;txp<dstW;++txp) {
+                const U32 sx=(txp*ds<srcW) ? (txp*ds) : (srcW-1u);
+                bcopy(rowScratch+U64(sx)*tbpp,dstRow+U64(txp)*tbpp,tbpp);
+            }
+        }
+        if (tempPrepare) md->complete(kIODirectionOut);
+        return ok;
+    }
+};
+
+IOReturn status(Result result) {
+    switch (result) {
+        case Result::Success: return kIOReturnSuccess;
+        case Result::Invalid: return kIOReturnBadArgument;
+        case Result::Unsupported: return kIOReturnUnsupported;
+        case Result::Unavailable: return kIOReturnNoResources;
+    }
+    return kIOReturnError;
+}
+
+bool number(IOService *service, const char *key, U32 expected) {
+    auto *obj=service->copyProperty(key);
+    auto *n=OSDynamicCast(OSNumber,obj);
+    bool ok=n && n->unsigned64BitValue()==expected;
+    OSSafeReleaseNULL(obj);
+    return ok;
+}
+} // namespace
+
+class IOAccelIntelGtUserClient;
+
+class IntelGtNativeTest final : public IOService {
+    OSDeclareDefaultStructors(IntelGtNativeTest)
+    friend class IOAccelIntelGtUserClient;
+    static constexpr U32 RenderCodeBufBytes = 1024u * 1024u;
+    static constexpr U32 ExternalScratchBytes = 64u * 1024u;
+    IOLock *gate=nullptr;
+    IOLock *transGate=nullptr;
+    IOLock *vblGate=nullptr;
+#ifndef IGGT_NATIVE_HOST_TEST
+    IOWorkLoop *vblWorkLoop=nullptr;
+#endif
+    IntelGtBringup *gt=nullptr;
+    Work *work=nullptr;
+    ComputePlan *computePlan=nullptr;
+    RenderPlan *renderPlan=nullptr;
+    IgGtFullRenderRequest *renderReq=nullptr;
+    ShaderCache *shaderCache=nullptr;
+    IgGtTranslateJob *scratchJob=nullptr;
+    unsigned char *renderCodeBuf=nullptr;
+    unsigned char *externalScratch=nullptr;
+    IOAccelIntelGtUserClient *translator=nullptr;
+    IgGtTranslatorMailbox *mailbox=nullptr;
+    U32 activeJobId=0, nextJobId=0, jobStatus=0, jobOutBytes=0, jobReplyFlags=0;
+    unsigned char *jobOutBuf=nullptr;
+    bool jobPending=false, jobInFlight=false, jobDone=false;
+    int jobPendingEvent=0, jobDoneEvent=0;
+    U32 clients=0, pools=0, passes=0, submissions=0, notifications=0;
+    U32 computeShaders=0, render3DPasses=0, cacheHits=0, cacheMisses=0;
+    U32 allocFails=0, submitRejects=0, execFails=0;
+    U32 displayPipeFlips=0, displayPipePresented=0, displayPipeVbls=0;
+    U64 trace=0;
+    bool online=false;
+
+    IOMemoryDescriptor *acquirePrivateArena(SInt32 &slot);
+    bool translateShader(const IgGtTranslateJob &job, unsigned char *outBin, U32 &outBytes, U32 *outReplyFlags=nullptr);
+    bool execute(const Storage<Mapping> &pool);
+    bool executeCompute(const Storage<Mapping> &pool);
+    bool executeRender(const Storage<Mapping> &pool);
+    bool presentDisplayPipeSurface(task_t task, U32 surfaceID);
+    void publishCounts();
+public:
+    bool start(IOService *provider) override;
+    void stop(IOService *provider) override;
+    void free() override;
+    IOReturn newUserClient(task_t task, void *securityID, UInt32 type,
+                           OSDictionary *properties, IOUserClient **handler) override;
+#ifdef IGGT_NATIVE_HOST_TEST
+    friend void testService(IntelGtNativeTest &);
+#endif
+};
+
+class IOAccelIntelGtUserClient final : public IOUserClient {
+    OSDeclareDefaultStructors(IOAccelIntelGtUserClient)
+    IntelGtNativeTest *service=nullptr;
+    task_t owner=nullptr;
+    Client state={};
+    Mapping consumer={}, producer={};
+    Storage<Mapping> *storage=nullptr;
+    IOAccelIntelGtUserClient *shared=nullptr;
+    OSAsyncReference64 completion={};
+    OSAsyncReference64 vblRef={}, txRef={};
+    U64 vblCallback=0, vblRefcon=0;
+    U32 pipeIndex=~0u, nextTxID=0;
+    bool hasVblNotify=false, hasTxNotify=false;
+#ifndef IGGT_NATIVE_HOST_TEST
+    IOTimerEventSource *vblTimer=nullptr;
+    static void onVblTimer(OSObject *target, IOTimerEventSource *);
+#endif
+    bool active=false;
+
+    bool available() const { return active && service->online && owner==current_task(); }
+    IOReturn submit(const Submission &request);
+    IOReturn callShared(U32 selector, const IOExternalMethodArguments &args);
+    IOReturn callTranslator(U32 selector, const IOExternalMethodArguments &args);
+    IOReturn callDisplayPipe(U32 selector, IOExternalMethodArguments &args);
+    void fireVblNow();
+    void closeResources();
+public:
+    bool initWithTask(task_t task, void *securityID, UInt32 type, OSDictionary *properties) override;
+    bool start(IOService *provider) override;
+    IOReturn connectClient(IOUserClient *client) override;
+    IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments *args,
+                            IOExternalMethodDispatch *, OSObject *, void *) override;
+    IOReturn clientClose() override;
+    void free() override;
+#ifdef IGGT_NATIVE_HOST_TEST
+    friend void testService(IntelGtNativeTest &);
+    void triggerVblForTest() { fireVblNow(); }
+#endif
+};
+
+OSDefineMetaClassAndStructors(IntelGtNativeTest, IOService)
+OSDefineMetaClassAndStructors(IOAccelIntelGtUserClient, IOUserClient)
+
+bool IntelGtNativeTest::start(IOService *provider) {
+    int trial=0;
+    auto *driver=OSDynamicCast(IntelGtBringup,provider);
+    if (!PE_parse_boot_argn("iggt-native-test",&trial,sizeof(trial)) || trial!=1 || !driver ||
+        !driver->fullMetalMultiClientMode() || !driver->triangleClientMode() ||
+        !number(driver,"GTBringupStage",4) || !number(driver,"GTBringupMcrVendorId",0x8086) ||
+        !number(driver,"GTBringupMcrDeviceId",0x9a68) || !number(driver,"GTBringupMcrDssMask",1) ||
+        !number(driver,"GTBringupMcrSliceEnable0",1) || !number(driver,"GTBringupMcrL3BankMask",15) ||
+        driver->getProperty("GTBringupMcrSamplesStable")!=kOSBooleanTrue ||
+        driver->getProperty("GTRcsFullArenaReady")!=kOSBooleanTrue ||
+        driver->getProperty(IGGT_FULL_COMPUTE_CAPABILITY)!=kOSBooleanTrue ||
+        driver->getProperty(IGGT_FULL_MULTI_CAPABILITY)!=kOSBooleanTrue) return false;
+    gate=IOLockAlloc();
+    transGate=IOLockAlloc();
+    vblGate=IOLockAlloc();
+#ifndef IGGT_NATIVE_HOST_TEST
+    vblWorkLoop=IOWorkLoop::workLoop();
+#endif
+    work=static_cast<Work *>(IOMallocZero(sizeof(Work)));
+    computePlan=static_cast<ComputePlan *>(IOMallocZero(sizeof(ComputePlan)));
+    renderPlan=static_cast<RenderPlan *>(IOMallocZero(sizeof(RenderPlan)));
+    renderReq=static_cast<IgGtFullRenderRequest *>(IOMallocZero(sizeof(IgGtFullRenderRequest)));
+    shaderCache=static_cast<ShaderCache *>(IOMallocZero(sizeof(ShaderCache)));
+    scratchJob=static_cast<IgGtTranslateJob *>(IOMallocZero(sizeof(IgGtTranslateJob)));
+    renderCodeBuf=static_cast<unsigned char *>(IOMallocZero(RenderCodeBufBytes));
+    externalScratch=static_cast<unsigned char *>(IOMallocZero(ExternalScratchBytes));
+    if (!gate || !transGate || !vblGate
+#ifndef IGGT_NATIVE_HOST_TEST
+        || !vblWorkLoop
+#endif
+        || !work || !computePlan || !renderPlan || !renderReq ||
+        !shaderCache || !scratchJob || !renderCodeBuf || !externalScratch || !IOService::start(provider)) return false;
+    driver->retain();
+    gt=driver;
+    trace=getRegistryEntryID()<<24;
+    online=true;
+    setProperty("IntelGtNativeTestABI",1u,32);
+    setProperty("NativeBackendID",driver->getRegistryEntryID(),64);
+    setProperty("NativeTranslatorConnected",kOSBooleanFalse);
+#ifndef IGGT_NATIVE_HOST_TEST
+    {
+        int agdcEn=0, wsEn=0;
+        PE_parse_boot_argn("iggt-agdc",&agdcEn,sizeof(agdcEn));
+        PE_parse_boot_argn("iggt-ws-sandbox",&wsEn,sizeof(wsEn));
+        setProperty("IntelGtAGDCRequested",(agdcEn==1) ? kOSBooleanTrue : kOSBooleanFalse);
+        setProperty("IntelGtWsSandbox",(wsEn==1) ? kOSBooleanTrue : kOSBooleanFalse);
+    }
+    if (OSDictionary *dpCaps=OSDictionary::withCapacity(2)) {
+        dpCaps->setObject("DisplayPipeSupported",kOSBooleanTrue);
+        dpCaps->setObject("TransactionsSupported",kOSBooleanTrue);
+        setProperty("IOAccelDisplayPipeCapabilities",dpCaps);
+        dpCaps->release();
+    }
+#endif
+    publishCounts();
+    registerService();
+    return true;
+}
+
+void IntelGtNativeTest::publishCounts() {
+    setProperty("NativeOpenClients",clients,32);
+    setProperty("NativeStoragePools",pools,32);
+    setProperty("NativeComputePasses",passes,32);
+    setProperty("NativeSubmissions",submissions,32);
+    setProperty("NativeNotifications",notifications,32);
+    setProperty("NativeComputeShaders",computeShaders,32);
+    setProperty("NativeRender3DPasses",render3DPasses,32);
+    setProperty("NativeShaderCacheHits",cacheHits,32);
+    setProperty("NativeShaderCacheMisses",cacheMisses,32);
+    setProperty("NativeAllocFails",allocFails,32);
+    setProperty("NativeSubmitRejects",submitRejects,32);
+    setProperty("NativeExecFails",execFails,32);
+    setProperty("NativeDisplayPipeFlips",displayPipeFlips,32);
+    setProperty("NativeDisplayPipePresented",displayPipePresented,32);
+    setProperty("NativeDisplayPipeVbls",displayPipeVbls,32);
+}
+
+void IntelGtNativeTest::stop(IOService *provider) {
+    if (gate) {
+        Guard guard(gate);
+        online=false;
+        if (transGate) {
+            Guard tguard(transGate);
+            jobPending=false;
+            jobDone=true;
+            jobStatus=1u;
+            IOLockWakeup(transGate,&jobPendingEvent,false);
+            IOLockWakeup(transGate,&jobDoneEvent,false);
+        }
+    }
+    IOService::stop(provider);
+}
+
+void IntelGtNativeTest::free() {
+#ifndef IGGT_NATIVE_HOST_TEST
+    OSSafeReleaseNULL(vblWorkLoop);
+#endif
+    OSSafeReleaseNULL(gt);
+    if (externalScratch) IOFree(externalScratch,ExternalScratchBytes);
+    if (renderCodeBuf) IOFree(renderCodeBuf,RenderCodeBufBytes);
+    if (scratchJob) IOFree(scratchJob,sizeof(IgGtTranslateJob));
+    if (shaderCache) IOFree(shaderCache,sizeof(ShaderCache));
+    if (renderReq) IOFree(renderReq,sizeof(IgGtFullRenderRequest));
+    if (renderPlan) IOFree(renderPlan,sizeof(RenderPlan));
+    if (computePlan) IOFree(computePlan,sizeof(ComputePlan));
+    if (work) IOFree(work,sizeof(Work));
+    if (vblGate) IOLockFree(vblGate);
+    if (transGate) IOLockFree(transGate);
+    if (gate) IOLockFree(gate);
+    IOService::free();
+}
+
+inline bool windowServerClientAllowed(U32 type, bool isWindowServer, int wsSandbox, int agdcEn) {
+    if (!isWindowServer) return true;
+    if (wsSandbox==1) return true;
+    return (type==DisplayPipe && agdcEn==1);
+}
+
+IOReturn IntelGtNativeTest::newUserClient(task_t task, void *securityID, UInt32 type,
+                                         OSDictionary *properties, IOUserClient **handler) {
+    if (!handler) return kIOReturnBadArgument;
+    *handler=nullptr;
+    if (!task || task!=current_task() || task==kernel_task) return kIOReturnNotPermitted;
+    if (type==IGGT_TRANSLATOR_CLIENT_TYPE) {
+        if (IOUserClient::clientHasPrivilege(securityID,kIOClientPrivilegeAdministrator)!=kIOReturnSuccess)
+            return kIOReturnNotPrivileged;
+    } else if (type!=DisplayPipe && type!=Device && type!=Shared && type!=Queue) {
+        return kIOReturnUnsupported;
+    }
+    IOService *attachTarget=this;
+#ifndef IGGT_NATIVE_HOST_TEST
+    if (type!=IGGT_TRANSLATOR_CLIENT_TYPE) {
+        int wsSandbox=0, agdcEn=0;
+        PE_parse_boot_argn("iggt-ws-sandbox",&wsSandbox,sizeof(wsSandbox));
+        PE_parse_boot_argn("iggt-agdc",&agdcEn,sizeof(agdcEn));
+        char pname[32]={};
+        proc_selfname(pname,sizeof(pname));
+        const bool isWs=(strncmp(pname,"WindowServer",12)==0);
+        if (!windowServerClientAllowed(type,isWs,wsSandbox,agdcEn)) return kIOReturnNotPermitted;
+        if (OSIterator *it=getClientIterator()) {
+            while (OSObject *obj=it->getNextObject()) {
+                auto *child=OSDynamicCast(IOService,obj);
+                if (child && !child->isInactive() && child->metaCast("IOAccelerator")) {
+                    child->retain();
+                    attachTarget=child;
+                    break;
+                }
+            }
+            it->release();
+        }
+    }
+#endif
+    auto *client=new IOAccelIntelGtUserClient;
+    if (!client) {
+        if (attachTarget!=this) attachTarget->release();
+        return kIOReturnNoMemory;
+    }
+    if (!client->initWithTask(task,securityID,type,properties) || !client->attach(attachTarget)) {
+        client->release();
+        if (attachTarget!=this) attachTarget->release();
+        return kIOReturnNoResources;
+    }
+    if (!client->start(attachTarget)) {
+        client->detach(attachTarget);
+        client->release();
+        if (attachTarget!=this) attachTarget->release();
+        return kIOReturnNotReady;
+    }
+    if (attachTarget!=this) attachTarget->release();
+    *handler=client;
+    return kIOReturnSuccess;
+}
+
+bool IOAccelIntelGtUserClient::initWithTask(task_t task, void *securityID, UInt32 type, OSDictionary *properties) {
+    if (!IOUserClient::initWithTask(task,securityID,type,properties)) return false;
+    task_reference(task);
+    owner=task;
+    state.type=type;
+    state.bytes=(type==IGGT_TRANSLATOR_CLIENT_TYPE) ? IGGT_TRANS_MAILBOX_BYTES : mappingBytes(type);
+    return true;
+}
+
+bool IOAccelIntelGtUserClient::start(IOService *provider) {
+    auto *test=OSDynamicCast(IntelGtNativeTest,provider);
+#ifndef IGGT_NATIVE_HOST_TEST
+    if (!test && provider && provider->metaCast("IOAccelerator"))
+        test=OSDynamicCast(IntelGtNativeTest,provider->getProvider());
+#endif
+    if (!test || !test->gate || !test->transGate || !IOUserClient::start(provider)) return false;
+    test->retain();
+    service=test;
+    Guard guard(test->gate);
+    if (!test->online || test->clients>=1024) return false;
+    if (state.type==IGGT_TRANSLATOR_CLIENT_TYPE) {
+        Guard tguard(test->transGate);
+        if (test->translator) return false;
+        if (!consumer.open(owner,IGGT_TRANS_MAILBOX_BYTES,false)) return false;
+        test->translator=this;
+        test->mailbox=reinterpret_cast<IgGtTranslatorMailbox *>(consumer.region.cpu);
+        active=true;
+        ++test->clients;
+        test->setProperty("NativeTranslatorConnected",kOSBooleanTrue);
+        test->publishCounts();
+        setProperty("NativeClientType",state.type,32);
+        return true;
+    }
+    if (state.type==DisplayPipe) {
+#ifndef IGGT_NATIVE_HOST_TEST
+        vblTimer=IOTimerEventSource::timerEventSource(this,&IOAccelIntelGtUserClient::onVblTimer);
+        if (!vblTimer || test->vblWorkLoop->addEventSource(vblTimer)!=kIOReturnSuccess) {
+            OSSafeReleaseNULL(vblTimer);
+            return false;
+        }
+#endif
+        active=true;
+        ++test->clients;
+        test->publishCounts();
+        setProperty("NativeClientType",state.type,32);
+        return true;
+    }
+    if (state.type==Shared && test->pools>=256) return false;
+    state.id=getRegistryEntryID();
+    if (state.type!=Queue) {
+        if (!consumer.open(owner,Page,true)) return false;
+        state.userBase=consumer.region.user;
+    }
+    if (state.type==Shared) {
+        storage=static_cast<Storage<Mapping> *>(IOMallocZero(sizeof(Storage<Mapping>)));
+        if (!storage || !producer.open(owner,sizeof(SharedPages)-Page)) return false;
+        state.producerBase=producer.region.user;
+        auto *head=reinterpret_cast<U32 *>(consumer.region.cpu);
+        head[0]=1;
+        head[1]=Entries;
+        *reinterpret_cast<U32 *>(producer.region.cpu)=1;
+    }
+    if (!ready(state)) return false;
+    active=true;
+    ++test->clients;
+    if (storage) ++test->pools;
+    test->publishCounts();
+    setProperty("NativeClientType",state.type,32);
+    return true;
+}
+
+void IOAccelIntelGtUserClient::closeResources() {
+    if (!service) return;
+    if (state.type==IGGT_TRANSLATOR_CLIENT_TYPE) {
+        {
+            Guard tguard(service->transGate);
+            if (service->translator==this) {
+                service->translator=nullptr;
+                service->mailbox=nullptr;
+                service->jobPending=false;
+                service->jobInFlight=false;
+                service->jobDone=true;
+                service->jobStatus=1u;
+                IOLockWakeup(service->transGate,&service->jobPendingEvent,false);
+                IOLockWakeup(service->transGate,&service->jobDoneEvent,false);
+            }
+        }
+        {
+            Guard guard(service->gate);
+            if (active) {
+                active=false;
+                --service->clients;
+                service->setProperty("NativeTranslatorConnected",kOSBooleanFalse);
+                service->publishCounts();
+            }
+            consumer.close();
+        }
+        return;
+    }
+    if (state.type==DisplayPipe) {
+        bool wasActive=false;
+        {
+            Guard vguard(service->vblGate);
+            wasActive=active;
+            active=false;
+        }
+#ifndef IGGT_NATIVE_HOST_TEST
+        if (vblTimer) {
+            vblTimer->cancelTimeout();
+            if (service->vblWorkLoop) service->vblWorkLoop->removeEventSource(vblTimer);
+            OSSafeReleaseNULL(vblTimer);
+        }
+#endif
+        {
+            Guard vguard(service->vblGate);
+            if (hasVblNotify) {
+                releaseAsyncReference64(vblRef);
+                bzero(vblRef,sizeof(vblRef));
+                hasVblNotify=false;
+            }
+            if (hasTxNotify) {
+                releaseAsyncReference64(txRef);
+                bzero(txRef,sizeof(txRef));
+                hasTxNotify=false;
+            }
+        }
+        if (wasActive) {
+            Guard guard(service->gate);
+            --service->clients;
+            pipeIndex=~0u;
+            service->publishCounts();
+        }
+        return;
+    }
+    IOAccelIntelGtUserClient *drop=nullptr;
+    {
+        Guard guard(service->gate);
+        if (active) {
+            active=false;
+            --service->clients;
+            if (storage) --service->pools;
+            service->publishCounts();
+        }
+        if (state.registered) {
+            releaseAsyncReference64(completion);
+            bzero(completion,sizeof(completion));
+            state.registered=false;
+        }
+        if (storage) {
+            storage->reset();
+            IOFree(storage,sizeof(Storage<Mapping>));
+            storage=nullptr;
+        }
+        consumer.close();
+        producer.close();
+        drop=shared;
+        shared=nullptr;
+    }
+    OSSafeReleaseNULL(drop);
+}
+
+IOReturn IOAccelIntelGtUserClient::clientClose() {
+    closeResources();
+    terminate();
+    return kIOReturnSuccess;
+}
+
+void IOAccelIntelGtUserClient::free() {
+    closeResources();
+    OSSafeReleaseNULL(service);
+    if (owner) task_deallocate(owner);
+    IOUserClient::free();
+}
+
+IOReturn IOAccelIntelGtUserClient::connectClient(IOUserClient *client) {
+    auto *other=OSDynamicCast(IOAccelIntelGtUserClient,client);
+    if (!service || !other || other->service!=service || other->owner!=owner) return kIOReturnNotPermitted;
+    if (state.type==IGGT_TRANSLATOR_CLIENT_TYPE || other->state.type==IGGT_TRANSLATOR_CLIENT_TYPE ||
+        state.type==DisplayPipe || other->state.type==DisplayPipe)
+        return kIOReturnUnsupported;
+    Guard guard(service->gate);
+    if (!available() || !other->available() || !other->storage || !connect(state,other->state))
+        return kIOReturnBadArgument;
+    other->retain();
+    shared=other;
+    return kIOReturnSuccess;
+}
+
+IOReturn IOAccelIntelGtUserClient::callTranslator(U32 selector, const IOExternalMethodArguments &args) {
+    if (args.asyncWakePort || args.asyncReferenceCount || args.asyncReference || args.scalarInputCount)
+        return kIOReturnBadArgument;
+    Guard tguard(service->transGate);
+    if (!active || !service->online || owner!=current_task() || service->translator!=this)
+        return kIOReturnNotReady;
+    if (selector==IGGT_TRANS_SEL_MAP_MAILBOX) {
+        if (args.structureInputSize || !args.structureOutput || args.structureOutputSize!=sizeof(IgGtTranslatorMapReply))
+            return kIOReturnBadArgument;
+        IgGtTranslatorMapReply rep={consumer.region.user,consumer.region.bytes};
+        bcopy(&rep,args.structureOutput,sizeof(rep));
+        return kIOReturnSuccess;
+    }
+    if (selector==IGGT_TRANS_SEL_WAIT_JOB) {
+        if (args.structureInputSize || !args.structureOutput || args.structureOutputSize!=sizeof(IgGtTranslatorWaitReply))
+            return kIOReturnBadArgument;
+        while (active && service->online && service->translator==this && !service->jobPending) {
+            const int wr=IOLockSleep(service->transGate,&service->jobPendingEvent,THREAD_ABORTSAFE);
+            if (wr!=THREAD_AWAKENED) return kIOReturnAborted;
+        }
+        if (!active || !service->online || service->translator!=this || !service->jobPending)
+            return kIOReturnNotReady;
+        service->jobPending=false;
+        IgGtTranslatorWaitReply rep={service->activeJobId};
+        bcopy(&rep,args.structureOutput,sizeof(rep));
+        return kIOReturnSuccess;
+    }
+    if (selector==IGGT_TRANS_SEL_COMPLETE_JOB) {
+        if (!args.structureInput || args.structureInputSize!=sizeof(IgGtTranslatorCompleteReq) || args.structureOutputSize)
+            return kIOReturnBadArgument;
+        IgGtTranslatorCompleteReq req={};
+        bcopy(args.structureInput,&req,sizeof(req));
+        if (!service->jobInFlight || req.jobId!=service->activeJobId || !service->mailbox)
+            return kIOReturnBadArgument;
+        const U32 outBytes=service->mailbox->reply.gen12Bytes;
+        if (req.status==0u && service->mailbox->reply.status==0u &&
+            service->mailbox->reply.jobId==req.jobId &&
+            outBytes>=16u && outBytes<=IGGT_TRANS_MAX_SHADER_BYTES && !(outBytes&15u) && service->jobOutBuf) {
+            bcopy(service->mailbox->reply.gen12,service->jobOutBuf,outBytes);
+            service->jobOutBytes=outBytes;
+            service->jobReplyFlags=service->mailbox->reply.reserved;
+            service->jobStatus=0u;
+        } else {
+            service->jobOutBytes=0u;
+            service->jobReplyFlags=0u;
+            service->jobStatus=req.status ? req.status : 1u;
+        }
+        service->jobInFlight=false;
+        service->jobDone=true;
+        IOLockWakeup(service->transGate,&service->jobDoneEvent,false);
+        return kIOReturnSuccess;
+    }
+    return kIOReturnUnsupported;
+}
+
+IOReturn IOAccelIntelGtUserClient::callShared(U32 selector, const IOExternalMethodArguments &args) {
+    auto open=[this](Mapping &map, U32 bytes) { return map.open(owner,bytes); };
+    if (args.scalarInputCount) {
+        if (selector==4) {
+            if (args.scalarInputCount!=2 || !args.scalarInput || args.structureInputSize ||
+                args.structureOutputSize || args.scalarOutputCount!=1 || !args.scalarOutput)
+                return kIOReturnBadArgument;
+            return status(storage->setPurgeable(args.scalarInput[0],args.scalarInput[1],args.scalarOutput[0]));
+        }
+        if (args.scalarInputCount!=1 || !args.scalarInput || args.structureInputSize || args.scalarOutputCount)
+            return kIOReturnBadArgument;
+        U64 value=args.scalarInput[0];
+        if (selector==7) return status(storage->createList(value,args.structureOutput,args.structureOutputSize,open));
+        if ((selector==1 || selector==8) && !args.structureOutputSize)
+            return status(storage->remove(selector==8,value));
+        return kIOReturnUnsupported;
+    }
+    if (args.scalarOutputCount) return kIOReturnBadArgument;
+    if (!selector) {
+        Result res=Result::Invalid;
+        if (args.structureInput && args.structureInputSize==IntelRequestBytes) {
+            const U32 kind=readReqWord(args.structureInput,0);
+            if (kind==IOSurfaceKind) {
+                auto openSurf=[this](Mapping &map, const SurfaceRequest &req, unsigned char *&dp, U64 &du, U32 &ab) {
+                    return map.openSurface(owner,req,dp,du,ab);
+                };
+                res=storage->allocateSurface(args.structureInput,args.structureInputSize,args.structureOutput,
+                                             args.structureOutputSize,++service->trace,openSurf);
+            } else if (kind==UserPtrBufferKind || kind==UserPtrKind) {
+                auto openUp=[this](Mapping &map, const UserPtrRequest &req, unsigned char *&dp) {
+                    return map.openUserPtr(owner,req,dp);
+                };
+                res=storage->allocateUserPtr(args.structureInput,args.structureInputSize,args.structureOutput,
+                                             args.structureOutputSize,++service->trace,openUp);
+            } else {
+                res=storage->allocate(args.structureInput,args.structureInputSize,args.structureOutput,
+                                      args.structureOutputSize,++service->trace,open);
+            }
+            if (res!=Result::Success) {
+                ++service->allocFails;
+                service->setProperty("NativeLastAllocFailKind",kind,32);
+                service->setProperty("NativeLastAllocFailShape",readReqWord(args.structureInput,0x20),32);
+                service->setProperty("NativeLastAllocFailOpt",readReqWord(args.structureInput,0x24),32);
+                U64 rlen=0; bcopy(static_cast<const unsigned char *>(args.structureInput)+0x58,&rlen,8);
+                service->setProperty("NativeLastAllocFailLen",rlen,64);
+                service->publishCounts();
+            }
+            return status(res);
+        }
+        return status(storage->allocate(args.structureInput,args.structureInputSize,args.structureOutput,
+                                        args.structureOutputSize,++service->trace,open));
+    }
+    if (selector==0x101 && !args.structureInputSize)
+        return status(reply(MemoryInfo{ScratchVA,PoolBytes},args.structureOutput,args.structureOutputSize));
+    return status(call(state,selector,args.structureInput,args.structureInputSize,args.structureOutput,args.structureOutputSize));
+}
+
+#ifndef IGGT_NATIVE_HOST_TEST
+void IOAccelIntelGtUserClient::onVblTimer(OSObject *target, IOTimerEventSource *) {
+    if (auto *self=OSDynamicCast(IOAccelIntelGtUserClient,target)) self->fireVblNow();
+}
+#endif
+
+void IOAccelIntelGtUserClient::fireVblNow() {
+    if (!service || !service->vblGate) return;
+    OSAsyncReference64 refCopy={};
+    U64 cb=0, rc=0;
+    {
+        Guard vguard(service->vblGate);
+        if (!active || !service->online || !hasVblNotify) return;
+        bcopy(vblRef,refCopy,sizeof(refCopy));
+        bzero(vblRef,sizeof(vblRef));
+        cb=vblCallback;
+        rc=vblRefcon;
+        hasVblNotify=false;
+    }
+    U64 now=0, nextVbl=0;
+    clock_get_uptime(&now);
+    clock_interval_to_deadline(7,kMillisecondScale,&nextVbl);
+    if (nextVbl<=now) nextVbl=now+7000000ULL;
+    io_user_reference_t w[6]={
+        cb, rc,
+        U32(now), now>>32,
+        U32(nextVbl), nextVbl>>32
+    };
+    sendAsyncResult64WithOptions(refCopy,kIOReturnSuccess,w,6,kIOUserNotifyOptionCanDrop);
+    releaseAsyncReference64(refCopy);
+    {
+        Guard guard(service->gate);
+        ++service->displayPipeVbls;
+        service->publishCounts();
+    }
+}
+
+bool IntelGtNativeTest::presentDisplayPipeSurface(task_t task, U32 surfaceID) {
+    if (!task || !surfaceID) return false;
+    auto *root=IOSurfaceRoot::root();
+    if (!root) return false;
+    IOSurface *surf=root->lookupSurface(surfaceID,task);
+    if (!surf) return false;
+    const U32 w=U32(surf->getWidth()), h=U32(surf->getHeight());
+    const U32 pitch=U32(surf->getBytesPerRow()), bpp=U32(surf->getBytesPerElement());
+    const U32 alloc=U32(surf->getAllocSize()), planes=surf->getPlaneCount();
+    auto *md=surf->getMemoryDescriptor();
+    if (!w || w>IGGT_FULL_MAX_WIDTH || !h || h>IGGT_FULL_MAX_HEIGHT ||
+        (bpp!=4u && bpp!=8u) || planes>1u || pitch<w*bpp || U64(w)*bpp>IGGT_FULL_PITCH_BYTES ||
+        U64(h)*pitch>alloc || !md || md->getLength()<alloc || Mapping::mdIsPurged(md)) {
+        surf->release();
+        return false;
+    }
+    Guard guard(gate);
+    if (!online || !gt) { surf->release(); return false; }
+    SInt32 slot=-1;
+    IOMemoryDescriptor *arena=acquirePrivateArena(slot);
+    if (!arena) { surf->release(); return false; }
+    auto *buffer=OSDynamicCast(IOBufferMemoryDescriptor,arena);
+    auto *base=buffer ? static_cast<unsigned char *>(buffer->getBytesNoCopy()) : nullptr;
+    bool ok=(base!=nullptr && buffer->getLength()==IGGT_FULL_ARENA_BYTES);
+    if (ok) {
+        if (md->prepare(kIODirectionOut)==kIOReturnSuccess) {
+            const U32 rowBytes=w*bpp;
+            if (pitch==IGGT_FULL_PITCH_BYTES && rowBytes==IGGT_FULL_PITCH_BYTES) {
+                const U64 total=U64(h)*rowBytes;
+                ok=(md->readBytes(0,base+IGGT_FULL_COLOR_OFFSET,total)==total);
+            } else {
+                for (U32 y=0;y<h;++y) {
+                    if (md->readBytes(U64(y)*pitch,base+IGGT_FULL_COLOR_OFFSET+U64(y)*IGGT_FULL_PITCH_BYTES,rowBytes)!=rowBytes) {
+                        ok=false;
+                        break;
+                    }
+                }
+            }
+            md->complete(kIODirectionOut);
+        } else {
+            ok=false;
+        }
+    }
+    if (ok) {
+        U32 scanW=1920u, scanH=1080u;
+        if (gt->scanoutPlaneSize32(&scanW,&scanH)!=kIOReturnSuccess || !scanW || !scanH) {
+            scanW=1920u; scanH=1080u;
+        }
+        const U32 dstW=(w<=scanW) ? w : scanW;
+        const U32 dstH=(h<=scanH) ? h : scanH;
+        bzero(renderReq,sizeof(IgGtFullRenderRequest));
+        renderReq->width=w;
+        renderReq->height=h;
+        renderReq->colorFormat=(bpp==8u) ? IGGT_SURF_FMT_RGBA16_FLOAT : IGGT_SURF_FMT_BGRA8_UNORM;
+        renderReq->loadAction=IGGT_LOAD_ACTION_LOAD;
+        renderReq->flags=IGGT_HIGHRES_FLAG_PRESENT_SCANOUT |
+                         ((w!=dstW || h!=dstH) ? IGGT_HIGHRES_FLAG_PRESENT_LINEAR : 0u);
+        renderReq->presentX=0u;
+        renderReq->presentY=0u;
+        renderReq->presentWidth=dstW;
+        renderReq->presentHeight=dstH;
+        renderReq->drawCount=0u;
+        IgGtFullRenderResponse resp={};
+        ok=(gt->runFullRenderPass(*renderReq,resp,slot,true)==kIOReturnSuccess && resp.presented==1u);
+    }
+    gt->releaseClientArena(slot);
+    arena->release();
+    surf->release();
+    return ok;
+}
+
+IOReturn IOAccelIntelGtUserClient::callDisplayPipe(U32 selector, IOExternalMethodArguments &args) {
+    if (!available()) return kIOReturnNotReady;
+    if (selector==0) {
+        if (args.scalarInputCount!=1 || !args.scalarInput || args.scalarOutputCount!=1 || !args.scalarOutput ||
+            args.structureInputSize || args.structureOutputSize)
+            return kIOReturnBadArgument;
+        if (args.scalarInput[0]!=0u) return kIOReturnBadArgument;
+        pipeIndex=0u;
+        args.scalarOutput[0]=1u; // non-zero acceleratorID
+        return kIOReturnSuccess;
+    }
+    if (selector==1) return kIOReturnUnsupported; // getDisplayModeScaler (verbatim IOAccelDisplayPipe default)
+    if (selector==2) {
+        if (args.scalarInputCount || args.scalarOutputCount || args.structureInputSize || args.structureInputDescriptor)
+            return kIOReturnBadArgument;
+        const U32 outCap=args.structureOutputDescriptor
+            ? U32(args.structureOutputDescriptor->getLength())
+            : args.structureOutputSize;
+        if (!outCap || (!args.structureOutput && !args.structureOutputDescriptor))
+            return kIOReturnBadArgument;
+#ifndef IGGT_NATIVE_HOST_TEST
+        OSDictionary *caps=OSDictionary::withCapacity(2);
+        if (!caps) return kIOReturnNoMemory;
+        caps->setObject("DisplayPipeSupported",kOSBooleanTrue);
+        caps->setObject("TransactionsSupported",kOSBooleanTrue);
+        OSSerialize *s=OSSerialize::withCapacity(outCap);
+        if (!s) { caps->release(); return kIOReturnNoMemory; }
+        IOReturn kr=kIOReturnUnsupported;
+        if (caps->serialize(s)) {
+            const U32 len=s->getLength();
+            if (len<=outCap) {
+                if (args.structureOutputDescriptor) {
+                    auto *md=args.structureOutputDescriptor;
+                    if (md->prepare(kIODirectionInOut)==kIOReturnSuccess) {
+                        const bool wrote=(md->writeBytes(0,s->text(),len)==len);
+                        md->complete(kIODirectionInOut);
+                        if (wrote) {
+                            args.structureOutputDescriptorSize=len;
+                            kr=kIOReturnSuccess;
+                        }
+                    }
+                } else {
+                    bcopy(s->text(),args.structureOutput,len);
+                    args.structureOutputSize=len;
+                    kr=kIOReturnSuccess;
+                }
+            } else {
+                kr=kIOReturnIPCError;
+            }
+        }
+        s->release();
+        caps->release();
+        return kr;
+#else
+        static const char kXml[]="<dict><key>DisplayPipeSupported</key><true/><key>TransactionsSupported</key><true/></dict>";
+        const U32 len=sizeof(kXml);
+        if (len>outCap) return kIOReturnNoResources;
+        if (args.structureOutputDescriptor) {
+            auto *md=args.structureOutputDescriptor;
+            if (md->prepare(kIODirectionInOut)!=kIOReturnSuccess) return kIOReturnIOError;
+            const bool wrote=(md->writeBytes(0,kXml,len)==len);
+            md->complete(kIODirectionInOut);
+            if (!wrote) return kIOReturnIOError;
+            args.structureOutputDescriptorSize=len;
+            return kIOReturnSuccess;
+        }
+        bcopy(kXml,args.structureOutput,len);
+        args.structureOutputSize=len;
+        return kIOReturnSuccess;
+#endif
+    }
+    if (selector==3) {
+        if (!args.asyncWakePort || !args.asyncReference || args.asyncReferenceCount<3 ||
+            !args.structureInput || args.structureInputSize!=0x18u || args.structureOutputSize ||
+            args.scalarInputCount || args.scalarOutputCount)
+            return kIOReturnBadArgument;
+        const auto *in=static_cast<const unsigned char *>(args.structureInput);
+        U64 refcon=0, cb=0;
+        bcopy(in+0,&refcon,8);
+        bcopy(in+8,&cb,8);
+        const U32 notifyType=readWord(in+16);
+        if (notifyType==0u) {
+            {
+                Guard vguard(service->vblGate);
+                if (!active) return kIOReturnNotReady;
+                if (hasVblNotify) {
+                    releaseAsyncReference64(vblRef);
+                    bzero(vblRef,sizeof(vblRef));
+                    hasVblNotify=false;
+                }
+                bcopy(args.asyncReference,vblRef,3*sizeof(vblRef[0]));
+                vblRefcon=refcon;
+                vblCallback=cb;
+                hasVblNotify=true;
+            }
+#ifndef IGGT_NATIVE_HOST_TEST
+            if (vblTimer) vblTimer->setTimeoutMS(7);
+#endif
+            return kIOReturnSuccess;
+        }
+        if (notifyType==1u) {
+            Guard vguard(service->vblGate);
+            if (!active) return kIOReturnNotReady;
+            if (hasTxNotify) {
+                releaseAsyncReference64(txRef);
+                bzero(txRef,sizeof(txRef));
+                hasTxNotify=false;
+            }
+            bcopy(args.asyncReference,txRef,3*sizeof(txRef[0]));
+            hasTxNotify=true;
+            return kIOReturnSuccess;
+        }
+        return kIOReturnBadArgument;
+    }
+    if (selector==4) {
+        if (args.scalarInputCount || args.scalarOutputCount!=1 || !args.scalarOutput ||
+            args.structureInputSize || args.structureOutputSize)
+            return kIOReturnBadArgument;
+        nextTxID=nextTxID ? (nextTxID+1u) : 1u;
+        args.scalarOutput[0]=nextTxID;
+        return kIOReturnSuccess;
+    }
+    if (selector==5 || selector==6 || selector==7 || selector==10 || selector==11)
+        return kIOReturnSuccess; // gamma/CSC tables accepted
+    if (selector==8) {
+        if (args.scalarInputCount || args.scalarOutputCount || !args.structureInput ||
+            args.structureInputSize!=0x118u || args.structureOutputSize)
+            return kIOReturnBadArgument;
+        const auto *in=static_cast<const unsigned char *>(args.structureInput);
+        U64 dirtyBits=0, notifyCookie=0;
+        bcopy(in+0x00,&dirtyBits,8);
+        const U32 txID=readWord(in+0x10);
+        bcopy(in+0x100,&notifyCookie,8);
+        bool presented=false;
+        U32 surfID=0u;
+        if ((dirtyBits & 1u)!=0u) {
+            const U32 surfType=readWord(in+0x18);
+            surfID=readWord(in+0x20);
+            if (surfType==1u && surfID!=0u)
+                presented=service->presentDisplayPipeSurface(owner,surfID);
+        }
+        {
+            Guard guard(service->gate);
+            ++service->displayPipeFlips;
+            if (presented) ++service->displayPipePresented;
+            if (surfID) service->setProperty("NativeDisplayPipeLastSurfID",surfID,32);
+            service->publishCounts();
+        }
+        if (notifyCookie!=0u) {
+            U64 now=0;
+            clock_get_uptime(&now);
+            io_user_reference_t w[11]={};
+            w[0]=notifyCookie;
+            w[1]=(U64(txID)<<32) | 0u; // status=0 (low32), txID (high32)
+            w[3]=now;
+            w[8]=1u; // eventMask bit 0 (completed; required by IOAccelerator.framework trampoline)
+            Guard vguard(service->vblGate);
+            if (active && hasTxNotify)
+                sendAsyncResult64WithOptions(txRef,kIOReturnSuccess,w,11,kIOUserNotifyOptionCanDrop);
+        }
+        return kIOReturnSuccess;
+    }
+    if (selector==9) {
+        if (args.scalarInputCount || args.scalarOutputCount || !args.structureInput ||
+            args.structureInputSize!=0x0cu || args.structureOutputSize)
+            return kIOReturnBadArgument;
+        return kIOReturnSuccess;
+    }
+    if (selector==12) {
+        if (args.scalarInputCount!=2 || args.scalarOutputCount || args.structureInputSize || args.structureOutputSize)
+            return kIOReturnBadArgument;
+        return kIOReturnSuccess;
+    }
+    return kIOReturnUnsupported;
+}
+
+IOReturn IOAccelIntelGtUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *args,
+                                            IOExternalMethodDispatch *, OSObject *, void *) {
+    if (!service || !args || args->structureVariableOutputData)
+        return kIOReturnBadArgument;
+    if (state.type==DisplayPipe) return callDisplayPipe(selector,*args);
+    if (args->structureInputDescriptor || args->structureOutputDescriptor || args->structureOutputDescriptorSize)
+        return kIOReturnBadArgument;
+    const bool allowScalarOut=(state.type==Shared && selector==4 && args->scalarOutputCount==1 && args->scalarOutput);
+    if (args->scalarOutputCount && !allowScalarOut) return kIOReturnBadArgument;
+    if (state.type==IGGT_TRANSLATOR_CLIENT_TYPE) return callTranslator(selector,*args);
+    Guard guard(service->gate);
+    if (!available()) return kIOReturnNotReady;
+    if (state.type==Queue && (!shared || !shared->active || shared->state.id!=state.sharedID)) return kIOReturnNotReady;
+    if (args->asyncWakePort || args->asyncReferenceCount || args->asyncReference) {
+        if (!args->asyncWakePort || !args->asyncReference || args->structureInputSize ||
+            args->structureOutputSize || args->scalarInputCount ||
+            !registerCompletion(state,selector,args->asyncReferenceCount)) return kIOReturnBadArgument;
+        bcopy(args->asyncReference,completion,3*sizeof(completion[0]));
+        return kIOReturnSuccess;
+    }
+    if (state.type==Shared) return callShared(selector,*args);
+    if (args->scalarInputCount) return kIOReturnUnsupported;
+    if (state.type==Queue && selector==1) {
+        if (!state.registered || !args->structureInput || args->structureOutputSize ||
+            args->structureInputSize<sizeof(Submission) || ((args->structureInputSize-8u)%24u)!=0u)
+            return kIOReturnBadArgument;
+        const auto *raw=static_cast<const unsigned char *>(args->structureInput);
+        const U32 flags=readWord(raw), count=readWord(raw+4);
+        if (!count || count>16u || 8u+count*24u!=args->structureInputSize) return kIOReturnBadArgument;
+        for (U32 i=0;i<count;++i) {
+            Submission request={};
+            request.flags=flags;
+            request.count=1u;
+            bcopy(raw+8u+i*24u,&request.commands,24u);
+            const IOReturn kr=submit(request);
+            if (kr!=kIOReturnSuccess) return kr;
+        }
+        return kIOReturnSuccess;
+    }
+    return status(call(state,selector,args->structureInput,args->structureInputSize,
+                       args->structureOutput,args->structureOutputSize));
+}
+
+IOMemoryDescriptor *IntelGtNativeTest::acquirePrivateArena(SInt32 &slot) {
+    slot=-1;
+    IOMemoryDescriptor *arena=gt->acquireClientArena(&slot);
+    if (arena && slot==0) {
+        IOMemoryDescriptor *legacy=arena;
+        arena=gt->acquireClientArena(&slot);
+        gt->releaseClientArena(0);
+        legacy->release();
+    }
+    if (arena && (slot<=0 || slot>=SInt32(IGGT_FULL_MAX_CLIENTS))) {
+        gt->releaseClientArena(slot);
+        arena->release();
+        slot=-1;
+        return nullptr;
+    }
+    return arena;
+}
+
+bool IntelGtNativeTest::translateShader(const IgGtTranslateJob &job, unsigned char *outBin, U32 &outBytes, U32 *outReplyFlags) {
+    outBytes=0;
+    if (outReplyFlags) *outReplyFlags=0u;
+    if (!outBin || !job.gen11Bytes || job.gen11Bytes>IGGT_TRANS_MAX_SHADER_BYTES) return false;
+    U64 hLo=0, hHi=0;
+    hashTranslateJob(job,hLo,hHi);
+
+    Guard tguard(transGate);
+    for (U32 i=0;i<ShaderCache::Slots;++i) {
+        const auto &e=shaderCache->entries[i];
+        if (e.valid && e.hashLo==hLo && e.hashHi==hHi && e.stage==job.stage && e.gen11Bytes==job.gen11Bytes) {
+            bcopy(e.gen12,outBin,e.gen12Bytes);
+            outBytes=e.gen12Bytes;
+            if (outReplyFlags) *outReplyFlags=e.replyFlags;
+            ++cacheHits;
+            return true;
+        }
+    }
+    if (!translator || !mailbox || !online || jobInFlight) return false;
+    const U32 id=++nextJobId ? nextJobId : ++nextJobId;
+    bcopy(&job,&mailbox->job,sizeof(IgGtTranslateJob));
+    mailbox->job.jobId=id;
+    mailbox->reply.jobId=0;
+    mailbox->reply.status=1u;
+    mailbox->reply.gen12Bytes=0;
+    mailbox->reply.reserved=0u;
+    activeJobId=id;
+    jobOutBuf=outBin;
+    jobOutBytes=0;
+    jobReplyFlags=0u;
+    jobStatus=1u;
+    jobPending=true;
+    jobInFlight=true;
+    jobDone=false;
+    IOLockWakeup(transGate,&jobPendingEvent,false);
+
+    U64 deadline=0;
+    clock_interval_to_deadline(3000,kMillisecondScale,&deadline);
+    while (!jobDone && online && translator) {
+        const int wr=IOLockSleepDeadline(transGate,&jobDoneEvent,deadline,THREAD_ABORTSAFE);
+        if (wr!=THREAD_AWAKENED) break;
+    }
+    const bool ok=jobDone && jobStatus==0u && jobOutBytes>=16u && jobOutBytes<=IGGT_TRANS_MAX_SHADER_BYTES;
+    const U32 rFlags=jobReplyFlags;
+    jobPending=false;
+    jobInFlight=false;
+    jobOutBuf=nullptr;
+    if (!ok) return false;
+
+    outBytes=jobOutBytes;
+    if (outReplyFlags) *outReplyFlags=rFlags;
+    ++cacheMisses;
+    auto &slot=shaderCache->entries[shaderCache->nextVictim++ % ShaderCache::Slots];
+    slot.valid=true;
+    slot.hashLo=hLo;
+    slot.hashHi=hHi;
+    slot.stage=job.stage;
+    slot.gen11Bytes=job.gen11Bytes;
+    slot.gen12Bytes=outBytes;
+    slot.replyFlags=rFlags;
+    bcopy(outBin,slot.gen12,outBytes);
+    return true;
+}
+
+bool IntelGtNativeTest::execute(const Storage<Mapping> &pool) {
+    if (work->plan.isNoOp && !work->plan.count) return true;
+    SInt32 slot=-1;
+    IOMemoryDescriptor *arena=acquirePrivateArena(slot);
+    if (!arena) return false;
+    auto *buffer=OSDynamicCast(IOBufferMemoryDescriptor,arena);
+    auto *base=buffer ? static_cast<unsigned char *>(buffer->getBytesNoCopy()) : nullptr;
+    const bool ok=base &&
+        work->runIO(pool,[&](const Transfer &op) {
+            return executeTransferIO(op,pool,base,buffer->getLength(),
+                [&](const IgGtFullComputeRequest &request, IgGtFullComputeResponse &response) {
+                    if (gt->runFullCompute(request,response,slot)!=kIOReturnSuccess) return false;
+                    ++passes;
+                    setProperty("NativeLastPass",response.passIndex,32);
+                    setProperty("NativeLastFence",response.fenceValue,32);
+                    return true;
+                });
+        });
+    gt->releaseClientArena(slot);
+    arena->release();
+    return ok;
+}
+
+bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool) {
+    const auto &plan=*computePlan;
+    if (!plan.valid || !plan.kernelBytes || plan.kernelBytes>IGGT_TRANS_MAX_SHADER_BYTES ||
+        (!plan.bindingCount && !plan.texOut.resID)) return false;
+    const U32 simd = plan.simdWidth ? plan.simdWidth : (plan.simd32 ? 32u : (plan.simd16 ? 16u : 8u));
+    if (simd!=8u && simd!=16u && simd!=32u) return false;
+    if (simd==8u && plan.groupCountY>1u && plan.threadsPerGroup>1u) return false;
+    const bool fold1d=(simd==8u && plan.groupCountY==1u && plan.threadsPerGroup>1u);
+    const U32 dispatchY=fold1d ? plan.threadsPerGroup : plan.groupCountY;
+    const U32 dispatchTpg=fold1d ? 1u : plan.threadsPerGroup;
+    if (!plan.groupCountX || plan.groupCountX>4096u || !dispatchY || dispatchY>256u ||
+        !dispatchTpg || dispatchTpg>32u) return false;
+
+    bzero(scratchJob,sizeof(IgGtTranslateJob));
+    scratchJob->stage=IGGT_TRANS_STAGE_COMPUTE;
+    scratchJob->gen11Bytes=plan.kernelBytes;
+    scratchJob->curbeDwords=plan.curbeDwords;
+    scratchJob->threadsPerGroup=plan.threadsPerGroup;
+    scratchJob->groupCountY=plan.groupCountY;
+    scratchJob->simd16=(simd==32u) ? 2u : ((simd==16u) ? 1u : 0u);
+    scratchJob->reserved[0]=plan.hasLocalPayload ? 1u : 0u;
+    scratchJob->reserved[1]=plan.useRawIndirect ? 1u : 0u;
+    if (plan.hasLocalPayload) {
+        bcopy(plan.localR1,scratchJob->localR1,sizeof(scratchJob->localR1));
+        bcopy(plan.localR2,scratchJob->localR2,sizeof(scratchJob->localR2));
+    }
+    bcopy(plan.curbe,scratchJob->curbe,plan.curbeDwords*sizeof(U32));
+    bcopy(plan.kernel,scratchJob->gen11,plan.kernelBytes);
+
+    U32 gen12Bytes=0;
+    if (!translateShader(*scratchJob,renderCodeBuf,gen12Bytes)) return false;
+
+    SInt32 slot=-1;
+    IOMemoryDescriptor *arena=acquirePrivateArena(slot);
+    if (!arena) return false;
+    auto *buffer=OSDynamicCast(IOBufferMemoryDescriptor,arena);
+    auto *base=buffer ? static_cast<unsigned char *>(buffer->getBytesNoCopy()) : nullptr;
+    bool ok=(base!=nullptr && buffer->getLength()==IGGT_FULL_ARENA_BYTES);
+    U32 maxDataEnd=0;
+    if (ok) {
+        auto *data=base+IGGT_FULL_DATA_OFFSET;
+        for (U32 b=0;b<plan.bindingCount;++b) {
+            const auto &bi=plan.bindings[b];
+            if (bi.arenaOffset+bi.copyBytes>IGGT_FULL_DATA_BYTES) { ok=false; break; }
+            if (bi.isDriverUniform) {
+                U32 dLen=0;
+                const auto *src=pool.driverBytesOf(bi.resID,dLen);
+                if (!src || bi.copyBytes>dLen) { ok=false; break; }
+                bcopy(src,data+bi.arenaOffset,bi.copyBytes);
+            } else {
+                if (!pool.readData(bi.resID,0u,data+bi.arenaOffset,bi.copyBytes)) { ok=false; break; }
+            }
+            if (bi.arenaOffset+bi.copyBytes>maxDataEnd) maxDataEnd=bi.arenaOffset+bi.copyBytes;
+        }
+    }
+    const bool hasTexOut=(plan.texOut.resID!=0u);
+    const bool hasTexIn=(plan.texIn.resID!=0u);
+    const bool hasAnyTex=(hasTexOut || hasTexIn);
+    U32 texOutPitch=0, texInOff=0, texInPitch=0;
+    bool useTexTileY=false;
+    if (ok && hasAnyTex) {
+        const bool outCanTileY=!hasTexOut || (plan.texOut.isTileY && ((plan.texOut.pitch & 127u)==0u) && plan.texOut.pitch<=8192u);
+        const bool inCanTileY=!hasTexIn || (plan.texIn.isTileY && ((plan.texIn.pitch & 127u)==0u) && plan.texIn.pitch<=8192u);
+        useTexTileY=((hasTexOut && plan.texOut.isTileY) || (hasTexIn && plan.texIn.isTileY)) && outCanTileY && inCanTileY;
+        if (hasTexOut) {
+            const auto &to=plan.texOut;
+            texOutPitch=useTexTileY ? to.pitch : ((to.width*to.bpp+63u)&~63u);
+            const U32 outRows=useTexTileY ? ((to.height+31u)&~31u) : to.height;
+            const U32 texBytes=texOutPitch*outRows;
+            if (!pool.sizeOf(to.resID) || texOutPitch>8192u || texBytes>IGGT_FULL_TEX_BYTES) {
+                ok=false;
+            } else if (useTexTileY) {
+                ok=pool.readData(to.resID,0u,base+IGGT_FULL_TEX_OFFSET,texBytes);
+            } else if (to.isTileY) {
+                ok=pool.readTileYToLinear(to.resID,0u,to.pitch,base+IGGT_FULL_TEX_OFFSET,texOutPitch,
+                                          to.width,to.height,to.bpp,externalScratch,ExternalScratchBytes);
+            } else {
+                ok=pool.readRows(to.resID,0u,to.pitch,base+IGGT_FULL_TEX_OFFSET,texOutPitch,to.width*to.bpp,to.height);
+            }
+            texInOff=(texBytes+4095u)&~4095u;
+        }
+        if (ok && hasTexIn) {
+            const auto &ti=plan.texIn;
+            texInPitch=useTexTileY ? ti.pitch : ((ti.width*ti.bpp+63u)&~63u);
+            const U32 inRows=useTexTileY ? ((ti.height+31u)&~31u) : ti.height;
+            const U32 inBytes=texInPitch*inRows;
+            if (!pool.sizeOf(ti.resID) || texInPitch>8192u || texInOff>IGGT_FULL_TEX_BYTES || inBytes>IGGT_FULL_TEX_BYTES-texInOff) {
+                ok=false;
+            } else if (useTexTileY) {
+                ok=pool.readData(ti.resID,0u,base+IGGT_FULL_TEX_OFFSET+texInOff,inBytes);
+            } else if (ti.isTileY) {
+                ok=pool.readTileYToLinear(ti.resID,0u,ti.pitch,base+IGGT_FULL_TEX_OFFSET+texInOff,texInPitch,
+                                          ti.width,ti.height,ti.bpp,externalScratch,ExternalScratchBytes);
+            } else {
+                ok=pool.readRows(ti.resID,0u,ti.pitch,base+IGGT_FULL_TEX_OFFSET+texInOff,texInPitch,ti.width*ti.bpp,ti.height);
+            }
+        }
+    }
+    if (ok) {
+        bcopy(renderCodeBuf,base+IGGT_FULL_CODE_OFFSET+IGGT_FULL_CUSTOM_CODE_MIN,gen12Bytes);
+        const U32 tailAvail=IGGT_FULL_CODE_BYTES-IGGT_FULL_CUSTOM_CODE_MIN-gen12Bytes;
+        const U32 tailPad=(tailAvail>=128u) ? 128u : tailAvail;
+        if (tailPad) bzero(base+IGGT_FULL_CODE_OFFSET+IGGT_FULL_CUSTOM_CODE_MIN+gen12Bytes,tailPad);
+        IgGtFullComputeRequest req={};
+        req.csCodeOffset=IGGT_FULL_CUSTOM_CODE_MIN;
+        req.csCodeBytes=gen12Bytes;
+        req.inBufOffset=0;
+        req.inBufBytes=(maxDataEnd+63u)&~63u;
+        if (!req.inBufBytes) req.inBufBytes=64u;
+        if (req.inBufBytes>IGGT_FULL_DATA_BYTES) req.inBufBytes=IGGT_FULL_DATA_BYTES;
+        req.outBufOffset=0;
+        req.outBufBytes=req.inBufBytes;
+        req.groupCountX=plan.groupCountX;
+        req.groupCountY=dispatchY;
+        req.threadsPerGroup=dispatchTpg;
+        req.flags=IGGT_FULL_FLAG_FLUSH_CODE |
+                  ((simd==16u) ? IGGT_FULL_COMPUTE_SIMD16 : 0u) |
+                  ((simd==32u) ? IGGT_FULL_COMPUTE_SIMD32 : 0u) |
+                  (hasAnyTex ? IGGT_FULL_COMPUTE_BIND_TEX : 0u) |
+                  (useTexTileY ? IGGT_FULL_COMPUTE_TEX_TILEY : 0u) |
+                  (plan.useRawIndirect ? IGGT_FULL_COMPUTE_RAW_INDIRECT : 0u) |
+                  (plan.samplerUnorm ? IGGT_FULL_COMPUTE_SAMPLER_UNORM : 0u) |
+                  (plan.samplerNearest ? IGGT_FULL_COMPUTE_SAMPLER_NEAREST : 0u) |
+                  (plan.samplerBorder ? IGGT_FULL_COMPUTE_SAMPLER_BORDER : 0u);
+        if (plan.useRawIndirect) {
+            if (!plan.indirectBytes || plan.indirectBytes>ComputePlan::MaxIndirectBytes) {
+                ok=false;
+            } else {
+                bcopy(plan.indirectData,base+IGGT_FULL_UNI_OFFSET,plan.indirectBytes);
+                req.indirectDataBytes=plan.indirectBytes;
+                req.curbeReadRegs=plan.iddCurbeReadRegs;
+                req.crossThreadRegs=plan.iddCrossThreadRegs;
+            }
+        }
+        if (hasTexOut) {
+            req.texOffset=0u;
+            req.texWidth=plan.texOut.width;
+            req.texHeight=plan.texOut.height;
+            req.texPitchBytes=texOutPitch;
+            req.texFormat=plan.texOut.genFormat;
+            req.texBti=plan.texOut.bti;
+        }
+        if (hasTexIn) {
+            req.texInOffset=texInOff;
+            req.texInWidth=plan.texIn.width;
+            req.texInHeight=plan.texIn.height;
+            req.texInPitchBytes=texInPitch;
+            req.texInFormat=plan.texIn.genFormat;
+            req.texInBti=plan.texIn.bti;
+        }
+        IgGtFullComputeResponse resp={};
+        ok=(ok && gt->runFullCompute(req,resp,slot)==kIOReturnSuccess &&
+            resp.groupsExecuted==req.groupCountX*req.groupCountY && resp.passIndex && resp.fenceValue);
+        if (ok) {
+            const auto *data=base+IGGT_FULL_DATA_OFFSET;
+            for (U32 b=0;b<plan.bindingCount;++b) {
+                const auto &bi=plan.bindings[b];
+                if (bi.writable && !bi.isDriverUniform) {
+                    if (!pool.writeData(bi.resID,0u,data+bi.arenaOffset,bi.copyBytes)) { ok=false; break; }
+                }
+            }
+            if (ok && hasTexOut && plan.texOut.writable) {
+                const auto &to=plan.texOut;
+                if (useTexTileY) {
+                    const U32 outRows=(to.height+31u)&~31u;
+                    ok=pool.writeData(to.resID,0u,base+IGGT_FULL_TEX_OFFSET,texOutPitch*outRows);
+                } else if (to.isTileY) {
+                    ok=pool.writeLinearToTileY(to.resID,0u,to.pitch,base+IGGT_FULL_TEX_OFFSET,texOutPitch,
+                                               to.width,to.height,to.bpp,externalScratch,ExternalScratchBytes);
+                } else {
+                    ok=pool.writeRows(to.resID,0u,to.pitch,base+IGGT_FULL_TEX_OFFSET,texOutPitch,to.width*to.bpp,to.height);
+                }
+            }
+            if (ok) {
+                ++passes;
+                ++computeShaders;
+                setProperty("NativeLastPass",resp.passIndex,32);
+                setProperty("NativeLastFence",resp.fenceValue,32);
+            }
+        }
+    }
+    gt->releaseClientArena(slot);
+    arena->release();
+    return ok;
+}
+
+bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
+    auto &plan=*renderPlan;
+    if (!plan.valid || !plan.drawCount || plan.drawCount>RenderPlan::MaxDraws) return false;
+
+    constexpr U32 VsBufArenaStart=0x100000u;
+    auto *vsBufArenaOffs=plan.execVsBufOffs;
+    auto *vsA64ArenaOffs=plan.execVsA64Offs;
+    auto *psA64ArenaOffs=plan.execPsA64Offs;
+    auto *psBufArenaOffs=plan.execPsBufOffs;
+    auto *vsCodeOffs=plan.execVsCodeOffs;
+    auto *vsCodeLens=plan.execVsCodeLens;
+    auto *psCodeOffs=plan.execPsCodeOffs;
+    auto *psCodeLens=plan.execPsCodeLens;
+    auto *psReplyFlags=plan.execPsReplyFlags;
+    bzero(vsBufArenaOffs,sizeof(plan.execVsBufOffs));
+    bzero(vsA64ArenaOffs,sizeof(plan.execVsA64Offs));
+    bzero(psA64ArenaOffs,sizeof(plan.execPsA64Offs));
+    bzero(psBufArenaOffs,sizeof(plan.execPsBufOffs));
+    bzero(vsCodeOffs,sizeof(plan.execVsCodeOffs));
+    bzero(vsCodeLens,sizeof(plan.execVsCodeLens));
+    bzero(psCodeOffs,sizeof(plan.execPsCodeOffs));
+    bzero(psCodeLens,sizeof(plan.execPsCodeLens));
+    bzero(psReplyFlags,sizeof(plan.execPsReplyFlags));
+    U32 localCodeCursor=0;
+
+    // Helper: inspect indexed TRISTRIP for Metal primitive restart (0xFFFF U16 / 0xFFFFFFFF U32)
+    // and compute exact unrolled triangle count across restart-delimited runs.
+    auto inspectStrip=[&](const RenderDrawPlan &s, bool &hasRestart, U32 &stripTris) -> bool {
+        hasRestart=false;
+        stripTris=0u;
+        if (s.topology!=5u) return true;
+        if (!s.isIndexed) {
+            stripTris=(s.vertexCount>=3u) ? (s.vertexCount-2u) : 0u;
+            return true;
+        }
+        const U32 idxSz=(s.ibFormat==2u) ? 4u : 2u;
+        const U32 restartVal=(idxSz==4u) ? 0xFFFFFFFFu : 0xFFFFu;
+        const auto *ibBase=pool.bytesOf(s.ibID);
+        const unsigned char *ibPtr=ibBase ? (ibBase+s.ibOffset) : nullptr;
+        if (!ibPtr && !pool.sizeOf(s.ibID)) return false;
+        U32 runLen=0u;
+        for (U32 vi=0u;vi<s.vertexCount;++vi) {
+            const U64 byteOff=U64(s.vertexStart+vi)*idxSz;
+            if (byteOff+idxSz>s.ibBytes) return false;
+            U32 rawIdx=0u;
+            if (idxSz==2u) {
+                unsigned short v16=0u;
+                if (ibPtr) bcopy(ibPtr+byteOff,&v16,2);
+                else if (!pool.readData(s.ibID,U64(s.ibOffset)+byteOff,&v16,2)) return false;
+                rawIdx=v16;
+            } else {
+                if (ibPtr) bcopy(ibPtr+byteOff,&rawIdx,4);
+                else if (!pool.readData(s.ibID,U64(s.ibOffset)+byteOff,&rawIdx,4)) return false;
+            }
+            if (rawIdx==restartVal) { hasRestart=true; runLen=0u; }
+            else { ++runLen; if (runLen>=3u) ++stripTris; }
+        }
+        return true;
+    };
+
+    // Pre-assign per-pass VS/PS buffer offsets & translate all VS/PS shaders BEFORE acquiring the GPU arena.
+    struct StagedA64 { U32 bid, boff, blen, arenaOff; };
+    StagedA64 stagedA64[32]={};
+    U32 stagedA64Cnt=0;
+    auto allocA64Arena=[&](U32 bid, U32 boff, U32 blen, U32 &vsCursor, U32 &outOff) -> bool {
+        if (!bid || !blen) return false;
+        for (U32 k=0;k<stagedA64Cnt;++k) {
+            if (stagedA64[k].bid==bid && stagedA64[k].boff==boff && stagedA64[k].blen==blen) {
+                outOff=stagedA64[k].arenaOff;
+                return true;
+            }
+        }
+        if (vsCursor+blen>IGGT_FULL_DATA_BYTES) return false;
+        outOff=vsCursor;
+        vsCursor=(vsCursor+blen+63u)&~63u;
+        if (stagedA64Cnt<32u) stagedA64[stagedA64Cnt++]={bid,boff,blen,outOff};
+        return true;
+    };
+    U32 vsBufCursor=VsBufArenaStart;
+    for (U32 d=0;d<plan.drawCount;++d) {
+        const auto &src=plan.draws[d];
+        if (src.passStart) { vsBufCursor=VsBufArenaStart; stagedA64Cnt=0; }
+        U32 vsBufVa=0;
+        const U32 e0Grfs=src.hwElemMask ? (src.hwElemMask & 0xFu) : 4u;
+        const bool needHwA64=(src.isHwVertexFetch &&
+                              (src.hwElemCount>=3u ||
+                               (src.hwElemCount==2u && (src.vsConstGrfs==0u || src.vsConstGrfs>2u || e0Grfs!=4u)) ||
+                               (src.hwElemCount==1u && (src.vsConstGrfs==0u || src.vsConstGrfs>2u))));
+        if (needHwA64) {
+            bool hasRestart=false; U32 stripTris=0u;
+            if (!inspectStrip(src,hasRestart,stripTris)) return false;
+            const U32 hwEmitVerts=(src.topology==5u && hasRestart) ? (stripTris*3u) : src.vertexCount;
+            const U32 unpackedBytes=hwEmitVerts*64u;
+            if (!unpackedBytes || vsBufCursor+unpackedBytes>IGGT_FULL_DATA_BYTES) return false;
+            vsBufArenaOffs[d]=vsBufCursor;
+            vsBufVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+vsBufCursor;
+            vsBufCursor=(vsBufCursor+unpackedBytes+63u)&~63u;
+        } else if (src.vsBufID && src.vsBufBytes) {
+            if (!pool.sizeOf(src.vsBufID) || vsBufCursor+src.vsBufBytes>IGGT_FULL_DATA_BYTES) return false;
+            vsBufArenaOffs[d]=vsBufCursor;
+            vsBufVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+vsBufCursor;
+            vsBufCursor=(vsBufCursor+src.vsBufBytes+63u)&~63u;
+        }
+        for (U32 ai=0;ai<src.vsA64Count && ai<RenderDrawPlan::MaxA64Bufs;++ai) {
+            if (!allocA64Arena(src.vsA64BufID[ai],src.vsA64BufOff[ai],src.vsA64BufBytes[ai],
+                               vsBufCursor,vsA64ArenaOffs[d][ai])) return false;
+        }
+        for (U32 ai=0;ai<src.psA64Count && ai<RenderDrawPlan::MaxA64Bufs;++ai) {
+            if (!allocA64Arena(src.psA64BufID[ai],src.psA64BufOff[ai],src.psA64BufBytes[ai],
+                               vsBufCursor,psA64ArenaOffs[d][ai])) return false;
+        }
+        U32 psBufVa[2]={0u,0u};
+        for (U32 pb=0;pb<2u;++pb) {
+            if (src.psBufID[pb] && src.psBufBytes[pb]) {
+                if (vsBufCursor+src.psBufBytes[pb]>IGGT_FULL_DATA_BYTES) return false;
+                psBufArenaOffs[d][pb]=vsBufCursor;
+                psBufVa[pb]=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+vsBufCursor;
+                vsBufCursor=(vsBufCursor+src.psBufBytes[pb]+63u)&~63u;
+            }
+        }
+        // Translate VS
+        bzero(scratchJob,sizeof(IgGtTranslateJob));
+        scratchJob->stage=IGGT_TRANS_STAGE_VS;
+        scratchJob->gen11Bytes=src.vsBytes;
+        scratchJob->constGrfs=src.vsConstGrfs;
+        scratchJob->sbeAttrs=src.sbeAttrs;
+        scratchJob->vsBufBaseVa=vsBufVa;
+        scratchJob->vsBufBti=src.vsBufBti;
+        scratchJob->reserved[0]=(src.isHwVertexFetch ? 1u : 0u) | (src.vsA64Count ? 2u : 0u);
+        scratchJob->reserved[1]=src.hwElemCount;
+        scratchJob->reserved[2]=src.hwElemMask;
+        bcopy(src.vs,scratchJob->gen11,src.vsBytes);
+        U32 vsLen=0;
+        if (localCodeCursor+IGGT_TRANS_MAX_SHADER_BYTES>RenderCodeBufBytes ||
+            !translateShader(*scratchJob,renderCodeBuf+localCodeCursor,vsLen)) return false;
+        vsCodeOffs[d]=localCodeCursor;
+        vsCodeLens[d]=vsLen;
+        localCodeCursor=(localCodeCursor+vsLen+63u)&~63u;
+
+        // Translate PS (pack up to 4 Apple texture BTIs into scratchJob->psTexBti!)
+        bzero(scratchJob,sizeof(IgGtTranslateJob));
+        scratchJob->stage=IGGT_TRANS_STAGE_PS;
+        scratchJob->gen11Bytes=src.psBytes;
+        scratchJob->constGrfs=src.psConstGrfs;
+        scratchJob->sbeAttrs=src.sbeAttrs;
+        U32 packedTexBti=(src.psTexBti & 0xFFu);
+        for (U32 et=0;et<src.psExtraTexCount && et<3u;++et)
+            packedTexBti |= ((src.psExtraTex[et].bti & 0xFFu) << ((et + 1u) * 8u));
+        scratchJob->psTexBti=packedTexBti;
+        scratchJob->reserved[0]=src.psA64Count ? 2u : 0u;
+        scratchJob->reserved[2]=src.psAttrStartGrf;
+        scratchJob->curbeDwords=2u;
+        scratchJob->curbe[0]=psBufVa[0];
+        scratchJob->curbe[1]=psBufVa[1];
+        bcopy(src.ps,scratchJob->gen11,src.psBytes);
+        U32 psLen=0, rFlags=0;
+        if (localCodeCursor+IGGT_TRANS_MAX_SHADER_BYTES>RenderCodeBufBytes ||
+            !translateShader(*scratchJob,renderCodeBuf+localCodeCursor,psLen,&rFlags)) return false;
+        psCodeOffs[d]=localCodeCursor;
+        psCodeLens[d]=psLen;
+        psReplyFlags[d]=rFlags;
+        localCodeCursor=(localCodeCursor+psLen+63u)&~63u;
+    }
+
+    SInt32 slot=-1;
+    IOMemoryDescriptor *arena=acquirePrivateArena(slot);
+    if (!arena) return false;
+    auto *buffer=OSDynamicCast(IOBufferMemoryDescriptor,arena);
+    auto *base=buffer ? static_cast<unsigned char *>(buffer->getBytesNoCopy()) : nullptr;
+    bool ok=(base!=nullptr && buffer->getLength()==IGGT_FULL_ARENA_BYTES);
+
+    // Execute one Stage 4 render pass per consecutive pass group [pStart .. pEnd).
+    for (U32 pStart=0;pStart<plan.drawCount && ok; ) {
+        U32 pEnd=pStart+1u;
+        while (pEnd<plan.drawCount && !plan.draws[pEnd].passStart) ++pEnd;
+        const auto &first=plan.draws[pStart];
+        if (!pool.sizeOf(first.targetID)) { ok=false; break; }
+
+        bzero(renderReq,sizeof(IgGtFullRenderRequest));
+        bool passDepth=false;
+        for (U32 d=pStart;d<pEnd;++d)
+            if (plan.draws[d].hasDepth || plan.draws[d].depthTestEnable || plan.draws[d].depthWriteEnable)
+                passDepth=true;
+        bool useExtTex=false;
+        if (!passDepth) {
+            U64 estTex=0;
+            auto accTex=[&](U32 tw, U32 th, U32 tbppIn) {
+                const U32 tbpp=tbppIn ? tbppIn : 4u;
+                const U32 ap=(tw*tbpp+63u)&~63u;
+                if (tw>IGGT_FULL_MAX_TEX_DIM || th>IGGT_FULL_MAX_TEX_DIM) useExtTex=true;
+                estTex+=(U64(ap)*th+63u)&~63u;
+            };
+            for (U32 d=pStart;d<pEnd;++d) {
+                const auto &s=plan.draws[d];
+                if (s.psTexID) accTex(s.psTexWidth,s.psTexHeight,s.psTexBpp);
+                for (U32 et=0;et<s.psExtraTexCount && et<3u;++et)
+                    accTex(s.psExtraTex[et].width,s.psExtraTex[et].height,s.psExtraTex[et].bpp);
+            }
+            if (estTex>IGGT_FULL_TEX_BYTES) useExtTex=true;
+        }
+        const U32 texArenaOff=useExtTex ? IGGT_FULL_TEX_EXT_OFFSET : IGGT_FULL_TEX_OFFSET;
+        const U32 texArenaCap=useExtTex ? IGGT_FULL_TEX_EXT_BYTES  : IGGT_FULL_TEX_BYTES;
+        const U32 rtBpp=first.targetBpp ? first.targetBpp : 4u;
+        renderReq->width=first.targetWidth;
+        renderReq->height=first.targetHeight;
+        renderReq->colorFormat=first.targetGenFormat;
+        renderReq->loadAction=first.doClear ? IGGT_LOAD_ACTION_CLEAR : IGGT_LOAD_ACTION_LOAD;
+        renderReq->clearColor=first.clearBgra;
+        if (first.doClear && first.hasClearRgba)
+            bcopy(first.clearRgbaBits,renderReq->clearColorRgbaBits,16u);
+        renderReq->clearDepthBits=first.clearDepthBits;
+        renderReq->flags=(first.doClear ? IGGT_FULL_FLAG_GPU_CLEAR : 0u) |
+                         ((first.doClear && first.hasClearRgba) ? IGGT_FULL_FLAG_CLEAR_F32 : 0u) |
+                         (passDepth ? IGGT_RENDER_FLAG_DEPTH_ENABLE : 0u) |
+                         (useExtTex ? IGGT_FULL_FLAG_TEX_EXTENDED : 0u) |
+                         IGGT_FULL_FLAG_READBACK_COLOR | IGGT_FULL_FLAG_FLUSH_CODE;
+        if (!first.doClear) {
+            if (first.targetIsTileY) {
+                if (!pool.readTileYToLinear(first.targetID,0u,first.targetPitch,
+                                            base+IGGT_FULL_COLOR_OFFSET,IGGT_FULL_PITCH_BYTES,
+                                            first.targetWidth,first.targetHeight,rtBpp,
+                                            externalScratch,ExternalScratchBytes)) { ok=false; break; }
+            } else {
+                if (!pool.readRows(first.targetID,0u,first.targetPitch,
+                                   base+IGGT_FULL_COLOR_OFFSET,IGGT_FULL_PITCH_BYTES,
+                                   first.targetWidth*rtBpp,first.targetHeight)) { ok=false; break; }
+            }
+        }
+        U32 codeCursor=IGGT_FULL_CUSTOM_CODE_MIN;
+        U32 texCursor=0;
+        U32 vertCursor=0;
+        U32 maxVsBufEnd=VsBufArenaStart;
+        auto *verts=reinterpret_cast<U32 *>(base+IGGT_FULL_DATA_OFFSET);
+        renderReq->drawCount=pEnd-pStart;
+
+        for (U32 d=pStart;d<pEnd && ok;++d) {
+            const auto &src=plan.draws[d];
+            const U32 localIdx=d-pStart;
+            const U32 vsOff=codeCursor;
+            const U32 vsAligned=(vsCodeLens[d]+63u)&~63u;
+            const U32 psOff=vsOff+vsAligned;
+            const U32 psAligned=(psCodeLens[d]+63u)&~63u;
+            const U32 instCnt=src.instanceCount ? src.instanceCount : 1u;
+            bool hasRestart=false; U32 stripTris=0u;
+            if (!inspectStrip(src,hasRestart,stripTris)) { ok=false; break; }
+            const bool unrollStrip=(src.topology==5u && (instCnt>1u || hasRestart));
+            const U32 perInstVerts=unrollStrip ? (stripTris*3u) : src.vertexCount;
+            const U64 emitted64=U64(perInstVerts)*instCnt;
+            const U32 emittedVerts=(emitted64<=IGGT_FULL_MAX_VERTICES) ? U32(emitted64) : 0u;
+            const U32 outTopo=unrollStrip ? 4u : src.topology;
+            if (!emittedVerts || psOff+psAligned>IGGT_FULL_CODE_BYTES ||
+                vertCursor>IGGT_FULL_MAX_VERTICES || emittedVerts>IGGT_FULL_MAX_VERTICES-vertCursor ||
+                (vertCursor+emittedVerts)*32u>VsBufArenaStart) { ok=false; break; }
+            bcopy(renderCodeBuf+vsCodeOffs[d],base+IGGT_FULL_CODE_OFFSET+vsOff,vsCodeLens[d]);
+            bcopy(renderCodeBuf+psCodeOffs[d],base+IGGT_FULL_CODE_OFFSET+psOff,psCodeLens[d]);
+            codeCursor=psOff+psAligned;
+
+            const unsigned char *ibPtr=nullptr;
+            const U32 restartVal=(src.ibFormat==2u) ? 0xFFFFFFFFu : 0xFFFFu;
+            if (src.isIndexed) {
+                const auto *ibBase=pool.bytesOf(src.ibID);
+                if (ibBase) {
+                    ibPtr=ibBase+src.ibOffset;
+                } else if (!pool.sizeOf(src.ibID)) {
+                    ok=false; break;
+                }
+            }
+            auto fetchRawIndex=[&](U32 vi, U32 &outRaw) -> bool {
+                if (!src.isIndexed) { outRaw=src.vertexStart+vi; return true; }
+                const U32 idxSz=(src.ibFormat==2u) ? 4u : 2u;
+                const U64 byteOff=U64(src.vertexStart+vi)*idxSz;
+                if (byteOff+idxSz>src.ibBytes) return false;
+                if (idxSz==2u) {
+                    unsigned short v16=0;
+                    if (ibPtr) bcopy(ibPtr+byteOff,&v16,2);
+                    else if (!pool.readData(src.ibID,U64(src.ibOffset)+byteOff,&v16,2)) return false;
+                    outRaw=v16;
+                } else {
+                    if (ibPtr) bcopy(ibPtr+byteOff,&outRaw,4);
+                    else if (!pool.readData(src.ibID,U64(src.ibOffset)+byteOff,&outRaw,4)) return false;
+                }
+                return true;
+            };
+            auto applyBaseVertex=[&](U32 rawIdx, U32 &outIdx) -> bool {
+                if (!src.isIndexed) { outIdx=rawIdx; return true; }
+                const int signedIdx=static_cast<int>(rawIdx)+src.baseVertex;
+                if (signedIdx<0) return false;
+                outIdx=static_cast<U32>(signedIdx);
+                return true;
+            };
+
+            const U32 e0Grfs=src.hwElemMask ? (src.hwElemMask & 0xFu) : 4u;
+            const bool useA64=(src.isHwVertexFetch &&
+                               (src.hwElemCount>=3u ||
+                                (src.hwElemCount==2u && (src.vsConstGrfs==0u || src.vsConstGrfs>2u || e0Grfs!=4u)) ||
+                                (src.hwElemCount==1u && (src.vsConstGrfs==0u || src.vsConstGrfs>2u))));
+            auto *a64Out=useA64
+                ? reinterpret_cast<U32 *>(base+IGGT_FULL_DATA_OFFSET+vsBufArenaOffs[d])
+                : nullptr;
+            HwVertexBuf activeVbs[RenderDrawPlan::MaxHwElems]={};
+            const unsigned char *vbPtrs[RenderDrawPlan::MaxHwElems]={};
+            U32 activeVbCount=0u;
+            if (src.isHwVertexFetch) {
+                activeVbCount=(src.hwVbCount>=1u && src.hwVbCount<=RenderDrawPlan::MaxHwElems) ? src.hwVbCount : 1u;
+                if (src.hwVbCount>=1u && src.hwVbCount<=RenderDrawPlan::MaxHwElems) {
+                    bcopy(src.hwVbs,activeVbs,activeVbCount*sizeof(HwVertexBuf));
+                } else {
+                    activeVbs[0]={src.hwVbID,src.hwVbOffset,src.hwVbBytes,src.hwVbStride};
+                }
+                for (U32 vbi=0u;vbi<activeVbCount;++vbi) {
+                    const auto *vbBase=pool.bytesOf(activeVbs[vbi].id);
+                    if (!vbBase && !pool.sizeOf(activeVbs[vbi].id)) { ok=false; break; }
+                    vbPtrs[vbi]=vbBase ? (vbBase+activeVbs[vbi].offset) : nullptr;
+                }
+                if (!ok) break;
+            }
+            auto unpackElemFromVb=[&](U32 idx, const HwVertexElem &el, U32 outBits[4]) -> bool {
+                const U32 vs=(el.vbSlot<activeVbCount) ? el.vbSlot : 0u;
+                const auto &vb=activeVbs[vs];
+                if (!vb.stride || U64(idx+1u)*vb.stride>vb.bytes) return false;
+                unsigned char vtxLocal[256];
+                const unsigned char *vtx=nullptr;
+                if (vbPtrs[vs]) {
+                    vtx=vbPtrs[vs]+U64(idx)*vb.stride;
+                } else {
+                    if (vb.stride>sizeof(vtxLocal) ||
+                        !pool.readData(vb.id,U64(vb.offset)+U64(idx)*vb.stride,vtxLocal,vb.stride))
+                        return false;
+                    vtx=vtxLocal;
+                }
+                return unpackHwElement(vtx,vb.stride,el,outBits);
+            };
+            auto emitOneVertex=[&](U32 outV, U32 idx, U32 inst) -> bool {
+                if (!src.isHwVertexFetch) {
+                    bzero(verts+(vertCursor+outV)*8u,32);
+                    verts[(vertCursor+outV)*8u+0u]=idx;
+                    verts[(vertCursor+outV)*8u+1u]=inst;
+                    verts[(vertCursor+outV)*8u+2u]=src.startInstance;
+                    return true;
+                }
+                if (!useA64) {
+                    U32 e0[4], e1[4]={};
+                    if (!unpackElemFromVb(idx,src.hwElems[0],e0) ||
+                        (src.hwElemCount>=2u && !unpackElemFromVb(idx,src.hwElems[1],e1))) return false;
+                    bcopy(e0,verts+(vertCursor+outV)*8u,16);
+                    bcopy(e1,verts+(vertCursor+outV)*8u+4u,16);
+                    return true;
+                }
+                bzero(verts+(vertCursor+outV)*8u,32);
+                verts[(vertCursor+outV)*8u]=outV;
+                U32 *rec=a64Out+U64(outV)*16u;
+                bzero(rec,64);
+                for (U32 ei=0u;ei<src.hwElemCount;++ei) {
+                    U32 el[4]={};
+                    if (!unpackElemFromVb(idx,src.hwElems[ei],el)) return false;
+                    bcopy(el,rec+ei*4u,16);
+                }
+                return true;
+            };
+
+            U32 outV=0u;
+            for (U32 inst=0u;inst<instCnt && ok;++inst) {
+                if (unrollStrip) {
+                    U32 prev2=0u, prev1=0u, runLen=0u;
+                    for (U32 vi=0u;vi<src.vertexCount && ok;++vi) {
+                        U32 rawIdx=0u, curIdx=0u;
+                        if (!fetchRawIndex(vi,rawIdx)) { ok=false; break; }
+                        if (src.isIndexed && rawIdx==restartVal) { runLen=0u; continue; }
+                        if (!applyBaseVertex(rawIdx,curIdx)) { ok=false; break; }
+                        if (runLen==0u) { prev2=curIdx; runLen=1u; }
+                        else if (runLen==1u) { prev1=curIdx; runLen=2u; }
+                        else {
+                            const bool odd=((runLen & 1u)!=0u);
+                            const U32 tri[3]={odd ? prev1 : prev2, odd ? prev2 : prev1, curIdx};
+                            for (U32 c=0u;c<3u;++c) {
+                                if (!emitOneVertex(outV++,tri[c],inst)) { ok=false; break; }
+                            }
+                            prev2=prev1;
+                            prev1=curIdx;
+                            ++runLen;
+                        }
+                    }
+                } else {
+                    for (U32 vi=0u;vi<src.vertexCount;++vi) {
+                        U32 rawIdx=0u, idx=0u;
+                        if (!fetchRawIndex(vi,rawIdx) || !applyBaseVertex(rawIdx,idx) ||
+                            !emitOneVertex(outV++,idx,inst)) { ok=false; break; }
+                    }
+                }
+            }
+            if (!ok || outV!=emittedVerts) { ok=false; break; }
+            if (src.isHwVertexFetch) {
+                if (useA64) {
+                    const U32 endOff=vsBufArenaOffs[d]+emittedVerts*64u;
+                    if (endOff>maxVsBufEnd) maxVsBufEnd=endOff;
+                }
+            } else if (src.vsBufID && src.vsBufBytes) {
+                if (!pool.readData(src.vsBufID,src.vsBufOffset,
+                                   base+IGGT_FULL_DATA_OFFSET+vsBufArenaOffs[d],src.vsBufBytes)) { ok=false; break; }
+                const U32 endOff=vsBufArenaOffs[d]+src.vsBufBytes;
+                if (endOff>maxVsBufEnd) maxVsBufEnd=endOff;
+            }
+            auto copyA64Buf=[&](U32 bid, U32 boff, U32 arenaOff, U32 blen) -> bool {
+                U32 dLen=0;
+                const auto *dSrc=pool.driverBytesOf(bid,dLen);
+                if (dSrc) {
+                    if (boff>dLen || blen>dLen-boff) return false;
+                    bcopy(dSrc+boff,base+IGGT_FULL_DATA_OFFSET+arenaOff,blen);
+                    return true;
+                }
+                return pool.readData(bid,boff,base+IGGT_FULL_DATA_OFFSET+arenaOff,blen);
+            };
+            for (U32 ai=0;ai<src.vsA64Count && ai<RenderDrawPlan::MaxA64Bufs;++ai) {
+                if (!copyA64Buf(src.vsA64BufID[ai],src.vsA64BufOff[ai],vsA64ArenaOffs[d][ai],src.vsA64BufBytes[ai])) {
+                    ok=false; break;
+                }
+                const U32 endOff=vsA64ArenaOffs[d][ai]+src.vsA64BufBytes[ai];
+                if (endOff>maxVsBufEnd) maxVsBufEnd=endOff;
+            }
+            if (!ok) break;
+            for (U32 ai=0;ai<src.psA64Count && ai<RenderDrawPlan::MaxA64Bufs;++ai) {
+                if (!copyA64Buf(src.psA64BufID[ai],src.psA64BufOff[ai],psA64ArenaOffs[d][ai],src.psA64BufBytes[ai])) {
+                    ok=false; break;
+                }
+                const U32 endOff=psA64ArenaOffs[d][ai]+src.psA64BufBytes[ai];
+                if (endOff>maxVsBufEnd) maxVsBufEnd=endOff;
+            }
+            if (!ok) break;
+            for (U32 pb=0;pb<2u;++pb) {
+                if (src.psBufID[pb] && src.psBufBytes[pb]) {
+                    U32 dLen=0;
+                    const auto *pSrc=pool.driverBytesOf(src.psBufID[pb],dLen);
+                    if (pSrc) {
+                        if (src.psBufOffset[pb]+src.psBufBytes[pb]>dLen) { ok=false; break; }
+                        bcopy(pSrc+src.psBufOffset[pb],base+IGGT_FULL_DATA_OFFSET+psBufArenaOffs[d][pb],src.psBufBytes[pb]);
+                    } else if (!pool.readData(src.psBufID[pb],src.psBufOffset[pb],
+                                              base+IGGT_FULL_DATA_OFFSET+psBufArenaOffs[d][pb],src.psBufBytes[pb])) {
+                        ok=false; break;
+                    }
+                    const U32 endOff=psBufArenaOffs[d][pb]+src.psBufBytes[pb];
+                    if (endOff>maxVsBufEnd) maxVsBufEnd=endOff;
+                }
+            }
+            if (!ok) break;
+
+            auto &dst=renderReq->draws[localIdx];
+            dst.vertexStart=vertCursor;
+            dst.vertexCount=emittedVerts;
+            dst.topology=outTopo;
+            dst.cullMode=src.cullMode;
+            dst.frontWinding=src.frontWinding;
+            dst.fillMode=src.fillMode;
+            dst.depthTestEnable=src.depthTestEnable ? 1u : 0u;
+            dst.depthWriteEnable=src.depthWriteEnable ? 1u : 0u;
+            dst.depthCompareOp=src.depthCompareOp;
+            dst.blendEnable=src.blendEnable ? 1u : 0u;
+            dst.srcColorFactor=src.srcColorFactor;
+            dst.dstColorFactor=src.dstColorFactor;
+            dst.colorBlendOp=src.colorBlendOp;
+            dst.srcAlphaFactor=src.srcAlphaFactor;
+            dst.dstAlphaFactor=src.dstAlphaFactor;
+            dst.alphaBlendOp=src.alphaBlendOp;
+            dst.colorWriteDisableMask=src.colorWriteDisableMask;
+            dst.customViewport=src.customViewport ? 1u : 0u;
+            dst.vpOriginX=src.vpOriginX;
+            dst.vpOriginY=src.vpOriginY;
+            dst.vpWidth=src.vpWidth;
+            dst.vpHeight=src.vpHeight;
+            dst.vpMinDepthBits=src.vpMinDepthBits;
+            dst.vpMaxDepthBits=src.vpMaxDepthBits;
+            dst.scissorEnable=src.scissorEnable ? 1u : 0u;
+            dst.scissorMinX=src.scissorMinX;
+            dst.scissorMinY=src.scissorMinY;
+            dst.scissorMaxX=src.scissorMaxX;
+            dst.scissorMaxY=src.scissorMaxY;
+            dst.drawFlags=IGGT_FULL_DRAW_CUSTOM_VS | IGGT_FULL_DRAW_CUSTOM_PS |
+                          ((psReplyFlags[d] & IGGT_TRANS_REPLY_FLAG_RT_READ) ? IGGT_FULL_DRAW_RT_READ : 0u);
+            dst.vsCodeOffset=vsOff;
+            dst.vsCodeBytes=vsCodeLens[d];
+            dst.psCodeOffset=psOff;
+            dst.psCodeBytes=psCodeLens[d];
+            if (src.vsConstGrfs) {
+                U32 vsConstRebased[64]={};
+                bcopy(src.vsConstBits,vsConstRebased,sizeof(vsConstRebased));
+                for (U32 ai=0;ai<src.vsA64Count && ai<RenderDrawPlan::MaxA64Bufs;++ai) {
+                    const U32 q=src.vsA64ConstQ[ai];
+                    if (q*2u+1u>=64u) continue;
+                    const U64 origVa=U64(vsConstRebased[q*2u]) | (U64(vsConstRebased[q*2u+1u])<<32);
+                    const U64 baseClientVa=pool.vaOf(src.vsA64BufID[ai])+src.vsA64BufOff[ai];
+                    const U32 relOff=(origVa>=baseClientVa) ? U32(origVa-baseClientVa) : 0u;
+                    const U32 newVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+vsA64ArenaOffs[d][ai]+relOff;
+                    vsConstRebased[q*2u]=newVa;
+                    vsConstRebased[q*2u+1u]=0u;
+                }
+                bcopy(vsConstRebased,dst.vsMvpBits,64);
+                dst.vsConstGrfs=src.vsConstGrfs;
+                if (src.vsConstGrfs>2u) {
+                    bcopy(vsConstRebased+16,dst.vsParamsBits,64);
+                    dst.drawFlags|=IGGT_FULL_DRAW_VS_EXTRA_UNIFORMS;
+                }
+                if (src.vsConstGrfs>4u) {
+                    bcopy(vsConstRebased+32,dst.vsParamsExtBits,sizeof(dst.vsParamsExtBits));
+                }
+            }
+            dst.sbeAttrs=src.sbeAttrs;
+            if (src.psConstGrfs) {
+                U32 psConstRebased[128]={};
+                bcopy(src.psConstBits,psConstRebased,sizeof(psConstRebased));
+                for (U32 ai=0;ai<src.psA64Count && ai<RenderDrawPlan::MaxA64Bufs;++ai) {
+                    const U32 q=src.psA64ConstQ[ai];
+                    if (q*2u+1u>=128u) continue;
+                    const U64 origVa=U64(psConstRebased[q*2u]) | (U64(psConstRebased[q*2u+1u])<<32);
+                    const U64 baseClientVa=pool.vaOf(src.psA64BufID[ai])+src.psA64BufOff[ai];
+                    const U32 relOff=(origVa>=baseClientVa) ? U32(origVa-baseClientVa) : 0u;
+                    const U32 newVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+psA64ArenaOffs[d][ai]+relOff;
+                    psConstRebased[q*2u]=newVa;
+                    psConstRebased[q*2u+1u]=0u;
+                }
+                bcopy(psConstRebased,dst.psParamsBits,64);
+                dst.drawFlags|=IGGT_FULL_DRAW_PS_PUSH_CONSTANTS;
+                dst.psConstGrfs=src.psConstGrfs;
+                if (src.psConstGrfs>2u) {
+                    bcopy(psConstRebased+16,dst.psParamsExtraBits,64);
+                    dst.drawFlags|=IGGT_FULL_DRAW_PS_EXTRA_CONSTANTS;
+                }
+                if (src.psConstGrfs>4u) {
+                    bcopy(psConstRebased+32,dst.psParamsExtBits,sizeof(dst.psParamsExtBits));
+                }
+            }
+            auto stageTex=[&](U32 tid, U32 toff, U32 tw, U32 th, U32 tpitch, U32 tbppIn, U32 tfmt, bool tTileY,
+                              U32 &outOff, U32 &outW, U32 &outH, U32 &outPitch, U32 &outFmt) -> bool {
+                const U32 txLen=pool.sizeOf(tid);
+                const U32 tbpp=tbppIn ? tbppIn : 4u;
+                const U64 srcNeeded=tTileY
+                    ? U64((th+31u)&~31u)*tpitch
+                    : (U64(th-1u)*tpitch+U64(tw)*tbpp);
+                if (!txLen || toff>=txLen || srcNeeded>txLen-toff) return false;
+                const U32 maxDimW=useExtTex ? IGGT_FULL_MAX_WIDTH : IGGT_FULL_MAX_TEX_DIM;
+                const U32 maxDimH=useExtTex ? IGGT_FULL_MAX_HEIGHT : IGGT_FULL_MAX_TEX_DIM;
+                const U32 texRem=(texCursor<=texArenaCap) ? (texArenaCap-texCursor) : 0u;
+                U32 ds=1u;
+                while (((tw+ds-1u)/ds)>maxDimW || ((th+ds-1u)/ds)>maxDimH ||
+                       (((((tw+ds-1u)/ds)*tbpp+63u)&~63u)>16384u) ||
+                       (U64(((((tw+ds-1u)/ds)*tbpp+63u)&~63u))*((th+ds-1u)/ds)>texRem)) {
+                    if (ds>=8u) break;
+                    ds*=2u;
+                }
+                const U32 dstW=(tw+ds-1u)/ds;
+                const U32 dstH=(th+ds-1u)/ds;
+                const U32 alignedPitch=(dstW*tbpp+63u)&~63u;
+                const U64 texBytes=U64(alignedPitch)*dstH;
+                if (!dstW || !dstH || dstW>maxDimW || dstH>maxDimH || alignedPitch>16384u ||
+                    texCursor>texArenaCap || texBytes>texArenaCap-texCursor) return false;
+                auto *dstTex=base+texArenaOff+texCursor;
+                if (tTileY) {
+                    if (ds==1u) {
+                        if (!pool.readTileYToLinear(tid,toff,tpitch,dstTex,alignedPitch,dstW,dstH,tbpp,
+                                                    externalScratch,ExternalScratchBytes)) return false;
+                    } else {
+                        if (!pool.readTileYDownsampled(tid,toff,tpitch,tw,th,ds,tbpp,
+                                                       dstTex,alignedPitch,dstW,dstH,
+                                                       externalScratch,ExternalScratchBytes)) return false;
+                    }
+                } else if (ds==1u) {
+                    if (!pool.readRows(tid,toff,tpitch,dstTex,alignedPitch,dstW*tbpp,dstH)) return false;
+                } else {
+                    if (!pool.readDownsampledRows(tid,toff,tpitch,tw,th,ds,tbpp,
+                                                  dstTex,alignedPitch,dstW,dstH,
+                                                  externalScratch,ExternalScratchBytes)) return false;
+                }
+                outOff=texCursor; outW=dstW; outH=dstH; outPitch=alignedPitch; outFmt=tfmt;
+                texCursor=(texCursor+U32(texBytes)+63u)&~63u;
+                return true;
+            };
+            if (src.psTexID) {
+                if (!stageTex(src.psTexID,src.psTexOffset,src.psTexWidth,src.psTexHeight,src.psTexPitch,
+                              src.psTexBpp,src.psTexGenFormat,src.psTexIsTileY,
+                              dst.texOffset,dst.texWidth,dst.texHeight,dst.texPitchBytes,dst.texFormat)) {
+                    ok=false; break;
+                }
+                dst.drawFlags|=IGGT_FULL_DRAW_USE_TEX;
+                dst.samplerFilter=src.samplerFilter;
+                dst.samplerAddrMode=src.samplerAddrMode;
+            }
+            for (U32 et=0;et<src.psExtraTexCount && et<3u;++et) {
+                const auto &ex=src.psExtraTex[et];
+                auto &dex=dst.extraTex[et];
+                if (!stageTex(ex.id,ex.offset,ex.width,ex.height,ex.pitch,ex.bpp,ex.genFormat,ex.isTileY,
+                              dex.texOffset,dex.texWidth,dex.texHeight,dex.texPitchBytes,dex.texFormat)) {
+                    ok=false; break;
+                }
+                dex.enabled=1u;
+                dex.samplerFilter=ex.samplerFilter;
+                dex.samplerAddrMode=ex.samplerAddrMode;
+            }
+            if (!ok) break;
+            vertCursor+=emittedVerts;
+        }
+        renderReq->flushVertBytes=(maxVsBufEnd>VsBufArenaStart)
+            ? ((maxVsBufEnd+31u)&~31u)
+            : (((vertCursor*32u)+31u)&~31u);
+        if (texCursor) {
+            renderReq->flags|=IGGT_FULL_FLAG_FLUSH_TEX;
+            renderReq->flushTexOffset=0;
+            renderReq->flushTexBytes=texCursor;
+        }
+        renderReq->flushCodeOffset=IGGT_FULL_CUSTOM_CODE_MIN;
+        renderReq->flushCodeBytes=codeCursor-IGGT_FULL_CUSTOM_CODE_MIN;
+        IgGtFullRenderResponse resp={};
+        if (ok) {
+            ok=(gt->runFullRenderPass(*renderReq,resp,slot,false)==kIOReturnSuccess &&
+                resp.width==first.targetWidth && resp.height==first.targetHeight);
+            if (ok) {
+                if (first.targetIsTileY) {
+                    ok=pool.writeLinearToTileY(first.targetID,0u,first.targetPitch,
+                                               base+IGGT_FULL_COLOR_OFFSET,IGGT_FULL_PITCH_BYTES,
+                                               first.targetWidth,first.targetHeight,rtBpp,
+                                               externalScratch,ExternalScratchBytes);
+                } else {
+                    ok=pool.writeRows(first.targetID,0u,first.targetPitch,
+                                      base+IGGT_FULL_COLOR_OFFSET,IGGT_FULL_PITCH_BYTES,
+                                      first.targetWidth*rtBpp,first.targetHeight);
+                }
+                if (ok) {
+                    ++passes;
+                    ++render3DPasses;
+                    setProperty("NativeLastPass",resp.passIndex,32);
+                    setProperty("NativeLastFence",resp.fenceValue,32);
+                }
+            }
+        }
+        pStart=pEnd;
+    }
+    gt->releaseClientArena(slot);
+    arena->release();
+    return ok;
+}
+
+IOReturn IOAccelIntelGtUserClient::submit(const Submission &request) {
+    enum { ModeNone, ModeBlit, ModeCompute, ModeRender } mode=ModeNone;
+    if (service->work->prepare(request,*shared->storage)) mode=ModeBlit;
+    else if (planCompute(request,*shared->storage,*service->computePlan)) mode=ModeCompute;
+    else if (planRender(request,*shared->storage,*service->renderPlan)) mode=ModeRender;
+    else {
+        ++service->submitRejects;
+        service->setProperty("NativeLastRejectFlags",request.flags,32);
+        service->setProperty("NativeLastRejectCmd",request.commands,32);
+        service->setProperty("NativeLastRejectSeg",request.segments,32);
+        service->publishCounts();
+        return kIOReturnUnsupported;
+    }
+
+    U64 start=0,end=0;
+    clock_get_uptime(&start);
+    bool ok=false;
+    if (mode==ModeBlit) ok=service->execute(*shared->storage);
+    else if (mode==ModeCompute) ok=service->executeCompute(*shared->storage);
+    else ok=service->executeRender(*shared->storage);
+    if (!ok) {
+        ++service->execFails;
+        service->setProperty("NativeLastExecFailMode",U32(mode),32);
+        service->publishCounts();
+        return kIOReturnIOError;
+    }
+    clock_get_uptime(&end);
+    ++service->submissions;
+    for (unsigned i=0;i<2;++i) {
+        Notification message(i ? request.completed : request.scheduled,start,end);
+        io_user_reference_t args[7];
+        for (unsigned k=0;k<7;++k) args[k]=message.words[k];
+        const auto result=sendAsyncResult64WithOptions(completion,kIOReturnSuccess,args,7,kIOUserNotifyOptionCanDrop);
+        if (result!=kIOReturnSuccess) {
+            service->publishCounts();
+            return result;
+        }
+        ++service->notifications;
+    }
+    service->publishCounts();
+    return kIOReturnSuccess;
+}

@@ -429,7 +429,7 @@ def decompile_blocks(image, plan, output):
     return checked
 
 
-def build_index(image, original, recovery, supplemental, plan, output):
+def build_index(image, original, recovery, supplemental, plan, output, additional=()):
     """Store physical instructions once, with one or more references to each listing."""
     raw = image.read_bytes()
     digest = sha256(raw).hexdigest()
@@ -452,8 +452,11 @@ def build_index(image, original, recovery, supplemental, plan, output):
         ''')
         seen = bytearray(len(raw))
         counts = defaultdict(int)
-        for source, path, scope in [('original', original, 'all-functions'),
-                                    ('recovery', recovery, 'selected'), ('supplement', supplemental, 'selected')]:
+        sources = [('original', original, 'all-functions'), ('recovery', recovery, 'selected'),
+                   ('supplement', supplemental, 'selected'), *additional]
+        for source, path, scope in sources:
+            if path is None:
+                continue
             for rec in read_map(path, digest, scope):
                 code = rec.get('code', [])
                 listing = db.execute('INSERT INTO listing VALUES(NULL,?,?,?,?,?)',
@@ -508,10 +511,25 @@ def build_index(image, original, recovery, supplemental, plan, output):
         db.execute('CREATE INDEX by_pc ON reference(pc)')
         db.execute('CREATE INDEX by_entry ON listing(entry)')
         db.execute('CREATE INDEX by_pad ON exception(pad)')
+        if 'cleanup_paths' in plan:
+            db.execute('CREATE TABLE cleanup(pad INTEGER PRIMARY KEY, detail TEXT)')
+            db.executemany('INSERT INTO cleanup VALUES(?,?)',
+                           ((int(pad), json.dumps(path)) for pad, path in plan['cleanup_paths'].items()))
+            db.execute('CREATE TABLE fragment(lo INTEGER PRIMARY KEY, hi INTEGER, detail TEXT)')
+            db.executemany('INSERT INTO fragment VALUES(?,?,?)',
+                           ((b['entry'], b['end'], json.dumps({k: v for k, v in b.items() if k != 'pads'}))
+                            for b in plan['blocks']))
         linked, = db.execute("SELECT count(DISTINCT pc) FROM reference WHERE lines != '[]'").fetchone()
         result = dict(sha256=digest, architecture=arch, sections=regions, text=plan['totals'],
                       instruction_bytes=seen.count(1), instructions=sum(counts.values()),
                       linked=linked, unlinked=sum(counts.values()) - linked, effects=counts)
+        if 'cleanup_paths' in plan:
+            orphaned, = db.execute('''SELECT count(*) FROM instruction i WHERE NOT EXISTS
+                    (SELECT 1 FROM reference r JOIN listing l ON r.listing=l.id
+                     WHERE r.pc=i.pc AND l.error IS NULL AND l.code != '[]')''').fetchone()
+            result['no_listing'] = orphaned
+            if orphaned or counts.get('failed', 0):
+                raise ValueError(f'{orphaned} instructions without a listing, {counts.get("failed", 0)} lift errors')
         db.execute('INSERT INTO summary VALUES(?)', (json.dumps(result),))
         db.commit()
         return result
@@ -570,6 +588,17 @@ def lookup(index, address):
         effect = implicit_effect(asm)
         if effect:
             hit['architectural_effect'] = effect
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='callsite'").fetchone():
+            external = db.execute('SELECT detail FROM callsite JOIN stub USING(target) WHERE pc=?', (pc,)).fetchone()
+            if external:
+                hit['external'] = json.loads(external[0])
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cleanup'").fetchone():
+            fragment = db.execute('SELECT detail FROM fragment WHERE lo<=? AND hi>?', (pc, pc)).fetchone()
+            if fragment:
+                hit['fragment'] = json.loads(fragment[0])
+            cleanup = db.execute('SELECT detail FROM cleanup WHERE pad=?', (pc,)).fetchone()
+            if cleanup:
+                hit['cleanup'] = json.loads(cleanup[0])
         return hit
     finally:
         db.close()

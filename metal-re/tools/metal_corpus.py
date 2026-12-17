@@ -140,7 +140,7 @@ def index_image(db, directory, label, key, image, files):
     return dict(image=key, architecture=arch, totals=totals, files=hashes)
 
 
-def catalog(inputs, output, directories, prior=None):
+def catalog(inputs, output, directories, prior=None, indexed=()):
     """Join a complete set by image digest. Each image must have one active export."""
     images = inventory(inputs)
     sources = {}
@@ -153,6 +153,16 @@ def catalog(inputs, output, directories, prior=None):
             if item['image'] in sources or json.loads((folder/'summary.json').read_bytes()) != item:
                 raise ValueError(f'invalid previous export for {name}')
             sources[item['image']] = folder, files
+    for folder in indexed:
+        evidence = json.loads((folder/'evidence.json').read_bytes())
+        summary = json.loads((folder/'summary.json').read_bytes())
+        key = summary['image']
+        if (key in sources or evidence.get('sha256') != key or evidence.get('export') != summary or
+                evidence.get('no_listing', 1) != 0):
+            raise ValueError(f'duplicate or incomplete indexed export for {folder.name}')
+        files = {name: digest(folder/name)
+                 for name in ('functions.tsv', 'pseudocode.c', 'summary.json', 'evidence.json')}
+        sources[key] = folder, files
     for folder in directories:
         report = json.loads((folder/'maps.json').read_bytes())
         key = report['image']
@@ -223,6 +233,7 @@ if __name__ == '__main__':
     build.add_argument('output', type=Path)
     build.add_argument('directories', nargs='*', type=Path)
     build.add_argument('--prior', type=Path)
+    build.add_argument('--indexed', nargs='*', default=(), type=Path)
     find = commands.add_parser('lookup')
     find.set_defaults(run=lookup)
     find.add_argument('index', type=Path)

@@ -1,0 +1,21 @@
+{
+ "image": "/System/Library/PrivateFrameworks/MTLCompiler.framework/Versions/32024/Libraries/libMTLCompilerHelper.dylib",
+ "base": 140720546930688,
+ "scheme": "<sharedRegionStart base=0x7ff800000000>",
+ "stats": {
+  "classes": 0,
+  "class_fail": 0,
+  "methods": 0,
+  "method_fail": 0,
+  "protocols": 0,
+  "protocol_fail": 0,
+  "ivars": 0,
+  "ivar_fail": 0,
+  "properties": 0,
+  "categories": 0,
+  "selrefs": 0
+ },
+ "classes": [],
+ "protocols": [],
+ "categories": []
+}

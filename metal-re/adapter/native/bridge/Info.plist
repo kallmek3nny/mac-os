@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleExecutable</key><string>IntelGtNativeAccelerator</string>
+    <key>CFBundleIdentifier</key><string>local.nv3050.IntelGtNativeAccelerator</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleName</key><string>IntelGtNativeAccelerator</string>
+    <key>CFBundlePackageType</key><string>KEXT</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleVersion</key><string>0.1.0</string>
+    <key>OSBundleLibraries</key>
+    <dict>
+        <key>com.apple.AppleGraphicsDeviceControl</key><string>1.0</string>
+        <key>com.apple.iokit.IOGraphicsFamily</key><string>600</string>
+        <key>com.apple.kpi.iokit</key><string>19.0</string>
+        <key>com.apple.kpi.libkern</key><string>19.0</string>
+    </dict>
+    <key>IOKitPersonalities</key>
+    <dict>
+        <key>IntelGtNativeAccelerator</key>
+        <dict>
+            <key>CFBundleIdentifier</key><string>local.nv3050.IntelGtNativeAccelerator</string>
+            <key>IOClass</key><string>IntelGtNativeAccelerator</string>
+            <key>IOProviderClass</key><string>IntelGtNativeTest</string>
+            <key>IOMatchCategory</key><string>IOAccelerator</string>
+            <key>MetalPluginName</key><string>AppleIntelICLGraphicsMTLDriver</string>
+            <key>MetalPluginClassName</key><string>MTLIGAccelDevice</string>
+            <key>IOGLBundleName</key><string>AppleIntelICLGraphicsGLDriver</string>
+            <key>IOVARendererID</key><integer>17301632</integer>
+            <key>VRAM,totalMB</key><integer>1536</integer>
+            <key>IOPropertyMatch</key>
+            <dict>
+                <key>IntelGtNativeTestABI</key><integer>1</integer>
+            </dict>
+        </dict>
+    </dict>
+</dict>
+</plist>

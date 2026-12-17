@@ -1,0 +1,1195 @@
+[
+ {
+  "entry": "com.apple.iokit.IOGPUFamily",
+  "fixup_mode": "chained",
+  "collection_base": "0x0",
+  "candidates": 7,
+  "tables": {
+   "__ZZN15IOGPUSurfaceMTL14externalMethodEjP25IOExternalMethodArgumentsP24IOExternalMethodDispatchP8OSObjectPvE19newResourceDispatch": {
+    "address": "0x149d0f80",
+    "layout": "dispatch",
+    "stride": 24,
+    "entries": 1,
+    "decoded": 1,
+    "failures": 0,
+    "selectors": [
+     {
+      "selector": 0,
+      "handler": "IOGPUSurfaceMTL::s_set_shape(IOGPUSurfaceMTL*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1499b950",
+      "scalar_input_count": 2,
+      "structure_input_size": 4294967295,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     }
+    ]
+   },
+   "__ZZN25IOGPUMemoryInfoUserClient14externalMethodEjP25IOExternalMethodArgumentsP24IOExternalMethodDispatchP8OSObjectPvE15gather_dispatch": {
+    "address": "0x149d77b0",
+    "layout": "dispatch",
+    "stride": 24,
+    "entries": 3,
+    "decoded": 3,
+    "failures": 0,
+    "selectors": [
+     {
+      "selector": 0,
+      "handler": "IOGPUMemoryInfoUserClient::s_gather_memory_data(OSObject*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x149bf7a6",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 1,
+      "structure_output_size": 4294967295
+     },
+     {
+      "selector": 1,
+      "handler": "IOGPUMemoryInfoUserClient::s_gather_memory_data_totals(OSObject*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x149bf88a",
+      "scalar_input_count": 0,
+      "structure_input_size": 4294967295,
+      "scalar_output_count": 0,
+      "structure_output_size": 112
+     },
+     {
+      "selector": 2,
+      "handler": "IOGPUMemoryInfoUserClient::s_purge_all_vid_memory(OSObject*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x149bf8f0",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     }
+    ]
+   },
+   "__ZN15IOGPUSurfaceMTL20sSignalEventDispatchE": {
+    "address": "0x149d0bd0",
+    "layout": "dispatch",
+    "stride": 24,
+    "entries": 1,
+    "decoded": 1,
+    "failures": 0,
+    "selectors": [
+     {
+      "selector": 0,
+      "handler": "IOGPUSurfaceMTL::s_signal_shared_event(IOGPUSurfaceMTL*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1499a85c",
+      "scalar_input_count": 3,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     }
+    ]
+   },
+   "__ZN21IOGPUDeviceUserClient14sDeviceMethodsE": {
+    "address": "0x149cf240",
+    "layout": "dispatch",
+    "stride": 24,
+    "entries": 60,
+    "decoded": 57,
+    "failures": 0,
+    "selectors": [
+     {
+      "selector": 0,
+      "handler": "IOGPUDeviceUserClient::s_get_config(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998258",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 64
+     },
+     {
+      "selector": 1,
+      "handler": "IOGPUDeviceUserClient::s_get_name(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998320",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 64
+     },
+     {
+      "selector": 2,
+      "handler": "IOGPUDeviceUserClient::s_get_event_machine(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998348",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 536
+     },
+     {
+      "selector": 3,
+      "handler": "IOGPUDeviceUserClient::s_get_surface_info(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x149983ea",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 16
+     },
+     {
+      "selector": 4,
+      "handler": "IOGPUDeviceUserClient::s_get_current_trace_filter(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998406",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 8
+     },
+     {
+      "selector": 5,
+      "handler": "IOGPUDeviceUserClient::s_get_device_info(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1499842e",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 32
+     },
+     {
+      "selector": 6,
+      "handler": "IOGPUDeviceUserClient::s_get_next_gid_group(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x149984ee",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 16
+     },
+     {
+      "selector": 7,
+      "handler": "IOGPUDeviceUserClient::s_set_api_property(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998534",
+      "scalar_input_count": 0,
+      "structure_input_size": 16,
+      "scalar_output_count": 0,
+      "structure_output_size": 4294967295
+     },
+     {
+      "selector": 8,
+      "handler": "IOGPUDeviceUserClient::s_new_command_queue(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x149985aa",
+      "scalar_input_count": 0,
+      "structure_input_size": 1032,
+      "scalar_output_count": 0,
+      "structure_output_size": 16
+     },
+     {
+      "selector": 9,
+      "handler": "IOGPUDeviceUserClient::s_delete_command_queue(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x149987c0",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 10,
+      "handler": "IOGPUDeviceUserClient::s_new_resource(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998838",
+      "scalar_input_count": 0,
+      "structure_input_size": 4294967295,
+      "scalar_output_count": 0,
+      "structure_output_size": 4294967295
+     },
+     {
+      "selector": 11,
+      "handler": "IOGPUDeviceUserClient::s_delete_resource(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998964",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 12,
+      "handler": "IOGPUDeviceUserClient::s_finish_object_event(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1499897c",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 13,
+      "handler": "IOGPUDeviceUserClient::s_set_resource_purgeable(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998996",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 1,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 15,
+      "handler": "IOGPUDeviceUserClient::s_create_shmem(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x149989b4",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 16
+     },
+     {
+      "selector": 16,
+      "handler": "IOGPUDeviceUserClient::s_destroy_shmem(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x149989da",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 17,
+      "handler": "IOGPUDeviceUserClient::s_create_notificationqueue(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x149989f2",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 16
+     },
+     {
+      "selector": 18,
+      "handler": "IOGPUDeviceUserClient::s_destroy_notificationqueue(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998a10",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 19,
+      "handler": "IOGPUDeviceUserClient::s_get_shared_info(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998a28",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 8
+     },
+     {
+      "selector": 22,
+      "handler": "IOGPUDeviceUserClient::s_create_mtlfence(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998a3e",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 4
+     },
+     {
+      "selector": 23,
+      "handler": "IOGPUDeviceUserClient::s_destroy_mtlfence(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998a54",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 24,
+      "handler": "IOGPUDeviceUserClient::s_create_mtlevent(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998a6c",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 24
+     },
+     {
+      "selector": 25,
+      "handler": "IOGPUDeviceUserClient::s_destroy_mtlevent(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998a88",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 26,
+      "handler": "IOGPUDeviceUserClient::s_get_memory_data(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998aa0",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 48
+     },
+     {
+      "selector": 27,
+      "handler": "IOGPUDeviceUserClient::s_unsupported(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998ab6",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 4294967295
+     },
+     {
+      "selector": 28,
+      "handler": "IOGPUDeviceUserClient::s_get_allocated_size(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998ac2",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 1,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 29,
+      "handler": "IOGPUDeviceUserClient::s_set_notification_queue(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998ad8",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 30,
+      "handler": "IOGPUDeviceUserClient::s_submit_command_buffers(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998b5e",
+      "scalar_input_count": 4,
+      "structure_input_size": 4294967295,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 31,
+      "handler": "IOGPUDeviceUserClient::s_set_priority_and_background(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998d1a",
+      "scalar_input_count": 1,
+      "structure_input_size": 12,
+      "scalar_output_count": 1,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 32,
+      "handler": "IOGPUDeviceUserClient::s_set_quality_of_service(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998d90",
+      "scalar_input_count": 1,
+      "structure_input_size": 4,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 33,
+      "handler": "IOGPUDeviceUserClient::s_create_mtllateevalevent(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998e08",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 2,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 34,
+      "handler": "IOGPUDeviceUserClient::s_destroy_mtllateevalevent(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998e24",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 35,
+      "handler": "IOGPUDeviceUserClient::s_async_signal_mtlLateEvalevent(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998e42",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 36,
+      "handler": "IOGPUDeviceUserClient::s_query_mtlLateEvalevent(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998ec8",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 2,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 37,
+      "handler": "IOGPUDeviceUserClient::s_set_display_params_for_gpu(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998f54",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 38,
+      "handler": "IOGPUDeviceUserClient::s_set_app_gpu_role(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998f70",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 39,
+      "handler": "IOGPUDeviceUserClient::s_get_app_gpu_role(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998f92",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 1,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 40,
+      "handler": "IOGPUDeviceUserClient::s_set_resource_owner_identity(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998fd8",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 41,
+      "handler": "IOGPUDeviceUserClient::s_create_resource_iosurface(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998ff2",
+      "scalar_input_count": 3,
+      "structure_input_size": 0,
+      "scalar_output_count": 1,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 42,
+      "handler": "IOGPUDeviceUserClient::s_resource_detach_backing(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999086",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 43,
+      "handler": "IOGPUDeviceUserClient::s_resource_replace_backing_bytes(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1499909e",
+      "scalar_input_count": 0,
+      "structure_input_size": 24,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 44,
+      "handler": "IOGPUDeviceUserClient::s_resource_replace_backing_ranges(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x149990b4",
+      "scalar_input_count": 0,
+      "structure_input_size": 24,
+      "scalar_output_count": 1,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 45,
+      "handler": "IOGPUDeviceUserClient::s_create_vniodesc(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x149990ee",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 2,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 46,
+      "handler": "IOGPUDeviceUserClient::s_destroy_vniodesc(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x149991ba",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 47,
+      "handler": "IOGPUDeviceUserClient::s_create_io_command_queue(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x149991dc",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 2,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 48,
+      "handler": "IOGPUDeviceUserClient::s_destroy_io_command_queue(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1499932a",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 49,
+      "handler": "IOGPUDeviceUserClient::s_set_io_notification_queue(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999394",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 50,
+      "handler": "IOGPUDeviceUserClient::s_submit_io_commands(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999470",
+      "scalar_input_count": 1,
+      "structure_input_size": 4294967295,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 51,
+      "handler": "IOGPUDeviceUserClient::s_create_io_command_buffer(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999632",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 2,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 52,
+      "handler": "IOGPUDeviceUserClient::s_destroy_io_command_buffer(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x149996b6",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 53,
+      "handler": "IOGPUDeviceUserClient::s_try_cancel_io_command_buffer(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999738",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 54,
+      "handler": "IOGPUDeviceUserClient::s_perform_io(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x149997ba",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 55,
+      "handler": "IOGPUDeviceUserClient::s_io_command_buffer_complete(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1499982a",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 56,
+      "handler": "IOGPUDeviceUserClient::s_io_command_buffer_barrier_complete(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999898",
+      "scalar_input_count": 3,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 57,
+      "handler": "IOGPUDeviceUserClient::s_group_add_resources(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1499991e",
+      "scalar_input_count": 2,
+      "structure_input_size": 4294967295,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 58,
+      "handler": "IOGPUDeviceUserClient::s_group_remove_resources(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999a44",
+      "scalar_input_count": 2,
+      "structure_input_size": 4294967295,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 59,
+      "handler": "IOGPUDeviceUserClient::s_create_device_assertion(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999b6a",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 1,
+      "structure_output_size": 0
+     }
+    ]
+   },
+   "__ZN21IOGPUDeviceUserClient24sDeviceMethodsRestrictedE": {
+    "address": "0x149cf7e0",
+    "layout": "dispatch",
+    "stride": 24,
+    "entries": 60,
+    "decoded": 57,
+    "failures": 0,
+    "selectors": [
+     {
+      "selector": 0,
+      "handler": "IOGPUDeviceUserClient::s_get_config(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998258",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 64
+     },
+     {
+      "selector": 1,
+      "handler": "IOGPUDeviceUserClient::s_get_name(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998320",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 64
+     },
+     {
+      "selector": 2,
+      "handler": "IOGPUDeviceUserClient::s_get_event_machine(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998348",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 536
+     },
+     {
+      "selector": 3,
+      "handler": "IOGPUDeviceUserClient::s_get_surface_info(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x149983ea",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 16
+     },
+     {
+      "selector": 4,
+      "handler": "IOGPUDeviceUserClient::s_get_current_trace_filter(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998406",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 8
+     },
+     {
+      "selector": 5,
+      "handler": "IOGPUDeviceUserClient::s_get_device_info(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1499842e",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 32
+     },
+     {
+      "selector": 6,
+      "handler": "IOGPUDeviceUserClient::s_get_next_gid_group(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x149984ee",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 16
+     },
+     {
+      "selector": 7,
+      "handler": "IOGPUDeviceUserClient::s_set_api_property(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998534",
+      "scalar_input_count": 0,
+      "structure_input_size": 16,
+      "scalar_output_count": 0,
+      "structure_output_size": 4294967295
+     },
+     {
+      "selector": 8,
+      "handler": "IOGPUDeviceUserClient::s_new_command_queue(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x149985aa",
+      "scalar_input_count": 0,
+      "structure_input_size": 1032,
+      "scalar_output_count": 0,
+      "structure_output_size": 16
+     },
+     {
+      "selector": 9,
+      "handler": "IOGPUDeviceUserClient::s_delete_command_queue(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x149987c0",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 10,
+      "handler": "IOGPUDeviceUserClient::s_new_resource(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998838",
+      "scalar_input_count": 0,
+      "structure_input_size": 4294967295,
+      "scalar_output_count": 0,
+      "structure_output_size": 4294967295
+     },
+     {
+      "selector": 11,
+      "handler": "IOGPUDeviceUserClient::s_delete_resource(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998964",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 12,
+      "handler": "IOGPUDeviceUserClient::s_finish_object_event(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x1499897c",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 13,
+      "handler": "IOGPUDeviceUserClient::s_set_resource_purgeable(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998996",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 1,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 15,
+      "handler": "IOGPUDeviceUserClient::s_create_shmem(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x149989b4",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 16
+     },
+     {
+      "selector": 16,
+      "handler": "IOGPUDeviceUserClient::s_destroy_shmem(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x149989da",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 17,
+      "handler": "IOGPUDeviceUserClient::s_create_notificationqueue(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x149989f2",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 16
+     },
+     {
+      "selector": 18,
+      "handler": "IOGPUDeviceUserClient::s_destroy_notificationqueue(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998a10",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 19,
+      "handler": "IOGPUDeviceUserClient::s_get_shared_info(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998a28",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 8
+     },
+     {
+      "selector": 22,
+      "handler": "IOGPUDeviceUserClient::s_create_mtlfence(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998a3e",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 4
+     },
+     {
+      "selector": 23,
+      "handler": "IOGPUDeviceUserClient::s_destroy_mtlfence(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998a54",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 24,
+      "handler": "IOGPUDeviceUserClient::s_create_mtlevent(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998a6c",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 24
+     },
+     {
+      "selector": 25,
+      "handler": "IOGPUDeviceUserClient::s_destroy_mtlevent(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998a88",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 26,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 48
+     },
+     {
+      "selector": 27,
+      "handler": "IOGPUDeviceUserClient::s_unsupported(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998ab6",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 4294967295
+     },
+     {
+      "selector": 28,
+      "handler": "IOGPUDeviceUserClient::s_get_allocated_size(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998ac2",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 1,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 29,
+      "handler": "IOGPUDeviceUserClient::s_set_notification_queue(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998ad8",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 30,
+      "handler": "IOGPUDeviceUserClient::s_submit_command_buffers(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998b5e",
+      "scalar_input_count": 4,
+      "structure_input_size": 4294967295,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 31,
+      "handler": "IOGPUDeviceUserClient::s_set_priority_and_background(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998d1a",
+      "scalar_input_count": 1,
+      "structure_input_size": 12,
+      "scalar_output_count": 1,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 32,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 1,
+      "structure_input_size": 4,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 33,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 0,
+      "structure_input_size": 0,
+      "scalar_output_count": 2,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 34,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 35,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 36,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 2,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 37,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 38,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 39,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 1,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 40,
+      "handler": "IOGPUDeviceUserClient::s_set_resource_owner_identity(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14998fd8",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 41,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 3,
+      "structure_input_size": 0,
+      "scalar_output_count": 1,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 42,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 43,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 0,
+      "structure_input_size": 24,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 44,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 0,
+      "structure_input_size": 24,
+      "scalar_output_count": 1,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 45,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 2,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 46,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 47,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 2,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 48,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 49,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 50,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 1,
+      "structure_input_size": 4294967295,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 51,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 2,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 52,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 53,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 54,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 55,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 56,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 3,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 57,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 2,
+      "structure_input_size": 4294967295,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 58,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 2,
+      "structure_input_size": 4294967295,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 59,
+      "handler": "IOGPUDeviceUserClient::s_restricted(IOGPUDeviceUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14999bac",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 1,
+      "structure_output_size": 0
+     }
+    ]
+   },
+   "__ZN25IOGPUGLDrawableUserClient15sMethodDispatchE": {
+    "address": "0x149cdc60",
+    "layout": "dispatch",
+    "stride": 24,
+    "entries": 6,
+    "decoded": 6,
+    "failures": 0,
+    "selectors": [
+     {
+      "selector": 0,
+      "handler": "IOGPUGLDrawableUserClient::s_set_surface(IOGPUGLDrawableUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14996b98",
+      "scalar_input_count": 0,
+      "structure_input_size": 48,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 1,
+      "handler": "IOGPUGLDrawableUserClient::s_set_surface_get_config_status(IOGPUGLDrawableUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14996ba6",
+      "scalar_input_count": 0,
+      "structure_input_size": 48,
+      "scalar_output_count": 0,
+      "structure_output_size": 40
+     },
+     {
+      "selector": 2,
+      "handler": "IOGPUGLDrawableUserClient::s_set_swap_rect(IOGPUGLDrawableUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14996bb8",
+      "scalar_input_count": 4,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 3,
+      "handler": "IOGPUGLDrawableUserClient::s_set_swap_interval(IOGPUGLDrawableUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14996bf0",
+      "scalar_input_count": 2,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 4,
+      "handler": "IOGPUGLDrawableUserClient::s_signal_shared_event(IOGPUGLDrawableUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14996c12",
+      "scalar_input_count": 3,
+      "structure_input_size": 0,
+      "scalar_output_count": 0,
+      "structure_output_size": 0
+     },
+     {
+      "selector": 5,
+      "handler": "IOGPUGLDrawableUserClient::s_create_mach_port_from_iosurface(IOGPUGLDrawableUserClient*, void*, IOExternalMethodArguments*)",
+      "handler_address": "0x14996c32",
+      "scalar_input_count": 1,
+      "structure_input_size": 0,
+      "scalar_output_count": 1,
+      "structure_output_size": 0
+     }
+    ]
+   }
+  }
+ }
+]

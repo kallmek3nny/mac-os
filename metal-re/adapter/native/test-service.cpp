@@ -1,0 +1,915 @@
+// SPDX-License-Identifier: MIT
+// Run the actual test service against task, mapping and async-port doubles.
+// On Tahoe --gpu sends the service's staged requests to the live Stage 4 driver.
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
+#include "IntelGtExecution.hpp"
+
+using namespace IntelGtConnection;
+using UInt32=U32;
+using SInt32=int;
+using IOOptionBits=U32;
+using IOByteCount=U64;
+using IOReturn=int;
+using task_t=unsigned *;
+using io_user_reference_t=U64;
+using OSAsyncReference64=U64[8];
+using IOLock=std::mutex;
+struct OSDictionary {};
+struct IOExternalMethodDispatch {};
+struct IOMemoryDescriptor;
+struct IOExternalMethodArguments {
+    bool structureVariableOutputData, structureInputDescriptor;
+    IOMemoryDescriptor *structureOutputDescriptor;
+    U32 structureOutputDescriptorSize, scalarOutputCount, scalarInputCount;
+    const U64 *scalarInput;
+    U64 *scalarOutput;
+    const void *structureInput;
+    U32 structureInputSize;
+    void *structureOutput;
+    U32 structureOutputSize;
+    unsigned asyncWakePort, asyncReferenceCount;
+    U64 *asyncReference;
+};
+enum { kIOReturnSuccess, kIOReturnBadArgument, kIOReturnUnsupported, kIOReturnNoResources,
+       kIOReturnError, kIOReturnNotReady, kIOReturnNotPermitted, kIOReturnNoMemory, kIOReturnIOError,
+       kIOReturnNotPrivileged, kIOReturnAborted };
+enum { kIODirectionInOut=1, kIODirectionOut=2, kIOMemoryKernelUserShared=2, kIOMapAnywhere=4, kIOMapReadOnly=8,
+       kIOMemoryPurgeableKeepCurrent=1, kIOMemoryPurgeableNonVolatile=2, kIOMemoryPurgeableVolatile=3, kIOMemoryPurgeableEmpty=4,
+       kIOUserNotifyOptionCanDrop=1, THREAD_ABORTSAFE=1, THREAD_AWAKENED=0, kMillisecondScale=1000000 };
+static const char *const kIOClientPrivilegeAdministrator="admin";
+static unsigned tasks[3];
+static task_t caller=&tasks[1],kernel_task=&tasks[0];
+static int references, objects, mappings, readOnlyMaps, releases, slotMask, calls, faultMap, failPass;
+static bool enable=true, live, failSend, failArena, isAdmin=true;
+static U64 clockTicks=0x100000000ULL;
+static std::vector<U64> cookies;
+static int vblEvents, txEvents;
+static U64 lastTxCookie, lastVblCb, lastVblRc;
+static IOLock *IOLockAlloc() { return new IOLock; }
+static void IOLockLock(IOLock *l) { l->lock(); }
+static void IOLockUnlock(IOLock *l) { l->unlock(); }
+static void IOLockFree(IOLock *l) { delete l; }
+static int IOLockSleep(IOLock *, void *, int) { return THREAD_AWAKENED; }
+static int IOLockSleepDeadline(IOLock *, void *, U64, int) { return 1; }
+static void IOLockWakeup(IOLock *, void *, bool) {}
+static void clock_interval_to_deadline(U32 interval, U32 scale, U64 *deadline) { *deadline=clockTicks+U64(interval)*scale; }
+static void *IOMallocZero(size_t bytes) { return std::calloc(1,bytes); }
+static void IOFree(void *p,size_t) { std::free(p); }
+static void task_reference(task_t) { ++references; }
+static void task_deallocate(task_t) { --references; }
+static task_t current_task() { return caller; }
+static void clock_get_uptime(U64 *value) { *value=++clockTicks; }
+static bool PE_parse_boot_argn(const char *arg, int *out, size_t n) {
+    assert(!std::strcmp(arg,"iggt-native-test") && n==sizeof(int));
+    *out=enable;
+    return enable;
+}
+#define bzero(p,n) std::memset(p,0,n)
+#define bcopy(s,d,n) std::memcpy(d,s,n)
+#define OSDeclareDefaultStructors(t)
+#define OSDefineMetaClassAndStructors(t,b)
+#define OSDynamicCast(t,p) dynamic_cast<t *>(p)
+#define OSSafeReleaseNULL(p) do { if (p) (p)->release(); (p)=nullptr; } while (0)
+
+struct OSObject {
+    int refs=1;
+    OSObject() { ++objects; }
+    virtual ~OSObject() { --objects; }
+    virtual void free() {}
+    void retain() { ++refs; }
+    void release() { if (!--refs) { free(); delete this; } }
+};
+static OSObject yes, no;
+static auto *const kOSBooleanTrue=&yes;
+static auto *const kOSBooleanFalse=&no;
+struct OSNumber : OSObject {
+    U64 value;
+    explicit OSNumber(U64 n) : value(n) {}
+    U64 unsigned64BitValue() const { return value; }
+};
+struct IOUserClient;
+struct IOService : OSObject {
+    std::map<std::string,U64> properties;
+    U64 getRegistryEntryID() const { return reinterpret_cast<uintptr_t>(this); }
+    void setProperty(const char *key,U64 value,int) { properties[key]=value; }
+    void setProperty(const char *key,const OSObject *obj) { properties[key]=(obj==kOSBooleanTrue) ? 1 : 0; }
+    OSObject *copyProperty(const char *key) { return new OSNumber(properties[key]); }
+    OSObject *getProperty(const char *key) { return properties[key] ? kOSBooleanTrue : nullptr; }
+    bool attach(IOService *) { return true; }
+    void detach(IOService *) {}
+    void registerService() {}
+    virtual bool start(IOService *) { return true; }
+    virtual void stop(IOService *) {}
+    virtual IOReturn newUserClient(task_t,void *,UInt32,OSDictionary *,IOUserClient **) { return kIOReturnUnsupported; }
+};
+struct IOUserClient : IOService {
+    static IOReturn clientHasPrivilege(void *, const char *) { return isAdmin ? kIOReturnSuccess : kIOReturnNotPrivileged; }
+    virtual bool initWithTask(task_t,void *,UInt32,OSDictionary *) { return true; }
+    virtual IOReturn clientClose()=0;
+    virtual IOReturn connectClient(IOUserClient *)=0;
+    virtual IOReturn externalMethod(uint32_t,IOExternalMethodArguments *,IOExternalMethodDispatch * = nullptr,
+                                    OSObject * = nullptr,void * = nullptr)=0;
+    void terminate() {}
+    static void releaseAsyncReference64(U64 *ref) { assert(ref[0]==42 || ref[0]==52 || ref[0]==62); ++releases; }
+    static IOReturn sendAsyncResult64WithOptions(U64 *ref,IOReturn status,U64 *args,U32 n,U32 options) {
+        assert(!status && options==kIOUserNotifyOptionCanDrop);
+        if (n==7) {
+            assert(ref[0]==42 && ref[1]==43 && ref[2]==44 && !ref[3]);
+            assert(!args[1] && !args[6] && args[3]==1 && args[5]==1 && args[4]>args[2]);
+            if (failSend) return kIOReturnError;
+            cookies.push_back(args[0]);
+            return kIOReturnSuccess;
+        }
+        if (n==6) {
+            assert(ref[0]==52 && ref[1]==53 && ref[2]==54);
+            const U64 t0=args[2]|(args[3]<<32), t1=args[4]|(args[5]<<32);
+            assert(t0>0 && t1>t0);
+            lastVblCb=args[0]; lastVblRc=args[1]; ++vblEvents;
+            return kIOReturnSuccess;
+        }
+        assert(n==11 && ref[0]==62 && ref[1]==63 && ref[2]==64);
+        assert((args[1]&0xffffffffULL)==0u && (args[1]>>32)>0u && args[3]>0u && args[8]==1u);
+        lastTxCookie=args[0]; ++txEvents;
+        return kIOReturnSuccess;
+    }
+};
+struct IOMemoryMap : OSObject {
+    task_t task;
+    U64 address;
+    U32 length;
+    bool mapped=true,ro;
+    IOMemoryMap(task_t t,U64 a,U32 n,bool readOnly) : task(t),address(a),length(n),ro(readOnly) {
+        ++mappings;
+        readOnlyMaps+=ro;
+    }
+    void unmap() { assert(mapped); mapped=false; --mappings; readOnlyMaps-=ro; }
+    ~IOMemoryMap() override { assert(!mapped); }
+    task_t getAddressTask() const { return task; }
+    U64 getAddress() const { return address; }
+    U32 getLength() const { return length; }
+};
+struct IOMemoryDescriptor : OSObject {
+    int prepared=0;
+    IOOptionBits purgeState=kIOMemoryPurgeableNonVolatile;
+    ~IOMemoryDescriptor() override { assert(!prepared); }
+    virtual U32 getLength() const { return 0; }
+    virtual IOReturn prepare(U32 dir) { assert(dir==kIODirectionInOut || dir==kIODirectionOut); ++prepared; return kIOReturnSuccess; }
+    virtual IOReturn complete(U32 dir) { assert((dir==kIODirectionInOut || dir==kIODirectionOut) && prepared>0); --prepared; return kIOReturnSuccess; }
+    virtual IOReturn setPurgeable(IOOptionBits newState, IOOptionBits *oldState) {
+        if (oldState) *oldState=purgeState;
+        if (newState!=kIOMemoryPurgeableKeepCurrent) purgeState=newState;
+        return kIOReturnSuccess;
+    }
+    virtual IOByteCount readBytes(IOByteCount, void *, IOByteCount) { return 0; }
+    virtual IOByteCount writeBytes(IOByteCount, const void *, IOByteCount) { return 0; }
+    virtual IOMemoryMap *createMappingInTask(task_t,U64,U32,U32,U32) { return nullptr; }
+    static IOMemoryDescriptor *withAddressRange(U64,U64,U32,task_t) { return nullptr; }
+};
+struct IOBufferMemoryDescriptor : IOMemoryDescriptor {
+    struct alignas(Page) Block { unsigned char bytes[Page]; };
+    Block *pages;
+    U32 length;
+    explicit IOBufferMemoryDescriptor(U32 n) : pages(new Block[n/Page]),length(n) { assert(n && !(n%Page)); }
+    ~IOBufferMemoryDescriptor() override { delete[] pages; }
+    void *getBytesNoCopy() const { return pages; }
+    U32 getLength() const override { return length; }
+    IOByteCount readBytes(IOByteCount offset, void *dst, IOByteCount bytes) override {
+        assert(prepared>0);
+        if (purgeState==kIOMemoryPurgeableEmpty || offset>length || bytes>length-offset) return 0;
+        std::memcpy(dst,reinterpret_cast<const unsigned char *>(pages)+offset,bytes);
+        return bytes;
+    }
+    IOByteCount writeBytes(IOByteCount offset, const void *src, IOByteCount bytes) override {
+        assert(prepared>0);
+        if (purgeState==kIOMemoryPurgeableEmpty || offset>length || bytes>length-offset) return 0;
+        std::memcpy(reinterpret_cast<unsigned char *>(pages)+offset,src,bytes);
+        return bytes;
+    }
+    static IOBufferMemoryDescriptor *inTaskWithOptions(task_t t,U32 flags,U32 bytes,U32 align) {
+        assert(t==kernel_task && flags==(kIODirectionInOut|kIOMemoryKernelUserShared) && align==Page);
+        return new IOBufferMemoryDescriptor(bytes);
+    }
+    IOMemoryMap *createMappingInTask(task_t t,U64 address,U32 options,U32 offset,U32 bytes) override {
+        assert((t==caller || t==kernel_task) && !address && !offset && length>=bytes && (options&kIOMapAnywhere));
+        if (faultMap && !--faultMap) t=(t==caller) ? kernel_task : caller;
+        return new IOMemoryMap(t,reinterpret_cast<uintptr_t>(pages),bytes,options&kIOMapReadOnly);
+    }
+};
+struct IOSurface : OSObject {
+    U32 width, height, pitch, bpp, alloc;
+    task_t ownerTask;
+    IOBufferMemoryDescriptor *md;
+    IOSurface(U32 w,U32 h,U32 p,U32 b,U32 a,task_t t)
+        : width(w),height(h),pitch(p),bpp(b),alloc(a),ownerTask(t),
+          md(new IOBufferMemoryDescriptor((a+Page-1)&~U32(Page-1))) {}
+    ~IOSurface() override { md->release(); }
+    size_t getWidth() const { return width; }
+    size_t getHeight() const { return height; }
+    size_t getBytesPerRow() const { return pitch; }
+    size_t getBytesPerElement() const { return bpp; }
+    size_t getAllocSize() const { return alloc; }
+    U32 getPlaneCount() const { return 1; }
+    IOMemoryDescriptor *getMemoryDescriptor() const { return md; }
+};
+struct IOSurfaceRoot : IOService {
+    std::map<U32,IOSurface *> table;
+    static IOSurfaceRoot *instance;
+    static IOSurfaceRoot *root() { return instance; }
+    IOSurface *lookupSurface(U32 id, task_t task) {
+        auto it=table.find(id);
+        if (it==table.end() || it->second->ownerTask!=task) return nullptr;
+        it->second->retain();
+        return it->second;
+    }
+};
+IOSurfaceRoot *IOSurfaceRoot::instance=nullptr;
+#ifdef __APPLE__
+extern bool submitHardware(unsigned char *,const IgGtFullComputeRequest &,IgGtFullComputeResponse &);
+#endif
+struct IntelGtBringup : IOService {
+    unsigned char *arena=nullptr;
+    IntelGtBringup() {
+        properties={{"GTBringupStage",4},{"GTBringupMcrVendorId",0x8086},{"GTBringupMcrDeviceId",0x9a68},
+            {"GTBringupMcrDssMask",1},{"GTBringupMcrSliceEnable0",1},{"GTBringupMcrL3BankMask",15},
+            {"GTBringupMcrSamplesStable",1},{"GTRcsFullArenaReady",1},{IGGT_FULL_COMPUTE_CAPABILITY,1},
+            {IGGT_FULL_MULTI_CAPABILITY,1}};
+    }
+    bool fullMetalMultiClientMode() { return true; }
+    bool triangleClientMode() { return true; }
+    IOMemoryDescriptor *acquireClientArena(int *slot) {
+        *slot=(slotMask&1) ? 1 : 0;
+        if (*slot && failArena) { *slot=-1; return nullptr; }
+        assert(!(slotMask&(1<<*slot)));
+        slotMask|=1<<*slot;
+        auto *p=new IOBufferMemoryDescriptor(*slot ? IGGT_FULL_ARENA_BYTES : Page);
+        if (*slot) arena=static_cast<unsigned char *>(p->getBytesNoCopy());
+        return p;
+    }
+    void releaseClientArena(int slot) {
+        assert(slot>=0 && slot<=1 && (slotMask&(1<<slot)));
+        slotMask&=~(1<<slot);
+        if (slot) arena=nullptr;
+    }
+    IgGtFullComputeRequest *lastComputeReq=nullptr;
+    U32 lastComputeTexInWord=0;
+    IOReturn runFullCompute(const IgGtFullComputeRequest &req,IgGtFullComputeResponse &resp,int slot) {
+        assert(slot==1 && slotMask==2 && arena);
+        ++calls;
+        if (calls==failPass) return kIOReturnIOError;
+        if (lastComputeReq) {
+            *lastComputeReq=req;
+            if ((req.flags & IGGT_FULL_COMPUTE_BIND_TEX)!=0u && req.texInWidth && req.texInHeight)
+                std::memcpy(&lastComputeTexInWord,arena+IGGT_FULL_TEX_OFFSET+req.texInOffset,4u);
+            U32 outSentinel=0xCAFEBABEu;
+            std::memcpy(arena+IGGT_FULL_DATA_OFFSET,&outSentinel,4u);
+            resp.groupsExecuted=req.groupCountX*req.groupCountY;
+            resp.passIndex=resp.fenceValue=calls;
+            return kIOReturnSuccess;
+        }
+        assert(req.groupCountX*32==req.inBufBytes && req.outBufBytes==req.inBufBytes);
+        assert(req.threadsPerGroup==1 && req.groupCountY==1 && req.flags==IGGT_FULL_FLAG_FLUSH_CODE);
+#ifdef __APPLE__
+        if (live) return submitHardware(arena,req,resp) ? kIOReturnSuccess : kIOReturnIOError;
+#endif
+        auto *data=arena+IGGT_FULL_DATA_OFFSET;
+        auto *dst=data+req.outBufOffset;
+        if (req.csCodeOffset==CopyCode) std::memcpy(dst,data,req.inBufBytes);
+        else {
+            assert(req.csCodeOffset==FillCode);
+            for (U32 i=0;i<req.outBufBytes;i+=4) std::memcpy(dst+i,req.paramsBits,4);
+        }
+        resp.groupsExecuted=req.groupCountX;
+        resp.passIndex=resp.fenceValue=calls;
+        return kIOReturnSuccess;
+    }
+    IOReturn scanoutPlaneSize32(U32 *w, U32 *h) {
+        if (w) *w=1920u;
+        if (h) *h=1080u;
+        return kIOReturnSuccess;
+    }
+    IgGtFullRenderRequest *lastRenderReq=nullptr;
+    U32 lastRenderVerts[32*8]={};
+    U32 lastRenderA64Verts[6*16]={};
+    IOReturn runFullRenderPass(const IgGtFullRenderRequest &req,IgGtFullRenderResponse &resp,int slot,bool) {
+        assert(slot==1 && slotMask==2 && arena);
+        ++calls;
+        if (calls==failPass) return kIOReturnIOError;
+        if (lastRenderReq) *lastRenderReq=req;
+        std::memcpy(lastRenderVerts,arena+IGGT_FULL_DATA_OFFSET,sizeof(lastRenderVerts));
+        std::memcpy(lastRenderA64Verts,arena+IGGT_FULL_DATA_OFFSET+0x100000u,sizeof(lastRenderA64Verts));
+        if (req.drawCount && (req.flags & IGGT_FULL_FLAG_READBACK_COLOR)) {
+            auto *col=reinterpret_cast<U32 *>(arena+IGGT_FULL_COLOR_OFFSET);
+            col[0]=0xFF112233u;
+        }
+        resp.width=req.width;
+        resp.height=req.height;
+        resp.presented=(req.flags & IGGT_HIGHRES_FLAG_PRESENT_SCANOUT) ? 1u : 0u;
+        resp.passIndex=resp.fenceValue=calls;
+        return kIOReturnSuccess;
+    }
+};
+
+#define IGGT_NATIVE_HOST_TEST
+#include "IntelGtNativeTest.cpp"
+
+static IOUserClient *openClient(IntelGtNativeTest &test,U32 type,bool expect=true) {
+    IOUserClient *p=nullptr;
+    const auto result=test.newUserClient(caller,nullptr,type,nullptr,&p);
+    assert((!result)==expect && !!p==expect);
+    return p;
+}
+static void closeClient(IOUserClient *p) { assert(!p->clientClose()); p->release(); }
+static int method(IOUserClient *p,U32 selector,const void *in,U32 bytes,void *out,U32 size,const U64 *scalar=nullptr) {
+    IOExternalMethodArguments args={};
+    args.structureInput=in; args.structureInputSize=bytes;
+    args.structureOutput=out; args.structureOutputSize=size;
+    args.scalarInput=scalar; args.scalarInputCount=!!scalar;
+    return p->externalMethod(selector,&args);
+}
+static void testService(IntelGtNativeTest &test) {
+    openClient(test,0,false);
+    for (int i : {1,2}) {
+        faultMap=i;
+        openClient(test,Shared,false);
+        assert(!mappings && !references && !test.properties["NativeOpenClients"]);
+    }
+    auto *device=openClient(test,Device), *shared=openClient(test,Shared), *q=openClient(test,Queue);
+    assert(mappings==3 && readOnlyMaps==2);
+    Ring ring={};
+    assert(!method(shared,10,nullptr,0,&ring,sizeof(ring)));
+    auto *head=reinterpret_cast<U32 *>(ring.consumer);
+    assert(head[0]==1 && head[1]==Entries && *reinterpret_cast<U32 *>(ring.producer)==1);
+    assert(ring.records==ring.producer+Page);
+    ++caller;
+    assert(method(shared,10,nullptr,0,&ring,sizeof(ring))==kIOReturnNotReady);
+    auto *foreign=openClient(test,Shared);
+    --caller;
+    assert(q->connectClient(foreign)==kIOReturnNotPermitted);
+    closeClient(foreign);
+    assert(q->connectClient(device) && !q->connectClient(shared) && q->connectClient(shared));
+    U64 refs[]={42,43,44};
+    IOExternalMethodArguments async={};
+    async.asyncWakePort=42; async.asyncReferenceCount=3; async.asyncReference=refs;
+    assert(!q->externalMethod(0,&async) && q->externalMethod(0,&async));
+    refs[0]=0;
+    ResourceRequest r={};
+    r.shape=BufferShape; r.options=ApplicationBuffer; r.length=65536;
+    unsigned char raw[IntelRequestBytes]={};
+    auto allocate=[&](ResourceReply &out) {
+        std::memcpy(raw,&r,sizeof(r));
+        return method(shared,0,raw,sizeof(raw),&out,sizeof(out));
+    };
+    ResourceReply a={},b={};
+    faultMap=1;
+    assert(allocate(a)==kIOReturnNoResources && mappings==3 && !a.data);
+    assert(!allocate(a) && !allocate(b) && a.gpu!=b.gpu && a.trace!=b.trace);
+    assert(reinterpret_cast<ResourceState *>(a.shared)->id==1 && reinterpret_cast<ResourceState *>(b.shared)->id==2);
+    // Shared selector 4 (IOAccelResourceSetPurgeable): 2 scalar inputs -> 1 scalar output!
+    {
+        U64 pin[2]={1u,3u}, pout=0;
+        IOExternalMethodArguments pargs={};
+        pargs.scalarInput=pin; pargs.scalarInputCount=2;
+        pargs.scalarOutput=&pout; pargs.scalarOutputCount=1;
+        assert(shared->externalMethod(4,&pargs)==kIOReturnSuccess && pout==2u);
+        pin[1]=2u; pout=0;
+        assert(shared->externalMethod(4,&pargs)==kIOReturnSuccess && pout==3u);
+    }
+    r.length=TestBudget;
+    ResourceReply refused={};
+    assert(allocate(refused)==kIOReturnNoResources && !refused.data);
+    U64 bytes=CommandBytes;
+    ShmemReply list={},cmd={};
+    assert(!method(shared,7,nullptr,0,&list,sizeof(list),&bytes));
+    assert(!method(shared,7,nullptr,0,&cmd,sizeof(cmd),&bytes));
+    U32 entries[98]={2,0,1,0x80000188,3,0,0,228,4,4};
+    entries[10]=13; entries[32]=14; entries[54]=1; entries[76]=2;
+    entries[60]=entries[82]=65536; entries[72]=entries[94]=0x15;
+    U32 words[]={0x10000,28,0,0,0,0,0,0x30002,48,0,16,0x73737373,16384,192,4,0,0,512,1,
+        0x30003,112,0,0,0,0,0,0,16,24,64,4096,2,4096,384,4096,2,4096,0x143,0x10000,
+        0,0,0,0,0,0,4096,1,0x10001,40,0,56,1,0,0,0,0,0};
+    auto *src=reinterpret_cast<unsigned char *>(a.data), *dst=reinterpret_cast<unsigned char *>(b.data);
+    std::memset(src,0xa5,65536); std::memset(dst,0x5a,65536);
+    std::memcpy(reinterpret_cast<void *>(list.address),entries,sizeof(entries));
+    Submission request={0,1,cmd.id,list.id,0x202,0x303};
+    auto submit=[&]() {
+        std::memcpy(reinterpret_cast<void *>(cmd.address),words,sizeof(words));
+        return method(q,1,&request,sizeof(request),nullptr,0);
+    };
+    words[19]=0x40002;
+    assert(submit()==kIOReturnUnsupported && src[192]==0xa5 && !calls && cookies.empty());
+    words[19]=0x30003;
+    failArena=true;
+    assert(submit()==kIOReturnIOError && !slotMask && !calls);
+    failArena=false;
+    failPass=1;
+    assert(submit()==kIOReturnIOError && !slotMask && cookies.empty() && src[192]==0xa5);
+    assert(!submit() && !slotMask && cookies.size()==2 && cookies[0]==0x202 && cookies[1]==0x303);
+    assert(test.properties["NativeSubmissions"]==1 && test.properties["NativeComputePasses"]==2 &&
+           test.properties["NativeNotifications"]==2);
+    for (unsigned i=0;i<65536;++i) {
+        assert(src[i]==(i>=192 && i<2240 ? 0x73 : 0xa5));
+        assert(dst[i]==(i<384 || i>=4480 ? 0x5a : i>=512 && i<2560 ? 0x73 : 0xa5));
+    }
+    if (!live) {
+        failSend=true;
+        assert(submit()==kIOReturnError && !slotMask && cookies.size()==2);
+        failSend=false;
+    }
+    // Second submission on same queue (seq=4/5) with strided 2D linear texture copy!
+    entries[0]=4; entries[4]=5;
+    entries[7]=180;
+    U32 texCopy[]={
+        0x10000,28,0,0,0,0,0,
+        0x30003,112,0,0,0,0,0,0,
+        16,24, 512,48,16,192, 1024,64,32,256,
+        GenFmtBGRA8Unorm,0x00040000,0x00010000,0, 0,0, 8,4, 32,16,
+        0x10001,40,0,56,1,0,0,0,0,0
+    };
+    std::memset(src,0x33,65536); std::memset(dst,0x44,65536);
+    for (U32 y=0;y<16;++y) for (U32 x=0;x<128;++x) src[512+y*192+x]=static_cast<unsigned char>((x+y*13u)&0xffu);
+    std::memcpy(reinterpret_cast<void *>(list.address),entries,sizeof(entries));
+    std::memcpy(reinterpret_cast<void *>(cmd.address),texCopy,sizeof(texCopy));
+    const size_t beforeCookies=cookies.size();
+    assert(!method(q,1,&request,sizeof(request),nullptr,0) && !slotMask && cookies.size()==beforeCookies+2);
+    for (U32 y=0;y<16;++y) {
+        assert(!std::memcmp(dst+1024+(4+y)*256+8*4,src+512+y*192,128));
+        assert(dst[1024+(4+y)*256+8*4-1]==0x44 && dst[1024+(4+y)*256+8*4+128]==0x44);
+    }
+    // Third submission: empty synchronizeResource: (seq=6/7, 0 GPU passes).
+    U32 syncEntries[54]={6,0,1,0x800000d8,7,0,0,68,2,2};
+    syncEntries[10]=13; syncEntries[32]=14;
+    U32 syncWords[]={0x10000,28,0,0,0,0,0, 0x10001,40,0,56,1,0,0,0,0,0};
+    std::memcpy(reinterpret_cast<void *>(list.address),syncEntries,sizeof(syncEntries));
+    std::memcpy(reinterpret_cast<void *>(cmd.address),syncWords,sizeof(syncWords));
+    const int callsBeforeSync=calls;
+    assert(!method(q,1,&request,sizeof(request),nullptr,0) && calls==callsBeforeSync && cookies.size()==beforeCookies+4);
+
+    // Fourth submission: batched 2-command-buffer IOAccelCommandQueueSubmitArgs (56 bytes: 8 + 2*24)!
+    {
+        unsigned char batchSub[56]={};
+        const U32 bFlags=0x30e901d2u, bCount=2u;
+        std::memcpy(batchSub+0,&bFlags,4);
+        std::memcpy(batchSub+4,&bCount,4);
+        const U64 c1s=0x501, c1c=0x502, c2s=0x601, c2c=0x602;
+        std::memcpy(batchSub+8,&cmd.id,4);  std::memcpy(batchSub+12,&list.id,4);
+        std::memcpy(batchSub+16,&c1s,8);    std::memcpy(batchSub+24,&c1c,8);
+        std::memcpy(batchSub+32,&cmd.id,4); std::memcpy(batchSub+36,&list.id,4);
+        std::memcpy(batchSub+40,&c2s,8);    std::memcpy(batchSub+48,&c2c,8);
+        const size_t ckBefore=cookies.size();
+        // Negative controls: bad count (0 / 17) & mismatched length must refuse cleanly
+        const U32 zeroCnt=0u, bigCnt=17u;
+        std::memcpy(batchSub+4,&zeroCnt,4);
+        assert(method(q,1,batchSub,sizeof(batchSub),nullptr,0)==kIOReturnBadArgument);
+        std::memcpy(batchSub+4,&bigCnt,4);
+        assert(method(q,1,batchSub,sizeof(batchSub),nullptr,0)==kIOReturnBadArgument);
+        std::memcpy(batchSub+4,&bCount,4);
+        assert(method(q,1,batchSub,sizeof(batchSub)-4,nullptr,0)==kIOReturnBadArgument);
+        // Valid 2-entry batched submission delivers all 4 completion cookies in exact order!
+        assert(!method(q,1,batchSub,sizeof(batchSub),nullptr,0) && cookies.size()==ckBefore+4);
+        assert(cookies[ckBefore+0]==c1s && cookies[ckBefore+1]==c1c &&
+               cookies[ckBefore+2]==c2s && cookies[ckBefore+3]==c2c);
+    }
+
+    // Kernel-side IOSurface (kind=0x82) lookup, task ownership check, strided 2D blit & cleanup!
+    auto *surfRoot=new IOSurfaceRoot;
+    IOSurfaceRoot::instance=surfRoot;
+    auto *kSurf=new IOSurface(64,32,256,4,8192,caller);
+    surfRoot->table[47]=kSurf;
+    unsigned char sraw[IntelRequestBytes]={};
+    auto setW=[&](U32 off,U32 v){ std::memcpy(sraw+off,&v,4); };
+    setW(0x000,IOSurfaceKind); setW(0x008,(32u<<16)|64u); setW(0x00c,1u);
+    setW(0x020,ColorShape); setW(0x024,DriverStorage); setW(0x040,47u);
+    setW(0x070,256u); setW(0x080,(4u<<16)|1u); setW(0x084,0x000300c0u);
+    setW(0xe78,256u); setW(0xe80,GenFmtBGRA8Unorm);
+    // Mismatched pitch & foreign surface ID must refuse with zero leaked mappings!
+    const int mapsBeforeSurf=mappings;
+    setW(0x040,99u);
+    ResourceReply srep={};
+    assert(method(shared,0,sraw,sizeof(sraw),&srep,sizeof(srep))==kIOReturnNoResources && mappings==mapsBeforeSurf);
+    setW(0x040,47u);
+    faultMap=2; // fail metadata mapping after user mapping -> clean rollback!
+    assert(method(shared,0,sraw,sizeof(sraw),&srep,sizeof(srep))==kIOReturnNoResources &&
+           mappings==mapsBeforeSurf && kSurf->refs==1 && !kSurf->md->prepared);
+    assert(!method(shared,0,sraw,sizeof(sraw),&srep,sizeof(srep)) && srep.data &&
+           kSurf->refs==2 && !kSurf->md->prepared && mappings==mapsBeforeSurf+2);
+    const U32 surfResID=reinterpret_cast<ResourceState *>(srep.shared)->id;
+    assert(surfResID==3);
+    // Blit buffer(id=1) -> kernel IOSurface(id=3) subrect (8,4) size (32,16) on sequence 8/9!
+    U32 surfList[98]={8,0,1,0x80000188,9,0,0,180,4,4};
+    surfList[10]=13; surfList[32]=14; surfList[54]=1; surfList[76]=surfResID;
+    surfList[60]=65536; surfList[82]=8192; surfList[72]=0x14; surfList[94]=0x15;
+    U32 surfCmd[]={
+        0x10000,28,0,0,0,0,0,
+        0x30003,112,0,0,0,0,0,0,
+        16,24, 512,48,16,192, 0,64,32,256,
+        GenFmtBGRA8Unorm,0x00040000,0x00010000,0, 0,0, 8,4, 32,16,
+        0x10001,40,0,56,1,0,0,0,0,0
+    };
+    auto *surfBytes=static_cast<unsigned char *>(kSurf->md->getBytesNoCopy());
+    std::memset(surfBytes,0xaa,8192);
+    std::memcpy(reinterpret_cast<void *>(list.address),surfList,sizeof(surfList));
+    std::memcpy(reinterpret_cast<void *>(cmd.address),surfCmd,sizeof(surfCmd));
+    assert(!method(q,1,&request,sizeof(request),nullptr,0) && !slotMask && !kSurf->md->prepared);
+    for (U32 y=0;y<16;++y) {
+        assert(!std::memcmp(surfBytes+(4+y)*256+8*4,src+512+y*192,128));
+        assert(surfBytes[(4+y)*256+8*4-1]==0xaa && surfBytes[(4+y)*256+8*4+128]==0xaa);
+    }
+    // Purged IOSurface negative control (exact iconservicesagent Kernel-2026-12-16-160759/162019 regression!):
+    // writing to an emptied IOSurface must refuse cleanly via IOMemoryDescriptor::writeBytes without touching memory!
+    kSurf->md->purgeState=kIOMemoryPurgeableEmpty;
+    std::memset(surfBytes,0xee,8192);
+    assert(method(q,1,&request,sizeof(request),nullptr,0)==kIOReturnIOError && !slotMask && !kSurf->md->prepared);
+    for (U32 i=0;i<8192;++i) assert(surfBytes[i]==0xee);
+    kSurf->md->purgeState=kIOMemoryPurgeableNonVolatile;
+    U64 sid=surfResID;
+    assert(!method(shared,1,nullptr,0,nullptr,0,&sid) && mappings==mapsBeforeSurf &&
+           kSurf->refs==1 && !kSurf->md->prepared);
+    IOSurfaceRoot::instance=nullptr;
+    kSurf->release();
+    surfRoot->release();
+
+    // IOAccelDisplayPipe (type=4): setPipeIndex, getCapabilitiesData (inline + 16 KiB descriptor),
+    // VBL & Tx async notifications, transactionBegin/End (live IOSurface present + purged safe refusal) & Wait!
+    {
+        auto *dp=openClient(test,DisplayPipe);
+        assert(q->connectClient(dp)==kIOReturnUnsupported);
+        // sel=0 setPipeIndex(0) -> outScalar=1; pipeIndex=1 rejected
+        U64 piIn=0, piOut=0;
+        IOExternalMethodArguments a0={};
+        a0.scalarInput=&piIn; a0.scalarInputCount=1; a0.scalarOutput=&piOut; a0.scalarOutputCount=1;
+        assert(dp->externalMethod(0,&a0)==kIOReturnSuccess && piOut==1u);
+        piIn=1;
+        assert(dp->externalMethod(0,&a0)==kIOReturnBadArgument);
+        // sel=1 getDisplayModeScaler -> Unsupported
+        unsigned char scOut[24]={};
+        assert(method(dp,1,nullptr,0,scOut,sizeof(scOut))==kIOReturnUnsupported);
+        // sel=2 getCapabilitiesData via 16 KiB structureOutputDescriptor (exact IOAccelDisplayPipeCopyCapabilities!)
+        auto *capDesc=new IOBufferMemoryDescriptor(0x4000u);
+        IOExternalMethodArguments a2={};
+        a2.structureOutputDescriptor=capDesc; a2.structureOutputDescriptorSize=0x4000u;
+        assert(dp->externalMethod(2,&a2)==kIOReturnSuccess && a2.structureOutputDescriptorSize>40u && !capDesc->prepared);
+        const char *capXml=static_cast<const char *>(capDesc->getBytesNoCopy());
+        assert(std::strstr(capXml,"DisplayPipeSupported") && std::strstr(capXml,"TransactionsSupported"));
+        capDesc->release();
+        // sel=3 requestNotify: VBL (type=0) + Transaction (type=1)
+        unsigned char nIn[0x18]={};
+        U64 vblRc=0x11223344ULL, vblCb=0x55667788ULL;
+        std::memcpy(nIn+0,&vblRc,8); std::memcpy(nIn+8,&vblCb,8);
+        U64 vblRefs[]={52,53,54};
+        IOExternalMethodArguments a3v={};
+        a3v.asyncWakePort=52; a3v.asyncReferenceCount=3; a3v.asyncReference=vblRefs;
+        a3v.structureInput=nIn; a3v.structureInputSize=sizeof(nIn);
+        assert(dp->externalMethod(3,&a3v)==kIOReturnSuccess);
+        static_cast<IOAccelIntelGtUserClient *>(dp)->triggerVblForTest();
+        assert(vblEvents==1 && lastVblCb==vblCb && lastVblRc==vblRc && test.properties["NativeDisplayPipeVbls"]==1);
+        U32 nType=1u; std::memcpy(nIn+16,&nType,4);
+        U64 txRefs[]={62,63,64};
+        IOExternalMethodArguments a3t={};
+        a3t.asyncWakePort=62; a3t.asyncReferenceCount=3; a3t.asyncReference=txRefs;
+        a3t.structureInput=nIn; a3t.structureInputSize=sizeof(nIn);
+        assert(dp->externalMethod(3,&a3t)==kIOReturnSuccess);
+        // sel=4 transactionBegin -> txID=1
+        U64 txOut=0;
+        IOExternalMethodArguments a4={};
+        a4.scalarOutput=&txOut; a4.scalarOutputCount=1;
+        assert(dp->externalMethod(4,&a4)==kIOReturnSuccess && txOut==1u);
+        // sel=8 transactionEnd with real IOSurface (id=47) + notifyCookie
+        auto *dpRoot=new IOSurfaceRoot;
+        auto *dpSurf=new IOSurface(64,32,256,4,8192,caller);
+        dpRoot->table[47]=dpSurf;
+        IOSurfaceRoot::instance=dpRoot;
+        unsigned char txArgs[0x118]={};
+        U64 dirty=1ULL, cookie=0xabcdef01ULL;
+        U32 txId32=1u, sType=1u, sId=47u;
+        std::memcpy(txArgs+0x00,&dirty,8);
+        std::memcpy(txArgs+0x10,&txId32,4);
+        std::memcpy(txArgs+0x18,&sType,4);
+        std::memcpy(txArgs+0x20,&sId,4);
+        std::memcpy(txArgs+0x100,&cookie,8);
+        assert(method(dp,8,txArgs,sizeof(txArgs),nullptr,0)==kIOReturnSuccess);
+        assert(txEvents==1 && lastTxCookie==cookie && test.properties["NativeDisplayPipeFlips"]==1 &&
+               test.properties["NativeDisplayPipePresented"]==1 && !dpSurf->md->prepared);
+        // Purged IOSurface on DisplayPipe must still complete cleanly without panicking (presented=0)
+        dpSurf->md->purgeState=kIOMemoryPurgeableEmpty;
+        assert(method(dp,8,txArgs,sizeof(txArgs),nullptr,0)==kIOReturnSuccess);
+        assert(test.properties["NativeDisplayPipeFlips"]==2 && test.properties["NativeDisplayPipePresented"]==1 && !dpSurf->md->prepared);
+        // Full-pitch 1920x1080 IOSurface exercises the single-readBytes fast path cleanly!
+        auto *dp1080=new IOSurface(1920,1080,7680,4,1920u*1080u*4u,caller);
+        dpRoot->table[48]=dp1080;
+        U32 sId48=48u;
+        std::memcpy(txArgs+0x20,&sId48,4);
+        assert(method(dp,8,txArgs,sizeof(txArgs),nullptr,0)==kIOReturnSuccess);
+        assert(test.properties["NativeDisplayPipeFlips"]==3 && test.properties["NativeDisplayPipePresented"]==2 && !dp1080->md->prepared);
+        // sel=9 transactionWait
+        unsigned char wArgs[0x0c]={};
+        assert(method(dp,9,wArgs,sizeof(wArgs),nullptr,0)==kIOReturnSuccess);
+        IOSurfaceRoot::instance=nullptr;
+        dp1080->release();
+        dpSurf->release();
+        dpRoot->release();
+        closeClient(dp);
+
+        // Pin WindowServer boot-arg gating policy (login-safe default, iggt-agdc=1 DisplayPipe-only, iggt-ws-sandbox=1 full)
+        assert(!windowServerClientAllowed(DisplayPipe,true,0,0) && !windowServerClientAllowed(Device,true,0,0) &&
+               !windowServerClientAllowed(Shared,true,0,0) && !windowServerClientAllowed(Queue,true,0,0));
+        assert( windowServerClientAllowed(DisplayPipe,true,0,1) && !windowServerClientAllowed(Device,true,0,1) &&
+               !windowServerClientAllowed(Shared,true,0,1) && !windowServerClientAllowed(Queue,true,0,1));
+        assert( windowServerClientAllowed(DisplayPipe,true,1,0) &&  windowServerClientAllowed(Device,true,1,0) &&
+                windowServerClientAllowed(Shared,true,1,0) &&  windowServerClientAllowed(Queue,true,1,0));
+        assert( windowServerClientAllowed(DisplayPipe,false,0,0) && windowServerClientAllowed(Device,false,0,0));
+    }
+
+    // End-to-end executeRender() host test: instanced TRISTRIP (4v x 3 inst, startInstance=7 -> 18 TRILIST verts),
+    // 2 textures (BTI 2 + BTI 25), sbeAttrs=6, psConstGrfs=11, vsA64+psA64 (slot[1] driver buffer!) rebasing,
+    // and cached IGGT_TRANS_REPLY_FLAG_RT_READ -> IGGT_FULL_DRAW_RT_READ propagation!
+    {
+        auto *rp=new RenderPlan();
+        rp->valid=true;
+        rp->drawCount=1u;
+        auto &dr=rp->draws[0];
+        std::memset(&dr,0,sizeof(dr));
+        // Allocate real resources in shared->storage: RT0 (64x32 linear BGRA8), Tex0 (32x32), Tex1 (32x32),
+        // user A64 buf, and driver buffer (slot[1]).
+        auto allocBuf=[&](U32 shape, U32 opts, U32 len, U32 w, U32 h, U32 pitch, U32 bpp, U32 fmt, U32 tileMode) -> U32 {
+            unsigned char r[IntelRequestBytes]={};
+            ResourceRequest rr={}; rr.shape=shape; rr.options=opts; rr.length=len;
+            std::memcpy(r,&rr,sizeof(rr));
+            if (w && h) {
+                U32 dims=(h<<16)|w, depth=1u, fm=(bpp<<16)|1u, ft=(tileMode<<16)|fmt;
+                std::memcpy(r+0x08,&dims,4); std::memcpy(r+0x0c,&depth,4);
+                std::memcpy(r+0x70,&pitch,4); std::memcpy(r+0x80,&fm,4);
+                std::memcpy(r+0x84,&ft,4); std::memcpy(r+0xe78,&pitch,4); std::memcpy(r+0xe80,&fmt,4);
+            }
+            ResourceReply rep={};
+            assert(!method(shared,0,r,sizeof(r),&rep,sizeof(rep)));
+            auto *rs=reinterpret_cast<ResourceState *>(static_cast<uintptr_t>(rep.shared));
+            return rs->id;
+        };
+        const U32 rtId  =allocBuf(ColorShape,DriverStorage,32*256,64,32,256,4,GenFmtBGRA8Unorm,0u);
+        const U32 tex0Id=allocBuf(ColorShape,DriverStorage,32*128,32,32,128,4,GenFmtBGRA8Unorm,0u);
+        const U32 tex1Id=allocBuf(0x01000101u,DriverStorage,32*64,32,32,64,1,GenFmtR8Unorm,0u);
+        const U32 a64Id =allocBuf(BufferShape,ApplicationBuffer,4096,0,0,0,0,0,0);
+        const U32 drvId =allocBuf(BufferShape,DriverStorage,4096,0,0,0,0,0,0);
+        auto &pool=*static_cast<IOAccelIntelGtUserClient *>(shared)->storage;
+        const U64 a64Va=pool.vaOf(a64Id)+32u;
+        const U64 a64Va2=pool.vaOf(a64Id)+96u; // second pointer into SAME a64Id -> must deduplicate!
+        const U64 drvVa=pool.vaOf(drvId)+64u;
+        dr.targetID=rtId; dr.targetWidth=64; dr.targetHeight=32; dr.targetPitch=256;
+        dr.targetBpp=4; dr.targetGenFormat=GenFmtBGRA8Unorm; dr.passStart=true; dr.doClear=true;
+        dr.hasClearRgba=true;
+        dr.clearRgbaBits[0]=0x3E800000u; dr.clearRgbaBits[1]=0x3F000000u;
+        dr.clearRgbaBits[2]=0x3F400000u; dr.clearRgbaBits[3]=0x3F800000u;
+        dr.topology=5u; dr.vertexStart=0u; dr.vertexCount=4u; dr.instanceCount=3u; dr.startInstance=7u;
+        dr.sbeAttrs=6u; dr.vsConstGrfs=6u; dr.psConstGrfs=11u;
+        dr.vsConstBits[2]=U32(a64Va); dr.vsConstBits[3]=U32(a64Va>>32);
+        dr.vsConstBits[6]=U32(a64Va2); dr.vsConstBits[7]=U32(a64Va2>>32);
+        dr.vsConstBits[40]=0x40A00000u; // VS GRF 5 DW0 -> vsParamsExtBits[8]
+        dr.vsA64Count=2u;
+        dr.vsA64BufID[0]=a64Id; dr.vsA64BufOff[0]=0u; dr.vsA64BufBytes[0]=4096u; dr.vsA64ConstQ[0]=1u;
+        dr.vsA64BufID[1]=a64Id; dr.vsA64BufOff[1]=0u; dr.vsA64BufBytes[1]=4096u; dr.vsA64ConstQ[1]=3u;
+        dr.psConstBits[4]=U32(drvVa); dr.psConstBits[5]=U32(drvVa>>32);
+        dr.psConstBits[80]=0x3F800000u; // GRF 10 DW0 -> psParamsExtBits[48]
+        dr.psA64Count=1u; dr.psA64BufID[0]=drvId; dr.psA64BufOff[0]=0u; dr.psA64BufBytes[0]=4096u; dr.psA64ConstQ[0]=2u;
+        dr.psTexID=tex0Id; dr.psTexWidth=32; dr.psTexHeight=32; dr.psTexPitch=128; dr.psTexBpp=4;
+        dr.psTexGenFormat=GenFmtBGRA8Unorm; dr.psTexBti=2u; dr.samplerFilter=1u; dr.samplerAddrMode=2u;
+        dr.psExtraTexCount=1u;
+        dr.psExtraTex[0]={tex1Id,0u,32u,32u,64u,1u,GenFmtR8Unorm,25u,false,0u,0u};
+        dr.vsBytes=16u; dr.psBytes=16u; dr.vs[0]=0xAA; dr.ps[0]=0xBB;
+        // Pre-populate ShaderCache entries matching VS and PS jobs (with IGGT_TRANS_REPLY_FLAG_RT_READ on PS!)
+        auto seedCache=[&](const IgGtTranslateJob &j, U32 rFlags) {
+            U64 hLo=0, hHi=0;
+            hashTranslateJob(j,hLo,hHi);
+            auto &e=test.shaderCache->entries[test.shaderCache->nextVictim++ % ShaderCache::Slots];
+            e.valid=true; e.hashLo=hLo; e.hashHi=hHi; e.stage=j.stage;
+            e.gen11Bytes=j.gen11Bytes; e.gen12Bytes=16u; e.replyFlags=rFlags;
+            std::memset(e.gen12,0x11,16u);
+        };
+        IgGtTranslateJob vsJ={}, psJ={};
+        vsJ.stage=IGGT_TRANS_STAGE_VS; vsJ.gen11Bytes=16u; vsJ.constGrfs=6u; vsJ.sbeAttrs=6u; vsJ.reserved[0]=2u;
+        std::memcpy(vsJ.gen11,dr.vs,16u);
+        psJ.stage=IGGT_TRANS_STAGE_PS; psJ.gen11Bytes=16u; psJ.constGrfs=11u; psJ.sbeAttrs=6u;
+        psJ.psTexBti=2u | (25u<<8); psJ.reserved[0]=2u; psJ.curbeDwords=2u;
+        std::memcpy(psJ.gen11,dr.ps,16u);
+        seedCache(vsJ,0u);
+        seedCache(psJ,IGGT_TRANS_REPLY_FLAG_RT_READ);
+
+        *test.renderPlan=*rp;
+        auto *captured=new IgGtFullRenderRequest();
+        test.gt->lastRenderReq=captured;
+        const U32 prevHits=test.cacheHits;
+        assert(test.executeRender(pool));
+        test.gt->lastRenderReq=nullptr;
+        assert(test.cacheHits==prevHits+2u);
+        assert(captured->drawCount==1u);
+        assert((captured->flags & IGGT_FULL_FLAG_CLEAR_F32)!=0u &&
+               captured->clearColorRgbaBits[0]==0x3E800000u && captured->clearColorRgbaBits[2]==0x3F400000u);
+        const auto &cd=captured->draws[0];
+        assert(cd.topology==4u && cd.vertexCount==18u); // 3 instances x 2 tris x 3 verts!
+        assert((cd.drawFlags & IGGT_FULL_DRAW_USE_TEX)!=0u);
+        assert((cd.drawFlags & IGGT_FULL_DRAW_RT_READ)!=0u); // RT_READ propagated from ShaderCache!
+        assert(cd.sbeAttrs==6u && cd.vsConstGrfs==6u && cd.vsParamsExtBits[8]==0x40A00000u &&
+               cd.psConstGrfs==11u && cd.psParamsExtBits[48]==0x3F800000u);
+        assert(cd.extraTex[0].enabled==1u && cd.extraTex[0].texFormat==GenFmtR8Unorm &&
+               cd.extraTex[0].samplerFilter==0u && cd.extraTex[0].samplerAddrMode==0u);
+        // Verify vsA64 deduplication (both pointers into a64Id share 0x100000) & psA64 driver buffer @0x101000!
+        assert(cd.vsMvpBits[2]==IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+0x100000u+32u && cd.vsMvpBits[3]==0u);
+        assert(cd.vsMvpBits[6]==IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+0x100000u+96u && cd.vsMvpBits[7]==0u);
+        assert(cd.psParamsBits[4]==IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+0x101000u+64u && cd.psParamsBits[5]==0u);
+        // Verify unrolled TRISTRIP vertices carry exact (vertex_id, instance_id, base_instance=7) & odd winding!
+        const U32 *v=test.gt->lastRenderVerts;
+        assert(v[0*8+0]==0u && v[0*8+1]==0u && v[0*8+2]==7u);
+        assert(v[3*8+0]==2u && v[3*8+1]==0u && v[3*8+2]==7u); // odd tri swapped (2, 1, 3)!
+        assert(v[4*8+0]==1u && v[4*8+1]==0u && v[4*8+2]==7u);
+        assert(v[12*8+0]==0u && v[12*8+1]==2u && v[12*8+2]==7u); // instance 2!
+        // Verify readback pixel landed in RT0!
+        U32 rtPx0=0;
+        assert(pool.readData(rtId,0u,&rtPx0,4u) && rtPx0==0xFF112233u);
+
+        // End-to-end executeCompute(): BISECT 3 k_tex (texIn-only external TileY IOSurface -> user output buffer)!
+        {
+            auto *cSurfRoot=new IOSurfaceRoot;
+            IOSurfaceRoot::instance=cSurfRoot;
+            auto *tySurf=new IOSurface(64,32,256,4,8192,caller);
+            cSurfRoot->table[88]=tySurf;
+            U32 sentinelPx=0xAA553311u;
+            std::memcpy(tySurf->md->getBytesNoCopy(),&sentinelPx,4u);
+            unsigned char tsReq[IntelRequestBytes]={};
+            auto setTsW=[&](U32 off,U32 val){ std::memcpy(tsReq+off,&val,4); };
+            setTsW(0x000,IOSurfaceKind); setTsW(0x008,(32u<<16)|64u); setTsW(0x00c,1u);
+            setTsW(0x020,ColorShape); setTsW(0x024,DriverStorage); setTsW(0x040,88u);
+            setTsW(0x070,256u); setTsW(0x080,(4u<<16)|1u); setTsW(0x084,0x000300c0u); // TileY (3<<16)!
+            setTsW(0xe78,256u); setTsW(0xe80,GenFmtBGRA8Unorm);
+            ResourceReply tsRep={};
+            assert(!method(shared,0,tsReq,sizeof(tsReq),&tsRep,sizeof(tsRep)));
+            const U32 tySurfId=reinterpret_cast<ResourceState *>(static_cast<uintptr_t>(tsRep.shared))->id;
+            pool.buffers[tySurfId-1].isTileY=true; // white-box: force external TileY IOSurface (bytesOf==nullptr)!
+            assert(pool.bytesOf(tySurfId)==nullptr && pool.metaOf(tySurfId).isTileY);
+
+            auto &cp=*test.computePlan;
+            std::memset(&cp,0,sizeof(cp));
+            cp.valid=true;
+            cp.kernelBytes=16u; cp.kernel[0]=0xCC;
+            cp.curbeDwords=8u; cp.iddCurbeReadRegs=2u; cp.iddCrossThreadRegs=2u;
+            cp.useRawIndirect=true; cp.indirectBytes=64u;
+            cp.groupCountX=4u; cp.groupCountY=2u; cp.threadsPerGroup=1u;
+            cp.simdWidth=16u; cp.simd16=true;
+            cp.bindingCount=1u;
+            cp.bindings[0]={a64Id,0u,256u,true,false};
+            cp.texIn={tySurfId,64u,32u,256u,4u,GenFmtBGRA8Unorm,1u,true,false}; // texOut==0, texIn==TileY IOSurface!
+            IgGtTranslateJob csJ={};
+            csJ.stage=IGGT_TRANS_STAGE_COMPUTE; csJ.gen11Bytes=16u; csJ.curbeDwords=8u;
+            csJ.threadsPerGroup=1u; csJ.groupCountY=2u; csJ.simd16=1u; csJ.reserved[1]=1u;
+            std::memcpy(csJ.gen11,cp.kernel,16u);
+            seedCache(csJ,0u);
+
+            IgGtFullComputeRequest capC={};
+            test.gt->lastComputeReq=&capC;
+            test.gt->lastComputeTexInWord=0u;
+            assert(test.executeCompute(pool));
+            test.gt->lastComputeReq=nullptr;
+            assert((capC.flags & IGGT_FULL_COMPUTE_BIND_TEX)!=0u);
+            assert((capC.flags & IGGT_FULL_COMPUTE_TEX_TILEY)!=0u);
+            assert(capC.texWidth==0u && capC.texHeight==0u);
+            assert(capC.texInWidth==64u && capC.texInHeight==32u && capC.texInBti==1u && capC.texInOffset==0u);
+            assert(test.gt->lastComputeTexInWord==0xAA553311u);
+            U32 outW=0u;
+            assert(pool.readData(a64Id,0u,&outW,4u) && outW==0xCAFEBABEu);
+            // Also verify executeRender writeback into an external TileY IOSurface (bytesOf==nullptr)!
+            rp->draws[0].targetID=tySurfId; rp->draws[0].targetIsTileY=true;
+            rp->draws[0].doClear=false; rp->draws[0].hasClearRgba=false;
+            *test.renderPlan=*rp;
+            test.gt->lastRenderReq=captured;
+            assert(test.executeRender(pool));
+            test.gt->lastRenderReq=nullptr;
+            U32 tyBackPx=0u;
+            std::memcpy(&tyBackPx,static_cast<const unsigned char *>(tySurf->md->getBytesNoCopy())+tileYOffset(0u,0u,256u),4u);
+            assert(tyBackPx==0xFF112233u);
+
+            U64 tid64=tySurfId;
+            assert(!method(shared,1,nullptr,0,nullptr,0,&tid64) && tySurf->refs==1 && !tySurf->md->prepared);
+            IOSurfaceRoot::instance=nullptr;
+            tySurf->release();
+            cSurfRoot->release();
+        }
+
+        // Wave 14e: End-to-end executeRender() Multi-VB (2 vertex buffers) + indexed TRISTRIP primitive restart (0xFFFF)!
+        {
+            const U32 vb0Id=allocBuf(BufferShape,ApplicationBuffer,4096,0,0,0,0,0,0); // vec3 positions (stride 12)
+            const U32 vb1Id=allocBuf(BufferShape,ApplicationBuffer,4096,0,0,0,0,0,0); // vec2 UVs (stride 8)
+            const U32 ibId =allocBuf(BufferShape,ApplicationBuffer,4096,0,0,0,0,0,0); // U16 indices with 0xFFFF restart!
+            float posData[6][3]={{1,2,3},{4,5,6},{7,8,9},{10,11,12},{13,14,15},{16,17,18}};
+            float uvData[6][2]={{0.1f,0.2f},{0.3f,0.4f},{0.5f,0.6f},{0.7f,0.8f},{0.9f,1.0f},{1.1f,1.2f}};
+            unsigned short idxData[7]={0,1,2,0xFFFFu,3,4,5}; // 2 disconnected strips -> 2 tris = 6 unrolled TRILIST verts!
+            assert(pool.writeData(vb0Id,0u,posData,sizeof(posData)));
+            assert(pool.writeData(vb1Id,0u,uvData,sizeof(uvData)));
+            assert(pool.writeData(ibId,0u,idxData,sizeof(idxData)));
+
+            auto *mrp=new RenderPlan();
+            std::memset(mrp,0,sizeof(*mrp));
+            mrp->valid=true; mrp->drawCount=1u;
+            auto &mdr=mrp->draws[0];
+            mdr.targetID=rtId; mdr.targetWidth=64; mdr.targetHeight=32; mdr.targetPitch=256;
+            mdr.targetBpp=4; mdr.targetGenFormat=GenFmtBGRA8Unorm; mdr.passStart=true; mdr.doClear=true;
+            mdr.topology=5u; mdr.vertexStart=0u; mdr.vertexCount=7u; mdr.instanceCount=1u;
+            mdr.isIndexed=true; mdr.ibID=ibId; mdr.ibOffset=0u; mdr.ibBytes=sizeof(idxData); mdr.ibFormat=1u;
+            mdr.isHwVertexFetch=true;
+            mdr.hwVbCount=2u;
+            mdr.hwVbs[0]={vb0Id,0u,4096u,12u};
+            mdr.hwVbs[1]={vb1Id,0u,4096u,8u};
+            mdr.hwVbID=vb0Id; mdr.hwVbBytes=4096u; mdr.hwVbStride=12u;
+            mdr.hwElemCount=2u; mdr.hwElemMask=0x23u; // e0=vec3(3 GRFs) -> forces useA64=true!
+            mdr.hwElems[0]={0x040u,0u,0u};
+            mdr.hwElems[1]={0x085u,0u,1u};
+            mdr.sbeAttrs=2u; mdr.vsConstGrfs=2u; mdr.psConstGrfs=0u;
+            mdr.vsBytes=16u; mdr.psBytes=16u; mdr.vs[0]=0xDE; mdr.ps[0]=0xAD;
+            IgGtTranslateJob mVsJ={}, mPsJ={};
+            mVsJ.stage=IGGT_TRANS_STAGE_VS; mVsJ.gen11Bytes=16u; mVsJ.constGrfs=2u; mVsJ.sbeAttrs=2u;
+            mVsJ.vsBufBaseVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+0x100000u;
+            mVsJ.reserved[0]=1u; mVsJ.reserved[1]=2u; mVsJ.reserved[2]=0x23u;
+            std::memcpy(mVsJ.gen11,mdr.vs,16u);
+            mPsJ.stage=IGGT_TRANS_STAGE_PS; mPsJ.gen11Bytes=16u; mPsJ.constGrfs=0u; mPsJ.sbeAttrs=2u; mPsJ.curbeDwords=2u;
+            std::memcpy(mPsJ.gen11,mdr.ps,16u);
+            seedCache(mVsJ,0u); seedCache(mPsJ,0u);
+
+            *test.renderPlan=*mrp;
+            test.gt->lastRenderReq=captured;
+            assert(test.executeRender(pool));
+            test.gt->lastRenderReq=nullptr;
+            assert(captured->drawCount==1u && captured->draws[0].topology==4u && captured->draws[0].vertexCount==6u);
+            // Verify vertex 0 came from vb0[0] + vb1[0] and vertex 3 (first of strip 2!) came from vb0[3] + vb1[3]!
+            auto f32u=[](float f){ U32 b=0; std::memcpy(&b,&f,4); return b; };
+            const U32 *a64v=test.gt->lastRenderA64Verts;
+            assert(a64v[0*16+0]==f32u(1.0f) && a64v[0*16+2]==f32u(3.0f) &&
+                   a64v[0*16+4]==f32u(0.1f) && a64v[0*16+5]==f32u(0.2f));
+            assert(a64v[3*16+0]==f32u(10.0f) && a64v[3*16+2]==f32u(12.0f) &&
+                   a64v[3*16+4]==f32u(0.7f) && a64v[3*16+5]==f32u(0.8f));
+            assert(a64v[5*16+0]==f32u(16.0f) && a64v[5*16+4]==f32u(1.1f));
+            delete mrp;
+            for (U32 rid : {vb0Id,vb1Id,ibId}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }
+        }
+        delete captured;
+        delete rp;
+        for (U32 rid : {rtId,tex0Id,tex1Id,a64Id,drvId}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }
+    }
+
+    // Translator client (0x4947): administrator privilege check, 64 KiB mailbox map, exclusivity & cleanup!
+    isAdmin=false;
+    openClient(test,IGGT_TRANSLATOR_CLIENT_TYPE,false);
+    isAdmin=true;
+    auto *trans=openClient(test,IGGT_TRANSLATOR_CLIENT_TYPE);
+    assert(test.properties["NativeTranslatorConnected"]==1);
+    openClient(test,IGGT_TRANSLATOR_CLIENT_TYPE,false); // only 1 translator client allowed
+    IgGtTranslatorMapReply mapRep={};
+    assert(!method(trans,IGGT_TRANS_SEL_MAP_MAILBOX,nullptr,0,&mapRep,sizeof(mapRep)) &&
+           mapRep.userAddress && mapRep.bytes==IGGT_TRANS_MAILBOX_BYTES);
+    closeClient(trans);
+    assert(test.properties["NativeTranslatorConnected"]==0);
+
+    // Restore original entries/words before delete-resource checks.
+    entries[0]=2; entries[4]=3; entries[7]=228;
+    std::memcpy(reinterpret_cast<void *>(list.address),entries,sizeof(entries));
+    U64 id=1;
+    assert(!method(shared,1,nullptr,0,nullptr,0,&id) && method(shared,1,nullptr,0,nullptr,0,&id));
+    assert(submit()==kIOReturnUnsupported);
+    id=cmd.id;
+    assert(!method(shared,8,nullptr,0,nullptr,0,&id));
+    closeClient(shared);
+    assert(method(q,1,&request,sizeof(request),nullptr,0)==kIOReturnNotReady && mappings==1);
+    closeClient(q);
+    closeClient(device);
+    assert(!test.properties["NativeOpenClients"] && !test.properties["NativeStoragePools"]);
+    assert(!mappings && !references && !readOnlyMaps && !slotMask && releases==3);
+}
+
+int main(int argc,char **argv) {
+#ifdef __APPLE__
+    live=argc==2 && !std::strcmp(argv[1],"--gpu");
+#else
+    (void)argv;
+#endif
+    if (argc!=1 && !live) return 64;
+    auto *gt=new IntelGtBringup;
+    auto *test=new IntelGtNativeTest;
+    enable=false;
+    assert(!test->start(gt));
+    enable=true;
+    gt->properties["GTBringupMcrDssMask"]=2;
+    assert(!test->start(gt));
+    gt->properties["GTBringupMcrDssMask"]=1;
+    assert(test->start(gt));
+    testService(*test);
+    test->stop(gt);
+    openClient(*test,Device,false);
+    test->release(); gt->release();
+    assert(objects==2 && !references && !mappings);
+    std::printf("PASS native service host test (%s), 131072 bytes, ordered callbacks, task ownership and cleanup\n",
+                live ? "Stage 4 GPU" : "simulated compute");
+}

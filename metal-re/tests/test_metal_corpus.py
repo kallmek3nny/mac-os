@@ -69,6 +69,18 @@ class ExportTests(unittest.TestCase):
         self.assertEqual([r[1] for r in corpus.merged(streams, errors, counts)], [4,8])
         self.assertEqual([r[-1] for r in errors], ['same-entry retry', 'unresolved'])
 
+    def test_indexed_evidence_export_accepted_and_incomplete_rejected(self):
+        indexed = self.root/'Compiler'
+        out = export_rows([(1, self.entry, 'fn', 'base', ['return 0;'])], indexed, 'arm64', self.key)
+        (indexed/'evidence.json').write_text(json.dumps(dict(sha256=self.key, export=out, no_listing=0)))
+        with patch.object(corpus, 'sections', return_value=('arm64', [(10, 18, 0, 'text')])):
+            totals = corpus.catalog(self.inputs, self.index, [], indexed=[indexed])
+        self.assertEqual((totals['images'], totals['entries'], totals['listings']), (1, 1, 1))
+        (indexed/'evidence.json').write_text(json.dumps(dict(sha256=self.key, export=out, no_listing=1)))
+        with patch.object(corpus, 'sections', return_value=('arm64', [(10, 18, 0, 'text')])):
+            with self.assertRaisesRegex(ValueError, 'incomplete indexed'):
+                corpus.catalog(self.inputs, self.root/'cat2', [], indexed=[indexed])
+
     def test_script_table_end_and_signed_offsets(self):
         raw = bytes.fromhex('fcffffff')*35
         self.assertEqual(script_targets(raw, 200, 200, 35, 340, {196}), {196})

@@ -1,0 +1,109 @@
+{
+ "image": "/System/Library/PrivateFrameworks/IOAccelerator.framework/Versions/A/IOAccelerator",
+ "base": 140703350104064,
+ "scheme": "<sharedRegionStart base=0x7ff800000000>",
+ "stats": {
+  "classes": 1,
+  "class_fail": 0,
+  "methods": 8,
+  "method_fail": 0,
+  "protocols": 0,
+  "protocol_fail": 0,
+  "ivars": 4,
+  "ivar_fail": 0,
+  "properties": 1,
+  "categories": 0,
+  "selrefs": 0
+ },
+ "classes": [
+  {
+   "name": "IOAccelMTLEvent",
+   "address": 140704267420528,
+   "ro": 140704219950648,
+   "superclass_addr": 140704261911024,
+   "superclass": "NSObject",
+   "flags": 0,
+   "instance_start": 8,
+   "instance_size": 40,
+   "methods": [
+    [
+     "dealloc",
+     "v16@0:8",
+     140703350122219
+    ],
+    [
+     "supportsRollback",
+     "c16@0:8",
+     140703350122422
+    ],
+    [
+     "initWithShared:",
+     "@24@0:8^{__IOAccelShared={__CFRuntimeBase=QAQ}^{__IOAccelDevice}I@?Q{os_unfair_lock_s=I}^{IOAcceldirtyRingRO}^{IOAcceldirtyRingRW}^{IOAccelDirtyResourceCommand}I{os_unfair_lock_s=I}{shmemlog_list=^{_s_shmemlog_}}^Q}16",
+     140703350121981
+    ],
+    [
+     "encodeKernelSignalEventCommandArgs:value:",
+     "I32@0:8^{IOAccelKernelCommandSignalOrWaitEventArgs=ISSQ}16Q24",
+     140703350122337
+    ],
+    [
+     "encodeKernelWaitEventCommandArgs:",
+     "I24@0:8^{IOAccelKernelCommandSignalOrWaitEventArgs=ISSQ}16",
+     140703350122413
+    ],
+    [
+     "encodeKernelWaitEventCommandArgs:value:",
+     "I32@0:8^{IOAccelKernelCommandSignalOrWaitEventArgs=ISSQ}16Q24",
+     140703350122357
+    ],
+    [
+     "encodeKernelWaitEventCommandArgs:value:timeout:",
+     "I36@0:8^{IOAccelKernelCommandSignalOrWaitEventArgs=ISSQ}16Q24I32",
+     140703350122377
+    ],
+    [
+     "initWithShared:options:",
+     "@32@0:8^{__IOAccelShared={__CFRuntimeBase=QAQ}^{__IOAccelDevice}I@?Q{os_unfair_lock_s=I}^{IOAcceldirtyRingRO}^{IOAcceldirtyRingRW}^{IOAccelDirtyResourceCommand}I{os_unfair_lock_s=I}{shmemlog_list=^{_s_shmemlog_}}^Q}16Q24",
+     140703350122001
+    ]
+   ],
+   "class_methods": [],
+   "protocols": [],
+   "ivars": [
+    [
+     "_sharedRef",
+     "^{__IOAccelShared={__CFRuntimeBase=QAQ}^{__IOAccelDevice}I@?Q{os_unfair_lock_s=I}^{IOAcceldirtyRingRO}^{IOAcceldirtyRingRW}^{IOAccelDirtyResourceCommand}I{os_unfair_lock_s=I}{shmemlog_list=^{_s_shmemlog_}}^Q}",
+     8,
+     8
+    ],
+    [
+     "_eventName",
+     "I",
+     16,
+     4
+    ],
+    [
+     "_globalTraceObjectID",
+     "Q",
+     24,
+     8
+    ],
+    [
+     "_eventOptions",
+     "Q",
+     32,
+     8
+    ]
+   ],
+   "properties": [
+    [
+     "supportsRollback",
+     "Tc,R"
+    ]
+   ],
+   "metaclass": "IOAccelMTLEvent"
+  }
+ ],
+ "protocols": [],
+ "categories": []
+}

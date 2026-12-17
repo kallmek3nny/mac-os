@@ -1,0 +1,1734 @@
+// SPDX-License-Identifier: MIT
+// Translate Apple Intel Gen11 (Ice Lake) EU compute ISA into Tiger Lake Gen12
+// (12p1) EU ISA via Intel's libiga_s64 (IGA_GEN11 disassembler -> rewriter ->
+// IGA_GEN12p1 assembler with IGA_ENCODER_OPT_AUTO_DEPENDENCIES).
+#pragma once
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <sstream>
+#include <string>
+#include <vector>
+#include "IntelGtComputePlan.hpp"
+#include "IntelGtRenderPlan.hpp"
+
+#ifdef IGGT_HAS_IGA
+#include "iga.h"
+#endif
+
+namespace IntelGtConnection {
+
+inline std::string trimWs(const std::string &s) {
+    size_t a = 0;
+    while (a < s.size() && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
+    size_t b = s.size();
+    while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+    return s.substr(a, b - a);
+}
+
+inline std::vector<std::string> splitTokens(const std::string &s) {
+    std::vector<std::string> out;
+    size_t i = 0;
+    while (i < s.size()) {
+        while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) ++i;
+        if (i >= s.size()) break;
+        size_t j = i;
+        while (j < s.size() && !std::isspace(static_cast<unsigned char>(s[j]))) ++j;
+        out.push_back(s.substr(i, j - i));
+        i = j;
+    }
+    return out;
+}
+
+// Parse "rN.S<...>:T" into (regNum, subNum, region, type).
+struct GenReg {
+    int reg = -1;
+    int sub = 0;
+    std::string region;
+    std::string type;
+};
+
+inline bool parseGenReg(const std::string &tok, GenReg &out) {
+    out = {};
+    if (tok.size() < 2 || tok[0] != 'r' || !std::isdigit(static_cast<unsigned char>(tok[1]))) return false;
+    size_t i = 1;
+    int r = 0;
+    while (i < tok.size() && std::isdigit(static_cast<unsigned char>(tok[i]))) {
+        r = r * 10 + (tok[i++] - '0');
+    }
+    out.reg = r;
+    if (i < tok.size() && tok[i] == '.') {
+        ++i;
+        int sub = 0;
+        while (i < tok.size() && std::isdigit(static_cast<unsigned char>(tok[i]))) {
+            sub = sub * 10 + (tok[i++] - '0');
+        }
+        out.sub = sub;
+    }
+    size_t colon = tok.find(':', i);
+    if (colon != std::string::npos) {
+        out.region = tok.substr(i, colon - i);
+        out.type = tok.substr(colon + 1);
+    } else {
+        out.region = tok.substr(i);
+    }
+    return true;
+}
+
+inline std::string stripType(const std::string &tok) {
+    size_t c = tok.find(':');
+    return c == std::string::npos ? tok : tok.substr(0, c);
+}
+
+inline const char *gen11SfidName(U32 sfid) {
+    switch (sfid & 0xFu) {
+        case 0x0u: return "null";
+        case 0x2u: return "smpl";
+        case 0x3u: return "gtwy";
+        case 0x4u: return "dc2";
+        case 0x5u: return "rc";
+        case 0x6u: return "urb";
+        case 0x7u: return "ts";
+        case 0x8u: return "vme";
+        case 0x9u: return "dcro";
+        case 0xAu: return "dc0";
+        case 0xBu: return "pi";
+        case 0xCu: return "dc1";
+        case 0xDu: return "cre";
+        default:   return nullptr;
+    }
+}
+
+// Scan disassembled Gen11 ISA to record every referenced GRF (including 8-GRF spans on send* lines)
+// so lowering scratches (A64 addresses, math.fdiv/pow, mach) never clobber live shader registers.
+inline void scanUsedGrfs(const std::string &gen11Asm, bool usedReg[128]) {
+    for (U32 i = 0; i < 128u; ++i) usedReg[i] = false;
+    for (U32 i = 0; i < 16u; ++i) usedReg[i] = true;
+    for (U32 i = 124u; i < 128u; ++i) usedReg[i] = true;
+    std::istringstream scanSs(gen11Asm);
+    std::string scanLine;
+    while (std::getline(scanSs, scanLine)) {
+        const size_t cmt = scanLine.find("//");
+        if (cmt != std::string::npos) scanLine.resize(cmt);
+        const bool isSendLine = (scanLine.find("send") != std::string::npos);
+        for (size_t i = 0; i + 1 < scanLine.size(); ++i) {
+            if (scanLine[i] == 'r' &&
+                std::isdigit(static_cast<unsigned char>(scanLine[i + 1])) &&
+                (i == 0 || (!std::isalnum(static_cast<unsigned char>(scanLine[i - 1])) &&
+                            scanLine[i - 1] != '_'))) {
+                U32 reg = 0;
+                size_t j = i + 1;
+                while (j < scanLine.size() && std::isdigit(static_cast<unsigned char>(scanLine[j]))) {
+                    reg = reg * 10u + static_cast<U32>(scanLine[j] - '0');
+                    ++j;
+                }
+                if (reg < 128u) {
+                    const U32 span = isSendLine ? 8u : 1u;
+                    for (U32 k = 0; k < span && reg + k < 128u; ++k) usedReg[reg + k] = true;
+                }
+            }
+        }
+    }
+}
+
+inline U32 pickFreeGrfPair(const bool usedReg[128], U32 pref) {
+    if (pref < 123u && !usedReg[pref] && !usedReg[pref + 1u]) return pref;
+    for (U32 r = 122u; r >= 20u; --r) {
+        if (!usedReg[r] && !usedReg[r + 1u]) return r;
+    }
+    return 0u;
+}
+
+inline U32 pickFreeGrf(const bool usedReg[128], U32 pref, U32 avoidLo, U32 avoidHi) {
+    if (pref < 124u && (pref < avoidLo || pref > avoidHi) && !usedReg[pref]) return pref;
+    for (U32 r = 123u; r >= 20u; --r) {
+        if ((r < avoidLo || r > avoidHi) && !usedReg[r]) return r;
+    }
+    return 0u;
+}
+
+inline U32 pickFreeGrfBlock(const bool usedReg[128], U32 count, U32 pref,
+                            U32 avoidLo = 0u, U32 avoidHi = 0u) {
+    if (!count || count > 4u) return 0u;
+    auto okAt = [&](U32 base) -> bool {
+        if (base < 20u || base + count > 124u) return false;
+        if (count >= 2u && (base & 1u) != 0u) return false;
+        for (U32 k = 0u; k < count; ++k) {
+            const U32 r = base + k;
+            if (usedReg[r]) return false;
+            if (avoidLo && r >= avoidLo && r <= avoidHi) return false;
+        }
+        return true;
+    };
+    if (okAt(pref)) return pref;
+    for (U32 r = 124u - count; r >= 20u; --r) {
+        if (okAt(r)) return r;
+    }
+    return 0u;
+}
+
+inline U32 mathScratchGrfCount(const std::string &execSize, bool isHf) {
+    if (execSize.rfind("(32|", 0) == 0) return isHf ? 2u : 4u;
+    if (execSize.rfind("(16|", 0) == 0) return isHf ? 1u : 2u;
+    return 1u;
+}
+
+inline const char *execStrideForMath(const std::string &execSize) {
+    if (execSize.rfind("(1|", 0) == 0) return "0;1,0";
+    if (execSize.rfind("(2|", 0) == 0) return "2;2,1";
+    if (execSize.rfind("(4|", 0) == 0) return "4;4,1";
+    return "8;8,1";
+}
+
+inline const char *execStrideForTernary(const std::string &execSize) {
+    if (execSize.rfind("(1|", 0) == 0) return "0;0";
+    if (execSize.rfind("(2|", 0) == 0) return "1;1";
+    if (execSize.rfind("(4|", 0) == 0) return "4;1";
+    return "8;1";
+}
+
+inline std::string negateOperand(const std::string &tok) {
+    if (!tok.empty() && tok[0] == '-') return tok.substr(1);
+    return "-" + tok;
+}
+
+inline bool ternaryToBinaryOperand(const std::string &tok, const std::string &execSize, std::string &out) {
+    const size_t lt = tok.find('<');
+    const size_t gt = (lt != std::string::npos) ? tok.find('>', lt) : std::string::npos;
+    if (lt == std::string::npos || gt == std::string::npos) return false;
+    const std::string reg = tok.substr(lt + 1, gt - lt - 1);
+    const char *binReg = (reg == "0" || reg == "0;0") ? "0;1,0" : execStrideForMath(execSize);
+    out = tok.substr(0, lt + 1) + binReg + tok.substr(gt);
+    return true;
+}
+
+inline bool normalizeTernarySrc01(const std::string &tok, const std::string &execSize, std::string &out) {
+    const size_t lt = tok.find('<');
+    const size_t gt = (lt != std::string::npos) ? tok.find('>', lt) : std::string::npos;
+    if (lt == std::string::npos || gt == std::string::npos) return false;
+    const std::string reg = tok.substr(lt + 1, gt - lt - 1);
+    std::string norm = reg;
+    if (reg == "0") norm = "0;0";
+    else if (reg == "1") norm = execStrideForTernary(execSize);
+    else if (reg == "2;1") norm = "1;1";
+    out = tok.substr(0, lt + 1) + norm + tok.substr(gt);
+    return true;
+}
+
+inline bool normalizeTernarySrc2(const std::string &tok, std::string &out) {
+    const size_t lt = tok.find('<');
+    const size_t gt = (lt != std::string::npos) ? tok.find('>', lt) : std::string::npos;
+    if (lt == std::string::npos || gt == std::string::npos) return false;
+    const size_t sc = tok.find(';', lt);
+    if (sc != std::string::npos && sc < gt)
+        out = tok.substr(0, lt + 1) + tok.substr(sc + 1);
+    else
+        out = tok;
+    return true;
+}
+
+// Convert Gen11 math-macro operand (e.g. "r12.mme0:f", "-r14.nomme:f") to normal Gen12 GRF operand.
+inline bool stripMathMacroOperand(const std::string &tok, const char *region, std::string &out, std::string &ty) {
+    size_t dot = tok.find(".mme");
+    if (dot == std::string::npos) dot = tok.find(".nomme");
+    if (dot == std::string::npos) return false;
+    const size_t colon = tok.find(':', dot);
+    if (colon == std::string::npos) return false;
+    ty = tok.substr(colon + 1);
+    if (ty != "f" && ty != "hf") return false;
+    out = tok.substr(0, dot) + ".0<" + region + ">:" + ty;
+    return true;
+}
+
+inline bool extractEoFlagReg(const std::string &flagMod, std::string &outFlag) {
+    const size_t p = flagMod.find("(eo)");
+    if (p == std::string::npos) return false;
+    std::string rest = trimWs(flagMod.substr(p + 4));
+    if (rest.size() < 4 || rest[0] != 'f' || rest[2] != '.') return false;
+    outFlag = rest.substr(0, 4);
+    return true;
+}
+
+inline bool parseImmInt(const std::string &tok, long long &outVal) {
+    const size_t colon = tok.find(':');
+    if (colon == std::string::npos || colon == 0) return false;
+    const std::string ty = tok.substr(colon + 1);
+    if (ty != "w" && ty != "uw" && ty != "d" && ty != "ud") return false;
+    const std::string num = tok.substr(0, colon);
+    char *endp = nullptr;
+    long long v = std::strtoll(num.c_str(), &endp, 0);
+    if (!endp || *endp != '\0') return false;
+    outVal = v;
+    return true;
+}
+
+// Lower common 64-bit :q/:uq pointer helpers shared across Compute & Render:
+//   - mov (1|M0)/(8|M0) rD:q/:uq rS:d/:ud/:w/:uw (exact sign-extend via asr 31 or zero-extend)
+//   - sel (1|M0)/(8|M0) rD:q/:uq rS0:q/:uq rS1:q/:uq (64-bit conditional select)
+//   - shl (1|M0)/(8|M0) rD:q/:uq rS0:q/:uq imm (0..16, Stage 4 32-bit arena pointer scaling)
+inline bool lowerSharedQOp(const std::string &prefix, const std::string &op,
+                           const std::string &execSize, const std::string &flagMod,
+                           const std::vector<std::string> &ops, U32 scratchReg,
+                           std::ostringstream &oss) {
+    if (!flagMod.empty() || (execSize != "(1|M0)" && execSize != "(8|M0)")) return false;
+    GenReg d, s0, s1;
+    if (ops.size() < 2 || !parseGenReg(ops[0], d) || (d.type != "q" && d.type != "uq")) return false;
+    char lineBuf[640];
+    const bool isScalar = (execSize == "(1|M0)");
+
+    // 1. 32/16-bit -> 64-bit widen move: mov rD:q/:uq rS:d/:ud/:w/:uw
+    if (op == "mov" && ops.size() == 2 && parseGenReg(ops[1], s0) &&
+        (s0.type == "d" || s0.type == "ud" || s0.type == "w" || s0.type == "uw")) {
+        const bool isSigned = (s0.type == "d" || s0.type == "w");
+        if (isScalar) {
+            if (d.sub < 0 || d.sub >= 4) return false;
+            if (isSigned) {
+                std::snprintf(lineBuf, sizeof(lineBuf),
+                              "%smov (1|M0) r%d.%d<1>:d r%d.%d<0;1,0>:%s\n"
+                              "%sasr (1|M0) r%d.%d<1>:d r%d.%d<0;1,0>:d 31:d\n",
+                              prefix.c_str(), d.reg, d.sub * 2, s0.reg, s0.sub, s0.type.c_str(),
+                              prefix.c_str(), d.reg, d.sub * 2 + 1, d.reg, d.sub * 2);
+            } else {
+                std::snprintf(lineBuf, sizeof(lineBuf),
+                              "%smov (1|M0) r%d.%d<1>:ud r%d.%d<0;1,0>:%s\n"
+                              "%smov (1|M0) r%d.%d<1>:ud 0:ud\n",
+                              prefix.c_str(), d.reg, d.sub * 2, s0.reg, s0.sub, s0.type.c_str(),
+                              prefix.c_str(), d.reg, d.sub * 2 + 1);
+            }
+            oss << lineBuf;
+            return true;
+        }
+        if (d.sub != 0) return false;
+        const bool s0Bcast = (ops[1].find("<0;1,0>") != std::string::npos);
+        const bool s0Vec = (!s0Bcast && s0.sub == 0);
+        if (!s0Vec && !s0Bcast) return false;
+        int srcReg = s0.reg;
+        if (s0Vec && (srcReg == d.reg || srcReg == d.reg + 1)) {
+            if (!scratchReg) return false;
+            std::snprintf(lineBuf, sizeof(lineBuf),
+                          "%smov (8|M0) r%u.0<1>:%s r%d.0<8;8,1>:%s\n",
+                          prefix.c_str(), scratchReg, isSigned ? "d" : "ud", s0.reg, s0.type.c_str());
+            oss << lineBuf;
+            srcReg = static_cast<int>(scratchReg);
+        }
+        const std::string sTy = (srcReg != s0.reg) ? (isSigned ? "d" : "ud") : s0.type;
+        const std::string op0 = s0Bcast
+            ? ("r" + std::to_string(srcReg) + "." + std::to_string(s0.sub) + "<0;1,0>:" + sTy)
+            : ("r" + std::to_string(srcReg) + ".0<4;4,1>:" + sTy);
+        const std::string op4 = s0Bcast
+            ? op0
+            : ("r" + std::to_string(srcReg) + ".4<4;4,1>:" + sTy);
+        if (isSigned) {
+            std::snprintf(lineBuf, sizeof(lineBuf),
+                          "%smov (4|M0) r%d.0<2>:d %s\n"
+                          "%sasr (4|M0) r%d.1<2>:d %s 31:d\n"
+                          "%smov (4|M4) r%d.0<2>:d %s\n"
+                          "%sasr (4|M4) r%d.1<2>:d %s 31:d\n",
+                          prefix.c_str(), d.reg, op0.c_str(),
+                          prefix.c_str(), d.reg, op0.c_str(),
+                          prefix.c_str(), d.reg + 1, op4.c_str(),
+                          prefix.c_str(), d.reg + 1, op4.c_str());
+        } else {
+            std::snprintf(lineBuf, sizeof(lineBuf),
+                          "%smov (4|M0) r%d.0<2>:ud %s\n"
+                          "%smov (4|M0) r%d.1<2>:ud 0:ud\n"
+                          "%smov (4|M4) r%d.0<2>:ud %s\n"
+                          "%smov (4|M4) r%d.1<2>:ud 0:ud\n",
+                          prefix.c_str(), d.reg, op0.c_str(),
+                          prefix.c_str(), d.reg,
+                          prefix.c_str(), d.reg + 1, op4.c_str(),
+                          prefix.c_str(), d.reg + 1);
+        }
+        oss << lineBuf;
+        return true;
+    }
+
+    // 2. 64-bit conditional select: (fX.Y) sel rD:q/:uq rS0:q/:uq rS1:q/:uq
+    if (op == "sel" && ops.size() == 3 && parseGenReg(ops[1], s0) && parseGenReg(ops[2], s1) &&
+        (s0.type == "q" || s0.type == "uq") && (s1.type == "q" || s1.type == "uq")) {
+        if (isScalar) {
+            if (d.sub < 0 || d.sub >= 4 || s0.sub < 0 || s0.sub >= 4 || s1.sub < 0 || s1.sub >= 4) return false;
+            std::snprintf(lineBuf, sizeof(lineBuf),
+                          "%ssel (1|M0) r%d.%d<1>:ud r%d.%d<0;1,0>:ud r%d.%d<0;1,0>:ud\n"
+                          "%ssel (1|M0) r%d.%d<1>:ud r%d.%d<0;1,0>:ud r%d.%d<0;1,0>:ud\n",
+                          prefix.c_str(), d.reg, d.sub * 2, s0.reg, s0.sub * 2, s1.reg, s1.sub * 2,
+                          prefix.c_str(), d.reg, d.sub * 2 + 1, s0.reg, s0.sub * 2 + 1, s1.reg, s1.sub * 2 + 1);
+            oss << lineBuf;
+            return true;
+        }
+        if (d.sub != 0) return false;
+        const bool s0Vec = (s0.sub == 0 && ops[1].find("<4;4,1>") != std::string::npos);
+        const bool s0Bc  = (ops[1].find("<0;1,0>") != std::string::npos && s0.sub >= 0 && s0.sub < 4);
+        const bool s1Vec = (s1.sub == 0 && ops[2].find("<4;4,1>") != std::string::npos);
+        const bool s1Bc  = (ops[2].find("<0;1,0>") != std::string::npos && s1.sub >= 0 && s1.sub < 4);
+        if ((!s0Vec && !s0Bc) || (!s1Vec && !s1Bc)) return false;
+        auto qOp = [](const GenReg &r, bool vec, bool hi, bool upper4) -> std::string {
+            if (vec) return "r" + std::to_string(r.reg + (upper4 ? 1 : 0)) + (hi ? ".1<8;4,2>:ud" : ".0<8;4,2>:ud");
+            return "r" + std::to_string(r.reg) + "." + std::to_string(r.sub * 2 + (hi ? 1 : 0)) + "<0;1,0>:ud";
+        };
+        std::snprintf(lineBuf, sizeof(lineBuf),
+                      "%ssel (4|M0) r%d.0<2>:ud %s %s\n"
+                      "%ssel (4|M0) r%d.1<2>:ud %s %s\n"
+                      "%ssel (4|M4) r%d.0<2>:ud %s %s\n"
+                      "%ssel (4|M4) r%d.1<2>:ud %s %s\n",
+                      prefix.c_str(), d.reg, qOp(s0, s0Vec, false, false).c_str(), qOp(s1, s1Vec, false, false).c_str(),
+                      prefix.c_str(), d.reg, qOp(s0, s0Vec, true, false).c_str(), qOp(s1, s1Vec, true, false).c_str(),
+                      prefix.c_str(), d.reg + 1, qOp(s0, s0Vec, false, true).c_str(), qOp(s1, s1Vec, false, true).c_str(),
+                      prefix.c_str(), d.reg + 1, qOp(s0, s0Vec, true, true).c_str(), qOp(s1, s1Vec, true, true).c_str());
+        oss << lineBuf;
+        return true;
+    }
+
+    // 3. 64-bit small left shift by immediate (0..16) for A64 element-stride byte offsets
+    long long shImm = 0;
+    if (op == "shl" && ops.size() == 3 && parseGenReg(ops[1], s0) &&
+        (s0.type == "q" || s0.type == "uq") && parseImmInt(ops[2], shImm) &&
+        shImm >= 0 && shImm <= 16) {
+        if (isScalar) {
+            if (d.sub < 0 || d.sub >= 4 || s0.sub < 0 || s0.sub >= 4) return false;
+            std::snprintf(lineBuf, sizeof(lineBuf),
+                          "%sshl (1|M0) r%d.%d<1>:ud r%d.%d<0;1,0>:ud %u:uw\n"
+                          "%smov (1|M0) r%d.%d<1>:ud 0:ud\n",
+                          prefix.c_str(), d.reg, d.sub * 2, s0.reg, s0.sub * 2, static_cast<U32>(shImm),
+                          prefix.c_str(), d.reg, d.sub * 2 + 1);
+            oss << lineBuf;
+            return true;
+        }
+        if (d.sub != 0) return false;
+        const bool s0Vec = (s0.sub == 0 && ops[1].find("<4;4,1>") != std::string::npos);
+        const bool s0Bc  = (ops[1].find("<0;1,0>") != std::string::npos && s0.sub >= 0 && s0.sub < 4);
+        if (!s0Vec && !s0Bc) return false;
+        const std::string lo0 = s0Vec ? ("r" + std::to_string(s0.reg) + ".0<8;4,2>:ud")
+                                      : ("r" + std::to_string(s0.reg) + "." + std::to_string(s0.sub * 2) + "<0;1,0>:ud");
+        const std::string lo4 = s0Vec ? ("r" + std::to_string(s0.reg + 1) + ".0<8;4,2>:ud") : lo0;
+        std::snprintf(lineBuf, sizeof(lineBuf),
+                      "%sshl (4|M0) r%d.0<2>:ud %s %u:uw\n"
+                      "%smov (4|M0) r%d.1<2>:ud 0:ud\n"
+                      "%sshl (4|M4) r%d.0<2>:ud %s %u:uw\n"
+                      "%smov (4|M4) r%d.1<2>:ud 0:ud\n",
+                      prefix.c_str(), d.reg, lo0.c_str(), static_cast<U32>(shImm),
+                      prefix.c_str(), d.reg,
+                      prefix.c_str(), d.reg + 1, lo4.c_str(), static_cast<U32>(shImm),
+                      prefix.c_str(), d.reg + 1);
+        oss << lineBuf;
+        return true;
+    }
+    return false;
+}
+
+// Pure deterministic Gen11 disassembly -> Tiger Lake 12p1 assembly translator.
+inline bool translateGen11ToGen12Asm(const std::string &gen11Asm,
+                                     const U32 *curbe, U32 curbeDwords,
+                                     U32 threadsPerGroup, U32 groupCountY,
+                                     std::string &outGen12Asm,
+                                     bool simd16 = false,
+                                     const U32 *localR1 = nullptr,
+                                     const U32 *localR2 = nullptr,
+                                     U32 simdWidth = 0u,
+                                     bool rawIndirect = false) {
+    outGen12Asm.clear();
+    const U32 simd = simdWidth ? simdWidth : (simd16 ? 16u : 8u);
+    if (simd != 8u && simd != 16u && simd != 32u) return false;
+    bool usedReg[128] = {};
+    scanUsedGrfs(gen11Asm, usedReg);
+    const U32 scratchMath = pickFreeGrf(usedReg, 122u, 0u, 0u);
+
+    std::ostringstream oss;
+    char lineBuf[640];
+
+    // Prologue: when rawIndirect is true, Stage 4 GPGPU_WALKER hardware delivers Apple's exact
+    // per-thread local IDs (r1..r3) and rebased cross-thread CURBE directly from UNI_VA!
+    if (!rawIndirect) {
+        oss << "L_IGGT_PROLOGUE:\n";
+        if (groupCountY == 1u && threadsPerGroup > 1u && simd == 8u) {
+            oss << "(W) shl (1|M0) r1.0<1>:ud r0.6<0;1,0>:ud 3:ud\n";
+            oss << "(W) add (8|M0) r1.0<1>:uw r1.0<0;1,0>:uw 0x76543210:v\n";
+            oss << "(W) mov (8|M0) r2.0<1>:ud 0:ud\n";
+        } else if (localR1 && localR2) {
+            oss << "(W) mov (8|M0) r1.0<1>:ud 0:ud\n";
+            oss << "(W) mov (8|M0) r2.0<1>:ud 0:ud\n";
+            for (U32 i = 0; i < 8u; ++i) {
+                if (localR1[i]) {
+                    std::snprintf(lineBuf, sizeof(lineBuf), "(W) mov (1|M0) r1.%u<1>:ud 0x%08x:ud\n", i, localR1[i]);
+                    oss << lineBuf;
+                }
+                if (localR2[i]) {
+                    std::snprintf(lineBuf, sizeof(lineBuf), "(W) mov (1|M0) r2.%u<1>:ud 0x%08x:ud\n", i, localR2[i]);
+                    oss << lineBuf;
+                }
+            }
+        } else if (simd == 32u) {
+            oss << "(W) mov (8|M0) r1.0<1>:uw 0x76543210:v\n";
+            oss << "(W) add (8|M0) r1.8<1>:uw r1.0<8;8,1>:uw 8:uw\n";
+            oss << "(W) add (8|M0) r2.0<1>:uw r1.0<8;8,1>:uw 16:uw\n";
+            oss << "(W) add (8|M0) r2.8<1>:uw r1.8<8;8,1>:uw 16:uw\n";
+        } else if (simd == 16u) {
+            oss << "(W) mov (8|M0) r1.0<1>:uw 0x76543210:v\n";
+            oss << "(W) add (8|M0) r1.8<1>:uw r1.0<8;8,1>:uw 8:uw\n";
+            oss << "(W) mov (8|M0) r2.0<1>:ud 0:ud\n";
+        } else {
+            oss << "(W) mov (8|M0) r1.0<1>:uw 0x76543210:v\n";
+            oss << "(W) mov (8|M0) r2.0<1>:ud 0:ud\n";
+        }
+        const U32 curbeGrfs = (curbeDwords + 7u) / 8u;
+        for (U32 g = 0; g < curbeGrfs; ++g) {
+            std::snprintf(lineBuf, sizeof(lineBuf), "(W) mov (8|M0) r%u.0<1>:ud 0:ud\n", 4u + g);
+            oss << lineBuf;
+        }
+        for (U32 i = 0; i < curbeDwords; ++i) {
+            if (!curbe[i]) continue;
+            std::snprintf(lineBuf, sizeof(lineBuf), "(W) mov (1|M0) r%u.%u<1>:ud 0x%08x:ud\n",
+                          4u + (i / 8u), i % 8u, curbe[i]);
+            oss << lineBuf;
+        }
+    }
+
+    // Track the most recent "mul acc0, A, B_lo:uw" so a following "mach D, A, B"
+    // (even across interleaved instructions that do not touch acc0) lowers cleanly
+    // into 3 hardware-legal Tiger Lake 12p1 instructions (mul r126 + shl 16 + add).
+    std::istringstream iss(gen11Asm);
+    std::string raw;
+    bool sawEot = false;
+    bool hasAccMul = false;
+    bool sawInvm = false;
+    std::string accMulExec;
+    GenReg accMulA = {}, accMulB = {};
+
+    while (std::getline(iss, raw)) {
+        // Strip trailing // comments.
+        size_t cmt = raw.find("//");
+        if (cmt != std::string::npos) raw.resize(cmt);
+        std::string line = trimWs(raw);
+        if (line.empty()) continue;
+
+        // Preserve labels verbatim (e.g. "L0:", "L128:").
+        if (line.back() == ':') {
+            hasAccMul = false;
+            oss << line << "\n";
+            continue;
+        }
+
+        // Extract trailing {opts} block if present.
+        bool isEot = false;
+        size_t lb = line.find('{');
+        if (lb != std::string::npos) {
+            size_t rb = line.find('}', lb);
+            if (rb == std::string::npos) return false;
+            std::string opts = line.substr(lb + 1, rb - lb - 1);
+            if (opts.find("EOT") != std::string::npos) isEot = true;
+            line = trimWs(line.substr(0, lb));
+        }
+
+        auto toks = splitTokens(line);
+        if (toks.size() < 2) continue;
+
+        // Optional leading predication / (W) prefix (e.g. "(W)", "(f0.0)", "(W&f0.0)", "(!f0.0)").
+        std::string prefix;
+        size_t idx = 0;
+        if (toks[0].front() == '(' && toks[0].back() == ')') {
+            prefix = toks[0] + " ";
+            idx = 1;
+        }
+        if (idx + 1 >= toks.size()) return false;
+
+        std::string op = toks[idx++];
+        // Handle jmpi (which in IGA_GEN11 omits the (1|M0) execSize token: "(W&~f0.1) jmpi L456").
+        if (op == "jmpi") {
+            hasAccMul = false;
+            oss << prefix << "jmpi";
+            for (size_t k = idx; k < toks.size(); ++k) oss << " " << toks[k];
+            oss << "\n";
+            continue;
+        }
+        std::string execSize = toks[idx++]; // e.g. "(8|M0)", "(16|M0)", "(16|M16)", "(32|M0)", "(1|M0)"
+        // Gate execution width against the dispatch's SIMD width (8 / 16 / 32).
+        if (simd < 32u && (execSize.find("(32|") != std::string::npos ||
+                           execSize.find("|M16)") != std::string::npos ||
+                           execSize.find("|M24)") != std::string::npos)) return false;
+        if (simd < 16u && (execSize.find("(16|") != std::string::npos ||
+                           execSize.find("|M8)") != std::string::npos)) return false;
+        // Optional flag modifier e.g. "(eq)f0.0" or "(lt)f0.1"
+        std::string flagMod;
+        if (idx < toks.size() && toks[idx].front() == '(' && toks[idx].find(")f") != std::string::npos) {
+            flagMod = toks[idx++] + " ";
+        }
+
+        // Remaining tokens are operands.
+        std::vector<std::string> ops(toks.begin() + idx, toks.end());
+
+        // Drop Gen11 control/debug register writes (cr0.0, dbg0.0).
+        if (!ops.empty() && (ops[0].rfind("cr0", 0) == 0 || ops[0].rfind("dbg0", 0) == 0)) {
+            continue;
+        }
+
+        // Lower Gen11 IEEE-754 float division macro (math.invm + madm) -> Gen12 math.inv + mul + early-out flag!
+        // Lower Gen11 IEEE-754 float division & rsqrt macros (math.invm / math.rsqrtm + madm) -> native math.inv/rsqt.
+        if (op == "math.invm" && ops.size() == 3) {
+            std::string dstR, numR, denR, dTy, nTy, denTy, fReg;
+            const char *stride = execStrideForMath(execSize);
+            if (!stripMathMacroOperand(ops[0], "1", dstR, dTy) ||
+                !stripMathMacroOperand(ops[1], stride, numR, nTy) ||
+                !stripMathMacroOperand(ops[2], stride, denR, denTy) ||
+                dTy != nTy || dTy != denTy || !extractEoFlagReg(flagMod, fReg))
+                return false;
+            const U32 need = mathScratchGrfCount(execSize, dTy == "hf");
+            const U32 sc = pickFreeGrfBlock(usedReg, need, 122u);
+            if (!sc) return false;
+            const bool isSimd32 = (execSize.rfind("(32|", 0) == 0) && (fReg[3] == '0');
+            std::snprintf(lineBuf, sizeof(lineBuf),
+                          "%smath.inv %s r%u.0<1>:%s %s\n"
+                          "%smul %s %s %s r%u.0<%s>:%s\n"
+                          "(W) mov (1|M0) %s<1>:%s %s\n",
+                          prefix.c_str(), execSize.c_str(), sc, dTy.c_str(), denR.c_str(),
+                          prefix.c_str(), execSize.c_str(), dstR.c_str(), numR.c_str(), sc, stride, dTy.c_str(),
+                          fReg.c_str(), isSimd32 ? "ud" : "uw", isSimd32 ? "0xFFFFFFFF:ud" : "0xFFFF:uw");
+            oss << lineBuf;
+            sawInvm = true;
+            continue;
+        }
+        if (op == "math.rsqrtm" && ops.size() == 2) {
+            std::string dstR, srcR, dTy, sTy, fReg;
+            const char *stride = execStrideForMath(execSize);
+            if (!stripMathMacroOperand(ops[0], "1", dstR, dTy) ||
+                !stripMathMacroOperand(ops[1], stride, srcR, sTy) ||
+                dTy != sTy || !extractEoFlagReg(flagMod, fReg))
+                return false;
+            const bool isSimd32 = (execSize.rfind("(32|", 0) == 0) && (fReg[3] == '0');
+            std::snprintf(lineBuf, sizeof(lineBuf),
+                          "%smath.rsqt %s %s %s\n"
+                          "(W) mov (1|M0) %s<1>:%s %s\n",
+                          prefix.c_str(), execSize.c_str(), dstR.c_str(), srcR.c_str(),
+                          fReg.c_str(), isSimd32 ? "ud" : "uw", isSimd32 ? "0xFFFFFFFF:ud" : "0xFFFF:uw");
+            oss << lineBuf;
+            sawInvm = true;
+            continue;
+        }
+        if (op == "madm") {
+            if (!sawInvm) return false;
+            oss << "nop\n";
+            continue;
+        }
+
+        // Complete lowering of Apple's Gen11 (mul acc0, mach) 32x32->32 multiply idiom!
+        // acc0 already holds (A * B_lo16) from the preceding mul acc0 instruction.
+        if (op == "mach") {
+            if (!hasAccMul || ops.size() != 3 || !flagMod.empty() || execSize != accMulExec)
+                return false;
+            GenReg d, sa, sb;
+            if (!parseGenReg(ops[0], d) || !parseGenReg(ops[1], sa) || !parseGenReg(ops[2], sb) ||
+                sa.reg != accMulA.reg || sa.sub != accMulA.sub || sb.reg != accMulB.reg)
+                return false;
+            const std::string aLoReg = (sa.region == "<0;1,0>")
+                ? ("r" + std::to_string(sa.reg) + "." + std::to_string(sa.sub * 2) + "<0;1,0>:uw")
+                : ("r" + std::to_string(sa.reg) + "." + std::to_string(sa.sub * 2) + "<16;8,2>:uw");
+            const std::string bHiReg = "r" + std::to_string(sb.reg) + ".1<16;8,2>:uw";
+            std::snprintf(lineBuf, sizeof(lineBuf),
+                          "%smul %s r126.0<1>:ud %s %s\n"
+                          "%sshl %s r126.0<1>:ud r126.0<8;8,1>:ud 16:uw\n"
+                          "%sadd %s r%d.%d%s:ud acc0.0<8;8,1>:ud r126.0<8;8,1>:ud\n",
+                          prefix.c_str(), execSize.c_str(), aLoReg.c_str(), bHiReg.c_str(),
+                          prefix.c_str(), execSize.c_str(),
+                          prefix.c_str(), execSize.c_str(), d.reg, d.sub, d.region.c_str());
+            oss << lineBuf;
+            hasAccMul = false;
+            continue;
+        }
+
+        // Recognize "(W) mul (8|M0) acc0.0<1>:d rA rB.0<2;1,0>:uw" -> emit unsigned 32x16 mul
+        // and record it for a subsequent mach instruction.
+        if (op == "mul" && ops.size() == 3 && flagMod.empty() &&
+            ops[0].rfind("acc0", 0) == 0 && ops[2].find(":uw") != std::string::npos) {
+            GenReg sa, sb;
+            if (parseGenReg(ops[1], sa) && parseGenReg(ops[2], sb)) {
+                const std::string bLoReg = "r" + std::to_string(sb.reg) + "." + std::to_string(sb.sub) + "<16;8,2>:uw";
+                std::snprintf(lineBuf, sizeof(lineBuf),
+                              "%smul %s acc0.0<1>:ud r%d.%d%s:ud %s\n",
+                              prefix.c_str(), execSize.c_str(), sa.reg, sa.sub, sa.region.c_str(), bLoReg.c_str());
+                oss << lineBuf;
+                hasAccMul = true;
+                accMulExec = execSize;
+                accMulA = sa;
+                accMulB = sb;
+                continue;
+            }
+        }
+        // Any other instruction writing acc0 invalidates the pending acc0 multiply.
+        if (!ops.empty() && ops[0].rfind("acc0", 0) == 0) hasAccMul = false;
+
+        // Rewrite Gen11 send / sends -> Gen12 send.<sfid>
+        if (op == "send" || op == "sendc" || op == "sends" || op == "sendsc") {
+            const bool isSplit = (op == "sends" || op == "sendsc");
+            const bool isCond  = (op == "sendc" || op == "sendsc");
+            if ((!isSplit && ops.size() != 4) || (isSplit && ops.size() != 5)) return false;
+            std::string dst  = stripType(ops[0]);
+            std::string src0 = stripType(ops[1]);
+            std::string src1 = isSplit ? stripType(ops[2]) : "null";
+            std::string exS  = isSplit ? ops[3] : ops[2];
+            std::string desc = isSplit ? ops[4] : ops[3];
+            char *endp = nullptr;
+            U32 exVal = static_cast<U32>(std::strtoul(exS.c_str(), &endp, 0));
+            if (!endp || *endp != '\0') return false;
+            const char *sfid = gen11SfidName(exVal & 0xFu);
+            if (!sfid) return false;
+            U32 gen12Ex = exVal & ~0x3Fu;
+            std::snprintf(lineBuf, sizeof(lineBuf), "%s%s.%s %s %s %s %s 0x%x %s%s\n",
+                          prefix.c_str(), isCond ? "sendc" : "send", sfid,
+                          execSize.c_str(), dst.c_str(), src0.c_str(), src1.c_str(),
+                          gen12Ex, desc.c_str(), isEot ? " {EOT}" : "");
+            oss << lineBuf;
+            if (isEot) sawEot = true;
+            continue;
+        }
+
+        // Lower Gen11 math.fdiv / math.fdiv.sat and math.pow / math.pow.sat (removed on Tiger Lake 12p1).
+        if ((op == "math.fdiv" || op == "math.fdiv.sat") && ops.size() == 3) {
+            const bool isSat = (op == "math.fdiv.sat");
+            const bool isHf = (ops[0].find(":hf") != std::string::npos);
+            const U32 sc = pickFreeGrfBlock(usedReg, mathScratchGrfCount(execSize, isHf), 122u);
+            if (!sc) return false;
+            const char *ty = isHf ? "hf" : "f";
+            const char *stride = execStrideForMath(execSize);
+            std::snprintf(lineBuf, sizeof(lineBuf),
+                          "%smov %s r%u.0<1>:%s %s\n"
+                          "%smath.inv %s r%u.0<1>:%s r%u.0<%s>:%s\n"
+                          "%s%s %s %s%s %s r%u.0<%s>:%s\n",
+                          prefix.c_str(), execSize.c_str(), sc, ty, ops[2].c_str(),
+                          prefix.c_str(), execSize.c_str(), sc, ty, sc, stride, ty,
+                          prefix.c_str(), isSat ? "mul.sat" : "mul", execSize.c_str(),
+                          flagMod.c_str(), ops[0].c_str(), ops[1].c_str(), sc, stride, ty);
+            oss << lineBuf;
+            continue;
+        }
+        if ((op == "math.pow" || op == "math.pow.sat") && ops.size() == 3) {
+            const bool isSat = (op == "math.pow.sat");
+            const bool isHf = (ops[0].find(":hf") != std::string::npos);
+            const U32 sc = pickFreeGrfBlock(usedReg, mathScratchGrfCount(execSize, isHf), 122u);
+            if (!sc) return false;
+            const char *ty = isHf ? "hf" : "f";
+            const char *stride = execStrideForMath(execSize);
+            std::snprintf(lineBuf, sizeof(lineBuf),
+                          "%smath.log %s r%u.0<1>:%s %s\n"
+                          "%smul %s r%u.0<1>:%s r%u.0<%s>:%s %s\n"
+                          "%s%s %s %s%s r%u.0<%s>:%s\n",
+                          prefix.c_str(), execSize.c_str(), sc, ty, ops[1].c_str(),
+                          prefix.c_str(), execSize.c_str(), sc, ty, sc, stride, ty, ops[2].c_str(),
+                          prefix.c_str(), isSat ? "math.exp.sat" : "math.exp", execSize.c_str(),
+                          flagMod.c_str(), ops[0].c_str(), sc, stride, ty);
+            oss << lineBuf;
+            continue;
+        }
+        // Lower Gen11 lrp (removed on Tiger Lake 12p1): dst = src0*src1 + (1-src0)*src2 = src2 + (src1 - src2)*src0!
+        if ((op == "lrp" || op == "lrp.sat") && ops.size() == 4) {
+            const bool isHf = (ops[0].find(":hf") != std::string::npos);
+            const U32 sc = pickFreeGrfBlock(usedReg, mathScratchGrfCount(execSize, isHf), 122u);
+            std::string b1, b2, m0, m2;
+            if (!sc || !ternaryToBinaryOperand(ops[2], execSize, b1) ||
+                !ternaryToBinaryOperand(ops[3], execSize, b2) ||
+                !normalizeTernarySrc01(ops[3], execSize, m0) ||
+                !normalizeTernarySrc2(ops[1], m2))
+                return false;
+            const char *ty = isHf ? "hf" : "f";
+            const char *tStride = execStrideForTernary(execSize);
+            std::string dstOp = ops[0];
+            if (op == "lrp.sat" && dstOp.rfind("(sat)", 0) != 0) dstOp = "(sat)" + dstOp;
+            std::snprintf(lineBuf, sizeof(lineBuf),
+                          "%sadd %s r%u.0<1>:%s %s %s\n"
+                          "%smad %s %s%s %s r%u.0<%s>:%s %s\n",
+                          prefix.c_str(), execSize.c_str(), sc, ty, b1.c_str(), negateOperand(b2).c_str(),
+                          prefix.c_str(), execSize.c_str(), flagMod.c_str(), dstOp.c_str(),
+                          m0.c_str(), sc, tStride, ty, m2.c_str());
+            oss << lineBuf;
+            continue;
+        }
+
+        if (lowerSharedQOp(prefix, op, execSize, flagMod, ops, scratchMath, oss)) continue;
+
+        // Lower 64-bit scalar/vector pointer move: mov (E|M) rD.N<1>:uq rS.M<...>:uq
+        if (op == "mov" && ops.size() == 2 && flagMod.empty()) {
+            GenReg d, s;
+            if (parseGenReg(ops[0], d) && parseGenReg(ops[1], s) &&
+                (d.type == "uq" || d.type == "q") && (s.type == "uq" || s.type == "q")) {
+                const char *dstStride = (execSize.rfind("(1|", 0) == 0) ? "<1>" : "<2>";
+                std::snprintf(lineBuf, sizeof(lineBuf),
+                              "%smov %s r%d.%d%s:ud r%d.%d%s:ud\n"
+                              "%smov %s r%d.%d%s:ud r%d.%d%s:ud\n",
+                              prefix.c_str(), execSize.c_str(), d.reg, d.sub * 2, dstStride, s.reg, s.sub * 2, s.region.c_str(),
+                              prefix.c_str(), execSize.c_str(), d.reg, d.sub * 2 + 1, dstStride, s.reg, s.sub * 2 + 1, s.region.c_str());
+                oss << lineBuf;
+                continue;
+            }
+        }
+
+        // Lower 64-bit A64 address add (register offset OR immediate offset, e.g. CoreImage add r8:q r7:q 64:w)
+        if (op == "add" && ops.size() == 3 && flagMod.empty()) {
+            GenReg d, s0, s1;
+            if (parseGenReg(ops[0], d) && parseGenReg(ops[1], s0) &&
+                (d.type == "q" || d.type == "uq") && (s0.type == "q" || s0.type == "uq")) {
+                const bool isScalar = (execSize.rfind("(1|", 0) == 0);
+                const char *dstStride = isScalar ? "<1>" : "<2>";
+                const char *accStride = isScalar ? "<0;1,0>" : "<8;8,1>";
+                long long immVal = 0;
+                if (parseGenReg(ops[2], s1) && (s1.type == "d" || s1.type == "ud" || s1.type == "w" || s1.type == "uw")) {
+                    const char *s1Ty = (s1.type == "w" || s1.type == "uw") ? "uw" : "ud";
+                    std::snprintf(lineBuf, sizeof(lineBuf),
+                                  "%sadd %s r%d.%d%s:ud r%d.%d%s:ud r%d.%d%s:%s\n"
+                                  "%smov %s r%d.%d%s:ud r%d.%d%s:ud\n",
+                                  prefix.c_str(), execSize.c_str(), d.reg, d.sub * 2, dstStride,
+                                  s0.reg, s0.sub * 2, s0.region.c_str(),
+                                  s1.reg, s1.sub, s1.region.c_str(), s1Ty,
+                                  prefix.c_str(), execSize.c_str(), d.reg, d.sub * 2 + 1, dstStride,
+                                  s0.reg, s0.sub * 2 + 1, s0.region.c_str());
+                    oss << lineBuf;
+                    continue;
+                } else if (parseImmInt(ops[2], immVal) && immVal >= -0x01000000LL && immVal <= 0x7FFFFFFFLL) {
+                    // Stage 4 PPGTT A64 pointers live in 0x03400000..0x035FFFFF (low 32-bit arena),
+                    // so small signed/positive 32-bit offsets cannot wrap/borrow bit 31.
+                    if (immVal >= 0) {
+                        std::snprintf(lineBuf, sizeof(lineBuf),
+                                      "%sadd %s r%d.%d%s:ud r%d.%d%s:ud %u:ud\n"
+                                      "%smov %s r%d.%d%s:ud r%d.%d%s:ud\n",
+                                      prefix.c_str(), execSize.c_str(), d.reg, d.sub * 2, dstStride,
+                                      s0.reg, s0.sub * 2, s0.region.c_str(), static_cast<U32>(immVal),
+                                      prefix.c_str(), execSize.c_str(), d.reg, d.sub * 2 + 1, dstStride,
+                                      s0.reg, s0.sub * 2 + 1, s0.region.c_str());
+                    } else {
+                        std::snprintf(lineBuf, sizeof(lineBuf),
+                                      "%sadd %s r%d.%d%s:d r%d.%d%s:d %lld:d\n"
+                                      "%smov %s r%d.%d%s:ud r%d.%d%s:ud\n",
+                                      prefix.c_str(), execSize.c_str(), d.reg, d.sub * 2, dstStride,
+                                      s0.reg, s0.sub * 2, s0.region.c_str(), immVal,
+                                      prefix.c_str(), execSize.c_str(), d.reg, d.sub * 2 + 1, dstStride,
+                                      s0.reg, s0.sub * 2 + 1, s0.region.c_str());
+                    }
+                    oss << lineBuf;
+                    continue;
+                } else if (parseGenReg(ops[2], s1) && (s1.type == "q" || s1.type == "uq") && scratchMath && d.sub == 0) {
+                    // Per Intel Gen12 HWConformity::fixAddcSubb, addc requires {AccWrEn} and GRF-aligned dsts.
+                    hasAccMul = false;
+                    std::snprintf(lineBuf, sizeof(lineBuf),
+                                  "%saddc %s r%d.0%s:ud r%d.%d%s:ud r%d.%d%s:ud {AccWrEn}\n"
+                                  "%sadd %s r%u.0<1>:ud r%d.%d%s:ud r%d.%d%s:ud\n"
+                                  "%sadd %s r%u.0<1>:ud r%u.0%s:ud acc0.0%s:ud\n"
+                                  "%smov %s r%d.1%s:ud r%u.0%s:ud\n",
+                                  prefix.c_str(), execSize.c_str(), d.reg, dstStride,
+                                  s0.reg, s0.sub * 2, s0.region.c_str(), s1.reg, s1.sub * 2, s1.region.c_str(),
+                                  prefix.c_str(), execSize.c_str(), scratchMath,
+                                  s0.reg, s0.sub * 2 + 1, s0.region.c_str(), s1.reg, s1.sub * 2 + 1, s1.region.c_str(),
+                                  prefix.c_str(), execSize.c_str(), scratchMath, scratchMath, accStride, accStride,
+                                  prefix.c_str(), execSize.c_str(), d.reg, dstStride, scratchMath, accStride);
+                    oss << lineBuf;
+                    continue;
+                }
+            }
+        }
+
+        // Lower Gen11 32x32 scalar mul (illegal on Gen12p1) -> exact 32-bit A*B_lo + ((A_lo*B_hi)<<16).
+        if (op == "mul" && ops.size() == 3 && flagMod.empty() && execSize == "(1|M0)") {
+            GenReg d, s0, s1;
+            if (parseGenReg(ops[0], d) && parseGenReg(ops[1], s0) && parseGenReg(ops[2], s1) &&
+                d.sub >= 0 && d.sub < 8 && s0.sub >= 0 && s0.sub < 8 && s1.sub >= 0 && s1.sub < 8 &&
+                (d.type == "d" || d.type == "ud") &&
+                (s0.type == "d" || s0.type == "ud") &&
+                (s1.type == "d" || s1.type == "ud")) {
+                if (scratchMath) {
+                    std::snprintf(lineBuf, sizeof(lineBuf),
+                                  "%smul (1|M0) r%u.0<1>:ud r%d.%d<0;1,0>:uw r%d.%d<0;1,0>:uw\n"
+                                  "%sshl (1|M0) r%u.0<1>:ud r%u.0<0;1,0>:ud 16:uw\n"
+                                  "%smul (1|M0) r%u.1<1>:ud r%d.%d<0;1,0>:ud r%d.%d<0;1,0>:uw\n"
+                                  "%sadd (1|M0) r%d.%d<1>:ud r%u.1<0;1,0>:ud r%u.0<0;1,0>:ud\n",
+                                  prefix.c_str(), scratchMath, s0.reg, s0.sub * 2, s1.reg, s1.sub * 2 + 1,
+                                  prefix.c_str(), scratchMath, scratchMath,
+                                  prefix.c_str(), scratchMath, s0.reg, s0.sub, s1.reg, s1.sub * 2,
+                                  prefix.c_str(), d.reg, d.sub, scratchMath, scratchMath);
+                    oss << lineBuf;
+                    continue;
+                }
+            }
+        }
+
+        // Tiger Lake 12p1 hardware legality gate: reject any unhandled :q/:uq ALU, removed Gen11 ops, or 32x32 mul
+        // BEFORE submitting to silicon (prevents EU illegal-instruction hangs).
+        if (op == "lrp" || op == "lrp.sat" || op == "math.invm" || op == "math.rsqrtm") return false;
+        for (const auto &operand : ops) {
+            GenReg r;
+            if (parseGenReg(operand, r) && (r.type == "q" || r.type == "uq")) return false;
+        }
+        if (op == "mul" && ops.size() == 3) {
+            GenReg s0, s1;
+            if (parseGenReg(ops[1], s0) && parseGenReg(ops[2], s1) &&
+                (s0.type == "d" || s0.type == "ud") && (s1.type == "d" || s1.type == "ud"))
+                return false;
+        }
+
+        // Gen12p1 ternary src0/src1 forbid <2;1> (use <1;1> contiguous), and src2 uses 1-part <h> (<8;1> -> <1>).
+        if ((op == "mad" || op == "csel" || op == "bfe" || op == "bfi2") && ops.size() == 4) {
+            for (size_t si = 1; si <= 2; ++si) {
+                size_t p2 = ops[si].find("<2;1>");
+                if (p2 != std::string::npos) ops[si].replace(p2, 5, "<1;1>");
+            }
+            auto &s2 = ops[3];
+            size_t lt = s2.find('<'), sc = (lt != std::string::npos) ? s2.find(';', lt) : std::string::npos;
+            size_t gt = (sc != std::string::npos) ? s2.find('>', sc) : std::string::npos;
+            if (lt != std::string::npos && sc != std::string::npos && gt != std::string::npos)
+                s2.erase(lt + 1, sc - lt);
+        }
+
+        // Emit all other Gen11 instructions verbatim (IGA Gen12p1 adds SWSB automatically).
+        oss << prefix << op << " " << execSize << " " << flagMod;
+        for (size_t k = 0; k < ops.size(); ++k) {
+            if (k) oss << " ";
+            oss << ops[k];
+        }
+        if (isEot) { oss << " {EOT}"; sawEot = true; }
+        oss << "\n";
+    }
+    if (!sawEot) return false;
+    outGen12Asm = oss.str();
+    return true;
+}
+
+struct RenderTranslateOptions {
+    U32 constGrfs = 0;
+    U32 sbeAttrs = 1;
+    U32 vsBufBaseVa = 0;
+    U32 vsBufBti = 0;
+    U32 psTexBti = 0;
+    bool isHwVertexFetch = false;
+    U32 hwElemCount = 0;
+    U32 psAttrStartGrf = 0;
+    U32 psBuf0Va = 0;
+    U32 psBuf1Va = 0;
+    U32 hwElemMask = 0;
+    bool allowA64 = false;
+};
+
+// Translate a Gen11 3D VS or PS shader disassembly -> Tiger Lake 12p1 assembly.
+inline bool translateGen11RenderShaderAsm(const std::string &gen11Asm, bool isVertexShader,
+                                          const RenderTranslateOptions &opts,
+                                          std::string &outGen12Asm,
+                                          bool *outHasRtRead = nullptr) {
+    outGen12Asm.clear();
+    if (outHasRtRead) *outHasRtRead = false;
+    // Pre-scan referenced GRFs so lowering scratches (A64 addr, math.fdiv/pow, mach) never clobber live shader registers.
+    bool usedReg[128] = {};
+    scanUsedGrfs(gen11Asm, usedReg);
+    const U32 scratchA64  = pickFreeGrfPair(usedReg, 100u);
+    const U32 scratchMath = pickFreeGrf(usedReg, 98u, scratchA64, scratchA64 ? (scratchA64 + 1u) : 0u);
+
+    std::ostringstream oss;
+    char lineBuf[640];
+    if (isVertexShader) {
+        const U32 stage4VsConstGrfs = (opts.constGrfs == 0u) ? 2u : ((opts.constGrfs <= 8u) ? opts.constGrfs : 8u);
+        if (opts.isHwVertexFetch) {
+            const U32 e0Grfs = opts.hwElemMask ? (opts.hwElemMask & 0xFu) : 4u;
+            if ((opts.hwElemCount == 1u || (opts.hwElemCount == 2u && e0Grfs == 4u)) &&
+                opts.constGrfs >= 1u && opts.constGrfs <= 2u) {
+                // Stage 4's 3DSTATE_CONSTANT_VS delivers exact constGrfs (1..2) and built-in
+                // 3DSTATE_VERTEX_ELEMENTS delivers pos + col immediately after — zero VS prologue needed!
+            } else if ((opts.hwElemCount >= 1u && opts.hwElemCount <= 4u) && opts.constGrfs <= 8u) {
+                // 1..4 vertex elements unpacked into 64B A64 records (e0@0, e1@16, e2@32, e3@48) at opts.vsBufBaseVa!
+                const U32 pA64 = scratchA64;
+                const U32 pOff = pA64 ? pickFreeGrf(usedReg, 102u, pA64, pA64 + 1u) : 0u;
+                if (!opts.vsBufBaseVa || !pA64 || !pOff) return false;
+                const U32 vidReg = 2u + stage4VsConstGrfs;
+                U32 dstReg = 2u + opts.constGrfs;
+                oss << "L_IGGT_VS_HW_A64_PROLOGUE:\n";
+                std::snprintf(lineBuf, sizeof(lineBuf),
+                              "(W) shl (8|M0) r%u.0<1>:ud r%u.0<8;8,1>:ud 6:ud\n"
+                              "(W) mov (8|M0) r%u.0<2>:ud 0x%08x:ud\n"
+                              "(W) mov (8|M0) r%u.1<2>:ud 0:ud\n"
+                              "(W) add (8|M0) r%u.0<2>:ud r%u.0<16;8,2>:ud r%u.0<8;8,1>:ud\n",
+                              pOff, vidReg, pA64, opts.vsBufBaseVa, pA64, pA64, pA64, pOff);
+                oss << lineBuf;
+                const U32 defMask = (opts.hwElemCount == 3u) ? 0x424u :
+                                    ((opts.hwElemCount == 4u) ? 0x4224u : 0x4444u);
+                const U32 mask = opts.hwElemMask ? opts.hwElemMask : defMask;
+                for (U32 e = 0u; e < opts.hwElemCount; ++e) {
+                    const U32 g = (mask >> (e * 4u)) & 0xFu;
+                    const U32 grfs = (g >= 1u && g <= 4u) ? g : 4u;
+                    const U32 desc = (grfs == 4u) ? 0x044460FFu :
+                                     ((grfs == 3u) ? 0x043468FFu :
+                                     ((grfs == 2u) ? 0x04246CFFu : 0x04146EFFu));
+                    if (e > 0u) {
+                        std::snprintf(lineBuf, sizeof(lineBuf),
+                                      "(W) add (8|M0) r%u.0<2>:ud r%u.0<16;8,2>:ud 16:ud\n", pA64, pA64);
+                        oss << lineBuf;
+                    }
+                    std::snprintf(lineBuf, sizeof(lineBuf),
+                                  "send.dc1 (8|M0) r%u r%u null 0x0 0x%08X\n",
+                                  dstReg, pA64, desc);
+                    oss << lineBuf;
+                    dstReg += grfs;
+                }
+            } else {
+                return false;
+            }
+        } else if (opts.constGrfs == 0u) {
+            // Legacy Stage 4 delivers 2 VS const GRFs (r2..r3) when vsConstGrfs==0; shift r4..r7 -> r2..r5!
+            oss << "L_IGGT_VS_PROLOGUE:\n";
+            for (U32 k = 0u; k < 4u; ++k) {
+                std::snprintf(lineBuf, sizeof(lineBuf),
+                              "(W) mov (8|M0) r%u.0<1>:ud r%u.0<8;8,1>:ud\n",
+                              2u + k, 4u + k);
+                oss << lineBuf;
+            }
+        } else if (opts.constGrfs > 8u) {
+            return false;
+        }
+    } else {
+        // PS GRF alignment: Stage 4 delivers exact constGrfs push constants at r4..r(4+stage4PushGrfs-1),
+        // and SBE attributes right after at r(4 + stage4PushGrfs).
+        const U32 stage4PushGrfs = (opts.constGrfs <= 16u) ? opts.constGrfs : 16u;
+        const U32 stage4AttrGrf  = 4u + stage4PushGrfs;
+        const U32 targetConstGrf = opts.psAttrStartGrf ? opts.psAttrStartGrf : 4u;
+        const U32 targetAttrGrf  = targetConstGrf + opts.constGrfs;
+        const U32 attrGrfs = (opts.sbeAttrs <= 16u) ? (opts.sbeAttrs * 2u) : 0u;
+        const bool moveAttr  = (attrGrfs > 0u && targetAttrGrf != stage4AttrGrf);
+        const bool moveConst = (opts.constGrfs > 0u && targetConstGrf != 4u);
+        if (moveAttr || moveConst) {
+            oss << "L_IGGT_PS_PROLOGUE:\n";
+            const U32 cGrfs = opts.constGrfs <= 16u ? opts.constGrfs : 16u;
+            if (moveConst && targetConstGrf < 4u) {
+                for (U32 k = 0u; k < cGrfs; ++k) {
+                    std::snprintf(lineBuf, sizeof(lineBuf),
+                                  "(W) mov (8|M0) r%u.0<1>:ud r%u.0<8;8,1>:ud\n",
+                                  targetConstGrf + k, 4u + k);
+                    oss << lineBuf;
+                }
+            }
+            if (moveAttr) {
+                if (targetAttrGrf > stage4AttrGrf) {
+                    for (U32 k = attrGrfs; k > 0u; --k) {
+                        std::snprintf(lineBuf, sizeof(lineBuf),
+                                      "(W) mov (8|M0) r%u.0<1>:ud r%u.0<8;8,1>:ud\n",
+                                      targetAttrGrf + k - 1u, stage4AttrGrf + k - 1u);
+                        oss << lineBuf;
+                    }
+                } else {
+                    for (U32 k = 0u; k < attrGrfs; ++k) {
+                        std::snprintf(lineBuf, sizeof(lineBuf),
+                                      "(W) mov (8|M0) r%u.0<1>:ud r%u.0<8;8,1>:ud\n",
+                                      targetAttrGrf + k, stage4AttrGrf + k);
+                        oss << lineBuf;
+                    }
+                }
+            }
+            if (moveConst && targetConstGrf > 4u) {
+                for (U32 k = cGrfs; k > 0u; --k) {
+                    std::snprintf(lineBuf, sizeof(lineBuf),
+                                  "(W) mov (8|M0) r%u.0<1>:ud r%u.0<8;8,1>:ud\n",
+                                  targetConstGrf + k - 1u, 4u + k - 1u);
+                    oss << lineBuf;
+                }
+            }
+        }
+    }
+    // Pre-scan PS render-target accesses (hdc.rc, sfid 0x5) so single-RT shaders that bind
+    // colorAttachments[0] at BTI 1 (e.g. 456B/904B) remap BTI 1 -> BTI 0 safely, and
+    // dual-RT / programmable-blend shaders (e.g. 304B/368B/1936B: RT0 + RT1)
+    // remap RT1 -> Stage 4's BTI 2 (SURFTYPE_NULL) without touching BTI 1 (sampler texture)!
+    bool psUsesRt0 = false;
+    bool psHasRtRead = false;
+    if (!isVertexShader) {
+        std::istringstream pss(gen11Asm);
+        std::string pl;
+        while (std::getline(pss, pl)) {
+            if (pl.find("send") == std::string::npos) continue;
+            size_t cm = pl.find("//");
+            if (cm != std::string::npos) pl.resize(cm);
+            size_t br = pl.find('{');
+            if (br != std::string::npos) pl.resize(br);
+            std::istringstream lss(pl);
+            std::vector<std::string> ts;
+            std::string tk;
+            while (lss >> tk) ts.push_back(tk);
+            if (ts.size() < 2) continue;
+            char *ep = nullptr;
+            U32 ex = static_cast<U32>(std::strtoul(ts[ts.size() - 2].c_str(), &ep, 0));
+            if (!ep || *ep != '\0' || (ex & 0xFu) != 0x5u) continue;
+            U32 dv = static_cast<U32>(std::strtoul(ts[ts.size() - 1].c_str(), &ep, 0));
+            if (!ep || *ep != '\0') continue;
+            if (((dv >> 14) & 0x1Fu) == 0x0Du) psHasRtRead = true;
+            if ((dv & 0xFFu) == 0u) psUsesRt0 = true;
+        }
+    }
+    std::istringstream iss(gen11Asm);
+    std::string raw;
+    bool sawEot = false;
+    bool hasAccMul = false;
+    bool sawInvm = false;
+    std::string accMulExec;
+    GenReg accMulA = {}, accMulB = {};
+    while (std::getline(iss, raw)) {
+        size_t cmt = raw.find("//");
+        if (cmt != std::string::npos) raw.resize(cmt);
+        std::string line = trimWs(raw);
+        if (line.empty()) continue;
+        if (line.back() == ':') { hasAccMul = false; oss << line << "\n"; continue; }
+        bool isEot = false;
+        size_t lb = line.find('{');
+        if (lb != std::string::npos) {
+            size_t rb = line.find('}', lb);
+            if (rb == std::string::npos) return false;
+            if (line.substr(lb + 1, rb - lb - 1).find("EOT") != std::string::npos) isEot = true;
+            line = trimWs(line.substr(0, lb));
+        }
+        auto toks = splitTokens(line);
+        if (toks.size() < 2) continue;
+        std::string prefix;
+        size_t idx = 0;
+        if (toks[0].front() == '(' && toks[0].back() == ')') { prefix = toks[0] + " "; idx = 1; }
+        if (idx + 1 >= toks.size()) return false;
+        std::string op = toks[idx++];
+        if (op == "jmpi") {
+            oss << prefix << "jmpi";
+            for (size_t k = idx; k < toks.size(); ++k) oss << " " << toks[k];
+            oss << "\n";
+            continue;
+        }
+        std::string execSize = toks[idx++];
+        std::string flagMod;
+        if (idx < toks.size() && toks[idx].front() == '(' && toks[idx].find(")f") != std::string::npos)
+            flagMod = toks[idx++] + " ";
+        std::vector<std::string> ops(toks.begin() + idx, toks.end());
+        if (!ops.empty() && (ops[0].rfind("cr0", 0) == 0 || ops[0].rfind("dbg0", 0) == 0)) continue;
+        if ((op == "math.fdiv" || op == "math.fdiv.sat") && ops.size() == 3) {
+            if (!scratchMath) return false;
+            const bool isSat = (op == "math.fdiv.sat");
+            const bool isHf = (ops[0].find(":hf") != std::string::npos);
+            const char *ty = isHf ? "hf" : "f";
+            const char *stride = execStrideForMath(execSize);
+            std::snprintf(lineBuf, sizeof(lineBuf),
+                          "%smov %s r%u.0<1>:%s %s\n"
+                          "%smath.inv %s r%u.0<1>:%s r%u.0<%s>:%s\n"
+                          "%s%s %s %s%s %s r%u.0<%s>:%s\n",
+                          prefix.c_str(), execSize.c_str(), scratchMath, ty, ops[2].c_str(),
+                          prefix.c_str(), execSize.c_str(), scratchMath, ty, scratchMath, stride, ty,
+                          prefix.c_str(), isSat ? "mul.sat" : "mul", execSize.c_str(),
+                          flagMod.c_str(), ops[0].c_str(), ops[1].c_str(), scratchMath, stride, ty);
+            oss << lineBuf;
+            continue;
+        }
+        if ((op == "math.pow" || op == "math.pow.sat") && ops.size() == 3) {
+            if (!scratchMath) return false;
+            const bool isSat = (op == "math.pow.sat");
+            const bool isHf = (ops[0].find(":hf") != std::string::npos);
+            const char *ty = isHf ? "hf" : "f";
+            const char *stride = execStrideForMath(execSize);
+            std::snprintf(lineBuf, sizeof(lineBuf),
+                          "%smath.log %s r%u.0<1>:%s %s\n"
+                          "%smul %s r%u.0<1>:%s r%u.0<%s>:%s %s\n"
+                          "%s%s %s %s%s r%u.0<%s>:%s\n",
+                          prefix.c_str(), execSize.c_str(), scratchMath, ty, ops[1].c_str(),
+                          prefix.c_str(), execSize.c_str(), scratchMath, ty, scratchMath, stride, ty, ops[2].c_str(),
+                          prefix.c_str(), isSat ? "math.exp.sat" : "math.exp", execSize.c_str(),
+                          flagMod.c_str(), ops[0].c_str(), scratchMath, stride, ty);
+            oss << lineBuf;
+            continue;
+        }
+        if ((op == "lrp" || op == "lrp.sat") && ops.size() == 4) {
+            const bool isHf = (ops[0].find(":hf") != std::string::npos);
+            const U32 sc = pickFreeGrfBlock(usedReg, mathScratchGrfCount(execSize, isHf), 98u,
+                                            scratchA64, scratchA64 ? (scratchA64 + 1u) : 0u);
+            std::string b1, b2, m0, m2;
+            if (!sc || !ternaryToBinaryOperand(ops[2], execSize, b1) ||
+                !ternaryToBinaryOperand(ops[3], execSize, b2) ||
+                !normalizeTernarySrc01(ops[3], execSize, m0) ||
+                !normalizeTernarySrc2(ops[1], m2))
+                return false;
+            const char *ty = isHf ? "hf" : "f";
+            const char *tStride = execStrideForTernary(execSize);
+            std::string dstOp = ops[0];
+            if (op == "lrp.sat" && dstOp.rfind("(sat)", 0) != 0) dstOp = "(sat)" + dstOp;
+            std::snprintf(lineBuf, sizeof(lineBuf),
+                          "%sadd %s r%u.0<1>:%s %s %s\n"
+                          "%smad %s %s%s %s r%u.0<%s>:%s %s\n",
+                          prefix.c_str(), execSize.c_str(), sc, ty, b1.c_str(), negateOperand(b2).c_str(),
+                          prefix.c_str(), execSize.c_str(), flagMod.c_str(), dstOp.c_str(),
+                          m0.c_str(), sc, tStride, ty, m2.c_str());
+            oss << lineBuf;
+            continue;
+        }
+        if (op == "math.invm" && ops.size() == 3) {
+            std::string dstR, numR, denR, dTy, nTy, denTy, fReg;
+            const char *stride = execStrideForMath(execSize);
+            if (!stripMathMacroOperand(ops[0], "1", dstR, dTy) ||
+                !stripMathMacroOperand(ops[1], stride, numR, nTy) ||
+                !stripMathMacroOperand(ops[2], stride, denR, denTy) ||
+                dTy != nTy || dTy != denTy || !extractEoFlagReg(flagMod, fReg))
+                return false;
+            const U32 sc = pickFreeGrfBlock(usedReg, mathScratchGrfCount(execSize, dTy == "hf"), 98u,
+                                            scratchA64, scratchA64 ? (scratchA64 + 1u) : 0u);
+            if (!sc) return false;
+            const bool isSimd32 = (execSize.rfind("(32|", 0) == 0) && (fReg[3] == '0');
+            std::snprintf(lineBuf, sizeof(lineBuf),
+                          "%smath.inv %s r%u.0<1>:%s %s\n"
+                          "%smul %s %s %s r%u.0<%s>:%s\n"
+                          "(W) mov (1|M0) %s<1>:%s %s\n",
+                          prefix.c_str(), execSize.c_str(), sc, dTy.c_str(), denR.c_str(),
+                          prefix.c_str(), execSize.c_str(), dstR.c_str(), numR.c_str(), sc, stride, dTy.c_str(),
+                          fReg.c_str(), isSimd32 ? "ud" : "uw", isSimd32 ? "0xFFFFFFFF:ud" : "0xFFFF:uw");
+            oss << lineBuf;
+            sawInvm = true;
+            continue;
+        }
+        if (op == "math.rsqrtm" && ops.size() == 2) {
+            std::string dstR, srcR, dTy, sTy, fReg;
+            const char *stride = execStrideForMath(execSize);
+            if (!stripMathMacroOperand(ops[0], "1", dstR, dTy) ||
+                !stripMathMacroOperand(ops[1], stride, srcR, sTy) ||
+                dTy != sTy || !extractEoFlagReg(flagMod, fReg))
+                return false;
+            const bool isSimd32 = (execSize.rfind("(32|", 0) == 0) && (fReg[3] == '0');
+            std::snprintf(lineBuf, sizeof(lineBuf),
+                          "%smath.rsqt %s %s %s\n"
+                          "(W) mov (1|M0) %s<1>:%s %s\n",
+                          prefix.c_str(), execSize.c_str(), dstR.c_str(), srcR.c_str(),
+                          fReg.c_str(), isSimd32 ? "ud" : "uw", isSimd32 ? "0xFFFFFFFF:ud" : "0xFFFF:uw");
+            oss << lineBuf;
+            sawInvm = true;
+            continue;
+        }
+        if (op == "madm") {
+            if (!sawInvm) return false;
+            oss << "nop\n";
+            continue;
+        }
+        if (op == "mach") {
+            if (!hasAccMul || !scratchMath || ops.size() != 3 || !flagMod.empty() || execSize != accMulExec)
+                return false;
+            GenReg d, sa, sb;
+            if (!parseGenReg(ops[0], d) || !parseGenReg(ops[1], sa) || !parseGenReg(ops[2], sb) ||
+                sa.reg != accMulA.reg || sa.sub != accMulA.sub || sb.reg != accMulB.reg)
+                return false;
+            const std::string aLoReg = (sa.region == "<0;1,0>")
+                ? ("r" + std::to_string(sa.reg) + "." + std::to_string(sa.sub * 2) + "<0;1,0>:uw")
+                : ("r" + std::to_string(sa.reg) + "." + std::to_string(sa.sub * 2) + "<16;8,2>:uw");
+            const std::string bHiReg = "r" + std::to_string(sb.reg) + ".1<16;8,2>:uw";
+            std::snprintf(lineBuf, sizeof(lineBuf),
+                          "%smul %s r%u.0<1>:ud %s %s\n"
+                          "%sshl %s r%u.0<1>:ud r%u.0<8;8,1>:ud 16:uw\n"
+                          "%sadd %s r%d.%d%s:ud acc0.0<8;8,1>:ud r%u.0<8;8,1>:ud\n",
+                          prefix.c_str(), execSize.c_str(), scratchMath, aLoReg.c_str(), bHiReg.c_str(),
+                          prefix.c_str(), execSize.c_str(), scratchMath, scratchMath,
+                          prefix.c_str(), execSize.c_str(), d.reg, d.sub, d.region.c_str(), scratchMath);
+            oss << lineBuf;
+            hasAccMul = false;
+            continue;
+        }
+        if (op == "mul" && ops.size() == 3 && flagMod.empty() &&
+            ops[0].rfind("acc0", 0) == 0 && ops[2].find(":uw") != std::string::npos) {
+            GenReg sa, sb;
+            if (parseGenReg(ops[1], sa) && parseGenReg(ops[2], sb)) {
+                const std::string bLoReg = "r" + std::to_string(sb.reg) + "." + std::to_string(sb.sub) + "<16;8,2>:uw";
+                std::snprintf(lineBuf, sizeof(lineBuf),
+                              "%smul %s acc0.0<1>:ud r%d.%d%s:ud %s\n",
+                              prefix.c_str(), execSize.c_str(), sa.reg, sa.sub, sa.region.c_str(), bLoReg.c_str());
+                oss << lineBuf;
+                hasAccMul = true;
+                accMulExec = execSize;
+                accMulA = sa;
+                accMulB = sb;
+                continue;
+            }
+        }
+        if (!ops.empty() && ops[0].rfind("acc0", 0) == 0) hasAccMul = false;
+        if (op == "send" || op == "sendc" || op == "sends" || op == "sendsc") {
+            const bool isSplit = (op == "sends" || op == "sendsc");
+            const bool isCond  = (op == "sendc" || op == "sendsc");
+            if ((!isSplit && ops.size() != 4) || (isSplit && ops.size() != 5)) return false;
+            std::string dst  = stripType(ops[0]);
+            std::string src0 = stripType(ops[1]);
+            std::string src1 = isSplit ? stripType(ops[2]) : "null";
+            std::string exS  = isSplit ? ops[3] : ops[2];
+            std::string descS = isSplit ? ops[4] : ops[3];
+            char *endp = nullptr;
+            U32 exVal = static_cast<U32>(std::strtoul(exS.c_str(), &endp, 0));
+            if (!endp || *endp != '\0') return false;
+            U32 descVal = static_cast<U32>(std::strtoul(descS.c_str(), &endp, 0));
+            if (!endp || *endp != '\0') return false;
+            const U32 sfidCode = exVal & 0xFu;
+            const char *sfid = gen11SfidName(sfidCode);
+            if (!sfid) return false;
+            U32 gen12Ex = exVal & ~0x3Fu;
+
+            // VS BTI untyped surface read (dc1, msg_type=1, simd=2) -> A64 stateless untyped read (0x11)!
+            if (isVertexShader && sfidCode == 0xCu && !isSplit) {
+                const U32 msgType = (descVal >> 14) & 0x1Fu;
+                const U32 simd    = (descVal >> 12) & 3u;
+                const U32 bti     = descVal & 0xFFu;
+                if (msgType == 0x01u && simd == 2u) {
+                    if (!opts.vsBufBaseVa || bti != opts.vsBufBti) return false;
+                    const U32 sA64 = scratchA64 ? scratchA64 : 100u;
+                    // Build 64-bit addresses in free scratch pair rS..rS+1 = vsBufBaseVa + src0 (32-bit byte offset).
+                    const U32 a64Desc = (descVal & ~0x1E07FFFFu) | (2u << 25) | (0x11u << 14) | (2u << 12) |
+                                        (descVal & 0x0F00u) | 0xFFu;
+                    std::snprintf(lineBuf, sizeof(lineBuf),
+                                  "%smov %s r%u.0<2>:ud 0x%08x:ud\n"
+                                  "%smov %s r%u.1<2>:ud 0:ud\n"
+                                  "%sadd %s r%u.0<2>:ud r%u.0<16;8,2>:ud %s.0<8;8,1>:ud\n"
+                                  "%s%s.dc1 %s %s r%u null 0x%x 0x%08x%s\n",
+                                  prefix.c_str(), execSize.c_str(), sA64, opts.vsBufBaseVa,
+                                  prefix.c_str(), execSize.c_str(), sA64,
+                                  prefix.c_str(), execSize.c_str(), sA64, sA64, src0.c_str(),
+                                  prefix.c_str(), isCond ? "sendc" : "send", execSize.c_str(),
+                                  dst.c_str(), sA64, gen12Ex, a64Desc, isEot ? " {EOT}" : "");
+                    oss << lineBuf;
+                    if (isEot) sawEot = true;
+                    continue;
+                }
+            }
+
+            // VS / PS dc0 byte-gathering read -> Tiger Lake dc1 A64 byte-gathering read!
+            if (sfidCode == 0xAu && !isSplit &&
+                (execSize == "(1|M0)" || execSize == "(2|M0)" || execSize == "(8|M0)")) {
+                const U32 bti = descVal & 0xFFu;
+                const U32 baseVa = isVertexShader
+                    ? ((bti == opts.vsBufBti) ? opts.vsBufBaseVa : 0u)
+                    : ((bti == 0x10u) ? opts.psBuf0Va : ((bti == 0x11u) ? opts.psBuf1Va : 0u));
+                if (baseVa && scratchA64) {
+                    const U32 dataSz = (descVal >> 10) & 3u; // 0=8b, 1=16b, 2=32b
+                    const U32 rlen = (descVal >> 20) & 0x1Fu;
+                    const U32 a64Desc = (2u << 25) | ((rlen ? rlen : 1u) << 20) | (0x10u << 14) | (dataSz << 10) | 0xFFu;
+                    if (execSize == "(1|M0)") {
+                        std::snprintf(lineBuf, sizeof(lineBuf),
+                                      "(W) mov (1|M0) r%u.0<1>:ud 0x%08x:ud\n"
+                                      "(W) mov (1|M0) r%u.1<1>:ud 0:ud\n"
+                                      "(W) add (1|M0) r%u.0<1>:ud r%u.0<0;1,0>:ud %s.0<0;1,0>:ud\n"
+                                      "(W) send.dc1 (1|M0) %s r%u null 0x0 0x%08x%s\n",
+                                      scratchA64, baseVa,
+                                      scratchA64,
+                                      scratchA64, scratchA64, src0.c_str(),
+                                      dst.c_str(), scratchA64, a64Desc, isEot ? " {EOT}" : "");
+                    } else if (execSize == "(2|M0)") {
+                        std::snprintf(lineBuf, sizeof(lineBuf),
+                                      "(W) mov (2|M0) r%u.0<2>:ud 0x%08x:ud\n"
+                                      "(W) mov (2|M0) r%u.1<2>:ud 0:ud\n"
+                                      "(W) add (2|M0) r%u.0<2>:ud r%u.0<4;2,2>:ud %s.0<2;2,1>:ud\n"
+                                      "(W) send.dc1 (2|M0) %s r%u null 0x0 0x%08x%s\n",
+                                      scratchA64, baseVa,
+                                      scratchA64,
+                                      scratchA64, scratchA64, src0.c_str(),
+                                      dst.c_str(), scratchA64, a64Desc, isEot ? " {EOT}" : "");
+                    } else {
+                        std::snprintf(lineBuf, sizeof(lineBuf),
+                                      "%smov (8|M0) r%u.0<2>:ud 0x%08x:ud\n"
+                                      "%smov (8|M0) r%u.1<2>:ud 0:ud\n"
+                                      "%sadd (8|M0) r%u.0<2>:ud r%u.0<16;8,2>:ud %s.0<8;8,1>:ud\n"
+                                      "%s%s.dc1 (8|M0) %s r%u null 0x0 0x%08x%s\n",
+                                      prefix.c_str(), scratchA64, baseVa,
+                                      prefix.c_str(), scratchA64,
+                                      prefix.c_str(), scratchA64, scratchA64, src0.c_str(),
+                                      prefix.c_str(), isCond ? "sendc" : "send",
+                                      dst.c_str(), scratchA64, a64Desc, isEot ? " {EOT}" : "");
+                    }
+                    oss << lineBuf;
+                    if (isEot) sawEot = true;
+                    continue;
+                }
+                return false;
+            }
+
+            // Safety gate: reject raw A64 dc1 accesses unless caller rebased client pointers into Stage 4 arena!
+            if (sfidCode == 0xCu && (descVal & 0xFFu) == 0xFFu && !opts.allowA64) return false;
+
+            // Safety gate + RT BTI normalization for PS hdc.rc (sfid 0x5):
+            // Supports RT0 read/write (including programmable blend msgType 0x0D) and safely
+            // routes RT1 -> BTI 2 (SURFTYPE_NULL) so BTI 1 (sampler TEX0) is never clobbered!
+            if (!isVertexShader && sfidCode == 0x5u) {
+                const U32 bti = descVal & 0xFFu;
+                if (bti > 1u) return false;
+                if (bti == 1u) {
+                    // Single-RT bound at BTI 1 (e.g. 456B/904B) -> RT0 (BTI 0);
+                    // dual-RT / programmable-blend (RT0 + RT1, e.g. 304B/368B/1936B) -> BTI 2 (SURFTYPE_NULL)!
+                    descVal = (descVal & ~0xFFu) | (psUsesRt0 ? 0x02u : 0x00u);
+                }
+            }
+
+            // PS sampler message (smpl): remap up to 4 packed Apple texture BTIs -> Stage 4 BTIs 1, 3, 4, 5!
+            if (!isVertexShader && sfidCode == 0x2u) {
+                const U32 bti = descVal & 0xFFu;
+                const U32 sampIdx = (descVal >> 8) & 0xFu;
+                if (sampIdx >= 4u) return false;
+                const U32 texBtis[4] = {
+                    opts.psTexBti & 0xFFu,
+                    (opts.psTexBti >> 8) & 0xFFu,
+                    (opts.psTexBti >> 16) & 0xFFu,
+                    (opts.psTexBti >> 24) & 0xFFu,
+                };
+                static constexpr U32 kStage4TexBti[4] = {1u, 3u, 4u, 5u};
+                U32 mappedBti = 0u;
+                for (U32 ti = 0u; ti < 4u; ++ti) {
+                    if (texBtis[ti] && bti == texBtis[ti]) {
+                        mappedBti = kStage4TexBti[ti];
+                        break;
+                    }
+                }
+                if (!mappedBti) return false;
+                descVal = (descVal & ~0xFFu) | mappedBti;
+            }
+
+            std::snprintf(lineBuf, sizeof(lineBuf), "%s%s.%s %s %s %s %s 0x%x 0x%08x%s\n",
+                          prefix.c_str(), isCond ? "sendc" : "send", sfid,
+                          execSize.c_str(), dst.c_str(), src0.c_str(), src1.c_str(),
+                          gen12Ex, descVal, isEot ? " {EOT}" : "");
+            oss << lineBuf;
+            if (isEot) sawEot = true;
+            continue;
+        }
+        // Lower 64-bit A64 pointer arithmetic (:q/:uq -> 32-bit :ud/:d with hi32=0, valid in our 32-bit
+        // Stage 4 arena 0x03400000..0x03600000; uses (4|M0)/(4|M4) so predicates & emask match all 8 lanes!).
+        if (lowerSharedQOp(prefix, op, execSize, flagMod, ops, scratchMath, oss)) continue;
+        if (flagMod.empty()) {
+            GenReg dR, s0R, s1R;
+            const bool hasD = ops.size() >= 2 && parseGenReg(ops[0], dR) && (dR.type == "q" || dR.type == "uq");
+            if (hasD && op == "mov" && ops.size() == 2 && execSize == "(1|M0)" &&
+                parseGenReg(ops[1], s0R) && (s0R.type == "q" || s0R.type == "uq")) {
+                std::snprintf(lineBuf, sizeof(lineBuf),
+                              "%smov (1|M0) r%u.%u<1>:ud r%u.%u<0;1,0>:ud\n"
+                              "%smov (1|M0) r%u.%u<1>:ud 0:ud\n",
+                              prefix.c_str(), dR.reg, dR.sub * 2u, s0R.reg, s0R.sub * 2u,
+                              prefix.c_str(), dR.reg, dR.sub * 2u + 1u);
+                oss << lineBuf;
+                continue;
+            }
+            if (hasD && op == "add" && ops.size() == 3 && execSize == "(1|M0)" &&
+                parseGenReg(ops[1], s0R) && (s0R.type == "q" || s0R.type == "uq")) {
+                if (parseGenReg(ops[2], s1R) && (s1R.type == "q" || s1R.type == "uq") &&
+                    dR.sub >= 0 && dR.sub < 4 && s0R.sub >= 0 && s0R.sub < 4 && s1R.sub >= 0 && s1R.sub < 4) {
+                    std::snprintf(lineBuf, sizeof(lineBuf),
+                                  "%sadd (1|M0) r%u.%u<1>:ud r%u.%u<0;1,0>:ud r%u.%u<0;1,0>:ud\n"
+                                  "%smov (1|M0) r%u.%u<1>:ud 0:ud\n",
+                                  prefix.c_str(), dR.reg, dR.sub * 2u, s0R.reg, s0R.sub * 2u, s1R.reg, s1R.sub * 2u,
+                                  prefix.c_str(), dR.reg, dR.sub * 2u + 1u);
+                    oss << lineBuf;
+                    continue;
+                }
+                if (parseGenReg(ops[2], s1R) &&
+                    (s1R.type == "d" || s1R.type == "ud" || s1R.type == "w" || s1R.type == "uw")) {
+                    const char *addTy = (s1R.type == "d" || s1R.type == "w") ? "d" : "ud";
+                    std::snprintf(lineBuf, sizeof(lineBuf),
+                                  "%sadd (1|M0) r%u.%u<1>:%s r%u.%u<0;1,0>:%s r%u.%u<0;1,0>:%s\n"
+                                  "%smov (1|M0) r%u.%u<1>:ud 0:ud\n",
+                                  prefix.c_str(), dR.reg, dR.sub * 2u, addTy,
+                                  s0R.reg, s0R.sub * 2u, addTy, s1R.reg, s1R.sub, s1R.type.c_str(),
+                                  prefix.c_str(), dR.reg, dR.sub * 2u + 1u);
+                    oss << lineBuf;
+                    continue;
+                }
+                if (!parseGenReg(ops[2], s1R)) {
+                    std::snprintf(lineBuf, sizeof(lineBuf),
+                                  "%sadd (1|M0) r%u.%u<1>:d r%u.%u<0;1,0>:d %s\n"
+                                  "%smov (1|M0) r%u.%u<1>:ud 0:ud\n",
+                                  prefix.c_str(), dR.reg, dR.sub * 2u, s0R.reg, s0R.sub * 2u, ops[2].c_str(),
+                                  prefix.c_str(), dR.reg, dR.sub * 2u + 1u);
+                    oss << lineBuf;
+                    continue;
+                }
+            }
+            if (hasD && op == "mov" && ops.size() == 2 && execSize == "(8|M0)" && dR.sub == 0u &&
+                parseGenReg(ops[1], s0R) && (s0R.type == "q" || s0R.type == "uq")) {
+                if (ops[1].find("<0;1,0>") != std::string::npos) {
+                    std::snprintf(lineBuf, sizeof(lineBuf),
+                                  "%smov (4|M0) r%u.0<2>:ud r%u.%u<0;1,0>:ud\n"
+                                  "%smov (4|M0) r%u.1<2>:ud 0:ud\n"
+                                  "%smov (4|M4) r%u.0<2>:ud r%u.%u<0;1,0>:ud\n"
+                                  "%smov (4|M4) r%u.1<2>:ud 0:ud\n",
+                                  prefix.c_str(), dR.reg, s0R.reg, s0R.sub * 2u,
+                                  prefix.c_str(), dR.reg,
+                                  prefix.c_str(), dR.reg + 1u, s0R.reg, s0R.sub * 2u,
+                                  prefix.c_str(), dR.reg + 1u);
+                    oss << lineBuf;
+                    continue;
+                }
+                if (s0R.sub == 0u && ops[1].find("<4;4,1>") != std::string::npos) {
+                    std::snprintf(lineBuf, sizeof(lineBuf),
+                                  "%smov (4|M0) r%u.0<2>:ud r%u.0<8;4,2>:ud\n"
+                                  "%smov (4|M0) r%u.1<2>:ud 0:ud\n"
+                                  "%smov (4|M4) r%u.0<2>:ud r%u.0<8;4,2>:ud\n"
+                                  "%smov (4|M4) r%u.1<2>:ud 0:ud\n",
+                                  prefix.c_str(), dR.reg, s0R.reg,
+                                  prefix.c_str(), dR.reg,
+                                  prefix.c_str(), dR.reg + 1u, s0R.reg + 1u,
+                                  prefix.c_str(), dR.reg + 1u);
+                    oss << lineBuf;
+                    continue;
+                }
+            }
+            if (hasD && op == "add" && ops.size() == 3 && execSize == "(8|M0)" && dR.sub == 0u &&
+                parseGenReg(ops[1], s0R) && (s0R.type == "q" || s0R.type == "uq")) {
+                const bool s0Vec = (s0R.sub == 0 && ops[1].find("<4;4,1>") != std::string::npos);
+                const bool s0Bcast = (ops[1].find("<0;1,0>") != std::string::npos);
+                if (s0Vec || s0Bcast) {
+                    const std::string s0Lo0 = s0Vec
+                        ? ("r" + std::to_string(s0R.reg) + ".0<8;4,2>")
+                        : ("r" + std::to_string(s0R.reg) + "." + std::to_string(s0R.sub * 2) + "<0;1,0>");
+                    const std::string s0Lo4 = s0Vec
+                        ? ("r" + std::to_string(s0R.reg + 1) + ".0<8;4,2>")
+                        : s0Lo0;
+                    if (parseGenReg(ops[2], s1R) && (s1R.type == "q" || s1R.type == "uq")) {
+                        const bool s1Vec = (s1R.sub == 0 && ops[2].find("<4;4,1>") != std::string::npos);
+                        const bool s1Bc  = (ops[2].find("<0;1,0>") != std::string::npos && s1R.sub >= 0 && s1R.sub < 4);
+                        if (s1Vec || s1Bc) {
+                            const std::string s1Lo0 = s1Vec
+                                ? ("r" + std::to_string(s1R.reg) + ".0<8;4,2>:ud")
+                                : ("r" + std::to_string(s1R.reg) + "." + std::to_string(s1R.sub * 2) + "<0;1,0>:ud");
+                            const std::string s1Lo4 = s1Vec
+                                ? ("r" + std::to_string(s1R.reg + 1) + ".0<8;4,2>:ud")
+                                : s1Lo0;
+                            std::snprintf(lineBuf, sizeof(lineBuf),
+                                          "%sadd (4|M0) r%u.0<2>:ud %s:ud %s\n"
+                                          "%smov (4|M0) r%u.1<2>:ud 0:ud\n"
+                                          "%sadd (4|M4) r%u.0<2>:ud %s:ud %s\n"
+                                          "%smov (4|M4) r%u.1<2>:ud 0:ud\n",
+                                          prefix.c_str(), dR.reg, s0Lo0.c_str(), s1Lo0.c_str(),
+                                          prefix.c_str(), dR.reg,
+                                          prefix.c_str(), dR.reg + 1u, s0Lo4.c_str(), s1Lo4.c_str(),
+                                          prefix.c_str(), dR.reg + 1u);
+                            oss << lineBuf;
+                            continue;
+                        }
+                    } else if (parseGenReg(ops[2], s1R) &&
+                        (s1R.type == "d" || s1R.type == "ud" || s1R.type == "w" || s1R.type == "uw")) {
+                        const bool s1Bcast = (ops[2].find("<0;1,0>") != std::string::npos);
+                        const bool s1Vec = (!s1Bcast && s1R.sub == 0);
+                        if (s1Vec || s1Bcast) {
+                            const std::string s1Op0 = s1Bcast
+                                ? ("r" + std::to_string(s1R.reg) + "." + std::to_string(s1R.sub) + "<0;1,0>:" + s1R.type)
+                                : ("r" + std::to_string(s1R.reg) + ".0<4;4,1>:" + s1R.type);
+                            const std::string s1Op4 = s1Bcast
+                                ? s1Op0
+                                : ("r" + std::to_string(s1R.reg) + ".4<4;4,1>:" + s1R.type);
+                            std::snprintf(lineBuf, sizeof(lineBuf),
+                                          "%sadd (4|M0) r%u.0<2>:ud %s:ud %s\n"
+                                          "%smov (4|M0) r%u.1<2>:ud 0:ud\n"
+                                          "%sadd (4|M4) r%u.0<2>:ud %s:ud %s\n"
+                                          "%smov (4|M4) r%u.1<2>:ud 0:ud\n",
+                                          prefix.c_str(), dR.reg, s0Lo0.c_str(), s1Op0.c_str(),
+                                          prefix.c_str(), dR.reg,
+                                          prefix.c_str(), dR.reg + 1u, s0Lo4.c_str(), s1Op4.c_str(),
+                                          prefix.c_str(), dR.reg + 1u);
+                            oss << lineBuf;
+                            continue;
+                        }
+                    } else if (!parseGenReg(ops[2], s1R)) {
+                        std::snprintf(lineBuf, sizeof(lineBuf),
+                                      "%sadd (4|M0) r%u.0<2>:d %s:d %s\n"
+                                      "%smov (4|M0) r%u.1<2>:ud 0:ud\n"
+                                      "%sadd (4|M4) r%u.0<2>:d %s:d %s\n"
+                                      "%smov (4|M4) r%u.1<2>:ud 0:ud\n",
+                                      prefix.c_str(), dR.reg, s0Lo0.c_str(), ops[2].c_str(),
+                                      prefix.c_str(), dR.reg,
+                                      prefix.c_str(), dR.reg + 1u, s0Lo4.c_str(), ops[2].c_str(),
+                                      prefix.c_str(), dR.reg + 1u);
+                        oss << lineBuf;
+                        continue;
+                    }
+                }
+            }
+        }
+        // Lower Gen11 32x32 integer multiply (illegal on Tiger Lake 12p1) -> exact 32-bit A*B_lo + ((A_lo*B_hi)<<16)!
+        if (op == "mul" && ops.size() == 3 && flagMod.empty() &&
+            (execSize == "(1|M0)" || execSize == "(8|M0)")) {
+            GenReg d, s0, s1;
+            if (parseGenReg(ops[0], d) && parseGenReg(ops[1], s0) && parseGenReg(ops[2], s1) &&
+                (d.type == "d" || d.type == "ud") &&
+                (s0.type == "d" || s0.type == "ud") &&
+                (s1.type == "d" || s1.type == "ud")) {
+                if (execSize == "(1|M0)" && scratchMath &&
+                    d.sub >= 0 && d.sub < 8 && s0.sub >= 0 && s0.sub < 8 && s1.sub >= 0 && s1.sub < 8) {
+                    std::snprintf(lineBuf, sizeof(lineBuf),
+                                  "%smul (1|M0) r%u.0<1>:ud r%d.%d<0;1,0>:uw r%d.%d<0;1,0>:uw\n"
+                                  "%sshl (1|M0) r%u.0<1>:ud r%u.0<0;1,0>:ud 16:uw\n"
+                                  "%smul (1|M0) r%u.1<1>:ud r%d.%d<0;1,0>:ud r%d.%d<0;1,0>:uw\n"
+                                  "%sadd (1|M0) r%d.%d<1>:ud r%u.1<0;1,0>:ud r%u.0<0;1,0>:ud\n",
+                                  prefix.c_str(), scratchMath, s0.reg, s0.sub * 2, s1.reg, s1.sub * 2 + 1,
+                                  prefix.c_str(), scratchMath, scratchMath,
+                                  prefix.c_str(), scratchMath, s0.reg, s0.sub, s1.reg, s1.sub * 2,
+                                  prefix.c_str(), d.reg, d.sub, scratchMath, scratchMath);
+                    oss << lineBuf;
+                    continue;
+                }
+                if (execSize == "(8|M0)" && scratchA64 && d.sub == 0 && d.region == "<1>" &&
+                    ((s0.region == "<0;1,0>") || (s0.sub == 0 && s0.region == "<8;8,1>")) &&
+                    ((s1.region == "<0;1,0>") || (s1.sub == 0 && s1.region == "<8;8,1>"))) {
+                    const std::string aLo = (s0.region == "<0;1,0>")
+                        ? ("r" + std::to_string(s0.reg) + "." + std::to_string(s0.sub * 2) + "<0;1,0>:uw")
+                        : ("r" + std::to_string(s0.reg) + ".0<16;8,2>:uw");
+                    const std::string bLo = (s1.region == "<0;1,0>")
+                        ? ("r" + std::to_string(s1.reg) + "." + std::to_string(s1.sub * 2) + "<0;1,0>:uw")
+                        : ("r" + std::to_string(s1.reg) + ".0<16;8,2>:uw");
+                    const std::string bHi = (s1.region == "<0;1,0>")
+                        ? ("r" + std::to_string(s1.reg) + "." + std::to_string(s1.sub * 2 + 1) + "<0;1,0>:uw")
+                        : ("r" + std::to_string(s1.reg) + ".1<16;8,2>:uw");
+                    std::snprintf(lineBuf, sizeof(lineBuf),
+                                  "%smul (8|M0) r%u.0<1>:ud %s %s\n"
+                                  "%sshl (8|M0) r%u.0<1>:ud r%u.0<8;8,1>:ud 16:uw\n"
+                                  "%smul (8|M0) r%u.0<1>:ud r%d.%d%s:ud %s\n"
+                                  "%sadd (8|M0) r%d.0<1>:ud r%u.0<8;8,1>:ud r%u.0<8;8,1>:ud\n",
+                                  prefix.c_str(), scratchA64, aLo.c_str(), bHi.c_str(),
+                                  prefix.c_str(), scratchA64, scratchA64,
+                                  prefix.c_str(), scratchA64 + 1u, s0.reg, s0.sub, s0.region.c_str(), bLo.c_str(),
+                                  prefix.c_str(), d.reg, scratchA64 + 1u, scratchA64);
+                    oss << lineBuf;
+                    continue;
+                }
+            }
+        }
+        // Legality gate for 3D shaders on Tiger Lake 12p1
+        if (op == "lrp" || op == "lrp.sat" || op == "math.invm" || op == "math.rsqrtm") return false;
+        for (const auto &operand : ops) {
+            GenReg r;
+            if (parseGenReg(operand, r) && (r.type == "q" || r.type == "uq")) return false;
+        }
+        if (op == "mul" && ops.size() == 3) {
+            GenReg s0, s1;
+            if (parseGenReg(ops[1], s0) && parseGenReg(ops[2], s1) &&
+                (s0.type == "d" || s0.type == "ud") && (s1.type == "d" || s1.type == "ud"))
+                return false;
+        }
+        if ((op == "mad" || op == "csel" || op == "bfe" || op == "bfi2") && ops.size() == 4) {
+            for (size_t si = 1; si <= 2; ++si) {
+                size_t p2 = ops[si].find("<2;1>");
+                if (p2 != std::string::npos) ops[si].replace(p2, 5, "<1;1>");
+            }
+            auto &s2 = ops[3];
+            size_t lt = s2.find('<'), sc = (lt != std::string::npos) ? s2.find(';', lt) : std::string::npos;
+            size_t gt = (sc != std::string::npos) ? s2.find('>', sc) : std::string::npos;
+            if (lt != std::string::npos && sc != std::string::npos && gt != std::string::npos)
+                s2.erase(lt + 1, sc - lt);
+        }
+        oss << prefix << op << " " << execSize << " " << flagMod;
+        for (size_t k = 0; k < ops.size(); ++k) { if (k) oss << " "; oss << ops[k]; }
+        if (isEot) { oss << " {EOT}"; sawEot = true; }
+        oss << "\n";
+    }
+    if (!sawEot) return false;
+    if (outHasRtRead) *outHasRtRead = psHasRtRead;
+    outGen12Asm = oss.str();
+    return true;
+}
+
+#ifdef IGGT_HAS_IGA
+inline bool translateGen11RenderBinaryToGen12(const unsigned char *gen11Bin, U32 gen11Bytes,
+                                              bool isVertexShader,
+                                              const RenderTranslateOptions &opts,
+                                              std::vector<unsigned char> &outGen12Bin,
+                                              std::string *outError = nullptr,
+                                              bool *outHasRtRead = nullptr) {
+    outGen12Bin.clear();
+    if (outHasRtRead) *outHasRtRead = false;
+    if (!gen11Bin || !gen11Bytes) return false;
+    iga_context_options_t dcopts = IGA_CONTEXT_OPTIONS_INIT(IGA_GEN11);
+    iga_context_t dctx = nullptr;
+    if (iga_context_create(&dcopts, &dctx) != IGA_SUCCESS) return false;
+    iga_disassemble_options_t dopts = {};
+    dopts.cb = sizeof(dopts);
+    char *disText = nullptr;
+    const auto dst = iga_context_disassemble(dctx, &dopts, gen11Bin, gen11Bytes, nullptr, nullptr, &disText);
+    if (dst != IGA_SUCCESS || !disText) { iga_context_release(dctx); return false; }
+    std::string gen11Asm(disText);
+    iga_context_release(dctx);
+
+    std::string gen12Asm;
+    if (!translateGen11RenderShaderAsm(gen11Asm, isVertexShader, opts, gen12Asm, outHasRtRead)) {
+        if (outError) *outError = "translateGen11RenderShaderAsm rejected shader";
+        return false;
+    }
+    iga_context_options_t acopts = IGA_CONTEXT_OPTIONS_INIT(IGA_GEN12p1);
+    iga_context_t actx = nullptr;
+    if (iga_context_create(&acopts, &actx) != IGA_SUCCESS) return false;
+    iga_assemble_options_t aopts = IGA_ASSEMBLE_OPTIONS_INIT();
+    aopts.encoder_opts = IGA_ENCODER_OPT_AUTO_DEPENDENCIES;
+    void *bits = nullptr; uint32_t bytes = 0;
+    const auto ast = iga_context_assemble(actx, &aopts, gen12Asm.c_str(), &bits, &bytes);
+    if (ast != IGA_SUCCESS || !bits || !bytes || (bytes & 15u)) {
+        if (outError) {
+            std::ostringstream err;
+            err << "iga_context_assemble(3D) failed:";
+            const iga_diagnostic_t *diags = nullptr; uint32_t ndiags = 0;
+            iga_context_get_errors(actx, &diags, &ndiags);
+            for (uint32_t i = 0; i < ndiags; ++i) err << " L" << diags[i].line << ":" << diags[i].message;
+            *outError = err.str();
+        }
+        iga_context_release(actx);
+        return false;
+    }
+    outGen12Bin.assign(static_cast<const unsigned char *>(bits),
+                       static_cast<const unsigned char *>(bits) + bytes);
+    iga_context_release(actx);
+    return true;
+}
+
+// End-to-end binary translation: Gen11 binary -> IGA_GEN11 disasm -> Gen12p1 rewriter -> IGA_GEN12p1 binary.
+inline bool translateGen11BinaryToGen12(const ComputePlan &plan,
+                                        std::vector<unsigned char> &outGen12Bin,
+                                        std::string *outError = nullptr) {
+    outGen12Bin.clear();
+    if (!plan.valid || !plan.kernelBytes) return false;
+
+    // 1. Disassemble Gen11 binary with Intel IGA_GEN11.
+    iga_context_options_t dcopts = IGA_CONTEXT_OPTIONS_INIT(IGA_GEN11);
+    iga_context_t dctx = nullptr;
+    if (iga_context_create(&dcopts, &dctx) != IGA_SUCCESS) {
+        if (outError) *outError = "iga_context_create(IGA_GEN11) failed";
+        return false;
+    }
+    iga_disassemble_options_t dopts = {};
+    dopts.cb = sizeof(dopts);
+    dopts.formatting_opts = 0;
+    char *disText = nullptr;
+    const auto dst = iga_context_disassemble(dctx, &dopts, plan.kernel, plan.kernelBytes, nullptr, nullptr, &disText);
+    if (dst != IGA_SUCCESS || !disText) {
+        if (outError) *outError = "iga_context_disassemble(IGA_GEN11) failed";
+        iga_context_release(dctx);
+        return false;
+    }
+    std::string gen11Asm(disText);
+    iga_context_release(dctx);
+
+    // 2. Rewrite Gen11 assembly -> Tiger Lake 12p1 assembly.
+    std::string gen12Asm;
+    if (!translateGen11ToGen12Asm(gen11Asm, plan.curbe, plan.curbeDwords,
+                                  plan.threadsPerGroup, plan.groupCountY, gen12Asm,
+                                  plan.simd16,
+                                  plan.hasLocalPayload ? plan.localR1 : nullptr,
+                                  plan.hasLocalPayload ? plan.localR2 : nullptr,
+                                  plan.simdWidth, plan.useRawIndirect)) {
+        if (outError) *outError = "translateGen11ToGen12Asm rejected kernel";
+        return false;
+    }
+
+    // 3. Assemble Tiger Lake 12p1 binary with automatic SWSB dependencies.
+    iga_context_options_t acopts = IGA_CONTEXT_OPTIONS_INIT(IGA_GEN12p1);
+    iga_context_t actx = nullptr;
+    if (iga_context_create(&acopts, &actx) != IGA_SUCCESS) {
+        if (outError) *outError = "iga_context_create(IGA_GEN12p1) failed";
+        return false;
+    }
+    iga_assemble_options_t aopts = IGA_ASSEMBLE_OPTIONS_INIT();
+    aopts.encoder_opts = IGA_ENCODER_OPT_AUTO_DEPENDENCIES;
+    void *bits = nullptr;
+    uint32_t bytes = 0;
+    const auto ast = iga_context_assemble(actx, &aopts, gen12Asm.c_str(), &bits, &bytes);
+    if (ast != IGA_SUCCESS || !bits || !bytes || (bytes & 15u)) {
+        if (outError) {
+            std::ostringstream err;
+            err << "iga_context_assemble(IGA_GEN12p1) failed:";
+            const iga_diagnostic_t *diags = nullptr; uint32_t ndiags = 0;
+            iga_context_get_errors(actx, &diags, &ndiags);
+            for (uint32_t i = 0; i < ndiags; ++i)
+                err << " L" << diags[i].line << ":" << diags[i].message;
+            *outError = err.str();
+        }
+        iga_context_release(actx);
+        return false;
+    }
+    outGen12Bin.assign(static_cast<const unsigned char *>(bits),
+                       static_cast<const unsigned char *>(bits) + bytes);
+    iga_context_release(actx);
+    return true;
+}
+#endif
+} // namespace IntelGtConnection
