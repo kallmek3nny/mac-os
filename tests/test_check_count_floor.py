@@ -1996,6 +1996,21 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_gsp_ce_submit_runner610 22 checks, 0 failures
     "test_nv_gsp_ce_submit_runner610": 22,
+    # 610.57.04 GPU memory registration (ALLOC_MEMORY fn=4, NV01_MEMORY_VIRTUAL 0x70,
+    # continuation PTE lists, atomic MAP_MEMORY_DMA with FREE rollback, reverse teardown).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_gsp_memory610 22 checks, 0 failures
+    "test_nv_gsp_memory610": 22,
+    # 610.57.04 Ampere Compute-B (0xC7C0, SM 8.6) encoders, GR0 channel bring-up/teardown,
+    # and fenced context-init + QMD PCAS dispatch & semaphore completion runner.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ampere_compute610 22 checks, 0 failures
+    "test_nv_ampere_compute610": 22,
+    # Executable host-mock runtime verification of shipping NVGa107MappedDma, NVGa107PagedDma,
+    # and NVGa107IokitBackingPool against tests/kextshim/ and NVGa107BootBacking.hpp.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_iokit_backing_pool 26 checks, 0 failures
+    "test_nv_ga107_iokit_backing_pool": 26,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

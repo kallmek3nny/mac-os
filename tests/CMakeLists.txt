@@ -806,3 +806,9 @@ add_kext_test(test_nv_ga107_boot_backing test_nv_ga107_boot_backing.cpp)
 add_kext_test(test_nv_gsp_ce_channel610 test_nv_gsp_ce_channel610.cpp)
 add_kext_test(test_nv_gsp_ce_submit_runner610 test_nv_gsp_ce_submit_runner610.cpp)
 add_kext_test(test_nv_ga107_full_stack_610 test_nv_ga107_full_stack_610.cpp)
+
+# 610.57.04 GPU memory registration, Ampere Compute-B (0xC7C0) channel/runner, and host-mock IOKit DMA pool.
+add_kext_test(test_nv_gsp_memory610 test_nv_gsp_memory610.cpp)
+add_kext_test(test_nv_ampere_compute610 test_nv_ampere_compute610.cpp)
+add_kext_test(test_nv_ga107_iokit_backing_pool test_nv_ga107_iokit_backing_pool.cpp)
+target_include_directories(test_nv_ga107_iokit_backing_pool PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/kextshim)
