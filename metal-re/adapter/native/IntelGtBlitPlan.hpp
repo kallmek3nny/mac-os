@@ -216,10 +216,9 @@ inline bool isFiniteFloat(float v) {
 // 25G342 Intel plug-in (0x10000, 0x10005, 0x10003, 0x10004, 0x10001).
 // Rejects any draw pass with custom geometry, extra 3DPRIMITIVEs, or non-RECTLIST topology.
 template<class MetaOf, class DriverOf>
-bool planRenderClear(const unsigned char *header, U32 groupCount, const unsigned char *cmd, U32 end,
+bool planRenderClear(const unsigned char *entries, U32 groupCount, const unsigned char *cmd, U32 end,
                      MetaOf metaOf, DriverOf driverOf, BlitPlan &plan) {
     if (end!=176 || groupCount<2u) return false;
-    const unsigned char *entries=header+40;
     auto word=[&](U32 pos, U32 offset) { return readWord(cmd+pos+offset); };
     // Exact 5-token sequence: 0x10000(28), 0x10005(28), 0x10003(32), 0x10004(48), 0x10001(40).
     if (word(0,0)!=0x10000 || word(0,4)!=28 ||
@@ -248,7 +247,7 @@ bool planRenderClear(const unsigned char *header, U32 groupCount, const unsigned
         if (U64(meta.height)*meta.pitch>meta.length) return false;
     }
     // Validate the batch buffer (slot 0) has RECTLIST topology and a single 3-vertex 3DPRIMITIVE.
-    const U32 batchID=readWord(header+40);
+    const U32 batchID=resRefID(entries,0u);
     U32 batchBytes=0;
     const unsigned char *batch=driverOf(batchID,batchBytes);
     if (!batch || U64(batchEndDw+1)*4>batchBytes) return false;
@@ -327,10 +326,9 @@ bool planRenderClear(const unsigned char *header, U32 groupCount, const unsigned
 // emitted by the 25G342 Intel plug-in when row width exceeds the 2D BLT fast-copy limit
 // (e.g. 1920x1080 BGRA8). Rejects any partial/shader/multi-draw stream.
 template<class MetaOf, class DriverOf>
-bool planBlit3dSurfaceCopy(const unsigned char *header, U32 groupCount, const unsigned char *cmd, U32 end,
+bool planBlit3dSurfaceCopy(const unsigned char *entries, U32 groupCount, const unsigned char *cmd, U32 end,
                            MetaOf metaOf, DriverOf driverOf, BlitPlan &plan) {
     if (end!=184 || groupCount<3u) return false;
-    const unsigned char *entries=header+40;
     auto word=[&](U32 pos, U32 offset) { return readWord(cmd+pos+offset); };
     // Exact 5-token sequence: 0x10000(28), 0x10003(32), 0x30001(56), 0x10005(28), 0x10001(40).
     if (word(0,0)!=0x10000 || word(0,4)!=28 ||
@@ -375,7 +373,7 @@ bool planBlit3dSurfaceCopy(const unsigned char *header, U32 groupCount, const un
     }
     // Validate batch buffer: 3DSTATE_VERTEX_BUFFERS at vbBatchDw, RECTLIST topology, single 3-vertex 3DPRIMITIVE.
     U32 batchBytes=0;
-    const unsigned char *batch=driverOf(readWord(header+40),batchBytes);
+    const unsigned char *batch=driverOf(resRefID(entries,0u),batchBytes);
     if (!batch || U64(batchEndDw+1)*4>batchBytes || readWord(batch+vbBatchDw*4)!=0x78080003u) return false;
     U32 primCount=0;
     bool validPrim=false, hasRectlist=false;
@@ -427,35 +425,15 @@ bool planBlit3dSurfaceCopy(const unsigned char *header, U32 groupCount, const un
     return true;
 }
 
-// Based on the Intel plug-in's v2 segment list, with 88-byte records and
-// resource references in units of eight. Resolve each use against an owned
-// buffer or linear IOSurface texture. Driver-internal buffers are never written.
+// Decode one validated 0x10000 sub-segment's blit/clear/sync command stream
+// (shared by standalone planBlitsEx and Compute+Blit mixed command buffers).
 template<class MetaOf, class DriverOf>
-bool planBlitsEx(const void *list, U64 listBytes, const void *commands,
-                 U64 commandBytes, MetaOf metaOf, DriverOf driverOf, BlitPlan &plan) {
+bool planBlitsSubSegment(const unsigned char *entries, U32 groupCount, U32 totalRes,
+                         const unsigned char *cmd, U32 end,
+                         MetaOf metaOf, DriverOf driverOf, BlitPlan &plan) {
     plan.count=0;
     plan.isNoOp=false;
-    if (!list || !commands || listBytes<40) return false;
-    const auto *rawList=static_cast<const unsigned char *>(list);
-    const auto *rawCmd=static_cast<const unsigned char *>(commands);
-    // Skip optional 24-byte 0x40000001 prefix segment (e.g. QuartzCore/AppKit label/event segment).
-    U32 segOff=0;
-    if (listBytes>=64 && readWord(rawList+12)==0x40000001u) segOff=24u;
-    const auto *header=rawList+segOff;
-    const U64 segBytes=listBytes-segOff;
-    if (segBytes<40) return false;
-    const U32 seq=readWord(header);
-    const U32 cmdStart=readWord(header+24), cmdEnd=readWord(header+28);
-    const U32 totalRes=readWord(header+32), groupCount=readWord(header+36);
-    if (seq<2 || (seq&1) || readWord(header+4) || readWord(header+8)!=1 ||
-        readWord(header+16)!=seq+1 || readWord(header+20) ||
-        cmdStart>cmdEnd || cmdEnd>commandBytes || (cmdStart%4) || (cmdEnd%4) ||
-        !groupCount || groupCount>MaxResources || totalRes<groupCount || totalRes>groupCount*6u ||
-        40+groupCount*88>segBytes || readWord(header+12)!=(0x80000000u|(40+groupCount*88))) return false;
-    const U32 end=cmdEnd-cmdStart;
     if (end>BlitPlan::MaxCommands) return false;
-    const auto *cmd=rawCmd+cmdStart;
-    const auto *entries=header+40;
     // Empty command buffer commit (e.g. QuartzCore/AppKit fence-only submit: rc>=1, end==0).
     if (!end) {
         plan.isNoOp=true;
@@ -474,9 +452,9 @@ bool planBlitsEx(const void *list, U64 listBytes, const void *commands,
     }
     // Check for verified pure MTLLoadActionClear render pass or 0x30001 3D full-surface copy.
     if (end==176 && readWord(cmd+28)==0x10005)
-        return planRenderClear(header,groupCount,cmd,end,metaOf,driverOf,plan);
+        return planRenderClear(entries,groupCount,cmd,end,metaOf,driverOf,plan);
     if (end==184 && readWord(cmd+28)==0x10003 && readWord(cmd+60)==0x30001)
-        return planBlit3dSurfaceCopy(header,groupCount,cmd,end,metaOf,driverOf,plan);
+        return planBlit3dSurfaceCopy(entries,groupCount,cmd,end,metaOf,driverOf,plan);
     if (totalRes<3) return false;
     auto resolveResource=[&](U32 ref, bool write, bool allowTileY, U32 &outID, ResourceMeta &outMeta) {
         if (!validResRef(entries,groupCount,ref) || ref==0u || ref==8u) return false;
@@ -636,6 +614,41 @@ bool planBlitsEx(const void *list, U64 listBytes, const void *commands,
     return false;
 }
 
+// Based on the Intel plug-in's v2 segment list, with 88-byte 6-lane resource groups.
+// Resolve each use against an owned buffer or IOSurface texture. Driver buffers are never written.
+template<class MetaOf, class DriverOf>
+bool planBlitsEx(const void *list, U64 listBytes, const void *commands,
+                 U64 commandBytes, MetaOf metaOf, DriverOf driverOf, BlitPlan &plan) {
+    plan.count=0;
+    plan.isNoOp=false;
+    if (!list || !commands || listBytes<16) return false;
+    const auto *rawList=static_cast<const unsigned char *>(list);
+    const auto *rawCmd=static_cast<const unsigned char *>(commands);
+    // Skip optional 24-byte 0x40000001 prefix segment (e.g. QuartzCore/WindowServer event/label segment).
+    U32 segOff=0;
+    if (listBytes>=40 && readWord(rawList+12)==0x40000001u) segOff=24u;
+    const auto *header=rawList+segOff;
+    const U64 segBytes=listBytes-segOff;
+    if (segBytes<16) return false;
+    const U32 seq=readWord(header), nSub=readWord(header+8), outerFlags=readWord(header+12);
+    // Empty 0-subsegment fence/event-only commit (e.g. WindowServer sync/present/event-only CB).
+    if (nSub==0u && !readWord(header+4) &&
+        ((seq>=2 && !(seq&1) && (outerFlags==0x80000010u || outerFlags==0x00000010u || outerFlags==0u)) ||
+         (segOff==24u && seq==0u && outerFlags==0u))) {
+        plan.isNoOp=true;
+        return true;
+    }
+    if (segBytes<40 || seq<2 || (seq&1) || readWord(header+4) || nSub!=1 ||
+        readWord(header+16)!=seq+1 || readWord(header+20)) return false;
+    const U32 cmdStart=readWord(header+24), cmdEnd=readWord(header+28);
+    const U32 totalRes=readWord(header+32), groupCount=readWord(header+36);
+    if (cmdStart>cmdEnd || cmdEnd>commandBytes || (cmdStart%4) || (cmdEnd%4) ||
+        !groupCount || groupCount>MaxResources || totalRes<groupCount || totalRes>groupCount*6u ||
+        40+groupCount*88>segBytes || outerFlags!=(0x80000000u|(40+groupCount*88))) return false;
+    return planBlitsSubSegment(header+40,groupCount,totalRes,rawCmd+cmdStart,cmdEnd-cmdStart,
+                               metaOf,driverOf,plan);
+}
+
 // Backward-compatible overload for buffer-only unit tests.
 template<class SizeOf> bool planBlits(const void *list, U64 listBytes, const void *commands,
                                      U64 commandBytes, SizeOf sizeOf, BlitPlan &plan) {
@@ -658,10 +671,12 @@ struct Work {
         if (s.count!=1 || !s.scheduled || !s.completed || s.scheduled==s.completed || s.commands==s.segments)
             return false;
         const auto *a=pool.list(s.segments), *b=pool.list(s.commands);
-        if (!a || !b || a->bytes<sizeof(list) || b->bytes<sizeof(commands)) return false;
-        __builtin_memcpy(list,a->cpu,sizeof(list));
-        __builtin_memcpy(commands,b->cpu,sizeof(commands));
-        return planBlitsEx(list,sizeof(list),commands,sizeof(commands),
+        if (!a || !b || a->bytes<16u) return false;
+        const U32 copyList=(a->bytes<sizeof(list)) ? a->bytes : U32(sizeof(list));
+        const U32 copyCmd=(b->bytes<sizeof(commands)) ? b->bytes : U32(sizeof(commands));
+        __builtin_memcpy(list,a->cpu,copyList);
+        if (copyCmd) __builtin_memcpy(commands,b->cpu,copyCmd);
+        return planBlitsEx(list,copyList,commands,copyCmd,
                            [&](U32 id){ return pool.metaOf(id); },
                            [&](U32 id, U32 &len){ return pool.driverBytesOf(id,len); },
                            plan);

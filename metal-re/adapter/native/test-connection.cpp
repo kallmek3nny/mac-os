@@ -156,6 +156,19 @@ static void testTransfers() {
     tlist[76]=8;
     assert(!planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),metaOf,noDriver,plan));
 
+    // Wave 35: Empty 0-subsegment fence/event-only commit (WindowServer sync/event CB) — both bare and 0x40000001 prefix!
+    {
+        U32 emptyN0[4]={2,0,0,0x80000010u};
+        U32 dummyCmd[4]={};
+        assert(planBlitsEx(emptyN0,sizeof(emptyN0),dummyCmd,sizeof(dummyCmd),metaOf,noDriver,plan) &&
+               plan.isNoOp && plan.count==0u);
+        U32 prefOnly[16]={0,0,0,0x40000001u, 0,0, 0,0,0,0, 0,0,0,0, 0,0};
+        assert(planBlitsEx(prefOnly,sizeof(prefOnly),dummyCmd,sizeof(dummyCmd),metaOf,noDriver,plan) &&
+               plan.isNoOp && plan.count==0u);
+        U32 badN0[4]={2,0,0,0x80000099u};
+        assert(!planBlitsEx(badN0,sizeof(badN0),dummyCmd,sizeof(dummyCmd),metaOf,noDriver,plan));
+    }
+
     // Verified MTLLoadActionClear render pass + negative controls!
     U32 batchBuf[256]={};
     batchBuf[10]=0x78080003u; // 3DSTATE_VERTEX_BUFFERS
@@ -1142,6 +1155,45 @@ int main() {
         writeU32(cc,148,0x10099u);
         assert(!planCompute(ciSub,*pool,*cplan));
         writeU32(cc,148,0x10000u);
+
+        // Wave 35: nSub=2 Compute (sub[0]) + 180B 0x30003 buffer-copy postBlit (sub[1])!
+        {
+            const U32 pbSrcID=addBuf(4096,false,true,false,0,0,0,0,0);
+            const U32 pbDstID=addBuf(4096,false,true,false,0,0,0,0,0);
+            const U32 pbSegID=addList(4096), pbCmdID=addList(4096);
+            auto *pbs=pool->lists[pbSegID-1].region.cpu, *pbc=pool->lists[pbCmdID-1].region.cpu;
+            std::memcpy(pbc,cc,148u);
+            U32 p1=148u;
+            auto putW=[&](U32 v) { writeU32(pbc,p1,v); p1+=4; };
+            putW(0x10000u); putW(28u); for (int k=0;k<5;++k) putW(0u);
+            const U32 cOff=p1;
+            for (int k=0;k<28;++k) putW(0u);
+            writeU32(pbc,cOff+0,0x30003u); writeU32(pbc,cOff+4,112u); writeU32(pbc,cOff+12,0x10u);
+            writeU32(pbc,cOff+32,2u*8u); writeU32(pbc,cOff+36,3u*8u);
+            writeU32(pbc,cOff+44,256u); writeU32(pbc,cOff+48,2u); writeU32(pbc,cOff+52,256u);
+            writeU32(pbc,cOff+60,256u); writeU32(pbc,cOff+64,2u); writeU32(pbc,cOff+68,256u);
+            writeU32(pbc,cOff+72,GenFmtR8Uint); writeU32(pbc,cOff+76,1u<<16);
+            writeU32(pbc,cOff+104,256u); writeU32(pbc,cOff+108,1u);
+            putW(0x10001u); putW(40u); putW(0u); putW(56u); putW(1u); for (int k=0;k<5;++k) putW(0u);
+            const U32 sub1PbSz=24u+4u*88u;
+            std::memcpy(pbs,cs,16u+sub0Sz);
+            writeU32(pbs,12,0x80000000u|(16u+sub0Sz+sub1PbSz));
+            const U32 o1=16u+sub0Sz;
+            writeU32(pbs,o1+0,4u); writeU32(pbs,o1+8,148u); writeU32(pbs,o1+12,p1);
+            writeU32(pbs,o1+16,4u); writeU32(pbs,o1+20,4u);
+            const U32 pbIds[4]={ciBatchID,ciUniID,pbSrcID,pbDstID};
+            const U32 pbAcc[4]={0x01u,0x01u,0x14u,0x15u};
+            for (U32 k=0;k<4u;++k) {
+                writeU32(pbs,o1+24+k*88,pbIds[k]);
+                writeU32(pbs,o1+24+k*88+24,pool->buffers[pbIds[k]-1].length);
+                writeU32(pbs,o1+24+k*88+72,pbAcc[k]);
+            }
+            Submission pbSub={0,1,pbCmdID,pbSegID,71,72};
+            assert(planCompute(pbSub,*pool,*cplan) && cplan->valid &&
+                   cplan->hasPostBlit && cplan->postBlit.count==1u &&
+                   cplan->postBlit.ops[0].src.id==pbSrcID && cplan->postBlit.ops[0].dst.id==pbDstID &&
+                   cplan->postBlit.ops[0].length==256u);
+        }
 
         // Wave 20: SIMD8 2D multi-tpg (tpg=4, gy=16) + wide CURBE (crossThreadRegs=10) + BTI 0 texture + SAMPLER_STATE@dyn+0 WRAP!
         {

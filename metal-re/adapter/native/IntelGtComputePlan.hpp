@@ -63,6 +63,8 @@ struct ComputePlan {
     U32  lastTexHint;
     U32  rejectReason;
     U32  rejectDetail;
+    bool hasPostBlit;
+    BlitPlan postBlit;
     bool valid;
 };
 
@@ -103,6 +105,8 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     out.lastTexHint = 0u;
     out.rejectReason = 0u;
     out.rejectDetail = 0u;
+    out.hasPostBlit = false;
+    out.postBlit = {};
     auto cfail = [&](U32 reason, U32 detail = 0u) -> bool {
         out.rejectReason = reason;
         out.rejectDetail = detail;
@@ -133,7 +137,8 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
         totalRes < groupCount || totalRes > groupCount * 6u || 16u + sub0Bytes > totalSegBytes)
         return cfail(1u, (totalRes << 16) | (groupCount & 0xFFFFu));
     if (nSub == 1u && 16u + sub0Bytes != totalSegBytes) return cfail(1u, 3u);
-    // If CoreImage appends an empty trailing render sub-segment (sub[1]: 0x10000 + 0x10001 only), validate it strictly.
+    // If CoreImage / WindowServer appends a trailing 0x10000 sub-segment (sub[1]: empty 68B sync,
+    // 184B 0x30001 3D surface copy, 176B clear, or 0x30002/0x30003 blit), validate it strictly!
     if (nSub == 2u) {
         const U32 sub1Off = 16u + sub0Bytes;
         if (sub1Off + 24u > totalSegBytes) return cfail(1u, 0x20001u);
@@ -142,12 +147,27 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
         const U32 s1Total = readWord(s1 + 16), s1Grp = readWord(s1 + 20);
         if (readWord(s1) != seq + 2u || readWord(s1 + 4) || !s1Grp || s1Total < s1Grp || s1Total > s1Grp * 6u ||
             sub1Off + 24u + s1Grp * 88u != totalSegBytes ||
-            s1Start > s1End || s1End > cmdReg->bytes || (s1End - s1Start) != 68u)
-            return cfail(1u, 0x20000u | ((s1End - s1Start) & 0xFFFFu));
+            s1Start > s1End || s1End > cmdReg->bytes || (s1Start % 4) || (s1End % 4))
+            return cfail(1u, 0x20002u);
+        const U32 s1Len = s1End - s1Start;
         const unsigned char *c1 = cmdReg->cpu + s1Start;
-        if (readWord(c1) != 0x10000u || readWord(c1 + 4) != 28u ||
-            readWord(c1 + 28) != 0x10001u || readWord(c1 + 32) != 40u)
-            return cfail(1u, 0x20003u);
+        if (s1Len == 68u) {
+            if (readWord(c1) != 0x10000u || readWord(c1 + 4) != 28u ||
+                readWord(c1 + 28) != 0x10001u || readWord(c1 + 32) != 40u)
+                return cfail(1u, 0x20003u);
+        } else if (s1Len >= 68u && readWord(c1) == 0x10000u) {
+            if (!planBlitsSubSegment(s1 + 24u, s1Grp, s1Total, c1, s1Len,
+                                     [&](U32 id) { return pool.metaOf(id); },
+                                     [&](U32 id, U32 &len) { return pool.driverBytesOf(id, len); },
+                                     out.postBlit)) {
+                const U32 tok2 = (s1Len >= 32u) ? readWord(c1 + 28) : 0u;
+                return cfail(1u, 0x20000u | ((tok2 & 0xFFu) << 8) | (s1Len & 0xFFu));
+            }
+            out.hasPostBlit = (!out.postBlit.isNoOp && out.postBlit.count > 0u);
+        } else {
+            const U32 tok1 = (s1Len >= 4u) ? readWord(c1) : 0u;
+            return cfail(1u, 0x30000u | ((tok1 >> 8) & 0xFF00u) | (s1Len & 0xFFu));
+        }
     }
 
     const U32 end = cmdEnd - cmdStart;
