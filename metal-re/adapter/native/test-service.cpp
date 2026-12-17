@@ -698,7 +698,7 @@ void testService(IntelGtNativeTest &test) {
         const U64 a64Va2=pool.vaOf(a64Id)+96u; // second pointer into SAME a64Id -> must deduplicate!
         const U64 drvVa=pool.vaOf(drvId)+64u;
         dr.targetID=rtId; dr.targetWidth=64; dr.targetHeight=32; dr.targetPitch=256;
-        dr.targetBpp=4; dr.targetGenFormat=GenFmtBGRA8Unorm; dr.passStart=true; dr.doClear=true;
+        dr.targetBpp=4; dr.targetGenFormat=GenFmtBGRA8sRGB; dr.passStart=true; dr.doClear=true;
         dr.hasClearRgba=true;
         dr.clearRgbaBits[0]=0x3E800000u; dr.clearRgbaBits[1]=0x3F000000u;
         dr.clearRgbaBits[2]=0x3F400000u; dr.clearRgbaBits[3]=0x3F800000u;

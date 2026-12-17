@@ -1891,12 +1891,19 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         renderReq->height=first.targetHeight;
         renderReq->colorFormat=first.targetGenFormat;
         renderReq->loadAction=first.doClear ? IGGT_LOAD_ACTION_CLEAR : IGGT_LOAD_ACTION_LOAD;
+        // Use CLEAR_F32 for HDR/float/10-bit/16-bit/sRGB targets where 8-bit clearBgra loses
+        // precision; keep centered clearBgra for linear BGRA8/RGBA8 UNORM so half-integer floats
+        // like 0.1f (25.5/255) never round down -1 LSB across VS->SBE quad interpolation.
+        const bool useClearF32=(first.doClear && first.hasClearRgba &&
+                                first.targetGenFormat!=0u &&
+                                first.targetGenFormat!=GenFmtBGRA8Unorm &&
+                                first.targetGenFormat!=GenFmtRGBA8Unorm);
         renderReq->clearColor=first.clearBgra;
-        if (first.doClear && first.hasClearRgba)
+        if (useClearF32)
             bcopy(first.clearRgbaBits,renderReq->clearColorRgbaBits,16u);
         renderReq->clearDepthBits=first.clearDepthBits;
         renderReq->flags=(first.doClear ? IGGT_FULL_FLAG_GPU_CLEAR : 0u) |
-                         ((first.doClear && first.hasClearRgba) ? IGGT_FULL_FLAG_CLEAR_F32 : 0u) |
+                         (useClearF32 ? IGGT_FULL_FLAG_CLEAR_F32 : 0u) |
                          (passDepth ? IGGT_RENDER_FLAG_DEPTH_ENABLE : 0u) |
                          (useExtTex ? IGGT_FULL_FLAG_TEX_EXTENDED : 0u) |
                          IGGT_FULL_FLAG_READBACK_COLOR | IGGT_FULL_FLAG_FLUSH_CODE;
