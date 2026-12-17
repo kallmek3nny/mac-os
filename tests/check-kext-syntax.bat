@@ -421,6 +421,8 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspBootCompletionRunner.hpp) else 
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspRpc610Session.hpp) else (echo   ok   NVGspRpc610Session.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspRmBootstrap610.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspRmBootstrap610.hpp) else (echo   ok   NVGspRmBootstrap610.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspCeChannel610.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspCeChannel610.hpp) else (echo   ok   NVGspCeChannel610.hpp)
 REM NVIDIA GSP family (26), dependency-free, added under t-1b120d.
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspCachedArgs.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspCachedArgs.hpp) else (echo   ok   NVGspCachedArgs.hpp)

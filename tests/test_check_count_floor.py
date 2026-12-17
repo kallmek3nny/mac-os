@@ -1981,6 +1981,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_boot_backing 33 checks, 0 failures
     "test_nv_ga107_boot_backing": 33,
+    # Copy-Engine channel bring-up (0xc56f/0xc7b5/BIND/SCHEDULE/TOKEN), MAP/UNMAP_MEMORY_DMA,
+    # and NVAmpereSubmit copy-plan bridge over 610.57.04 RM.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_gsp_ce_channel610 28 checks, 0 failures
+    "test_nv_gsp_ce_channel610": 28,
+    # End-to-end GA107 full-stack 610.57.04 pipeline from 17-slot DMA backing through
+    # normal boot, GSP_INIT_DONE, RM core bootstrap, CE channel, C7B5 copy plan, and teardown.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_full_stack_610 26 checks, 0 failures
+    "test_nv_ga107_full_stack_610": 26,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

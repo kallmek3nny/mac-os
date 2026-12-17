@@ -801,3 +801,7 @@ add_kext_test(test_nv_ga107_normal_boot_session test_nv_ga107_normal_boot_sessio
 # Post-GSP_INIT_DONE 610.57.04 RM bootstrap codecs and single-owner DMA backing.
 add_kext_test(test_nv_gsp_rm_bootstrap610 test_nv_gsp_rm_bootstrap610.cpp)
 add_kext_test(test_nv_ga107_boot_backing test_nv_ga107_boot_backing.cpp)
+
+# Copy-engine channel bring-up over 610.57.04 RM and full-stack integration.
+add_kext_test(test_nv_gsp_ce_channel610 test_nv_gsp_ce_channel610.cpp)
+add_kext_test(test_nv_ga107_full_stack_610 test_nv_ga107_full_stack_610.cpp)
