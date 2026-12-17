@@ -657,6 +657,44 @@ bool IOAccelIntelGtUserClient::start(IOService *provider) {
     if (!test || !test->gate || !test->transGate || !IOUserClient::start(provider)) return false;
     test->retain();
     service=test;
+    if (state.type==DisplayPipe) {
+        // Strict lock hierarchy (vblWorkLoop -> gate -> transGate, vblGate leaf):
+        // register vblTimer on vblWorkLoop OUTSIDE test->gate to eliminate AB-BA deadlock
+        // against fireVblNow() (which runs on vblWorkLoop and acquires test->gate).
+#ifndef IGGT_NATIVE_HOST_TEST
+        IOTimerEventSource *timer=IOTimerEventSource::timerEventSource(this,&IOAccelIntelGtUserClient::onVblTimer);
+        if (!timer || !test->vblWorkLoop || test->vblWorkLoop->addEventSource(timer)!=kIOReturnSuccess) {
+            OSSafeReleaseNULL(timer);
+            return false;
+        }
+#endif
+        bool ok=false;
+        {
+            Guard guard(test->gate);
+            if (test->online && test->clients<1024) {
+                {
+                    Guard vguard(test->vblGate);
+#ifndef IGGT_NATIVE_HOST_TEST
+                    vblTimer=timer;
+#endif
+                    active=true;
+                }
+                ++test->clients;
+                test->publishCounts();
+                ok=true;
+            }
+        }
+        if (!ok) {
+#ifndef IGGT_NATIVE_HOST_TEST
+            timer->cancelTimeout();
+            test->vblWorkLoop->removeEventSource(timer);
+            timer->release();
+#endif
+            return false;
+        }
+        setProperty("NativeClientType",state.type,32);
+        return true;
+    }
     Guard guard(test->gate);
     if (!test->online || test->clients>=1024) return false;
     if (state.type==IGGT_TRANSLATOR_CLIENT_TYPE) {
@@ -668,20 +706,6 @@ bool IOAccelIntelGtUserClient::start(IOService *provider) {
         active=true;
         ++test->clients;
         test->setProperty("NativeTranslatorConnected",kOSBooleanTrue);
-        test->publishCounts();
-        setProperty("NativeClientType",state.type,32);
-        return true;
-    }
-    if (state.type==DisplayPipe) {
-#ifndef IGGT_NATIVE_HOST_TEST
-        vblTimer=IOTimerEventSource::timerEventSource(this,&IOAccelIntelGtUserClient::onVblTimer);
-        if (!vblTimer || test->vblWorkLoop->addEventSource(vblTimer)!=kIOReturnSuccess) {
-            OSSafeReleaseNULL(vblTimer);
-            return false;
-        }
-#endif
-        active=true;
-        ++test->clients;
         test->publishCounts();
         setProperty("NativeClientType",state.type,32);
         return true;
@@ -740,16 +764,23 @@ void IOAccelIntelGtUserClient::closeResources() {
     }
     if (state.type==DisplayPipe) {
         bool wasActive=false;
+#ifndef IGGT_NATIVE_HOST_TEST
+        IOTimerEventSource *timer=nullptr;
+#endif
         {
             Guard vguard(service->vblGate);
             wasActive=active;
             active=false;
+#ifndef IGGT_NATIVE_HOST_TEST
+            timer=vblTimer;
+            vblTimer=nullptr;
+#endif
         }
 #ifndef IGGT_NATIVE_HOST_TEST
-        if (vblTimer) {
-            vblTimer->cancelTimeout();
-            if (service->vblWorkLoop) service->vblWorkLoop->removeEventSource(vblTimer);
-            OSSafeReleaseNULL(vblTimer);
+        if (timer) {
+            timer->cancelTimeout();
+            if (service->vblWorkLoop) service->vblWorkLoop->removeEventSource(timer);
+            timer->release();
         }
 #endif
         {
@@ -1129,6 +1160,9 @@ IOReturn IOAccelIntelGtUserClient::callDisplayPipe(U32 selector, IOExternalMetho
         bcopy(in+8,&cb,8);
         const U32 notifyType=readWord(in+16);
         if (notifyType==0u) {
+#ifndef IGGT_NATIVE_HOST_TEST
+            IOTimerEventSource *timer=nullptr;
+#endif
             {
                 Guard vguard(service->vblGate);
                 if (!active) return kIOReturnNotReady;
@@ -1141,9 +1175,15 @@ IOReturn IOAccelIntelGtUserClient::callDisplayPipe(U32 selector, IOExternalMetho
                 vblRefcon=refcon;
                 vblCallback=cb;
                 hasVblNotify=true;
+#ifndef IGGT_NATIVE_HOST_TEST
+                if (vblTimer) { timer=vblTimer; timer->retain(); }
+#endif
             }
 #ifndef IGGT_NATIVE_HOST_TEST
-            if (vblTimer) vblTimer->setTimeoutMS(7);
+            if (timer) {
+                timer->setTimeoutMS(7);
+                timer->release();
+            }
 #endif
             return kIOReturnSuccess;
         }

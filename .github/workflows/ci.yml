@@ -120,8 +120,44 @@ jobs:
       - name: checkout
         uses: actions/checkout@v4
 
-      - name: build kext
+      - name: build phase0-kext
         run: make -C phase0-kext clean all
 
       - name: build userspace blit client
         run: make -C phase0-kext gt-blit-tool
+
+      - name: build IntelGtNativeAccelerator.kext (IOAccelerator + AGDC bridge)
+        run: make -C metal-re/adapter/native/bridge clean all
+
+      - name: build & verify IntelGtDisplayLink.kext + probe-display-metal
+        run: |
+          make -C metal-re/adapter/display-link all
+          python3 tools/check-kext-macho.py metal-re/adapter/display-link/build/IntelGtDisplayLink.kext --opencore
+
+      - name: syntax-check iggt-shaderd.cpp with Apple Clang
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/iga-stub
+          cat > build/iga-stub/iga.h <<'EOF'
+          #pragma once
+          #include <stddef.h>
+          #include <stdint.h>
+          typedef enum { IGA_SUCCESS = 0 } iga_status_t;
+          typedef enum { IGA_GEN11 = 11, IGA_GEN12p1 = 12 } iga_gen_t;
+          typedef void *iga_context_t;
+          typedef struct { size_t cb; iga_gen_t gen; } iga_context_options_t;
+          #define IGA_CONTEXT_OPTIONS_INIT(g) { sizeof(iga_context_options_t), (g) }
+          typedef struct { size_t cb; uint32_t formatting_opts; } iga_disassemble_options_t;
+          typedef struct { size_t cb; uint32_t encoder_opts; } iga_assemble_options_t;
+          #define IGA_ENCODER_OPT_AUTO_DEPENDENCIES 1u
+          typedef struct { const char *message; int line; int column; } iga_diagnostic_t;
+          iga_status_t iga_context_create(const iga_context_options_t *, iga_context_t *);
+          iga_status_t iga_context_release(iga_context_t);
+          iga_status_t iga_context_disassemble(iga_context_t, const iga_disassemble_options_t *, const void *, uint32_t, const char *(*)(int32_t, void *), void *, char **);
+          iga_status_t iga_context_assemble(iga_context_t, const iga_assemble_options_t *, const char *, void **, uint32_t *);
+          iga_status_t iga_context_get_errors(iga_context_t, const iga_diagnostic_t **, uint32_t *);
+          EOF
+          xcrun clang++ -std=c++17 -fsyntax-only -Wall -Wextra -Werror \
+            -DIGGT_HAS_IGA -I build/iga-stub -I metal-re/adapter/native \
+            metal-re/adapter/native/iggt-shaderd.cpp
