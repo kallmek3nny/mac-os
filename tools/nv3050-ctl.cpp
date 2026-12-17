@@ -23,13 +23,13 @@ static int runOfflineAbiSelfTest()
 {
     int failures = 0;
     NVGa107UcSelectorSpec spec = {};
-    for (NVU32 sel = 0u; sel < NV_GA107_UC_FULL_SELECTOR_COUNT; ++sel) {
-        if (!nvGa107UcLookupFullSelector(sel, &spec) || spec.selector != sel) {
+    for (NVU32 sel = 0u; sel < NV_GA107_UC_V2_SELECTOR_COUNT; ++sel) {
+        if (!nvGa107UcLookupV2Selector(sel, &spec) || spec.selector != sel) {
             std::printf("FAIL: selector %u lookup mismatch\n", sel);
             ++failures;
         }
     }
-    if (nvGa107UcLookupFullSelector(NV_GA107_UC_FULL_SELECTOR_COUNT, &spec)) {
+    if (nvGa107UcLookupV2Selector(NV_GA107_UC_V2_SELECTOR_COUNT, &spec)) {
         std::printf("FAIL: out-of-range selector accepted\n");
         ++failures;
     }
@@ -56,7 +56,14 @@ static int runOfflineAbiSelfTest()
         sizeof(NVGa107UcSetPerfIn) != 32u ||
         sizeof(NVGa107UcRecoverChannelIn) != 16u ||
         sizeof(NVGa107UcRecoverChannelOut) != 72u ||
-        sizeof(NVGa107Uc3dTexturedPassIn) != 224u) {
+        sizeof(NVGa107Uc3dTexturedPassIn) != 224u ||
+        sizeof(NVGa107DeviceDescriptor610) != 336u ||
+        sizeof(NVGa107UcMetalLimitsOut) != 64u ||
+        sizeof(NVGa107UcSetTsgQosIn) != 16u ||
+        sizeof(NVGa107UcFlushL2In) != 16u ||
+        sizeof(NVGa107UcPcieControlIn) != 16u ||
+        sizeof(NVGa107UcGc6ControlIn) != 16u ||
+        sizeof(NVGa107UcGc6ControlOut) != 16u) {
         std::printf("FAIL: fixed-width ABI struct size drift\n");
         ++failures;
     }
@@ -64,13 +71,14 @@ static int runOfflineAbiSelfTest()
         offsetof(NVGa107UcCopyBuffersIn, fenceOffset) != 40u ||
         offsetof(NVGa107UcEventSummaryOut, lastXidText) != 56u ||
         offsetof(NVGa107UcCapabilitiesOut, vramUsableBytes) != 40u ||
-        offsetof(NVGa107UcRecoverChannelOut, mmuFaultString) != 40u) {
+        offsetof(NVGa107UcRecoverChannelOut, mmuFaultString) != 40u ||
+        offsetof(NVGa107DeviceDescriptor610, marketingName) != 144u) {
         std::printf("FAIL: fixed-width ABI struct offset drift\n");
         ++failures;
     }
     if (!failures) {
         std::printf("nv3050-ctl ABI v%u self-test OK (%u selectors verified)\n",
-                    NV_GA107_UC_ABI_VERSION, NV_GA107_UC_FULL_SELECTOR_COUNT);
+                    NV_GA107_UC_ABI_VERSION, NV_GA107_UC_V2_SELECTOR_COUNT);
     }
     return failures ? 1 : 0;
 }
@@ -134,6 +142,36 @@ static void printTelemetry(const NVGa107UcTelemetryOut &t)
                 t.gpuTempC, t.availableThermalSensors, t.thermalTargetType,
                 t.minTempC, t.maxTempC, t.thermalRangeValid);
     std::printf("  RC: errors=%u watchdogFlags=0x%x\n", t.rcErrorCount, t.rcWatchdogFlags);
+}
+
+static void printDeviceDescriptor(const NVGa107DeviceDescriptor610 &d)
+{
+    std::printf("GA107 Hardware Profile (%s)\n", nvGa107ProbeVerdictName610(static_cast<NVGa107ProbeVerdict610>(d.probeVerdict)));
+    std::printf("  GPU: %s (%s) SKU=%s UUID=%s registryID=0x%016llx\n",
+                d.marketingName, d.shortName, d.chipSku, d.uuidString,
+                static_cast<unsigned long long>(d.registryId));
+    std::printf("  SM 8.6: %u GPC / %u TPC / %u SM / %u CUDA cores / %u ROP ops/clk\n",
+                d.gpcCount, d.tpcCount, d.sm86Count, d.cudaCores, d.ropOpsPerClock);
+    std::printf("  VRAM: %llu MiB usable (GSP carveout=%llu MiB) L2=%u LTC/%u LTS MMU=%u-bit VA\n",
+                static_cast<unsigned long long>(d.totalUsableVramBytes / (1024ull * 1024ull)),
+                static_cast<unsigned long long>(d.gspCarveoutBytes / (1024ull * 1024ull)),
+                d.l2LtcCount, d.l2LtsCount, d.mmuVaBitCount);
+    std::printf("  PCIe: Gen%u x%u (max Gen%u x%u) CE: upload=COPY%u prime=COPY%u bl=COPY%u\n",
+                d.pcieCurrentGen, d.pcieCurrentWidth, d.pcieMaxGen, d.pcieMaxWidth,
+                d.asyncUploadCopyIdx, d.asyncPrimeReadCopyIdx, d.blocklinearCopyIdx);
+}
+
+static void printMetalLimits(const NVGa107UcMetalLimitsOut &m)
+{
+    std::printf("GA107 Metal 3 / Vulkan Limits\n");
+    std::printf("  workingSet=%llu MiB maxBuffer=%llu MiB threadsPerTG=%u tgMem=%u/%u B MRT=%u\n",
+                static_cast<unsigned long long>(m.recommendedMaxWorkingSetSize / (1024ull * 1024ull)),
+                static_cast<unsigned long long>(m.maxBufferLength / (1024ull * 1024ull)),
+                m.maxThreadsPerThreadgroup, m.maxThreadgroupMemoryLength,
+                m.maxThreadgroupMemoryLengthOptIn, m.maxColorAttachments);
+    std::printf("  flags: headless=%u BC=%u fp32Filter=%u nonUniformTG=%u raytracing=%u fnPtrs=%u\n",
+                (m.featureFlags >> 0) & 1u, (m.featureFlags >> 1) & 1u, (m.featureFlags >> 2) & 1u,
+                (m.featureFlags >> 3) & 1u, (m.featureFlags >> 4) & 1u, (m.featureFlags >> 5) & 1u);
 }
 
 #ifdef __APPLE__
@@ -269,6 +307,59 @@ static int runAppleCommand(const char *cmd, const char *serviceName)
             }
         }
         rc = ok ? 0 : 4;
+    } else if (std::strcmp(cmd, "info") == 0) {
+        NVGa107DeviceDescriptor610 d = {};
+        size_t outSize = sizeof(d);
+        const kern_return_t kr = IOConnectCallStructMethod(
+            conn, NV_GA107_UC_SEL_QUERY_DEVICE_DESCRIPTOR, nullptr, 0u, &d, &outSize);
+        if (kr != KERN_SUCCESS || outSize != sizeof(d)) {
+            std::fprintf(stderr, "QUERY_DEVICE_DESCRIPTOR failed: kr=0x%x outSize=%zu\n", kr, outSize);
+            rc = 3;
+        } else {
+            printDeviceDescriptor(d);
+        }
+    } else if (std::strcmp(cmd, "metal-limits") == 0) {
+        NVGa107UcMetalLimitsOut m = {};
+        size_t outSize = sizeof(m);
+        const kern_return_t kr = IOConnectCallStructMethod(
+            conn, NV_GA107_UC_SEL_QUERY_METAL_LIMITS, nullptr, 0u, &m, &outSize);
+        if (kr != KERN_SUCCESS || outSize != sizeof(m)) {
+            std::fprintf(stderr, "QUERY_METAL_LIMITS failed: kr=0x%x outSize=%zu\n", kr, outSize);
+            rc = 3;
+        } else {
+            printMetalLimits(m);
+        }
+    } else if (std::strcmp(cmd, "flush-l2") == 0) {
+        const NVGa107UcFlushL2In fl = {NV_GA107_FB_FLUSH_APERTURE_SYSMEM,
+                                       NV_UC_FLUSH_ACT_WRITE_BACK | NV_UC_FLUSH_ACT_INVALIDATE | NV_UC_FLUSH_ACT_FB_FLUSH,
+                                       0u, 0u};
+        size_t outSize = 0u;
+        const kern_return_t kr = IOConnectCallStructMethod(
+            conn, NV_GA107_UC_SEL_FLUSH_L2_CACHE, &fl, sizeof(fl), nullptr, &outSize);
+        if (kr != KERN_SUCCESS) { std::fprintf(stderr, "flush-l2 failed: kr=0x%x\n", kr); rc = 3; }
+        else std::printf("flush-l2: OK\n");
+    } else if (std::strcmp(cmd, "pcie-gen4") == 0) {
+        const NVGa107UcPcieControlIn pc = {NV_UC_PCIE_APPLY_ASPM_BIT | NV_UC_PCIE_APPLY_SPEED_BIT,
+                                           0u, NV_GA107_PCIE_SPEED_GEN4_16000, 0u};
+        size_t outSize = 0u;
+        const kern_return_t kr = IOConnectCallStructMethod(
+            conn, NV_GA107_UC_SEL_PCIE_CONTROL, &pc, sizeof(pc), nullptr, &outSize);
+        if (kr != KERN_SUCCESS) { std::fprintf(stderr, "pcie-gen4 failed: kr=0x%x\n", kr); rc = 3; }
+        else std::printf("pcie-gen4 (ASPM off + Gen4): OK\n");
+    } else if (std::strcmp(cmd, "gc6-enter") == 0 || std::strcmp(cmd, "gc6-exit") == 0) {
+        const bool enter = (std::strcmp(cmd, "gc6-enter") == 0);
+        const NVGa107UcGc6ControlIn gi = {enter ? 1u : 0u, NV_GA107_GC6_FLAVOR_OPTIMUS,
+                                          enter ? NV_GA107_GC6_STEP_ALL_MASK : 0u, enter ? 0x3u : 0x1u};
+        NVGa107UcGc6ControlOut go = {};
+        size_t outSize = sizeof(go);
+        const kern_return_t kr = IOConnectCallStructMethod(
+            conn, NV_GA107_UC_SEL_GC6_CONTROL, &gi, sizeof(gi), &go, &outSize);
+        if (kr != KERN_SUCCESS || outSize != sizeof(go)) {
+            std::fprintf(stderr, "%s failed: kr=0x%x\n", cmd, kr); rc = 3;
+        } else {
+            std::printf("%s: inGc6=%u rtd3Hot=%u entries=%u exits=%u\n",
+                        cmd, go.inGc6, go.lastExitWasRtd3Hot, go.entryCount, go.exitCount);
+        }
     } else {
         std::fprintf(stderr, "unknown command '%s'\n", cmd);
         rc = 1;
@@ -280,7 +371,7 @@ static int runAppleCommand(const char *cmd, const char *serviceName)
 
 static void usage(const char *argv0)
 {
-    std::printf("Usage: %s [--service <IOServiceName>] <status|caps|telemetry|events|boost-max|boost-clear|recover-3d|smoke-copy|--self-test>\n", argv0);
+    std::printf("Usage: %s [--service <IOServiceName>] <status|info|metal-limits|caps|telemetry|events|boost-max|boost-clear|flush-l2|pcie-gen4|gc6-enter|gc6-exit|recover-3d|smoke-copy|--self-test>\n", argv0);
 }
 
 int main(int argc, char **argv)
@@ -308,6 +399,8 @@ int main(int argc, char **argv)
     (void)&printEvents;
     (void)&printCaps;
     (void)&printTelemetry;
+    (void)&printDeviceDescriptor;
+    (void)&printMetalLimits;
     std::fprintf(stderr, "nv3050-ctl: live IOKit commands require macOS (run --self-test offline)\n");
     return 2;
 #endif

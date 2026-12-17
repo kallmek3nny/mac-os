@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Portable macOS Userspace C++ Client SDK for the GA107 (RTX 3050 Mobile)
-// 18-Selector IOUserClient Driver ABI (selectors 0..17).
+// 24-Selector IOUserClient Driver ABI (selectors 0..23).
 //
 // Transport-agnostic:
 //   - On macOS: supply an IOConnectCallStructMethod callback via NVGa107ClientTransport.
-//   - Offline / tests: inject NVGa107UcDispatchFullCall610 or NVGa107UserClientBridge.
+//   - Offline / tests: inject nvGa107UcDispatchV2Call610 or NVGa107UserClientSession.
 //
-// Zero external dependencies beyond phase0-kext/NVGa107UserClientFull610.hpp.
+// Zero external dependencies beyond phase0-kext/NVGa107UserClientV2610.hpp.
 
 #ifndef NV3050_CLIENT_SDK_HPP
 #define NV3050_CLIENT_SDK_HPP
 
-#include "NVGa107UserClientFull610.hpp"
+#include "NVGa107UserClientV2610.hpp"
 
 struct NVGa107ClientTransport {
     NVGa107UcStatus (*callStruct)(
@@ -155,6 +155,43 @@ public:
     NVGa107UcStatus popPostEvent(NVGa107UcPopPostEventOut *out) const
     {
         return call(NV_GA107_UC_SEL_POP_POST_EVENT, nullptr, 0u, out, sizeof(*out));
+    }
+
+    NVGa107UcStatus queryDeviceDescriptor(NVGa107DeviceDescriptor610 *out) const
+    {
+        return call(NV_GA107_UC_SEL_QUERY_DEVICE_DESCRIPTOR, nullptr, 0u, out, sizeof(*out));
+    }
+
+    NVGa107UcStatus queryMetalLimits(NVGa107UcMetalLimitsOut *out) const
+    {
+        return call(NV_GA107_UC_SEL_QUERY_METAL_LIMITS, nullptr, 0u, out, sizeof(*out));
+    }
+
+    NVGa107UcStatus setTsgQos(NVU32 engine, NVGa107TsgQosProfile610 profile) const
+    {
+        const NVGa107UcSetTsgQosIn in = {engine, static_cast<NVU32>(profile), 0u, 0u};
+        return call(NV_GA107_UC_SEL_SET_TSG_QOS, &in, sizeof(in), nullptr, 0u);
+    }
+
+    NVGa107UcStatus flushL2Cache(NVU32 aperture, NVU32 actionFlags) const
+    {
+        const NVGa107UcFlushL2In in = {aperture, actionFlags, 0u, 0u};
+        return call(NV_GA107_UC_SEL_FLUSH_L2_CACHE, &in, sizeof(in), nullptr, 0u);
+    }
+
+    NVGa107UcStatus setPcieControl(NVU32 applyMask, bool enableAspm, NVU32 speedCode) const
+    {
+        const NVGa107UcPcieControlIn in = {applyMask, enableAspm ? 1u : 0u, speedCode, 0u};
+        return call(NV_GA107_UC_SEL_PCIE_CONTROL, &in, sizeof(in), nullptr, 0u);
+    }
+
+    NVGa107UcStatus controlGc6(bool enter, NVU32 flavorId, NVU32 stepMask,
+                               bool isRtd3, bool cutCoreRail,
+                               NVGa107UcGc6ControlOut *out) const
+    {
+        const NVU32 flags = (isRtd3 ? 1u : 0u) | (cutCoreRail ? 2u : 0u);
+        const NVGa107UcGc6ControlIn in = {enter ? 1u : 0u, flavorId, stepMask, flags};
+        return call(NV_GA107_UC_SEL_GC6_CONTROL, &in, sizeof(in), out, sizeof(*out));
     }
 
 private:

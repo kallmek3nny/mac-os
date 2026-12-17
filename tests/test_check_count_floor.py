@@ -2276,6 +2276,11 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_user_client_v2610 20 checks, 0 failures
     "test_nv_ga107_user_client_v2610": 20,
+    # Host-mock end-to-end verification of 24-selector Apple IOKit shells (ServiceShell IORegistry
+    # 20-key publish + UserClientSession bindProviderV2) driven by nv3050-client & nv3050-metal-bridge.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_iokit_v2_end_to_end 20 checks, 0 failures
+    "test_nv_ga107_iokit_v2_end_to_end": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

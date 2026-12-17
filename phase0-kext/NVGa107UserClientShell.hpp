@@ -68,6 +68,29 @@ public:
         pci->retain();
         fPCI = pci;
         fFullCtx = fullCtx;
+        fV2Ctx = nullptr;
+        fWs = ws;
+        fBound = true;
+        IOLockUnlock(fLock);
+        return true;
+    }
+
+    // For IOUserClient::start(provider) with full 24-selector (0..23) V2 ABI!
+    bool bindProviderV2(
+        IOPCIDevice *pci,
+        const NVGa107UcV2DispatchContext610 *v2Ctx,
+        NVGa107UcBridgeWorkspace *ws)
+    {
+        if (!fLock || !pci || !v2Ctx || !v2Ctx->full.ext.base.rt || !ws) return false;
+        IOLockLock(fLock);
+        if (fBound || fClosed) {
+            IOLockUnlock(fLock);
+            return false;
+        }
+        pci->retain();
+        fPCI = pci;
+        fFullCtx = &v2Ctx->full;
+        fV2Ctx = v2Ctx;
         fWs = ws;
         fBound = true;
         IOLockUnlock(fLock);
@@ -77,7 +100,7 @@ public:
     // For IOUserClient::externalMethod(selector, arguments, ...):
     // Enforces pure fixed-width struct ABI (zero scalars, zero descriptors),
     // intersects privilege with kernel write policy, serializes via IOLock,
-    // and dispatches all 18 selectors (0..17).
+    // and dispatches all 18 (0..17) or 24 (0..23) selectors.
     IOReturn externalMethod(UInt32 selector, IOExternalMethodArguments *args)
     {
         if (!args) return kIOReturnBadArgument;
@@ -94,14 +117,24 @@ public:
             return kIOReturnNotReady;
         }
 
-        NVGa107UcFullDispatchContext610 localCtx = *fFullCtx;
-        localCtx.ext.base.callerMayWrite =
-            fCallerMayWrite && fFullCtx->ext.base.callerMayWrite;
-
-        const auto st = fBridge.handleFullMethod(
-            fPCI, &localCtx, fWs, selector,
-            args->structureInput, args->structureInputSize,
-            args->structureOutput, args->structureOutputSize);
+        NVGa107UcStatus st = NV_GA107_UC_ERR_ARGUMENT;
+        if (fV2Ctx) {
+            NVGa107UcV2DispatchContext610 localV2 = *fV2Ctx;
+            localV2.full.ext.base.callerMayWrite =
+                fCallerMayWrite && fV2Ctx->full.ext.base.callerMayWrite;
+            st = fBridge.handleV2Method(
+                fPCI, &localV2, fWs, selector,
+                args->structureInput, args->structureInputSize,
+                args->structureOutput, args->structureOutputSize);
+        } else {
+            NVGa107UcFullDispatchContext610 localCtx = *fFullCtx;
+            localCtx.ext.base.callerMayWrite =
+                fCallerMayWrite && fFullCtx->ext.base.callerMayWrite;
+            st = fBridge.handleFullMethod(
+                fPCI, &localCtx, fWs, selector,
+                args->structureInput, args->structureInputSize,
+                args->structureOutput, args->structureOutputSize);
+        }
         IOLockUnlock(fLock);
         return nvGa107UcStatusToIOReturn(st);
     }
@@ -183,6 +216,7 @@ public:
             pci = fPCI;
             fPCI = nullptr;
             fFullCtx = nullptr;
+            fV2Ctx = nullptr;
             fWs = nullptr;
             fLock = nullptr;
             IOLockUnlock(lock);
@@ -204,6 +238,7 @@ private:
     task_t fOwningTask = nullptr;
     IOPCIDevice *fPCI = nullptr;
     const NVGa107UcFullDispatchContext610 *fFullCtx = nullptr;
+    const NVGa107UcV2DispatchContext610 *fV2Ctx = nullptr;
     NVGa107UcBridgeWorkspace *fWs = nullptr;
     bool fCallerMayWrite = false;
     bool fBound = false;

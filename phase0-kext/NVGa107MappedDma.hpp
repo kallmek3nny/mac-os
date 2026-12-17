@@ -13,6 +13,7 @@
 #include "NVGa107UserClientExt610.hpp"
 #include "NVGa107UserClientFull610.hpp"
 #include "NVGa107UserClientTransport.hpp"
+#include "NVGa107UserClientV2610.hpp"
 
 // Owns one kernel buffer and its GA107 device-domain mapping. Serialize calls
 // and call release() once the device can no longer access the allocation.
@@ -595,6 +596,25 @@ public:
             return st;
         }
         return nvGa107UcDispatchFullCall610(fullCtx, selector, inBuf, inBytes, outBuf, outBytes);
+    }
+
+    // Complete 24-selector (0..23) IOUserClient v2 handler: forwards 0..17 through
+    // handleFullMethod (preserving DMA sync & buffer ownership checks) while enforcing
+    // GC6 sleep blocking and dispatching selectors 18..23 via nvGa107UcDispatchV2Call610.
+    NVGa107UcStatus handleV2Method(
+        IOPCIDevice *pci,
+        const NVGa107UcV2DispatchContext610 *v2Ctx,
+        NVGa107UcBridgeWorkspace *ws,
+        NVU32 selector,
+        const void *inBuf, NVU32 inBytes,
+        void *outBuf, NVU32 outBytes)
+    {
+        if (!v2Ctx || !v2Ctx->full.ext.base.rt) return NV_GA107_UC_ERR_ARGUMENT;
+        if (selector < NV_GA107_UC_FULL_SELECTOR_COUNT) {
+            if (v2Ctx->gc6State && v2Ctx->gc6State->inGc6) return NV_GA107_UC_ERR_RUNTIME;
+            return handleFullMethod(pci, &v2Ctx->full, ws, selector, inBuf, inBytes, outBuf, outBytes);
+        }
+        return nvGa107UcDispatchV2Call610(v2Ctx, selector, inBuf, inBytes, outBuf, outBytes);
     }
 
     // For IOService::stop() / setPowerState(sleep): returns all non-quarantined

@@ -123,6 +123,25 @@ struct NVGa107UcV2DispatchContext610 {
     bool anyClientQuarantined;
 };
 
+static inline bool nvGa107UcLookupV2Selector(NVU32 selector, NVGa107UcSelectorSpec *out)
+{
+    if (!out) return false;
+    if (selector < NV_GA107_UC_FULL_SELECTOR_COUNT)
+        return nvGa107UcLookupFullSelector(selector, out);
+    static const NVGa107UcSelectorSpec kV2[6] = {
+        {NV_GA107_UC_SEL_QUERY_DEVICE_DESCRIPTOR, 0u,                                 sizeof(NVGa107DeviceDescriptor610), false},
+        {NV_GA107_UC_SEL_QUERY_METAL_LIMITS,      0u,                                 sizeof(NVGa107UcMetalLimitsOut),    false},
+        {NV_GA107_UC_SEL_SET_TSG_QOS,             sizeof(NVGa107UcSetTsgQosIn),       0u,                                 false},
+        {NV_GA107_UC_SEL_FLUSH_L2_CACHE,          sizeof(NVGa107UcFlushL2In),         0u,                                 true},
+        {NV_GA107_UC_SEL_PCIE_CONTROL,            sizeof(NVGa107UcPcieControlIn),     0u,                                 true},
+        {NV_GA107_UC_SEL_GC6_CONTROL,             sizeof(NVGa107UcGc6ControlIn),      sizeof(NVGa107UcGc6ControlOut),     true},
+    };
+    const NVU32 idx = selector - NV_GA107_UC_FULL_SELECTOR_COUNT;
+    if (idx >= 6u) return false;
+    *out = kV2[idx];
+    return true;
+}
+
 static inline NVGa107UcStatus nvGa107UcValidateV2Call(
     NVU32 selector,
     const void *inBuf, NVU32 inBytes,

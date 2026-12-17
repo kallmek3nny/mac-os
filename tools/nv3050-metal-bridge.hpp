@@ -56,10 +56,19 @@ public:
         fTscPoolSlot = tscPoolSlot; fTscPoolCpu = tscPoolCpu; fTscCap = tscCapacity; fTscUsed = 0u;
         fPushSlot = pushSlot; fFenceSlot = fenceSlot;
         fInitialized = (fClient.queryStatus(&fLastStatus) == NV_GA107_UC_OK);
+        fHasDesc = fInitialized && (fClient.queryDeviceDescriptor(&fDesc) == NV_GA107_UC_OK);
+        fHasLimits = fInitialized && (fClient.queryMetalLimits(&fLimits) == NV_GA107_UC_OK);
         return fInitialized;
     }
 
     bool isInitialized() const { return fInitialized; }
+    bool hasDeviceDescriptor() const { return fHasDesc; }
+    bool hasMetalLimits() const { return fHasLimits; }
+    const NVGa107DeviceDescriptor610 &deviceDescriptor() const { return fDesc; }
+    const NVGa107UcMetalLimitsOut &metalLimits() const { return fLimits; }
+    const char *deviceName() const { return fHasDesc ? fDesc.marketingName : "GA107"; }
+    const char *uuidString() const { return fHasDesc ? fDesc.uuidString : ""; }
+    NVGspWprU64 registryID() const { return fHasDesc ? fDesc.registryId : 0ull; }
     const NVGa107Client &client() const { return fClient; }
     NVU32 ticPoolSlot() const { return fTicPoolSlot; }
     NVU32 ticUsed() const { return fTicUsed; }
@@ -162,15 +171,30 @@ public:
             : NV_GA107_UC_ERR_ARGUMENT;
     }
 
+    NVGa107UcStatus setQosProfile(NVU32 engine, NVGa107TsgQosProfile610 profile) const
+    {
+        return fInitialized ? fClient.setTsgQos(engine, profile) : NV_GA107_UC_ERR_ARGUMENT;
+    }
+
+    NVGa107UcStatus flushL2Cache(NVU32 aperture = NV_GA107_FB_FLUSH_APERTURE_SYSMEM,
+                                 NVU32 actionFlags = NV_UC_FLUSH_ACT_WRITE_BACK | NV_UC_FLUSH_ACT_INVALIDATE) const
+    {
+        return fInitialized ? fClient.flushL2Cache(aperture, actionFlags) : NV_GA107_UC_ERR_ARGUMENT;
+    }
+
 private:
     NVGa107Client fClient;
     NVGa107UcStatusOut fLastStatus = {};
+    NVGa107DeviceDescriptor610 fDesc = {};
+    NVGa107UcMetalLimitsOut fLimits = {};
     NVU32 fTicPoolSlot = 0u, fTicCap = 0u, fTicUsed = 0u;
     unsigned char *fTicPoolCpu = nullptr;
     NVU32 fTscPoolSlot = 0u, fTscCap = 0u, fTscUsed = 0u;
     unsigned char *fTscPoolCpu = nullptr;
     NVU32 fPushSlot = 0u, fFenceSlot = 0u;
     bool fInitialized = false;
+    bool fHasDesc = false;
+    bool fHasLimits = false;
 };
 
 class NV3050RenderPassEncoder {

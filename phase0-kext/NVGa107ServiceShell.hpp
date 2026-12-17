@@ -191,6 +191,34 @@ public:
         return kIOPMAckImplied;
     }
 
+    // Publish all 20 typed GA107 hardware discovery properties into Apple IORegistry!
+    static bool publishHardwareProfile(
+        IOService *svc,
+        const NVGa107DeviceDescriptor610 *desc,
+        NVU32 *publishedCountOut = nullptr)
+    {
+        if (publishedCountOut) *publishedCountOut = 0u;
+        if (!svc || !desc) return false;
+        NVGa107IorPropertyTable610 tbl = {};
+        if (!nvGa107BuildIorPropertyTable610(desc, &tbl)) return false;
+
+        NVU32 published = 0u;
+        for (NVU32 i = 0u; i < tbl.count; ++i) {
+            const auto &e = tbl.entries[i];
+            bool ok = false;
+            if (e.type == NV_IOR_PROP_STRING)
+                ok = svc->setProperty(e.key, e.strValue);
+            else if (e.type == NV_IOR_PROP_UINT64)
+                ok = svc->setProperty(e.key, static_cast<unsigned long long>(e.u64Value), 64u);
+            else if (e.type == NV_IOR_PROP_BOOL)
+                ok = svc->setProperty(e.key, e.boolValue);
+            if (!ok) return false;
+            ++published;
+        }
+        if (publishedCountOut) *publishedCountOut = published;
+        return true;
+    }
+
     // For IOService::stop(): unmaps BAR0, releases retained IOPCIDevice, frees IOLock.
     void detachAndRelease()
     {

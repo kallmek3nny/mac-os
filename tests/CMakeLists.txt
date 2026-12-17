@@ -920,3 +920,7 @@ add_kext_test(test_nv_ga107_device_export610 test_nv_ga107_device_export610.cpp)
 # GA107 per-channel GPFIFO/pushbuffer wrap-around ring allocator and 24-selector IOUserClient v2 dispatcher.
 add_kext_test(test_nv_ga107_command_ring610 test_nv_ga107_command_ring610.cpp)
 add_kext_test(test_nv_ga107_user_client_v2610 test_nv_ga107_user_client_v2610.cpp)
+
+# Host-mock end-to-end verification of 24-selector Apple IOKit shells driven by nv3050-client and nv3050-metal-bridge.
+add_kext_test(test_nv_ga107_iokit_v2_end_to_end test_nv_ga107_iokit_v2_end_to_end.cpp)
+target_include_directories(test_nv_ga107_iokit_v2_end_to_end PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/kextshim ${CMAKE_CURRENT_SOURCE_DIR}/../tools)
