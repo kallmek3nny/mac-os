@@ -852,8 +852,29 @@ void testService(IntelGtNativeTest &test) {
             assert(a64v[3*16+0]==f32u(10.0f) && a64v[3*16+2]==f32u(12.0f) &&
                    a64v[3*16+4]==f32u(0.7f) && a64v[3*16+5]==f32u(0.8f));
             assert(a64v[5*16+0]==f32u(16.0f) && a64v[5*16+4]==f32u(1.1f));
+            // Wave 15: verify 1920x1080 compute automatically enables IGGT_FULL_COMPUTE_TEX_EXTENDED + gy=1080!
+            const U32 hdCompTexId=allocBuf(ColorShape,DriverStorage,1920u*1080u*4u,1920,1080,7680,4,GenFmtBGRA8Unorm,0u);
+            auto &hcp=*test.computePlan;
+            std::memset(&hcp,0,sizeof(hcp));
+            hcp.valid=true; hcp.kernelBytes=16u; hcp.kernel[0]=0xCE;
+            hcp.curbeDwords=8u; hcp.iddCurbeReadRegs=2u; hcp.iddCrossThreadRegs=2u;
+            hcp.useRawIndirect=true; hcp.indirectBytes=64u;
+            hcp.groupCountX=240u; hcp.groupCountY=1080u; hcp.threadsPerGroup=1u;
+            hcp.simdWidth=16u; hcp.simd16=true;
+            hcp.texOut={hdCompTexId,1920u,1080u,7680u,4u,GenFmtBGRA8Unorm,4u,false,true};
+            IgGtTranslateJob hdCsJ={};
+            hdCsJ.stage=IGGT_TRANS_STAGE_COMPUTE; hdCsJ.gen11Bytes=16u; hdCsJ.curbeDwords=8u;
+            hdCsJ.threadsPerGroup=1u; hdCsJ.groupCountY=1080u; hdCsJ.simd16=1u; hdCsJ.reserved[1]=1u;
+            std::memcpy(hdCsJ.gen11,hcp.kernel,16u);
+            seedCache(hdCsJ,0u);
+            IgGtFullComputeRequest capHdC={};
+            test.gt->lastComputeReq=&capHdC;
+            assert(test.executeCompute(pool));
+            test.gt->lastComputeReq=nullptr;
+            assert((capHdC.flags & IGGT_FULL_COMPUTE_TEX_EXTENDED)!=0u &&
+                   capHdC.groupCountY==1080u && capHdC.texWidth==1920u && capHdC.texHeight==1080u);
             delete mrp;
-            for (U32 rid : {vb0Id,vb1Id,ibId}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }
+            for (U32 rid : {vb0Id,vb1Id,ibId,hdCompTexId}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }
         }
         delete captured;
         delete rp;

@@ -522,6 +522,67 @@ int main(int argc, char **argv) {
         tiOnly.texInWidth = 0u; tiOnly.texInHeight = 0u;
         check(!igGtRcsFullValidateComputeRequest(&tiOnly, codeHeap),
               "BIND_TEX with neither texOut nor texIn is rejected");
+
+        // Wave 15: 1920x1080 dual-texture compute (IGGT_FULL_COMPUTE_TEX_EXTENDED, 20 MiB @ IG_GTFM_COLOR_VA) + gy=1080!
+        IgGtFullComputeRequest hdC = {};
+        hdC.csCodeOffset = 0x12000u; hdC.csCodeBytes = 16u;
+        hdC.inBufOffset = 0u; hdC.inBufBytes = 64u;
+        hdC.outBufOffset = 64u; hdC.outBufBytes = 64u;
+        hdC.groupCountX = 240u; hdC.groupCountY = 1080u; hdC.threadsPerGroup = 1u;
+        hdC.flags = IGGT_FULL_FLAG_FLUSH_CODE | IGGT_FULL_COMPUTE_SIMD16 |
+                    IGGT_FULL_COMPUTE_BIND_TEX | IGGT_FULL_COMPUTE_RAW_INDIRECT |
+                    IGGT_FULL_COMPUTE_TEX_EXTENDED;
+        hdC.texOffset = 0u; hdC.texWidth = 1920u; hdC.texHeight = 1080u;
+        hdC.texPitchBytes = 7680u; hdC.texFormat = IGGT_SURF_FMT_BGRA8_UNORM; hdC.texBti = 4u;
+        hdC.texInOffset = 0x800000u; hdC.texInWidth = 1920u; hdC.texInHeight = 1080u;
+        hdC.texInPitchBytes = 7680u; hdC.texInFormat = IGGT_SURF_FMT_BGRA8_UNORM; hdC.texInBti = 5u;
+        hdC.indirectDataBytes = 64u; hdC.curbeReadRegs = 2u; hdC.crossThreadRegs = 2u;
+        IGU32 hdWords = 0u;
+        check(igGtRcsFullWriteComputeImage(base.data(), IG_GTHR_BASE_BYTES, arena.data(), IGGT_FULL_ARENA_BYTES,
+                                           &hdC, 0x5243533Cu, &hdWords),
+              "1920x1080 dual-texture TEX_EXTENDED compute (gy=1080) validates and composes");
+        check(cSurf[0xC0u / 4u + 8u] == IG_GTFM_COLOR_VA && cSurf[0x100u / 4u + 8u] == IG_GTFM_COLOR_VA + 0x800000u,
+              "TEX_EXTENDED compute binds texOut/texIn SURFACE_STATE VAs in 20 MiB IG_GTFM_COLOR_VA window");
+        hdC.groupCountY = 2049u;
+        check(!igGtRcsFullValidateComputeRequest(&hdC, codeHeap), "reject compute groupCountY > 2048");
+        hdC.groupCountY = 1080u;
+        hdC.flags &= ~IGGT_FULL_COMPUTE_BIND_TEX;
+        check(!igGtRcsFullValidateComputeRequest(&hdC, codeHeap), "reject TEX_EXTENDED without BIND_TEX");
+
+        // Wave 15: Per-draw COLOR_CALC_STATE constant blend color + Reverse-Z viewport + depthBiasClamp!
+        cReq.draws[0].samplerAddrMode = IGGT_ADDR_CLAMP;
+        cReq.draws[0].blendEnable = 1u;
+        cReq.draws[0].srcColorFactor = IGGT_BLEND_CONST_COLOR;
+        cReq.draws[0].dstColorFactor = IGGT_BLEND_INV_CONST_ALPHA;
+        cReq.draws[0].srcAlphaFactor = IGGT_BLEND_SRC_ALPHA_SATURATE;
+        cReq.draws[0].dstAlphaFactor = IGGT_BLEND_ZERO;
+        cReq.draws[0].blendConstRgbaBits[0] = 0x3E800000u; // 0.25f
+        cReq.draws[0].blendConstRgbaBits[1] = 0x3F000000u; // 0.50f
+        cReq.draws[0].blendConstRgbaBits[2] = 0x3F400000u; // 0.75f
+        cReq.draws[0].blendConstRgbaBits[3] = 0x3F800000u; // 1.00f
+        cReq.draws[0].customViewport = 1u;
+        cReq.draws[0].vpOriginX = 0u; cReq.draws[0].vpOriginY = 0u;
+        cReq.draws[0].vpWidth = 960u; cReq.draws[0].vpHeight = 540u;
+        cReq.draws[0].vpMinDepthBits = 0u; cReq.draws[0].vpMaxDepthBits = 0x3F800000u;
+        cReq.draws[0].vpScaleZBits = 0xBF800000u; // -1.0f Reverse-Z
+        cReq.draws[0].vpTransZBits = 0x3F800000u; // +1.0f Reverse-Z
+        cReq.draws[0].depthBiasBits = 0x3F800000u;
+        cReq.draws[0].depthSlopeBiasBits = 0x40000000u;
+        cReq.draws[0].depthBiasClampBits = 0x3DCCCCCDu;
+        IGU32 ccWords = 0u;
+        check(igGtRcsFullWriteRenderImage(base.data(), IG_GTHR_BASE_BYTES, arena.data(), IGGT_FULL_ARENA_BYTES,
+                                          &cReq, nullptr, 0x5243533Du, 0xD0000020u, &ccWords),
+              "CONST_COLOR blend + Reverse-Z SF_CLIP_VIEWPORT + depthBiasClamp validates and composes");
+        const IGU32 *dW = arena.data() + IGGT_FULL_DYN_OFFSET / 4u;
+        check(dW[0] == 0u && dW[1] == 0u && dW[2] == 0u && dW[3] == 0u,
+              "DYN+0 remains all-zeroed for transparent-black SAMPLER_BORDER_COLOR_STATE");
+        check(dW[IG_GTFM_CC_BASE / 4u + 2u] == 0x3E800000u && dW[IG_GTFM_CC_BASE / 4u + 5u] == 0x3F800000u,
+              "Per-draw COLOR_CALC_STATE at IG_GTFM_CC_BASE holds exact blendConstRgbaBits");
+        check(dW[IG_GTHR_SFCLIP_BASE_OFFSET / 4u + 2u] == 0xBF800000u &&
+              dW[IG_GTHR_SFCLIP_BASE_OFFSET / 4u + 5u] == 0x3F800000u,
+              "SF_CLIP_VIEWPORT m22/m32 carries exact Reverse-Z vpScaleZBits/vpTransZBits");
+        cReq.draws[0].blendConstRgbaBits[0] = 0x7FC00000u; // NaN
+        check(!igGtRcsFullValidateRenderRequest(&cReq, codeHeap), "reject NaN blendConstRgbaBits");
     }
 
     if (argc >= 3) {

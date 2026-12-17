@@ -879,14 +879,16 @@ bool IntelGtBringup::stageTriangleImage() {
                                  fRcsFullComputeReq->outBufBytes);
         if ((fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_BIND_TEX)!=0u) {
             const bool texTileY=(fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_TEX_TILEY)!=0u;
+            const UInt32 texBaseOff=(fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_TEX_EXTENDED)
+                ? IGGT_FULL_COMPUTE_TEX_EXT_OFFSET : IGGT_FULL_TEX_OFFSET;
             if (fRcsFullComputeReq->texWidth!=0u && fRcsFullComputeReq->texHeight!=0u) {
                 const UInt32 texRows=texTileY ? ((fRcsFullComputeReq->texHeight+31u)&~31u) : fRcsFullComputeReq->texHeight;
-                igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_TEX_OFFSET+fRcsFullComputeReq->texOffset,
+                igGtHighResFlushCpuRange(fActiveFullArenaCPU+texBaseOff+fRcsFullComputeReq->texOffset,
                                          fRcsFullComputeReq->texPitchBytes*texRows);
             }
             if (fRcsFullComputeReq->texInWidth!=0u && fRcsFullComputeReq->texInHeight!=0u) {
                 const UInt32 inRows=texTileY ? ((fRcsFullComputeReq->texInHeight+31u)&~31u) : fRcsFullComputeReq->texInHeight;
-                igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_TEX_OFFSET+fRcsFullComputeReq->texInOffset,
+                igGtHighResFlushCpuRange(fActiveFullArenaCPU+texBaseOff+fRcsFullComputeReq->texInOffset,
                                          fRcsFullComputeReq->texInPitchBytes*inRows);
             }
         }
@@ -959,7 +961,7 @@ bool IntelGtBringup::stageTriangleImage() {
         }
         igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_CODE_OFFSET,4096u);
         igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_BATCH_OFFSET,batchWords*4u);
-        igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DYN_OFFSET,0x6000u);
+        igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DYN_OFFSET,0x7000u);
         igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_UNI_OFFSET,0x10100u);
         igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_SURF_OFFSET,0x8400u);
         return true;
@@ -1029,9 +1031,11 @@ bool IntelGtBringup::checkTriangleReadback(bool completed, const volatile UInt32
             if ((fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_BIND_TEX)!=0u &&
                 fRcsFullComputeReq->texWidth!=0u && fRcsFullComputeReq->texHeight!=0u) {
                 const bool texTileY=(fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_TEX_TILEY)!=0u;
+                const UInt32 texBaseOff=(fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_TEX_EXTENDED)
+                    ? IGGT_FULL_COMPUTE_TEX_EXT_OFFSET : IGGT_FULL_TEX_OFFSET;
                 const UInt32 texRows=texTileY ? ((fRcsFullComputeReq->texHeight+31u)&~31u) : fRcsFullComputeReq->texHeight;
                 igGtHighResFlushCpuRange(
-                    fActiveFullArenaCPU+IGGT_FULL_TEX_OFFSET+fRcsFullComputeReq->texOffset,
+                    fActiveFullArenaCPU+texBaseOff+fRcsFullComputeReq->texOffset,
                     fRcsFullComputeReq->texPitchBytes*texRows);
             }
         }

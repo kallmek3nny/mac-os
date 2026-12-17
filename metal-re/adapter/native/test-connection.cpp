@@ -1023,6 +1023,14 @@ int main() {
         assert(planCompute(b3Sub,*pool,*cplan) && cplan->valid && cplan->useRawIndirect);
         assert(readWord(cplan->indirectData+288u)==ComputePlan::ArenaDataVA &&
                readWord(cplan->indirectData+292u)==0u);
+        // 3f) Wave 15: 1920x1080 1080p compute texture + groupCountY=1080 passes planCompute!
+        const U32 hdTexID=addBuf(1920u*1080u*4u,false,true,false,1920,1080,7680,4,GenFmtBGRA8Unorm);
+        writeU32(b3Surf,0x0080u+8u,(1079u<<16)|1919u);
+        writeU32(b3s,40+7*88,hdTexID);
+        writeU32(ciBatch,24+40,1080u); // gy = 1080 (> old 256 limit!)
+        assert(planCompute(b3Sub,*pool,*cplan) && cplan->valid &&
+               cplan->groupCountY==1080u && cplan->texIn.width==1920u && cplan->texIn.height==1080u);
+        writeU32(ciBatch,24+40,16u);
         writeU32(ciBatch,24+8,64u);
         delete cplan;
 
@@ -1042,15 +1050,18 @@ int main() {
         auto *rInst=pool->buffers[rInstID-1].map.buf.data()+Page;
         writeU32(rInst,0x00,0x00000033u); writeU32(rInst,0x0c,0x80000000u);
         writeU32(rInst,0x40,0x00000034u); writeU32(rInst,0x4c,0x80000000u);
-        // Populate dynamic state: SF_CLIP_VIEWPORT @0x40 (16,8,96x64), CC_VIEWPORT @0x80 (0.1..0.9),
-        // SCISSOR @0xA0 (20,12..100,68), BLEND @0xC0 (writeDisable=8, colOp=1, alpOp=2), SAMPLER @0x100 (NEAREST+CLAMP)
+        // Populate dynamic state: SF_CLIP_VIEWPORT @0x40 (16,8,96x64, m22=-0.8f, m32=0.9f), CC_VIEWPORT @0x80 (0.1..0.9),
+        // SCISSOR @0xA0 (20,12..100,68), BLEND @0xC0 (writeDisable=8, colOp=1, alpOp=2), SAMPLER @0x100 (NEAREST+CLAMP),
+        // COLOR_CALC_STATE @0x140 (blendConst={0.25,0.5,0.75,0.8})!
         auto *rDyn=pool->buffers[rDynID-1].map.buf.data()+Page;
-        writeF32(rDyn,0x40+0,48.0f);  writeF32(rDyn,0x40+4,-32.0f);
-        writeF32(rDyn,0x40+12,64.0f); writeF32(rDyn,0x40+16,40.0f);
+        writeF32(rDyn,0x40+0,48.0f);  writeF32(rDyn,0x40+4,-32.0f); writeF32(rDyn,0x40+8,-0.8f);
+        writeF32(rDyn,0x40+12,64.0f); writeF32(rDyn,0x40+16,40.0f); writeF32(rDyn,0x40+20,0.9f);
         writeF32(rDyn,0x80+0,0.1f);   writeF32(rDyn,0x80+4,0.9f);
         writeU32(rDyn,0xA0+0,(12u<<16)|20u); writeU32(rDyn,0xA0+4,(68u<<16)|100u);
         writeU32(rDyn,0xC0+4,0x8u | (1u<<18) | (2u<<5));
         writeU32(rDyn,0x100+0,0u); writeU32(rDyn,0x100+12,(2u<<6)); // Mag=NEAREST(0), TCX=CLAMP(2)
+        writeF32(rDyn,0x140+8,0.25f); writeF32(rDyn,0x140+12,0.5f);
+        writeF32(rDyn,0x140+16,0.75f); writeF32(rDyn,0x140+20,0.8f);
         // Binding table at surf+0x100: BTI 0x11 -> 0x10040
         auto *rSurf=pool->buffers[rSurfID-1].map.buf.data()+Page;
         writeU32(rSurf,0x100+0x11*4,0x10040u);
@@ -1070,10 +1081,11 @@ int main() {
         emit({0x78210000u, 0x40u}); // SF_CLIP_VP
         emit({0x78230000u, 0x80u}); // CC_VP
         emit({0x780f0000u, 0xA0u}); // SCISSOR
+        emit({0x780e0000u, 0x141u}); // CC_STATE_POINTERS (blend constant @0x140)
         emit({0x78240000u, 0xC1u}); // BLEND
         emit({0x782f0000u, 0x100u}); // SAMPLER_PS
         emit({0x782a0000u, 0x100u}); // BTI_PS
-        emit({0x78500003u, (3u<<16)|(1u<<21)|(1u<<1), 0u, 0u, 0u}); // RASTER: CULL_BACK + scissorEn=1
+        emit({0x78500003u, (3u<<16)|(1u<<21)|(1u<<9)|(1u<<1), f32b(1.5f), f32b(2.0f), f32b(0.25f)}); // RASTER: CULL_BACK + depthClamp + depthBias + scissorEn=1
         emit({0x784e0002u, 0xF3u, 0u, 0u}); // WM_DS: Reverse-Z GEQUAL(7) + test + write
         emit({0x784d0000u, (1u<<29)|(3u<<14)|(19u<<9)|(1u<<24)|(19u<<19)}); // PS_BLEND
         emit({0x78080003u, (18u<<26)|20u, 0u, 0u, 4096u}); // VB idx=18 stride=20
@@ -1123,7 +1135,11 @@ int main() {
                dr.clearRgbaBits[2]==f32b(0.3f) && dr.clearRgbaBits[3]==f32b(1.0f));
         assert(dr.hasDepth && dr.depthTestEnable && dr.depthWriteEnable && dr.depthCompareOp==7u && dr.clearDepthBits==0u);
         assert(dr.customViewport && dr.vpOriginX==16u && dr.vpOriginY==8u && dr.vpWidth==96u && dr.vpHeight==64u);
-        assert(dr.vpMinDepthBits==f32b(0.1f) && dr.vpMaxDepthBits==f32b(0.9f));
+        assert(dr.vpMinDepthBits==f32b(0.1f) && dr.vpMaxDepthBits==f32b(0.9f) &&
+               dr.vpScaleZBits==f32b(-0.8f) && dr.vpTransZBits==f32b(0.9f));
+        assert(dr.depthClamp && dr.depthBiasBits==f32b(1.5f) &&
+               dr.depthSlopeBiasBits==f32b(2.0f) && dr.depthBiasClampBits==f32b(0.25f));
+        assert(dr.blendConstRgbaBits[0]==f32b(0.25f) && dr.blendConstRgbaBits[3]==f32b(0.8f));
         assert(dr.scissorEnable && dr.scissorMinX==20u && dr.scissorMinY==12u && dr.scissorMaxX==100u && dr.scissorMaxY==68u);
         assert(dr.colorBlendOp==1u && dr.alphaBlendOp==2u && dr.colorWriteDisableMask==0x8u);
         assert(dr.psTexID==rTexID && dr.psTexGenFormat==GenFmtR8Unorm && dr.psTexBpp==1u);

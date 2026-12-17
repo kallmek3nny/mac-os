@@ -88,9 +88,23 @@
 #define IGGT_FULL_COMPUTE_SAMPLER_UNORM  0x00080000u /* Compute SAMPLER_STATE DW3 bit 10 NonNormalizedCoordinateEnable (CoreImage 2D CGImage) */
 #define IGGT_FULL_COMPUTE_SAMPLER_NEAREST 0x00100000u /* Compute SAMPLER_STATE DW0 NEAREST filter (default LINEAR) */
 #define IGGT_FULL_COMPUTE_SAMPLER_BORDER  0x00200000u /* Compute SAMPLER_STATE DW3 CLAMP_BORDER (clamp-to-zero) */
+#define IGGT_FULL_COMPUTE_TEX_EXTENDED    0x00400000u /* Reuse unused COLOR+DEPTH+TEX (20 MiB @ 0x0) for up to 1920x1080 compute 2D textures */
+#define IGGT_FULL_COMPUTE_TEX_EXT_OFFSET  IGGT_FULL_COLOR_OFFSET
+#define IGGT_FULL_COMPUTE_TEX_EXT_BYTES   (IGGT_FULL_COLOR_BYTES + IGGT_FULL_DEPTH_BYTES + IGGT_FULL_TEX_BYTES)
 
 /* Extended Gen12 SAMPLER_STATE address mode (WRAP=0, MIRROR=1, CLAMP=2 live in IntelGtRcs3dRenderABI.h) */
 #define IGGT_ADDR_CLAMP_BORDER           4u
+
+/* Extended Gen12 3D_Color_Buffer_Blend_Factor values (constant blend color, alpha-saturate, dual-source) */
+#define IGGT_BLEND_SRC_ALPHA_SATURATE    6u
+#define IGGT_BLEND_CONST_COLOR           7u
+#define IGGT_BLEND_CONST_ALPHA           8u
+#define IGGT_BLEND_SRC1_COLOR            9u
+#define IGGT_BLEND_SRC1_ALPHA            10u
+#define IGGT_BLEND_INV_CONST_COLOR       23u
+#define IGGT_BLEND_INV_CONST_ALPHA       24u
+#define IGGT_BLEND_INV_SRC1_COLOR        25u
+#define IGGT_BLEND_INV_SRC1_ALPHA        26u
 
 /* Verified Intel Gen12 RENDER_SURFACE_STATE surface formats (0 defaults to BGRA8_UNORM = 0x0C0). */
 #define IGGT_SURF_FMT_RGBA16_UNORM       0x080u /* 8 bpp */
@@ -147,6 +161,7 @@ struct IgGtFullDrawCmd {
     unsigned int depthClamp;
     unsigned int depthBiasBits;
     unsigned int depthSlopeBiasBits;
+    unsigned int depthBiasClampBits;
     unsigned int blendEnable;
     unsigned int srcColorFactor;
     unsigned int dstColorFactor;
@@ -155,6 +170,7 @@ struct IgGtFullDrawCmd {
     unsigned int dstAlphaFactor;
     unsigned int alphaBlendOp;
     unsigned int colorWriteDisableMask;
+    unsigned int blendConstRgbaBits[4]; /* Exact binary32 {r,g,b,a} for COLOR_CALC_STATE constant blend factors */
     unsigned int customViewport;
     unsigned int vpOriginX;
     unsigned int vpOriginY;
@@ -162,6 +178,8 @@ struct IgGtFullDrawCmd {
     unsigned int vpHeight;
     unsigned int vpMinDepthBits;
     unsigned int vpMaxDepthBits;
+    unsigned int vpScaleZBits;          /* 0 (with vpTransZBits==0) defaults to 1.0f (0x3F800000) */
+    unsigned int vpTransZBits;          /* binary32 z_window = vpScaleZ * z_ndc + vpTransZ */
     unsigned int scissorEnable;
     unsigned int scissorMinX;
     unsigned int scissorMinY;
@@ -237,7 +255,7 @@ struct IgGtFullComputeRequest {
     unsigned int outBufOffset;   /* Offset inside DATA arena, multiple of 64 */
     unsigned int outBufBytes;    /* 4..2097152, multiple of 4 */
     unsigned int groupCountX;    /* 1..4096 */
-    unsigned int groupCountY;    /* 1..256 */
+    unsigned int groupCountY;    /* 1..2048 */
     unsigned int threadsPerGroup;/* 1..32 (1 thread = 8, 16, or 32 SIMD lanes) */
     unsigned int flags;          /* IGGT_RENDER_FLAG_RELEASE_AFTER | IGGT_FULL_FLAG_FLUSH_CODE | IGGT_FULL_COMPUTE_* */
     unsigned int paramsBits[16]; /* 64 bytes of compute uniforms pushed via CURBE into r1..r2 */

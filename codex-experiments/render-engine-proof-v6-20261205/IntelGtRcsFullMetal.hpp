@@ -50,6 +50,7 @@ static const IGU32 IG_GTFM_PRES_CCVP_OFF    = 0x4280u;
 static const IGU32 IG_GTFM_PRES_SCISSOR_OFF = 0x42A0u;
 static const IGU32 IG_GTFM_PRES_SAMPLER_OFF = 0x42C0u;
 static const IGU32 IG_GTFM_SAMPLER4_BASE    = 0x5000u; // 64 draws x 64B (4 x 16B SAMPLER_STATE each)
+static const IGU32 IG_GTFM_CC_BASE          = 0x6000u; // 64 draws x 64B (per-draw COLOR_CALC_STATE; keeps DYN+0 zeroed for border color)
 
 // Uniform layout inside IG_GTFM_UNI_VA (128 KiB):
 //   draw d (0..63): offset d * 1024:
@@ -143,6 +144,15 @@ static inline bool igGtRcsFullAddrModeValid(IGU32 mode) {
            mode == IGGT_ADDR_CLAMP || mode == IGGT_ADDR_CLAMP_BORDER;
 }
 
+static inline bool igGtRcsFullBlendFactorValid(IGU32 factor) {
+    return igGtRcsBlendFactorValid(factor) ||
+           factor == IGGT_BLEND_SRC_ALPHA_SATURATE ||
+           factor == IGGT_BLEND_CONST_COLOR || factor == IGGT_BLEND_CONST_ALPHA ||
+           factor == IGGT_BLEND_INV_CONST_COLOR || factor == IGGT_BLEND_INV_CONST_ALPHA ||
+           factor == IGGT_BLEND_SRC1_COLOR || factor == IGGT_BLEND_SRC1_ALPHA ||
+           factor == IGGT_BLEND_INV_SRC1_COLOR || factor == IGGT_BLEND_INV_SRC1_ALPHA;
+}
+
 static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest *req,
                                                     const IGU32 *codeHeapDwords)
 {
@@ -205,14 +215,17 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
             return false;
         if ((cmd.depthTestEnable || cmd.depthWriteEnable) && !depthEnabled) return false;
         if (!igGtRcsF32BitsFinite(cmd.depthBiasBits) ||
-            !igGtRcsF32BitsFinite(cmd.depthSlopeBiasBits))
+            !igGtRcsF32BitsFinite(cmd.depthSlopeBiasBits) ||
+            !igGtRcsF32BitsFinite(cmd.depthBiasClampBits))
             return false;
         if (cmd.blendEnable > 1u || cmd.colorWriteDisableMask > 0xFu) return false;
         if (cmd.blendEnable) {
-            if (!igGtRcsBlendFactorValid(cmd.srcColorFactor) || !igGtRcsBlendFactorValid(cmd.dstColorFactor) ||
-                !igGtRcsBlendFactorValid(cmd.srcAlphaFactor) || !igGtRcsBlendFactorValid(cmd.dstAlphaFactor) ||
+            if (!igGtRcsFullBlendFactorValid(cmd.srcColorFactor) || !igGtRcsFullBlendFactorValid(cmd.dstColorFactor) ||
+                !igGtRcsFullBlendFactorValid(cmd.srcAlphaFactor) || !igGtRcsFullBlendFactorValid(cmd.dstAlphaFactor) ||
                 cmd.colorBlendOp > 4u || cmd.alphaBlendOp > 4u)
                 return false;
+            for (IGU32 c = 0u; c < 4u; ++c)
+                if (!igGtRcsF32BitsFinite(cmd.blendConstRgbaBits[c])) return false;
         }
         if (cmd.sbeAttrs > 16u || cmd.vsConstGrfs > 8u || cmd.psConstGrfs > 16u) return false;
         if ((cmd.drawFlags & IGGT_FULL_DRAW_PS_PUSH_CONSTANTS) == 0u && cmd.psConstGrfs != 0u) return false;
@@ -223,7 +236,9 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
                 cmd.vpOriginX >= req->width || cmd.vpWidth > req->width - cmd.vpOriginX ||
                 cmd.vpOriginY >= req->height || cmd.vpHeight > req->height - cmd.vpOriginY ||
                 !igGtRcsF32BitsInRange(cmd.vpMinDepthBits, false, 0) ||
-                !igGtRcsF32BitsInRange(cmd.vpMaxDepthBits, false, 0))
+                !igGtRcsF32BitsInRange(cmd.vpMaxDepthBits, false, 0) ||
+                !igGtRcsF32BitsFinite(cmd.vpScaleZBits) ||
+                !igGtRcsF32BitsFinite(cmd.vpTransZBits))
                 return false;
         }
         if (cmd.scissorEnable > 1u) return false;
@@ -320,7 +335,7 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
     auto zeroDw = [](IGU32 *p, IGU32 n) { for (IGU32 i = 0u; i < n; ++i) p[i] = 0u; };
 
     zeroDw(basePool + IG_GTRT_FENCE_VA / 4u, 1024u);
-    zeroDw(arenaDw(IGGT_FULL_DYN_OFFSET), 0x6000u / 4u);
+    zeroDw(arenaDw(IGGT_FULL_DYN_OFFSET), 0x7000u / 4u);
     zeroDw(arenaDw(IGGT_FULL_UNI_OFFSET), 0x10100u / 4u);
     zeroDw(arenaDw(IGGT_FULL_SURF_OFFSET), 0x8400u / 4u);
 
@@ -482,13 +497,14 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
         const IGU32 vpOy = cmd.customViewport ? cmd.vpOriginY : 0u;
         const IGU32 vpW = cmd.customViewport ? cmd.vpWidth : req->width;
         const IGU32 vpH = cmd.customViewport ? cmd.vpHeight : req->height;
+        const bool hasCustomZ = cmd.customViewport && (cmd.vpScaleZBits != 0u || cmd.vpTransZBits != 0u);
         const IGU32 sfClipVp[16] = {
             igGtRcsSmallU32ToF32Bits(vpW, true, false),
             igGtRcsSmallU32ToF32Bits(vpH, true, true),
-            0x3F800000u,
+            hasCustomZ ? cmd.vpScaleZBits : 0x3F800000u,
             igGtRcsViewportTranslateBits(vpOx, vpW),
             igGtRcsViewportTranslateBits(vpOy, vpH),
-            0u,
+            hasCustomZ ? cmd.vpTransZBits : 0u,
             0u, 0u, 0xBF800000u, 0x3F800000u, 0xBF800000u, 0x3F800000u,
             igGtRcsSmallU32ToF32Bits(vpOx, false, false),
             igGtRcsSmallU32ToF32Bits(vpOx + vpW - 1u, false, false),
@@ -496,6 +512,13 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
             igGtRcsSmallU32ToF32Bits(vpOy + vpH - 1u, false, false),
         };
         igGtRcsTriangleCopyRecord(dynPtr, IG_GTHR_SFCLIP_BASE_OFFSET + d * 64u, sfClipVp);
+
+        const IGU32 ccState[6] = {
+            0u, 0u,
+            cmd.blendConstRgbaBits[0], cmd.blendConstRgbaBits[1],
+            cmd.blendConstRgbaBits[2], cmd.blendConstRgbaBits[3],
+        };
+        igGtRcsTriangleCopyRecord(dynPtr, IG_GTFM_CC_BASE + d * 64u, ccState);
 
         const IGU32 ccVp[2] = {
             cmd.customViewport ? cmd.vpMinDepthBits : 0u,
@@ -866,7 +889,8 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
             0x78210000u, IG_GTHR_SFCLIP_BASE_OFFSET + d * 64u,
             0x78230000u, IG_GTHR_CCVP_BASE_OFFSET + d * 32u,
             0x780F0000u, IG_GTHR_SCISSOR_BASE_OFFSET + d * 32u,
-            0x78500003u, rasterDw1, cmd.depthBiasBits, cmd.depthSlopeBiasBits, 0u,
+            0x780E0000u, (IG_GTFM_CC_BASE + d * 64u) | 1u,
+            0x78500003u, rasterDw1, cmd.depthBiasBits, cmd.depthSlopeBiasBits, cmd.depthBiasClampBits,
             0x784E0002u, depthStencilDw1, 0u, 0u,
             0x78240000u, (IG_GTHR_BLEND_BASE_OFFSET + d * 64u) | 1u,
             0x784D0000u, psBlendDw1,
@@ -954,19 +978,22 @@ static inline bool igGtRcsFullValidateComputeRequest(const IgGtFullComputeReques
                    IGGT_FULL_COMPUTE_SIMD16 + IGGT_FULL_COMPUTE_SIMD32 +
                    IGGT_FULL_COMPUTE_BIND_TEX + IGGT_FULL_COMPUTE_RAW_INDIRECT +
                    IGGT_FULL_COMPUTE_TEX_TILEY + IGGT_FULL_COMPUTE_SAMPLER_UNORM +
-                   IGGT_FULL_COMPUTE_SAMPLER_NEAREST + IGGT_FULL_COMPUTE_SAMPLER_BORDER) ==
+                   IGGT_FULL_COMPUTE_SAMPLER_NEAREST + IGGT_FULL_COMPUTE_SAMPLER_BORDER +
+                   IGGT_FULL_COMPUTE_TEX_EXTENDED) ==
                   (IGGT_RENDER_FLAG_RELEASE_AFTER | IGGT_FULL_FLAG_FLUSH_CODE |
                    IGGT_FULL_COMPUTE_SIMD16 | IGGT_FULL_COMPUTE_SIMD32 |
                    IGGT_FULL_COMPUTE_BIND_TEX | IGGT_FULL_COMPUTE_RAW_INDIRECT |
                    IGGT_FULL_COMPUTE_TEX_TILEY | IGGT_FULL_COMPUTE_SAMPLER_UNORM |
-                   IGGT_FULL_COMPUTE_SAMPLER_NEAREST | IGGT_FULL_COMPUTE_SAMPLER_BORDER),
+                   IGGT_FULL_COMPUTE_SAMPLER_NEAREST | IGGT_FULL_COMPUTE_SAMPLER_BORDER |
+                   IGGT_FULL_COMPUTE_TEX_EXTENDED),
                   "Compute dispatch flag bits must be pairwise disjoint");
     if (!req) return false;
     const IGU32 allowed = IGGT_RENDER_FLAG_RELEASE_AFTER | IGGT_FULL_FLAG_FLUSH_CODE |
                           IGGT_FULL_COMPUTE_SIMD16 | IGGT_FULL_COMPUTE_SIMD32 |
                           IGGT_FULL_COMPUTE_BIND_TEX | IGGT_FULL_COMPUTE_RAW_INDIRECT |
                           IGGT_FULL_COMPUTE_TEX_TILEY | IGGT_FULL_COMPUTE_SAMPLER_UNORM |
-                          IGGT_FULL_COMPUTE_SAMPLER_NEAREST | IGGT_FULL_COMPUTE_SAMPLER_BORDER;
+                          IGGT_FULL_COMPUTE_SAMPLER_NEAREST | IGGT_FULL_COMPUTE_SAMPLER_BORDER |
+                          IGGT_FULL_COMPUTE_TEX_EXTENDED;
     if ((req->flags & ~allowed) != 0u) return false;
     if ((req->flags & (IGGT_FULL_COMPUTE_SIMD16 | IGGT_FULL_COMPUTE_SIMD32)) ==
         (IGGT_FULL_COMPUTE_SIMD16 | IGGT_FULL_COMPUTE_SIMD32))
@@ -979,13 +1006,18 @@ static inline bool igGtRcsFullValidateComputeRequest(const IgGtFullComputeReques
         req->outBufOffset > IGGT_FULL_DATA_BYTES || req->outBufBytes > IGGT_FULL_DATA_BYTES - req->outBufOffset)
         return false;
     if (req->groupCountX == 0u || req->groupCountX > 4096u ||
-        req->groupCountY == 0u || req->groupCountY > 256u ||
+        req->groupCountY == 0u || req->groupCountY > 2048u ||
         req->threadsPerGroup == 0u || req->threadsPerGroup > 32u)
         return false;
     const bool texTileY = (req->flags & IGGT_FULL_COMPUTE_TEX_TILEY) != 0u;
+    const bool texExt = (req->flags & IGGT_FULL_COMPUTE_TEX_EXTENDED) != 0u;
     const bool rawIndir = (req->flags & IGGT_FULL_COMPUTE_RAW_INDIRECT) != 0u;
     const IGU32 minTexBti = rawIndir ? 0u : 2u;
-    if (texTileY && (req->flags & IGGT_FULL_COMPUTE_BIND_TEX) == 0u) return false;
+    if ((texTileY || texExt) && (req->flags & IGGT_FULL_COMPUTE_BIND_TEX) == 0u) return false;
+    const IGU32 texPoolBytes = texExt ? IGGT_FULL_COMPUTE_TEX_EXT_BYTES : IGGT_FULL_TEX_BYTES;
+    const IGU32 maxTexW = texExt ? IGGT_FULL_MAX_WIDTH : IGGT_FULL_MAX_TEX_DIM;
+    const IGU32 maxTexH = texExt ? IGGT_FULL_MAX_HEIGHT : IGGT_FULL_MAX_TEX_DIM;
+    const IGU32 maxTexPitch = texExt ? 16384u : 8192u;
     if ((req->flags & IGGT_FULL_COMPUTE_BIND_TEX) != 0u) {
         const bool hasTexOut = (req->texWidth != 0u || req->texHeight != 0u);
         const bool hasTexIn = (req->texInWidth != 0u || req->texInHeight != 0u);
@@ -995,12 +1027,12 @@ static inline bool igGtRcsFullValidateComputeRequest(const IgGtFullComputeReques
             const IGU32 bpp = igGtRcsFullSurfaceBpp(req->texFormat);
             const IGU32 texRows = texTileY ? ((req->texHeight + 31u) & ~31u) : req->texHeight;
             if (!bpp || req->texBti < minTexBti || req->texBti > 7u ||
-                req->texWidth == 0u || req->texWidth > IGGT_FULL_MAX_TEX_DIM ||
-                req->texHeight == 0u || req->texHeight > IGGT_FULL_MAX_TEX_DIM ||
+                req->texWidth == 0u || req->texWidth > maxTexW ||
+                req->texHeight == 0u || req->texHeight > maxTexH ||
                 req->texPitchBytes < req->texWidth * bpp || (req->texPitchBytes & pitchAlign) != 0u ||
-                req->texPitchBytes > 8192u || (req->texOffset & 4095u) != 0u ||
-                req->texOffset > IGGT_FULL_TEX_BYTES ||
-                static_cast<IGU64>(req->texPitchBytes) * texRows > IGGT_FULL_TEX_BYTES - req->texOffset)
+                req->texPitchBytes > maxTexPitch || (req->texOffset & 4095u) != 0u ||
+                req->texOffset > texPoolBytes ||
+                static_cast<IGU64>(req->texPitchBytes) * texRows > texPoolBytes - req->texOffset)
                 return false;
         }
         if (hasTexIn) {
@@ -1008,12 +1040,12 @@ static inline bool igGtRcsFullValidateComputeRequest(const IgGtFullComputeReques
             const IGU32 inRows = texTileY ? ((req->texInHeight + 31u) & ~31u) : req->texInHeight;
             if (!inBpp || req->texInBti < minTexBti || req->texInBti > 7u ||
                 (hasTexOut && req->texInBti == req->texBti) ||
-                req->texInWidth == 0u || req->texInWidth > IGGT_FULL_MAX_TEX_DIM ||
-                req->texInHeight == 0u || req->texInHeight > IGGT_FULL_MAX_TEX_DIM ||
+                req->texInWidth == 0u || req->texInWidth > maxTexW ||
+                req->texInHeight == 0u || req->texInHeight > maxTexH ||
                 req->texInPitchBytes < req->texInWidth * inBpp || (req->texInPitchBytes & pitchAlign) != 0u ||
-                req->texInPitchBytes > 8192u || (req->texInOffset & 4095u) != 0u ||
-                req->texInOffset > IGGT_FULL_TEX_BYTES ||
-                static_cast<IGU64>(req->texInPitchBytes) * inRows > IGGT_FULL_TEX_BYTES - req->texInOffset)
+                req->texInPitchBytes > maxTexPitch || (req->texInOffset & 4095u) != 0u ||
+                req->texInOffset > texPoolBytes ||
+                static_cast<IGU64>(req->texInPitchBytes) * inRows > texPoolBytes - req->texInOffset)
                 return false;
         }
     }
@@ -1090,17 +1122,18 @@ static inline bool igGtRcsFullWriteComputeImage(IGU32 *basePool, IGU32 baseBytes
     igGtRcsTriangleCopyRecord(surfPtr, 0x80u, outSurf);
     const bool bindTex = (req->flags & IGGT_FULL_COMPUTE_BIND_TEX) != 0u;
     const bool texTileY = (req->flags & IGGT_FULL_COMPUTE_TEX_TILEY) != 0u;
+    const IGU32 compTexBaseVa = (req->flags & IGGT_FULL_COMPUTE_TEX_EXTENDED) ? IG_GTFM_COLOR_VA : IG_GTFM_TEX_VA;
     if (bindTex) {
         if (req->texWidth != 0u && req->texHeight != 0u) {
             IGU32 texSurf[16];
-            igGtRcsFullWrite2dTexSurf(texSurf, IG_GTFM_TEX_VA + req->texOffset,
+            igGtRcsFullWrite2dTexSurf(texSurf, compTexBaseVa + req->texOffset,
                                       req->texWidth, req->texHeight, req->texPitchBytes, req->texFormat, texTileY);
             igGtRcsTriangleCopyRecord(surfPtr, 0xC0u, texSurf);
             bti[req->texBti] = 0xC0u;
         }
         if (req->texInWidth != 0u && req->texInHeight != 0u) {
             IGU32 texInSurf[16];
-            igGtRcsFullWrite2dTexSurf(texInSurf, IG_GTFM_TEX_VA + req->texInOffset,
+            igGtRcsFullWrite2dTexSurf(texInSurf, compTexBaseVa + req->texInOffset,
                                       req->texInWidth, req->texInHeight, req->texInPitchBytes, req->texInFormat, texTileY);
             igGtRcsTriangleCopyRecord(surfPtr, 0x100u, texInSurf);
             bti[req->texInBti] = 0x100u;

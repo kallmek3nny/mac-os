@@ -228,7 +228,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     const U32 gx = readWord(batch + walkerOff + 28);
     const U32 gy = readWord(batch + walkerOff + 40);
     const U32 gz = readWord(batch + walkerOff + 48);
-    if (simdMode > 2u || !gx || gx > 4096u || !gy || gy > 256u || gz != 1u ||
+    if (simdMode > 2u || !gx || gx > 4096u || !gy || gy > 2048u || gz != 1u ||
         !tpg || tpg > 32u || (simdMode == 0u && tpg > 1u && gy > 1u) ||
         iaddr + ilen > dynBytes || ilen < 32u) return false;
 
@@ -368,7 +368,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
             const U32 tid = slotID(texToks[ti].slot);
             const ResourceMeta tm = pool.metaOf(tid);
             if (!tid || !tm.transferable ||
-                !tm.width || !tm.height || tm.width > 1024u || tm.height > 1024u ||
+                !tm.width || !tm.height || tm.width > 1920u || tm.height > 1080u ||
                 !isComputeTexFormatSupported(tm.genFormat, tm.bpp) ||
                 U64(tm.width) * tm.bpp > tm.pitch)
                 return false;

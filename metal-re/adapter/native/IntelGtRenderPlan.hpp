@@ -33,6 +33,8 @@ struct RenderDrawPlan {
     U32 clearDepthBits;
     bool depthTestEnable, depthWriteEnable;
     U32 depthCompareOp;
+    bool depthClamp;
+    U32 depthBiasBits, depthSlopeBiasBits, depthBiasClampBits;
     U32 vsBytes, psBytes;
     unsigned char vs[MaxShaderBytes];
     unsigned char ps[MaxShaderBytes];
@@ -44,9 +46,11 @@ struct RenderDrawPlan {
     bool blendEnable;
     U32 srcColorFactor, dstColorFactor, srcAlphaFactor, dstAlphaFactor;
     U32 colorBlendOp, alphaBlendOp, colorWriteDisableMask;
+    U32 blendConstRgbaBits[4];
     bool customViewport;
     U32 vpOriginX, vpOriginY, vpWidth, vpHeight;
     U32 vpMinDepthBits, vpMaxDepthBits;
+    U32 vpScaleZBits, vpTransZBits;
     bool scissorEnable;
     U32 scissorMinX, scissorMinY, scissorMaxX, scissorMaxY;
     U32 sbeAttrs;
@@ -558,11 +562,12 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
         };
 
         U32 vsKsp = 0, psKsp = 0, topo = 0, vsBtOff = 0, psBtOff = 0;
-        U32 sfClipVpOff = ~0u, ccVpOff = ~0u, scissorOff = ~0u, blendStateOff = ~0u, psSamplerOff = ~0u;
+        U32 sfClipVpOff = ~0u, ccVpOff = ~0u, scissorOff = ~0u, blendStateOff = ~0u, ccStateOff = ~0u, psSamplerOff = ~0u;
         bool vsEn = false, psSimd8 = false;
         U32 sbeAttrs = 1u, psAttrStartGrf = 4u;
         U32 cullMode = 1u, frontWinding = 0u, fillMode = 0u;
-        bool curScissorEn = false;
+        bool curScissorEn = false, curDepthClamp = false;
+        U32 curDepthBiasBits = 0u, curDepthSlopeBits = 0u, curDepthBiasClampBits = 0u;
         bool blendEn = false;
         U32 srcCol = 0u, dstCol = 0u, srcAlp = 0u, dstAlp = 0u;
         bool curDepthTest = false, curDepthWrite = false;
@@ -655,6 +660,8 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                 ccVpOff = readWord(batch + o + 4) & ~0x1Fu;
             } else if (hdr == 0x780f0000u && dwords >= 2u) {
                 scissorOff = readWord(batch + o + 4) & ~0x1Fu;
+            } else if (hdr == 0x780e0000u && dwords >= 2u) {
+                ccStateOff = readWord(batch + o + 4) & ~0x3Fu;
             } else if (hdr == 0x78240000u && dwords >= 2u) {
                 blendStateOff = readWord(batch + o + 4) & ~0x3Fu;
             } else if (hdr == 0x782f0000u && dwords >= 2u) {
@@ -673,6 +680,14 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                 frontWinding = (dw1 >> 21) & 1u;
                 fillMode     = (dw1 >> 5)  & 3u;
                 curScissorEn = ((dw1 >> 1) & 1u) != 0u;
+                curDepthClamp = ((dw1 & ((1u << 26) | 1u)) == 0u);
+                const bool hasBias = ((dw1 & ((1u << 9) | (1u << 8))) != 0u);
+                const float dbC = readFloat(batch + o + 8);
+                const float dbS = readFloat(batch + o + 12);
+                const float dbM = readFloat(batch + o + 16);
+                curDepthBiasBits      = (hasBias && isFiniteFloat(dbC)) ? readWord(batch + o + 8) : 0u;
+                curDepthSlopeBits     = (hasBias && isFiniteFloat(dbS)) ? readWord(batch + o + 12) : 0u;
+                curDepthBiasClampBits = (hasBias && isFiniteFloat(dbM)) ? readWord(batch + o + 16) : 0u;
             } else if (hdr == 0x784d0000u && dwords >= 2u) {
                 const U32 dw1 = readWord(batch + o + 4);
                 blendEn = ((dw1 >> 29) & 1u) != 0u;
@@ -793,10 +808,14 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     } else {
                         dr.clearDepthBits = curClearDepthBits;
                     }
-                    dr.hasDepth         = subHasDepth;
-                    dr.depthTestEnable  = subHasDepth && curDepthTest;
-                    dr.depthWriteEnable = subHasDepth && curDepthWrite;
-                    dr.depthCompareOp   = curDepthCmp;
+                    dr.hasDepth           = subHasDepth;
+                    dr.depthTestEnable    = subHasDepth && curDepthTest;
+                    dr.depthWriteEnable   = subHasDepth && curDepthWrite;
+                    dr.depthCompareOp     = curDepthCmp;
+                    dr.depthClamp         = curDepthClamp;
+                    dr.depthBiasBits      = curDepthBiasBits;
+                    dr.depthSlopeBiasBits = curDepthSlopeBits;
+                    dr.depthBiasClampBits = curDepthBiasClampBits;
                     prevDrawRtID = rtID;
 
                     dr.topology       = topo;
@@ -820,13 +839,23 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                         dr.colorBlendOp = (cop <= 4u) ? cop : 0u;
                         dr.alphaBlendOp = (aop <= 4u) ? aop : 0u;
                     }
+                    if (dyn && ccStateOff != ~0u && ccStateOff + 24u <= dynBytes) {
+                        for (U32 ci = 0u; ci < 4u; ++ci) {
+                            const float bc = readFloat(dyn + ccStateOff + 8u + ci * 4u);
+                            dr.blendConstRgbaBits[ci] = isFiniteFloat(bc) ? readWord(dyn + ccStateOff + 8u + ci * 4u) : 0u;
+                        }
+                    }
                     dr.vpMinDepthBits = 0u;
                     dr.vpMaxDepthBits = 0x3f800000u;
+                    dr.vpScaleZBits   = 0x3f800000u;
+                    dr.vpTransZBits   = 0u;
                     if (dyn && sfClipVpOff != ~0u && sfClipVpOff + 64u <= dynBytes) {
                         const float m00 = readFloat(dyn + sfClipVpOff + 0u);
                         const float m11 = readFloat(dyn + sfClipVpOff + 4u);
+                        const float m22 = readFloat(dyn + sfClipVpOff + 8u);
                         const float m30 = readFloat(dyn + sfClipVpOff + 12u);
                         const float m31 = readFloat(dyn + sfClipVpOff + 16u);
+                        const float m32 = readFloat(dyn + sfClipVpOff + 20u);
                         const float ah  = m11 < 0.0f ? -m11 : m11;
                         if (isFiniteFloat(m00) && isFiniteFloat(ah) && isFiniteFloat(m30) && isFiniteFloat(m31) &&
                             m00 > 0.0f && ah > 0.0f) {
@@ -844,12 +873,15 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                                     maxZ = readWord(dyn + ccVpOff + 4u);
                                 }
                             }
+                            const U32 szBits = isFiniteFloat(m22) ? readWord(dyn + sfClipVpOff + 8u) : 0x3f800000u;
+                            const U32 tzBits = isFiniteFloat(m32) ? readWord(dyn + sfClipVpOff + 20u) : 0u;
                             if (ox >= 0 && oy >= 0 && vw > 0 && vh > 0 &&
                                 U32(ox) < rtMeta.width && U32(vw) <= rtMeta.width - U32(ox) &&
                                 U32(oy) < rtMeta.height && U32(vh) <= rtMeta.height - U32(oy)) {
                                 if (U32(ox) != 0u || U32(oy) != 0u ||
                                     U32(vw) != rtMeta.width || U32(vh) != rtMeta.height ||
-                                    minZ != 0u || maxZ != 0x3f800000u) {
+                                    minZ != 0u || maxZ != 0x3f800000u ||
+                                    szBits != 0x3f800000u || tzBits != 0u) {
                                     dr.customViewport = true;
                                     dr.vpOriginX      = U32(ox);
                                     dr.vpOriginY      = U32(oy);
@@ -857,6 +889,8 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                                     dr.vpHeight       = U32(vh);
                                     dr.vpMinDepthBits = minZ;
                                     dr.vpMaxDepthBits = maxZ;
+                                    dr.vpScaleZBits   = szBits;
+                                    dr.vpTransZBits   = tzBits;
                                 }
                             }
                         }

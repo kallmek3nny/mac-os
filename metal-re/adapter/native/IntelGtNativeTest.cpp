@@ -1379,7 +1379,7 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool) {
     const bool fold1d=(simd==8u && plan.groupCountY==1u && plan.threadsPerGroup>1u);
     const U32 dispatchY=fold1d ? plan.threadsPerGroup : plan.groupCountY;
     const U32 dispatchTpg=fold1d ? 1u : plan.threadsPerGroup;
-    if (!plan.groupCountX || plan.groupCountX>4096u || !dispatchY || dispatchY>256u ||
+    if (!plan.groupCountX || plan.groupCountX>4096u || !dispatchY || dispatchY>2048u ||
         !dispatchTpg || dispatchTpg>32u) return false;
 
     bzero(scratchJob,sizeof(IgGtTranslateJob));
@@ -1428,42 +1428,52 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool) {
     const bool hasTexIn=(plan.texIn.resID!=0u);
     const bool hasAnyTex=(hasTexOut || hasTexIn);
     U32 texOutPitch=0, texInOff=0, texInPitch=0;
-    bool useTexTileY=false;
+    bool useTexTileY=false, useCompExtTex=false;
+    U32 compTexBaseOff=IGGT_FULL_TEX_OFFSET;
     if (ok && hasAnyTex) {
-        const bool outCanTileY=!hasTexOut || (plan.texOut.isTileY && ((plan.texOut.pitch & 127u)==0u) && plan.texOut.pitch<=8192u);
-        const bool inCanTileY=!hasTexIn || (plan.texIn.isTileY && ((plan.texIn.pitch & 127u)==0u) && plan.texIn.pitch<=8192u);
+        const bool outCanTileY=!hasTexOut || (plan.texOut.isTileY && ((plan.texOut.pitch & 127u)==0u) && plan.texOut.pitch<=16384u);
+        const bool inCanTileY=!hasTexIn || (plan.texIn.isTileY && ((plan.texIn.pitch & 127u)==0u) && plan.texIn.pitch<=16384u);
         useTexTileY=((hasTexOut && plan.texOut.isTileY) || (hasTexIn && plan.texIn.isTileY)) && outCanTileY && inCanTileY;
+        const U32 estOutP=hasTexOut ? (useTexTileY ? plan.texOut.pitch : ((plan.texOut.width*plan.texOut.bpp+63u)&~63u)) : 0u;
+        const U32 estOutR=hasTexOut ? (useTexTileY ? ((plan.texOut.height+31u)&~31u) : plan.texOut.height) : 0u;
+        const U64 estOutB=U64(estOutP)*estOutR;
+        const U64 estInOff=hasTexOut ? ((estOutB+4095u)&~4095ull) : 0ull;
+        const U32 estInP=hasTexIn ? (useTexTileY ? plan.texIn.pitch : ((plan.texIn.width*plan.texIn.bpp+63u)&~63u)) : 0u;
+        const U32 estInR=hasTexIn ? (useTexTileY ? ((plan.texIn.height+31u)&~31u) : plan.texIn.height) : 0u;
+        const U64 estInB=U64(estInP)*estInR;
+        useCompExtTex=(hasTexOut && (plan.texOut.width>IGGT_FULL_MAX_TEX_DIM || plan.texOut.height>IGGT_FULL_MAX_TEX_DIM || estOutP>8192u)) ||
+                      (hasTexIn  && (plan.texIn.width>IGGT_FULL_MAX_TEX_DIM  || plan.texIn.height>IGGT_FULL_MAX_TEX_DIM  || estInP>8192u)) ||
+                      (estInOff+estInB>IGGT_FULL_TEX_BYTES);
+        compTexBaseOff=useCompExtTex ? IGGT_FULL_COMPUTE_TEX_EXT_OFFSET : IGGT_FULL_TEX_OFFSET;
+        const U32 compTexCap=useCompExtTex ? IGGT_FULL_COMPUTE_TEX_EXT_BYTES : IGGT_FULL_TEX_BYTES;
+        const U32 compMaxPitch=useCompExtTex ? 16384u : 8192u;
         if (hasTexOut) {
             const auto &to=plan.texOut;
-            texOutPitch=useTexTileY ? to.pitch : ((to.width*to.bpp+63u)&~63u);
-            const U32 outRows=useTexTileY ? ((to.height+31u)&~31u) : to.height;
-            const U32 texBytes=texOutPitch*outRows;
-            if (!pool.sizeOf(to.resID) || texOutPitch>8192u || texBytes>IGGT_FULL_TEX_BYTES) {
+            texOutPitch=estOutP;
+            if (!pool.sizeOf(to.resID) || texOutPitch>compMaxPitch || estOutB>compTexCap) {
                 ok=false;
             } else if (useTexTileY) {
-                ok=pool.readData(to.resID,0u,base+IGGT_FULL_TEX_OFFSET,texBytes);
+                ok=pool.readData(to.resID,0u,base+compTexBaseOff,U32(estOutB));
             } else if (to.isTileY) {
-                ok=pool.readTileYToLinear(to.resID,0u,to.pitch,base+IGGT_FULL_TEX_OFFSET,texOutPitch,
+                ok=pool.readTileYToLinear(to.resID,0u,to.pitch,base+compTexBaseOff,texOutPitch,
                                           to.width,to.height,to.bpp,externalScratch,ExternalScratchBytes);
             } else {
-                ok=pool.readRows(to.resID,0u,to.pitch,base+IGGT_FULL_TEX_OFFSET,texOutPitch,to.width*to.bpp,to.height);
+                ok=pool.readRows(to.resID,0u,to.pitch,base+compTexBaseOff,texOutPitch,to.width*to.bpp,to.height);
             }
-            texInOff=(texBytes+4095u)&~4095u;
+            texInOff=U32(estInOff);
         }
         if (ok && hasTexIn) {
             const auto &ti=plan.texIn;
-            texInPitch=useTexTileY ? ti.pitch : ((ti.width*ti.bpp+63u)&~63u);
-            const U32 inRows=useTexTileY ? ((ti.height+31u)&~31u) : ti.height;
-            const U32 inBytes=texInPitch*inRows;
-            if (!pool.sizeOf(ti.resID) || texInPitch>8192u || texInOff>IGGT_FULL_TEX_BYTES || inBytes>IGGT_FULL_TEX_BYTES-texInOff) {
+            texInPitch=estInP;
+            if (!pool.sizeOf(ti.resID) || texInPitch>compMaxPitch || texInOff>compTexCap || estInB>compTexCap-texInOff) {
                 ok=false;
             } else if (useTexTileY) {
-                ok=pool.readData(ti.resID,0u,base+IGGT_FULL_TEX_OFFSET+texInOff,inBytes);
+                ok=pool.readData(ti.resID,0u,base+compTexBaseOff+texInOff,U32(estInB));
             } else if (ti.isTileY) {
-                ok=pool.readTileYToLinear(ti.resID,0u,ti.pitch,base+IGGT_FULL_TEX_OFFSET+texInOff,texInPitch,
+                ok=pool.readTileYToLinear(ti.resID,0u,ti.pitch,base+compTexBaseOff+texInOff,texInPitch,
                                           ti.width,ti.height,ti.bpp,externalScratch,ExternalScratchBytes);
             } else {
-                ok=pool.readRows(ti.resID,0u,ti.pitch,base+IGGT_FULL_TEX_OFFSET+texInOff,texInPitch,ti.width*ti.bpp,ti.height);
+                ok=pool.readRows(ti.resID,0u,ti.pitch,base+compTexBaseOff+texInOff,texInPitch,ti.width*ti.bpp,ti.height);
             }
         }
     }
@@ -1489,6 +1499,7 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool) {
                   ((simd==32u) ? IGGT_FULL_COMPUTE_SIMD32 : 0u) |
                   (hasAnyTex ? IGGT_FULL_COMPUTE_BIND_TEX : 0u) |
                   (useTexTileY ? IGGT_FULL_COMPUTE_TEX_TILEY : 0u) |
+                  (useCompExtTex ? IGGT_FULL_COMPUTE_TEX_EXTENDED : 0u) |
                   (plan.useRawIndirect ? IGGT_FULL_COMPUTE_RAW_INDIRECT : 0u) |
                   (plan.samplerUnorm ? IGGT_FULL_COMPUTE_SAMPLER_UNORM : 0u) |
                   (plan.samplerNearest ? IGGT_FULL_COMPUTE_SAMPLER_NEAREST : 0u) |
@@ -1534,12 +1545,12 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool) {
                 const auto &to=plan.texOut;
                 if (useTexTileY) {
                     const U32 outRows=(to.height+31u)&~31u;
-                    ok=pool.writeData(to.resID,0u,base+IGGT_FULL_TEX_OFFSET,texOutPitch*outRows);
+                    ok=pool.writeData(to.resID,0u,base+compTexBaseOff,texOutPitch*outRows);
                 } else if (to.isTileY) {
-                    ok=pool.writeLinearToTileY(to.resID,0u,to.pitch,base+IGGT_FULL_TEX_OFFSET,texOutPitch,
+                    ok=pool.writeLinearToTileY(to.resID,0u,to.pitch,base+compTexBaseOff,texOutPitch,
                                                to.width,to.height,to.bpp,externalScratch,ExternalScratchBytes);
                 } else {
-                    ok=pool.writeRows(to.resID,0u,to.pitch,base+IGGT_FULL_TEX_OFFSET,texOutPitch,to.width*to.bpp,to.height);
+                    ok=pool.writeRows(to.resID,0u,to.pitch,base+compTexBaseOff,texOutPitch,to.width*to.bpp,to.height);
                 }
             }
             if (ok) {
@@ -2010,6 +2021,10 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             dst.depthTestEnable=src.depthTestEnable ? 1u : 0u;
             dst.depthWriteEnable=src.depthWriteEnable ? 1u : 0u;
             dst.depthCompareOp=src.depthCompareOp;
+            dst.depthClamp=src.depthClamp ? 1u : 0u;
+            dst.depthBiasBits=src.depthBiasBits;
+            dst.depthSlopeBiasBits=src.depthSlopeBiasBits;
+            dst.depthBiasClampBits=src.depthBiasClampBits;
             dst.blendEnable=src.blendEnable ? 1u : 0u;
             dst.srcColorFactor=src.srcColorFactor;
             dst.dstColorFactor=src.dstColorFactor;
@@ -2018,6 +2033,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             dst.dstAlphaFactor=src.dstAlphaFactor;
             dst.alphaBlendOp=src.alphaBlendOp;
             dst.colorWriteDisableMask=src.colorWriteDisableMask;
+            bcopy(src.blendConstRgbaBits,dst.blendConstRgbaBits,16u);
             dst.customViewport=src.customViewport ? 1u : 0u;
             dst.vpOriginX=src.vpOriginX;
             dst.vpOriginY=src.vpOriginY;
@@ -2025,6 +2041,8 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             dst.vpHeight=src.vpHeight;
             dst.vpMinDepthBits=src.vpMinDepthBits;
             dst.vpMaxDepthBits=src.vpMaxDepthBits;
+            dst.vpScaleZBits=src.vpScaleZBits;
+            dst.vpTransZBits=src.vpTransZBits;
             dst.scissorEnable=src.scissorEnable ? 1u : 0u;
             dst.scissorMinX=src.scissorMinX;
             dst.scissorMinY=src.scissorMinY;
