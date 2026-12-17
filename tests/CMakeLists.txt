@@ -804,4 +804,5 @@ add_kext_test(test_nv_ga107_boot_backing test_nv_ga107_boot_backing.cpp)
 
 # Copy-engine channel bring-up over 610.57.04 RM and full-stack integration.
 add_kext_test(test_nv_gsp_ce_channel610 test_nv_gsp_ce_channel610.cpp)
+add_kext_test(test_nv_gsp_ce_submit_runner610 test_nv_gsp_ce_submit_runner610.cpp)
 add_kext_test(test_nv_ga107_full_stack_610 test_nv_ga107_full_stack_610.cpp)

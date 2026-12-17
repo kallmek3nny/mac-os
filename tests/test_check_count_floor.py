@@ -1991,6 +1991,11 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_full_stack_610 26 checks, 0 failures
     "test_nv_ga107_full_stack_610": 26,
+    # Executable callback-driven GA107 Copy-Engine fenced submission & semaphore completion
+    # runner (C7B5 copy + tracking fence, BAR0 0x00B80090 doorbell, ring/fence wrap, quarantine).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_gsp_ce_submit_runner610 22 checks, 0 failures
+    "test_nv_gsp_ce_submit_runner610": 22,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on
