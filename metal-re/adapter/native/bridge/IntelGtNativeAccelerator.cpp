@@ -7,6 +7,7 @@
 // nub under IntelGtNativeTest (grandchild of IGPU@2) so AppleGPUWrangler and IOPresentment
 // associate IONDRVFramebuffer/.Display_boot with our live IOAccelDisplayPipe.
 #include <IOKit/IOLib.h>
+#include <IOKit/IOLocks.h>
 #include <IOKit/graphics/IOAccelerator.h>
 #include <libkern/c++/OSBoolean.h>
 #include <libkern/c++/OSDictionary.h>
@@ -54,9 +55,11 @@ class IntelGtAGDCControl final : public AppleGraphicsDeviceControl {
     OSDeclareDefaultStructors(IntelGtAGDCControl)
 private:
     IOService *fPciDevice = nullptr;
+    IOService *fBootFb = nullptr;
+    IOLock *fLock = nullptr;
     uint32_t fLastUnsupportedAttr = 0u;
     uint32_t fSeenMask = 0u;
-    uint64_t findBootFramebufferRegistryID() const;
+    IOService *findBootFramebuffer();
 public:
     bool start(IOService *provider) override;
     void stop(IOService *provider) override;
@@ -68,46 +71,85 @@ public:
 
 OSDefineMetaClassAndStructors(IntelGtAGDCControl, AppleGraphicsDeviceControl)
 
-uint64_t IntelGtAGDCControl::findBootFramebufferRegistryID() const {
-    if (!fPciDevice || fPciDevice->isInactive()) return 0ull;
-    uint64_t fallbackID = 0ull;
-    OSIterator *it = fPciDevice->getChildIterator(gIOServicePlane);
-    if (!it) return 0ull;
+IOService *IntelGtAGDCControl::findBootFramebuffer() {
+    if (!fLock) return nullptr;
+    IOLockLock(fLock);
+    if (fBootFb && !fBootFb->isInactive()) {
+        IOService *res = fBootFb;
+        IOLockUnlock(fLock);
+        return res;
+    }
+    OSSafeReleaseNULL(fBootFb);
+    IOService *pci = fPciDevice;
+    IOLockUnlock(fLock);
+    if (!pci || pci->isInactive()) return nullptr;
+    IOService *found = nullptr;
+    IOService *fallback = nullptr;
+    OSIterator *it = pci->getChildIterator(gIOServicePlane);
+    if (!it) return nullptr;
     while (OSObject *obj = it->getNextObject()) {
         auto *child = OSDynamicCast(IOService, obj);
         if (!child || child->isInactive()) continue;
         if (!child->metaCast("IOFramebuffer")) continue;
-        const uint64_t rid = child->getRegistryEntryID();
-        if (!rid) continue;
         if (!child->metaCast("IntelGtPanel")) {
-            it->release();
-            return rid;
+            found = child;
+            found->retain();
+            break;
         }
-        if (!fallbackID) fallbackID = rid;
+        if (!fallback) fallback = child;
+    }
+    if (!found && fallback) {
+        found = fallback;
+        found->retain();
     }
     it->release();
-    return fallbackID;
+    if (!found) return nullptr;
+    IOLockLock(fLock);
+    if (!fBootFb) {
+        fBootFb = found;
+        found = nullptr;
+    }
+    IOService *res = fBootFb;
+    IOLockUnlock(fLock);
+    OSSafeReleaseNULL(found);
+    return res;
 }
 
 bool IntelGtAGDCControl::start(IOService *provider) {
     if (!provider) return false;
+    fLock = IOLockAlloc();
+    if (!fLock) return false;
     IOService *p = provider;
     for (int depth = 0; p && depth < 16 && !p->metaCast("IOPCIDevice"); ++depth)
         p = p->getProvider();
     fPciDevice = (p && p->metaCast("IOPCIDevice")) ? p : nullptr;
     if (!AppleGraphicsDeviceControl::start(provider)) {
         fPciDevice = nullptr;
+        IOLockFree(fLock);
+        fLock = nullptr;
         return false;
     }
     setProperty("IntelGtAGDCABI", 1u, 32);
     setProperty("IntelGtAGDCPciFound", fPciDevice != nullptr);
-    const uint64_t fbId = findBootFramebufferRegistryID();
-    setProperty("IntelGtAGDCBootFbID", fbId, 64);
+    IOService *fb = findBootFramebuffer();
+    setProperty("IntelGtAGDCBootFbID", fb ? fb->getRegistryEntryID() : 0ull, 64);
     return true;
 }
 
 void IntelGtAGDCControl::stop(IOService *provider) {
-    fPciDevice = nullptr;
+    if (fLock) {
+        IOLockLock(fLock);
+        IOService *drop = fBootFb;
+        fBootFb = nullptr;
+        fPciDevice = nullptr;
+        IOLockUnlock(fLock);
+        OSSafeReleaseNULL(drop);
+        IOLockFree(fLock);
+        fLock = nullptr;
+    } else {
+        OSSafeReleaseNULL(fBootFb);
+        fPciDevice = nullptr;
+    }
     AppleGraphicsDeviceControl::stop(provider);
 }
 
@@ -147,10 +189,13 @@ IOReturn IntelGtAGDCControl::vendor_doDeviceAttribute(uint32_t attribute,
         memcpy(b + 0x18u, &portMask, 8); // edpMap
         memcpy(b + 0x28u, &maxStreams, 4);
         memcpy(b + 0x2cu, &maxLinks, 4);
-        const uint64_t fbRegID = findBootFramebufferRegistryID();
-        const uint32_t fbCount = fbRegID ? 1u : 0u;
+        // Binary-verified Tahoe 25G342 AppleGraphicsDeviceControl::filtered_doDeviceAttribute (0x980):
+        // outBuf+0x34 and outBuf+0x3c..+0x74 hold kernel IORegistryEntry* pointers; AGDC's
+        // marshaller calls ptr->getRegistryEntryID() on each non-null pointer before copying to userspace!
+        IOService *fb = findBootFramebuffer();
+        const uint32_t fbCount = fb ? 1u : 0u;
         memcpy(b + 0x30u, &fbCount, 4);
-        if (fbRegID) memcpy(b + 0x3cu, &fbRegID, 8);
+        if (fb) memcpy(b + 0x3cu, &fb, sizeof(fb));
         *outLen = 0xdcu;
         return kIOReturnSuccess;
     }
