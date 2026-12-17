@@ -2135,6 +2135,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_service_shell 21 checks, 0 failures
     "test_nv_ga107_service_shell": 21,
+    # Ampere 0xC797 extended 3D pipeline encoders (MRT 0..7, per-RT write masks, viewport/scissor
+    # arrays 0..15, two-sided stencil, MSAA 1x..16x, and instanced baseVertex/baseInstance draws).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ampere_3d_ext610 23 checks, 0 failures
+    "test_nv_ampere_3d_ext610": 23,
+    # Triple-buffered async GPU-to-GPU PRIME swapchain coordinating 3D (0xC797) -> clc56f timeline ->
+    # CE (0xC7B5) offload to Tiger Lake scanout with frame pacing & fail-closed quarantine.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_prime_swapchain610 20 checks, 0 failures
+    "test_nv_ga107_prime_swapchain610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

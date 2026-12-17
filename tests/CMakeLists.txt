@@ -863,3 +863,7 @@ add_kext_test(test_nv_ga107_driver_lifecycle test_nv_ga107_driver_lifecycle.cpp)
 add_kext_test(test_nv_ga107_timeline_sched610 test_nv_ga107_timeline_sched610.cpp)
 add_kext_test(test_nv_ga107_service_shell test_nv_ga107_service_shell.cpp)
 target_include_directories(test_nv_ga107_service_shell PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/kextshim)
+
+# Ampere 0xC797 MRT/stencil/MSAA/viewport/instanced encoders and triple-buffered async PRIME swapchain.
+add_kext_test(test_nv_ampere_3d_ext610 test_nv_ampere_3d_ext610.cpp)
+add_kext_test(test_nv_ga107_prime_swapchain610 test_nv_ga107_prime_swapchain610.cpp)

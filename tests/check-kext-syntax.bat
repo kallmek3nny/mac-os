@@ -451,6 +451,10 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107BusClock610.hpp) else (echo  
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107DriverLifecycle.hpp) else (echo   ok   NVGa107DriverLifecycle.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107TimelineSched610.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107TimelineSched610.hpp) else (echo   ok   NVGa107TimelineSched610.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVAmpere3dExt610.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVAmpere3dExt610.hpp) else (echo   ok   NVAmpere3dExt610.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107PrimeSwapchain610.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107PrimeSwapchain610.hpp) else (echo   ok   NVGa107PrimeSwapchain610.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspEvents610.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspEvents610.hpp) else (echo   ok   NVGspEvents610.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107GpuRuntime610.hpp
