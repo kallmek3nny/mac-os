@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: MIT
+// High-Level Portable macOS Metal-Style GPU Device, Hardware TIC/TSC Descriptor
+// Pool Manager, and Textured Render-Pass Encoder for the GA107 (RTX 3050 Mobile)
+// driver stack.
+//
+// Layered strictly over:
+//   - tools/nv3050-client.hpp (18-selector NVGa107Client SDK)
+//   - phase0-kext/NVAmpereTexSampler610.hpp (32-byte clc597tex.h TIC/TSC encoders)
+//
+// Zero external frameworks; compiles identically on macOS (real IOConnect) and
+// Windows/Linux (offline mock or in-process kernel shell).
+
+#ifndef NV3050_METAL_BRIDGE_HPP
+#define NV3050_METAL_BRIDGE_HPP
+
+#include "nv3050-client.hpp"
+#include "NVAmpereTexSampler610.hpp"
+#include <cstring>
+
+struct NV3050BufferHandle {
+    NVU32 slot;
+    NVGspWprU64 gpuVa;
+    NVGspWprU64 bytes;
+    bool isVram;
+    bool valid;
+};
+
+struct NV3050TextureHandle {
+    NV3050BufferHandle backing;
+    NVU32 width;
+    NVU32 height;
+    NVU32 strideBytes;
+    NVU32 ticIndex;
+    bool hasTic;
+    bool valid;
+};
+
+struct NV3050SamplerHandle {
+    NVU32 tscIndex;
+    bool valid;
+};
+
+class NV3050MetalDevice {
+public:
+    NV3050MetalDevice() = default;
+
+    bool initialize(const NVGa107Client &client,
+                    NVU32 ticPoolSlot, unsigned char *ticPoolCpu, NVU32 ticCapacity,
+                    NVU32 tscPoolSlot, unsigned char *tscPoolCpu, NVU32 tscCapacity,
+                    NVU32 pushSlot, NVU32 fenceSlot)
+    {
+        if (!client.isConnected() || !ticPoolCpu || !tscPoolCpu || !ticCapacity || !tscCapacity)
+            return false;
+        fClient = client;
+        fTicPoolSlot = ticPoolSlot; fTicPoolCpu = ticPoolCpu; fTicCap = ticCapacity; fTicUsed = 0u;
+        fTscPoolSlot = tscPoolSlot; fTscPoolCpu = tscPoolCpu; fTscCap = tscCapacity; fTscUsed = 0u;
+        fPushSlot = pushSlot; fFenceSlot = fenceSlot;
+        fInitialized = (fClient.queryStatus(&fLastStatus) == NV_GA107_UC_OK);
+        return fInitialized;
+    }
+
+    bool isInitialized() const { return fInitialized; }
+    const NVGa107Client &client() const { return fClient; }
+    NVU32 ticPoolSlot() const { return fTicPoolSlot; }
+    NVU32 ticUsed() const { return fTicUsed; }
+    NVU32 tscPoolSlot() const { return fTscPoolSlot; }
+    NVU32 tscUsed() const { return fTscUsed; }
+    NVU32 pushSlot() const { return fPushSlot; }
+    NVU32 fenceSlot() const { return fFenceSlot; }
+
+    // Allocate a GDDR6 VRAM 2D BGRA8 render target and write its 32-byte
+    // clc597tex.h Pitch TIC descriptor directly into the mapped TIC pool!
+    NV3050TextureHandle createRenderTargetBgra8(NVU32 width, NVU32 height, bool srgb)
+    {
+        NV3050TextureHandle tex = {};
+        if (!fInitialized || !width || !height || fTicUsed >= fTicCap) return tex;
+        const NVU32 stride = ((width * 4u) + 255u) & ~255u;
+        const NVGspWprU64 bytes = static_cast<NVGspWprU64>(stride) * height;
+        NVGa107UcAllocVidmemOut vOut = {};
+        if (fClient.allocateVramBuffer(bytes, 0x100000ull, NV_GSP_OS02_COH_UNCACHED, &vOut) != NV_GA107_UC_OK)
+            return tex;
+
+        NVAmpereTexHeader tic = {};
+        if (nvAmpereBuildPitchBgra8TexHeader(vOut.gpuVa, width, height, stride, srgb, true, &tic) != NV_GSP_RM610_OK) {
+            (void)fClient.freeVramBuffer(vOut.slot);
+            return tex;
+        }
+        const NVU32 idx = fTicUsed++;
+        std::memcpy(fTicPoolCpu + idx * NV_C597_TIC_BYTES, tic.words, NV_C597_TIC_BYTES);
+
+        tex.backing = {vOut.slot, vOut.gpuVa, vOut.alignedBytes, true, true};
+        tex.width = width;
+        tex.height = height;
+        tex.strideBytes = stride;
+        tex.ticIndex = idx;
+        tex.hasTic = true;
+        tex.valid = true;
+        return tex;
+    }
+
+    // Allocate a GDDR6 VRAM ZF32 depth target (no TIC required).
+    NV3050TextureHandle createDepthTargetZf32(NVU32 width, NVU32 height)
+    {
+        NV3050TextureHandle tex = {};
+        if (!fInitialized || !width || !height) return tex;
+        const NVGspWprU64 bytes = static_cast<NVGspWprU64>(width) * height * 4ull;
+        NVGa107UcAllocVidmemOut vOut = {};
+        if (fClient.allocateVramBuffer(bytes, 0x100000ull, NV_GSP_OS02_COH_UNCACHED, &vOut) != NV_GA107_UC_OK)
+            return tex;
+        tex.backing = {vOut.slot, vOut.gpuVa, vOut.alignedBytes, true, true};
+        tex.width = width; tex.height = height; tex.strideBytes = width * 4u;
+        tex.valid = true;
+        return tex;
+    }
+
+    // Build and upload a 32-byte hardware Texture Sampler Control (TSC) descriptor.
+    NV3050SamplerHandle createLinearSampler(NVU32 maxAnisotropy, bool srgb)
+    {
+        NV3050SamplerHandle h = {};
+        if (!fInitialized || fTscUsed >= fTscCap) return h;
+        const NVAmpereSamplerConfig cfg = {
+            NV_C597_SAMP_ADDR_CLAMP_TO_EDGE, NV_C597_SAMP_ADDR_CLAMP_TO_EDGE, NV_C597_SAMP_ADDR_CLAMP_TO_EDGE,
+            NV_C597_SAMP_MAG_LINEAR,
+            maxAnisotropy > 0u ? NV_C597_SAMP_MIN_ANISO : NV_C597_SAMP_MIN_LINEAR,
+            NV_C597_SAMP_MIP_LINEAR,
+            maxAnisotropy, false, 0u, srgb, false, 0u, 0x0d00u,
+            {0u, 0u, 0u, 0x3f800000u}
+        };
+        NVAmpereTexSampler tsc = {};
+        if (nvAmpereBuildTexSampler(&cfg, &tsc) != NV_GSP_RM610_OK) return h;
+        const NVU32 idx = fTscUsed++;
+        std::memcpy(fTscPoolCpu + idx * NV_C597_TSC_BYTES, tsc.words, NV_C597_TSC_BYTES);
+        h.tscIndex = idx;
+        h.valid = true;
+        return h;
+    }
+
+    NVGa107UcStatus destroyTexture(NV3050TextureHandle *tex)
+    {
+        if (!tex || !tex->valid || !tex->backing.valid) return NV_GA107_UC_ERR_ARGUMENT;
+        const auto st = tex->backing.isVram
+            ? fClient.freeVramBuffer(tex->backing.slot)
+            : fClient.freeHostBuffer(tex->backing.slot);
+        if (st == NV_GA107_UC_OK) *tex = {};
+        return st;
+    }
+
+    NVGa107UcStatus beginWorkloadBoost(NVU32 durationSec = 60u) const
+    {
+        return fInitialized ? fClient.boostToMax(true, durationSec) : NV_GA107_UC_ERR_ARGUMENT;
+    }
+
+    NVGa107UcStatus endWorkloadBoost() const
+    {
+        return fInitialized ? fClient.clearBoost() : NV_GA107_UC_ERR_ARGUMENT;
+    }
+
+    NVGa107UcStatus recoverFrom3dHang(NVGa107UcRecoverChannelOut *out) const
+    {
+        return fInitialized
+            ? fClient.recoverFaultedChannel(NV_RECOVERY_ENG_GR3D, NV_GA107_RESET_REASON_MMU_FLT, out)
+            : NV_GA107_UC_ERR_ARGUMENT;
+    }
+
+private:
+    NVGa107Client fClient;
+    NVGa107UcStatusOut fLastStatus = {};
+    NVU32 fTicPoolSlot = 0u, fTicCap = 0u, fTicUsed = 0u;
+    unsigned char *fTicPoolCpu = nullptr;
+    NVU32 fTscPoolSlot = 0u, fTscCap = 0u, fTscUsed = 0u;
+    unsigned char *fTscPoolCpu = nullptr;
+    NVU32 fPushSlot = 0u, fFenceSlot = 0u;
+    bool fInitialized = false;
+};
+
+class NV3050RenderPassEncoder {
+public:
+    explicit NV3050RenderPassEncoder(NV3050MetalDevice *dev) : fDev(dev)
+    {
+        fPass = {};
+        fPass.ztSlot = NV_GA107_UC_SLOT_NONE;
+        fPass.vsCbSlot = NV_GA107_UC_SLOT_NONE;
+        fPass.psCbSlot = NV_GA107_UC_SLOT_NONE;
+        if (fDev && fDev->isInitialized()) {
+            fPass.ticPoolSlot = fDev->ticPoolSlot();
+            fPass.ticMaxIndex = fDev->ticUsed() ? fDev->ticUsed() : 1u;
+            fPass.tscPoolSlot = fDev->tscPoolSlot();
+            fPass.tscMaxIndex = fDev->tscUsed() ? fDev->tscUsed() : 1u;
+            fPass.pushSlot = fDev->pushSlot();
+            fPass.fenceSlot = fDev->fenceSlot();
+        }
+    }
+
+    NV3050RenderPassEncoder &setRenderTarget(const NV3050TextureHandle &rt)
+    {
+        fPass.rtSlot = rt.backing.slot;
+        fPass.width = rt.width;
+        fPass.height = rt.height;
+        fPass.strideBytes = rt.strideBytes;
+        fPass.colorFormat = NV_C797_COLOR_FORMAT_A8R8G8B8;
+        return *this;
+    }
+
+    NV3050RenderPassEncoder &setDepthTarget(const NV3050TextureHandle &zt, bool test, bool write)
+    {
+        fPass.ztSlot = zt.backing.slot;
+        fPass.ztFormat = NV_C797_ZT_FORMAT_ZF32;
+        fPass.depthTestEnable = test ? 1u : 0u;
+        fPass.depthWriteEnable = write ? 1u : 0u;
+        fPass.depthFunc = NV_C797_DEPTH_FUNC_LEQUAL;
+        return *this;
+    }
+
+    NV3050RenderPassEncoder &setBlendAndCull(bool blend, bool cull)
+    {
+        fPass.blendEnable = blend ? 1u : 0u;
+        fPass.cullEnable = cull ? 1u : 0u;
+        return *this;
+    }
+
+    NV3050RenderPassEncoder &setShaders(NVU32 sphSlot, NVU32 vsOffset, NVU32 vsRegs,
+                                        NVU32 psOffset, NVU32 psRegs)
+    {
+        fPass.vsSphSlot = sphSlot; fPass.vsSphOffsetBytes = vsOffset; fPass.vsRegCount = vsRegs;
+        fPass.psSphSlot = sphSlot; fPass.psSphOffsetBytes = psOffset; fPass.psRegCount = psRegs;
+        return *this;
+    }
+
+    NV3050RenderPassEncoder &setConstantBuffers(NVU32 vsCbSlot, NVU32 vsBytes,
+                                                NVU32 psCbSlot, NVU32 psBytes)
+    {
+        fPass.vsCbSlot = vsCbSlot; fPass.vsCbBytes = vsBytes;
+        fPass.psCbSlot = psCbSlot; fPass.psCbBytes = psBytes;
+        return *this;
+    }
+
+    NV3050RenderPassEncoder &setUniformMatrix4x4(const NVU32 mat16FloatBits[16])
+    {
+        fPass.inlineVsDwordCount = 16u;
+        for (NVU32 i = 0u; i < 16u; ++i) fPass.inlineVsDwords[i] = mat16FloatBits[i];
+        return *this;
+    }
+
+    NV3050RenderPassEncoder &setGeometry(NVU32 vbSlot, NVU32 vbStride,
+                                         NVU32 ibSlot, NVU32 indexSizeCode)
+    {
+        fPass.vbSlot = vbSlot; fPass.vbStrideBytes = vbStride;
+        fPass.ibSlot = ibSlot; fPass.indexSizeCode = indexSizeCode;
+        return *this;
+    }
+
+    NVGa107UcStatus drawIndexedAndCommit(NVU32 primitiveOp, NVU32 firstIndex, NVU32 indexCount,
+                                         NVGa107UcSubmitOut *out)
+    {
+        if (!fDev || !fDev->isInitialized() || !out) return NV_GA107_UC_ERR_ARGUMENT;
+        fPass.primitiveOp = primitiveOp;
+        fPass.firstIndex = firstIndex;
+        fPass.indexCount = indexCount;
+        return fDev->client().submitTexturedRenderPass(fPass, out);
+    }
+
+    NVGa107UcStatus presentToIntel(NVU32 rtSlot, NVGspWprU64 frameSeq, NVGa107UcOffloadOut *out)
+    {
+        if (!fDev || !fDev->isInitialized() || !out) return NV_GA107_UC_ERR_ARGUMENT;
+        const NVGa107UcOffloadIn off = {
+            rtSlot, fDev->pushSlot(), 0ull, 0x1000u, fDev->fenceSlot(), 0x100ull, frameSeq, 0u, 0u
+        };
+        return fDev->client().offloadToIntel(off, out);
+    }
+
+private:
+    NV3050MetalDevice *fDev;
+    NVGa107Uc3dTexturedPassIn fPass;
+};
+
+#endif // NV3050_METAL_BRIDGE_HPP

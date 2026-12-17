@@ -847,3 +847,10 @@ add_kext_test(test_nv_ampere_pipeline610 test_nv_ampere_pipeline610.cpp)
 # 610.57.04 Robust-Channel hardware stop/reset recovery and full 18-selector UserClient + SDK.
 add_kext_test(test_nv_ga107_channel_recovery610 test_nv_ga107_channel_recovery610.cpp)
 add_kext_test(test_nv_ga107_user_client_full610 test_nv_ga107_user_client_full610.cpp)
+
+# Deterministic 40-bit GPU VA allocator, shipping IOKit IOUserClient shell, and Metal bridge.
+add_kext_test(test_nv_ga107_gpu_va_allocator610 test_nv_ga107_gpu_va_allocator610.cpp)
+add_kext_test(test_nv_ga107_user_client_shell test_nv_ga107_user_client_shell.cpp)
+target_include_directories(test_nv_ga107_user_client_shell PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/kextshim)
+add_kext_test(test_nv_ga107_metal_bridge test_nv_ga107_metal_bridge.cpp)
+target_include_directories(test_nv_ga107_metal_bridge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../tools)

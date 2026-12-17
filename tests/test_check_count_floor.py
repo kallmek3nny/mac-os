@@ -2098,6 +2098,21 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_user_client_full610 20 checks, 0 failures
     "test_nv_ga107_user_client_full610": 20,
+    # Deterministic 40-bit (<1 TiB) GPU Virtual Address Space allocator with 3 isolated zones,
+    # 64 KiB guard gaps, coalescing, quarantine/unquarantine, and NVOS46 fixed-VA MAP_MEMORY_DMA.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_gpu_va_allocator610 21 checks, 0 failures
+    "test_nv_ga107_gpu_va_allocator610": 21,
+    # Executable host-mock verification of shipping Apple IOKit NVGa107UserClientShell.hpp
+    # (IOExternalMethodArguments, IOLock balance, clientHasPrivilege, clientMemoryForType, idempotent close).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_user_client_shell 20 checks, 0 failures
+    "test_nv_ga107_user_client_shell": 20,
+    # Portable macOS Metal-style GPU Device, TIC/TSC descriptor pool manager, and RenderPassEncoder
+    # (tools/nv3050-metal-bridge.hpp) driven end-to-end over NVGa107Client + 18-selector ABI.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_metal_bridge 20 checks, 0 failures
+    "test_nv_ga107_metal_bridge": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on
