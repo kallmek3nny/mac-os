@@ -1751,6 +1751,49 @@ int main() {
                     writeSub(16u+sub0Sz+sub1Sz,5u,c2Start,c2End,2u);
                     Submission mpSub={0,1,mpCmdID,mpSegID,93,94};
                     assert(planRender(mpSub,*pool,*rplan) && rplan->valid && rplan->drawCount==2u);
+
+                    // Wave 28: Packed 6-lane IOAccelSegmentResourceDescriptorGroup (totalRes=8, groupCount=6):
+                    // Group 4 packs rSurfID (lane 0, ref=32) + rRtID (lane 1, ref=33, flags=0x03 at +74)!
+                    // Group 5 packs rVbID   (lane 0, ref=40) + wA64ID (lane 1, ref=41)!
+                    const U32 pkSegID=addList(4096), pkCmdID=addList(4096);
+                    auto *pks=pool->lists[pkSegID-1].region.cpu, *pkc=pool->lists[pkCmdID-1].region.cpu;
+                    U32 pkcp=0;
+                    auto pktok=[&](std::initializer_list<U32> ws2) { for (U32 v : ws2) { writeU32(pkc,pkcp,v); pkcp+=4; } };
+                    pktok({0x10000u,28u, 0,0,0,0,0});
+                    pktok({0x10003u,32u, 0, 2*8, 3*8, (4u<<3)|0u, 0, 0});          // surf = group 4 lane 0
+                    pktok({0x10004u,48u, 0, 0, 1u, 0,0,0, (4u<<3)|1u, 0,0,0});      // RT = group 4 lane 1 (ref=33!)
+                    pktok({0x10005u,40u, 0u, 2u, (5u<<3)|0u, 0u, 4096u, (5u<<3)|1u, 16u, 4096u}); // VB0=40, VB1=41!
+                    pktok({0x10001u,40u, mbo/4, mbo/4, 1,0,0,0,0,0});
+                    const U32 pkSubSz=24u+6u*88u;
+                    writeU32(pks,0,2u); writeU32(pks,8,1u); writeU32(pks,12,0x80000000u|(16u+pkSubSz));
+                    writeU32(pks,16,3u); writeU32(pks,24,0u); writeU32(pks,28,pkcp);
+                    writeU32(pks,32,8u); writeU32(pks,36,6u); // totalRes=8 != groupCount=6!
+                    auto putLane=[&](U32 grp, U32 lane, U32 id, U32 sz, U32 flg, U32 laneCnt) {
+                        const U32 base=40u+grp*88u;
+                        writeU32(pks,base+lane*4u,id);
+                        writeU32(pks,base+24u+lane*8u,sz);
+                        pks[base+72u+lane*2u]=static_cast<unsigned char>(flg&0xFFu);
+                        pks[base+72u+lane*2u+1u]=static_cast<unsigned char>((flg>>8)&0xFFu);
+                        pks[base+84u]=0xFFu; pks[base+85u]=0xFFu;
+                        pks[base+86u]=static_cast<unsigned char>(laneCnt&0xFFu);
+                        pks[base+87u]=0u;
+                    };
+                    putLane(0,0,b2ID,    pool->buffers[b2ID-1].length,    0x01u,1);
+                    putLane(1,0,wConstID,pool->buffers[wConstID-1].length,0x01u,1);
+                    putLane(2,0,rInstID, pool->buffers[rInstID-1].length, 0x01u,1);
+                    putLane(3,0,rDynID,  pool->buffers[rDynID-1].length,  0x01u,1);
+                    putLane(4,0,rSurfID, pool->buffers[rSurfID-1].length, 0x01u,2);
+                    putLane(4,1,rRtID,   pool->buffers[rRtID-1].length,   0x03u,2);
+                    putLane(5,0,rVbID,   pool->buffers[rVbID-1].length,   0x01u,2);
+                    putLane(5,1,wA64ID,  pool->buffers[wA64ID-1].length,  0x01u,2);
+                    Submission pkSub={0,1,pkCmdID,pkSegID,95,96};
+                    assert(planRender(pkSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u);
+                    assert(rplan->targetID==rRtID &&
+                           rplan->draws[0].hwVbs[0].id==rVbID &&
+                           rplan->draws[0].hwVbs[1].id==wA64ID && rplan->draws[0].hwVbs[1].offset==16u);
+                    // Negative control: out-of-range lane 2 when resource_id_count==2 must reject!
+                    writeU32(pkc,28+32+32,(4u<<3)|2u);
+                    assert(!planRender(pkSub,*pool,*rplan));
                 }
                 // Reject reason telemetry check: unknown token sets rejectReason==3 and rejectDetail==(sz<<16)|tok!
                 pcp=0;

@@ -123,13 +123,14 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     const U32 outerFlags = readWord(header + 12);
     const U32 totalSegBytes = outerFlags & 0x0FFFFFFFu;
     const U32 cmdStart = readWord(header + 24), cmdEnd = readWord(header + 28);
-    const U32 count = readWord(header + 32), count2 = readWord(header + 36);
-    const U32 sub0Bytes = 24u + count * 88u;
+    const U32 totalRes = readWord(header + 32), groupCount = readWord(header + 36);
+    const U32 sub0Bytes = 24u + groupCount * 88u;
     if (seq < 2 || readWord(header + 4) || (nSub != 1u && nSub != 2u) ||
         !(outerFlags >> 31) || totalSegBytes < 40u || totalSegBytes > segBytes ||
         readWord(header + 16) != seq + 1u || readWord(header + 20) ||
         cmdStart > cmdEnd || cmdEnd > cmdReg->bytes || (cmdStart % 4) || (cmdEnd % 4) ||
-        count < 7 || count > MaxResources || count != count2 || 16u + sub0Bytes > totalSegBytes)
+        !groupCount || groupCount > MaxResources || totalRes < 7u ||
+        totalRes < groupCount || totalRes > groupCount * 6u || 16u + sub0Bytes > totalSegBytes)
         return cfail(1u, nSub);
     if (nSub == 1u && 16u + sub0Bytes != totalSegBytes) return cfail(1u, 3u);
     // If CoreImage appends an empty trailing render sub-segment (sub[1]: 0x10000 + 0x10001 only), validate it strictly.
@@ -137,9 +138,10 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
         const U32 sub1Off = 16u + sub0Bytes;
         if (sub1Off + 24u > totalSegBytes) return false;
         const unsigned char *s1 = header + sub1Off;
-        const U32 s1Start = readWord(s1 + 8), s1End = readWord(s1 + 12), s1Cnt = readWord(s1 + 16);
-        if (readWord(s1) != seq + 2u || readWord(s1 + 4) || s1Cnt != 2u || s1Cnt != readWord(s1 + 20) ||
-            sub1Off + 24u + s1Cnt * 88u != totalSegBytes ||
+        const U32 s1Start = readWord(s1 + 8), s1End = readWord(s1 + 12);
+        const U32 s1Total = readWord(s1 + 16), s1Grp = readWord(s1 + 20);
+        if (readWord(s1) != seq + 2u || readWord(s1 + 4) || !s1Grp || s1Total < s1Grp || s1Total > s1Grp * 6u ||
+            sub1Off + 24u + s1Grp * 88u != totalSegBytes ||
             s1Start > s1End || s1End > cmdReg->bytes || (s1End - s1Start) != 68u)
             return false;
         const unsigned char *c1 = cmdReg->cpu + s1Start;
@@ -151,12 +153,13 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     const U32 end = cmdEnd - cmdStart;
     if (end < 92u) return false;
     const unsigned char *cmd = cmdReg->cpu + cmdStart;
+    const unsigned char *entries = header + 40u;
     if (readWord(cmd) != 0x40000u || readWord(cmd + 4) != 28u) return false;
     for (U32 i = 8; i < 28; i += 4) if (readWord(cmd + i)) return false;
 
     U32 dynRef = ~0u, instRef = ~0u, surfRef = ~0u, batchEndDw = 0u;
     bool sawEnd = false;
-    struct TexBindTok { U32 slot, surfOff; };
+    struct TexBindTok { U32 ref, surfOff; };
     TexBindTok texToks[8] = {};
     U32 texTokCount = 0u;
     for (U32 pos = 28u; pos + 8u <= end; ) {
@@ -178,8 +181,8 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                 if (eOff + 16u > pos + sz) return false;
                 const U32 ref    = readWord(cmd + eOff);
                 const U32 btiVal = readWord(cmd + eOff + 12u) >> 16;
-                if ((ref % 8) || ref / 8 >= count) return false;
-                if (texTokCount < 8u) texToks[texTokCount++] = {ref / 8, btiVal};
+                if (!validResRef(entries, groupCount, ref)) return false;
+                if (texTokCount < 8u) texToks[texTokCount++] = {ref, btiVal};
             }
         } else if (tok == 0x40001u && sz == 28u) {
             if (pos + sz != end) return cfail(2u, tok);
@@ -191,18 +194,18 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
         pos += sz;
     }
     if (!sawEnd || dynRef == ~0u || instRef == ~0u ||
-        (dynRef % 8) || dynRef / 8 >= count || (instRef % 8) || instRef / 8 >= count ||
-        (surfRef != ~0u && ((surfRef % 8) || surfRef / 8 >= count)) || !batchEndDw)
+        !validResRef(entries, groupCount, dynRef) || !validResRef(entries, groupCount, instRef) ||
+        (surfRef != ~0u && !validResRef(entries, groupCount, surfRef)) || !batchEndDw)
         return false;
 
-    auto slotID = [&](U32 slot) -> U32 { return readWord(header + 40 + slot * 88); };
-    auto slotAcc = [&](U32 slot) -> U32 { return readWord(header + 40 + slot * 88 + 72); };
+    auto refID  = [&](U32 ref) -> U32 { return resRefID(entries, ref); };
+    auto refAcc = [&](U32 ref) -> U32 { return resRefFlags(entries, ref); };
 
     U32 batchBytes = 0, dynBytes = 0, instBytes = 0, surfBytes = 0;
-    const unsigned char *batch = pool.driverBytesOf(slotID(0), batchBytes);
-    const unsigned char *dyn   = pool.driverBytesOf(slotID(dynRef / 8), dynBytes);
-    const unsigned char *inst  = pool.driverBytesOf(slotID(instRef / 8), instBytes);
-    const unsigned char *surf  = (surfRef != ~0u) ? pool.driverBytesOf(slotID(surfRef / 8), surfBytes) : nullptr;
+    const unsigned char *batch = pool.driverBytesOf(refID(0u), batchBytes);
+    const unsigned char *dyn   = pool.driverBytesOf(refID(dynRef), dynBytes);
+    const unsigned char *inst  = pool.driverBytesOf(refID(instRef), instBytes);
+    const unsigned char *surf  = (surfRef != ~0u) ? pool.driverBytesOf(refID(surfRef), surfBytes) : nullptr;
     if (!batch || !dyn || !inst || U64(batchEndDw + 1) * 4 > batchBytes) return false;
 
     // Locate MEDIA_INTERFACE_DESCRIPTOR_LOAD (0x70020002 or 0x70020004) and GPGPU_WALKER (0x7105000d).
@@ -330,26 +333,30 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
             outNewVa = va;
             return true;
         }
-        for (U32 slot = 1; slot < count; ++slot) {
-            if (slot == dynRef / 8 || slot == instRef / 8 || (surfRef != ~0u && slot == surfRef / 8)) continue;
-            const U32 rid = slotID(slot);
-            const U64 baseVA = pool.vaOf(rid);
-            const bool isUniform = (slot == 1);
-            U32 rlen = 0;
-            if (isUniform) {
-                if (!pool.driverBytesOf(rid, rlen)) continue;
-            } else {
-                rlen = pool.sizeOf(rid);
-                if (!rlen) continue;
+        for (U32 g = 0; g < groupCount; ++g) {
+            const U32 lanes = resGroupLaneCount(entries, g);
+            for (U32 lane = 0; lane < lanes; ++lane) {
+                const U32 ref = (g << 3) | lane;
+                if (ref == 0u || ref == dynRef || ref == instRef || (surfRef != ~0u && ref == surfRef)) continue;
+                const U32 rid = refID(ref);
+                const U64 baseVA = pool.vaOf(rid);
+                const bool isUniform = (ref == 8u);
+                U32 rlen = 0;
+                if (isUniform) {
+                    if (!pool.driverBytesOf(rid, rlen)) continue;
+                } else {
+                    rlen = pool.sizeOf(rid);
+                    if (!rlen) continue;
+                }
+                if (!baseVA || va < baseVA || va >= baseVA + rlen) continue;
+                const U64 delta = va - baseVA;
+                if (isUniform && delta >= ComputePlan::UniformCopyCap) return false;
+                U32 arenaOff = 0;
+                const bool writable = !isUniform && ((refAcc(ref) & 1u) != 0u);
+                if (!mapBinding(rid, rlen, writable, isUniform, arenaOff)) return false;
+                outNewVa = U64(ComputePlan::ArenaDataVA) + arenaOff + delta;
+                return true;
             }
-            if (!baseVA || va < baseVA || va >= baseVA + rlen) continue;
-            const U64 delta = va - baseVA;
-            if (isUniform && delta >= ComputePlan::UniformCopyCap) return false;
-            U32 arenaOff = 0;
-            const bool writable = !isUniform && ((slotAcc(slot) & 1u) != 0u);
-            if (!mapBinding(rid, rlen, writable, isUniform, arenaOff)) return false;
-            outNewVa = U64(ComputePlan::ArenaDataVA) + arenaOff + delta;
-            return true;
         }
         return false; // unknown high VA in CURBE -> refuse cleanly!
     };
@@ -384,7 +391,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
             return fmt == tm.genFormat && w == tm.width && h == tm.height;
         };
         for (U32 ti = 0u; ti < texTokCount; ++ti) {
-            const U32 tid = slotID(texToks[ti].slot);
+            const U32 tid = refID(texToks[ti].ref);
             const ResourceMeta tm = pool.metaOf(tid);
             if (!tid || !tm.transferable ||
                 !tm.width || !tm.height || tm.width > 1920u || tm.height > 1080u ||
@@ -410,7 +417,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
             }
             if (!btiOk) return cfail(7u, (texToks[ti].surfOff << 16) | btCount);
             usedBtiMask |= (1u << bti);
-            const U32 acc = slotAcc(texToks[ti].slot);
+            const U32 acc = refAcc(texToks[ti].ref);
             // Output texture carries a direct BTI hint (>=minTexBti) and lacks bit 5 (0x20, sampled/read-only flag).
             const bool isWriteOut = ((acc & 1u) != 0u) && ((acc & 0x20u) == 0u || !out.texOut.resID) &&
                                     (texToks[ti].surfOff >= minTexBti || !out.texOut.resID);

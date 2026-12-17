@@ -41,6 +41,45 @@ inline float readFloat(const unsigned char *p) {
     return v;
 }
 
+// Apple IOAccelSegmentResourceDescriptorGroup (88 bytes = up to 6 packed resource lanes):
+//   +0x00: uint32_t resource_id[6]
+//   +0x18: uint64_t resource_size[6]
+//   +0x48: uint16_t resource_flags[6]
+//   +0x54: uint16_t next_group (0xFFFF = end of hash bucket chain)
+//   +0x56: uint16_t resource_id_count (1..6; legacy synthetic tests leaving 0 -> 1 lane)
+// Resource references encode (groupIndex << 3) | laneIndex with laneIndex in 0..5.
+inline U32 readU16(const unsigned char *p) {
+    return U32(p[0]) | (U32(p[1]) << 8);
+}
+
+inline U32 resGroupLaneCount(const unsigned char *entries, U32 group) {
+    const U32 raw = readU16(entries + group * 88u + 86u);
+    return (raw >= 1u && raw <= 6u) ? raw : 1u;
+}
+
+inline bool validResRef(const unsigned char *entries, U32 groupCount, U32 ref) {
+    const U32 g = ref >> 3, lane = ref & 7u;
+    if (g >= groupCount || lane >= 6u) return false;
+    const U32 raw = readU16(entries + g * 88u + 86u);
+    if (raw > 6u) return false;
+    const U32 maxLanes = raw ? raw : 1u;
+    return lane < maxLanes;
+}
+
+inline U32 resRefID(const unsigned char *entries, U32 ref) {
+    return readWord(entries + (ref >> 3) * 88u + (ref & 7u) * 4u);
+}
+
+inline U32 resRefSize(const unsigned char *entries, U32 ref) {
+    const U32 off = (ref >> 3) * 88u + 24u + (ref & 7u) * 8u;
+    if (readWord(entries + off + 4u)) return 0u;
+    return readWord(entries + off);
+}
+
+inline U32 resRefFlags(const unsigned char *entries, U32 ref) {
+    return readU16(entries + (ref >> 3) * 88u + 72u + (ref & 7u) * 2u);
+}
+
 inline U32 floatToUnorm8(float v, bool srgb) {
     if (v<=0.0f) return 0u;
     if (v>=1.0f) return 255u;
@@ -177,9 +216,10 @@ inline bool isFiniteFloat(float v) {
 // 25G342 Intel plug-in (0x10000, 0x10005, 0x10003, 0x10004, 0x10001).
 // Rejects any draw pass with custom geometry, extra 3DPRIMITIVEs, or non-RECTLIST topology.
 template<class MetaOf, class DriverOf>
-bool planRenderClear(const unsigned char *header, U32 count, const unsigned char *cmd, U32 end,
+bool planRenderClear(const unsigned char *header, U32 groupCount, const unsigned char *cmd, U32 end,
                      MetaOf metaOf, DriverOf driverOf, BlitPlan &plan) {
-    if (end!=176 || count<7) return false;
+    if (end!=176 || groupCount<2u) return false;
+    const unsigned char *entries=header+40;
     auto word=[&](U32 pos, U32 offset) { return readWord(cmd+pos+offset); };
     // Exact 5-token sequence: 0x10000(28), 0x10005(28), 0x10003(32), 0x10004(48), 0x10001(40).
     if (word(0,0)!=0x10000 || word(0,4)!=28 ||
@@ -192,15 +232,15 @@ bool planRenderClear(const unsigned char *header, U32 count, const unsigned char
     const U32 rtCount=word(88,16), rtRef=word(88,32);
     const U32 drawEndDw=word(136,8), batchEndDw=word(136,12);
     if (vbCount!=1 || vbLen<vbOff || (vbLen-vbOff)!=96u || (vbOff%4) || rtCount!=1 ||
-        (vbRef%8) || vbRef/8>=count || (rtRef%8) || rtRef/8<2 || rtRef/8>=count ||
+        !validResRef(entries,groupCount,vbRef) || !validResRef(entries,groupCount,rtRef) ||
+        rtRef==0u || rtRef==8u ||
         vbBatchDw+7>=drawEndDw || drawEndDw>=batchEndDw) return false;
     // Resolve target linear or TileY texture (access 0x03 = render-target write).
-    const auto *rtEntry=header+40+(rtRef/8)*88;
-    const U32 rtID=readWord(rtEntry), rtAcc=readWord(rtEntry+72);
-    if (!rtID || rtID==readWord(header+40) || rtID==readWord(header+128) || rtAcc!=0x03) return false;
+    const U32 rtID=resRefID(entries,rtRef), rtAcc=resRefFlags(entries,rtRef), rtSz=resRefSize(entries,rtRef);
+    if (!rtID || rtID==resRefID(entries,0u) || rtID==resRefID(entries,8u) || rtAcc!=0x03u) return false;
     const ResourceMeta meta=metaOf(rtID);
     if (!meta.transferable || !meta.width || !meta.height || !supportedLinearFormat(meta.genFormat,meta.bpp) ||
-        meta.length!=readWord(rtEntry+24) || readWord(rtEntry+28) ||
+        !rtSz || meta.length!=rtSz ||
         U64(meta.width)*meta.bpp>meta.pitch) return false;
     if (meta.isTileY) {
         if ((meta.pitch & 127u) || U64((meta.height+31u)&~31u)*meta.pitch>meta.length) return false;
@@ -231,8 +271,7 @@ bool planRenderClear(const unsigned char *header, U32 count, const unsigned char
     }
     if (primCount!=1 || !validPrim) return false;
     // Inspect the 3 RECTLIST clear vertices (3 * 32 bytes = 96 bytes) in the driver VB.
-    const auto *vbEntry=header+40+(vbRef/8)*88;
-    const U32 vbID=readWord(vbEntry);
+    const U32 vbID=resRefID(entries,vbRef);
     U32 vbBytes=0;
     const unsigned char *vb=driverOf(vbID,vbBytes);
     if (!vb || U64(vbOff)+96>vbBytes) return false;
@@ -288,9 +327,10 @@ bool planRenderClear(const unsigned char *header, U32 count, const unsigned char
 // emitted by the 25G342 Intel plug-in when row width exceeds the 2D BLT fast-copy limit
 // (e.g. 1920x1080 BGRA8). Rejects any partial/shader/multi-draw stream.
 template<class MetaOf, class DriverOf>
-bool planBlit3dSurfaceCopy(const unsigned char *header, U32 count, const unsigned char *cmd, U32 end,
+bool planBlit3dSurfaceCopy(const unsigned char *header, U32 groupCount, const unsigned char *cmd, U32 end,
                            MetaOf metaOf, DriverOf driverOf, BlitPlan &plan) {
-    if (end!=184 || count<8) return false;
+    if (end!=184 || groupCount<3u) return false;
+    const unsigned char *entries=header+40;
     auto word=[&](U32 pos, U32 offset) { return readWord(cmd+pos+offset); };
     // Exact 5-token sequence: 0x10000(28), 0x10003(32), 0x30001(56), 0x10005(28), 0x10001(40).
     if (word(0,0)!=0x10000 || word(0,4)!=28 ||
@@ -304,23 +344,21 @@ bool planBlit3dSurfaceCopy(const unsigned char *header, U32 count, const unsigne
     const U32 vbBatchDw=word(116,8), vbCount=word(116,12), vbRef=word(116,16), vbOff=word(116,20), vbLen=word(116,24);
     const U32 drawEndDw=word(144,8), batchEndDw=word(144,12);
     if (vbCount!=1 || vbLen!=96 || (vbOff%4) ||
-        (srcRef%8) || srcRef/8<2 || srcRef/8>=count ||
-        (dstRef%8) || dstRef/8<2 || dstRef/8>=count ||
-        (vbRef%8) || vbRef/8>=count || vbBatchDw+7>=drawEndDw || drawEndDw>=batchEndDw) return false;
-    const auto *srcEntry=header+40+(srcRef/8)*88;
-    const auto *dstEntry=header+40+(dstRef/8)*88;
-    const U32 srcID=readWord(srcEntry), srcAcc=readWord(srcEntry+72);
-    const U32 dstID=readWord(dstEntry), dstAcc=readWord(dstEntry+72);
+        !validResRef(entries,groupCount,srcRef) || srcRef==0u || srcRef==8u ||
+        !validResRef(entries,groupCount,dstRef) || dstRef==0u || dstRef==8u ||
+        !validResRef(entries,groupCount,vbRef) || vbBatchDw+7>=drawEndDw || drawEndDw>=batchEndDw) return false;
+    const U32 srcID=resRefID(entries,srcRef), srcAcc=resRefFlags(entries,srcRef), srcSz=resRefSize(entries,srcRef);
+    const U32 dstID=resRefID(entries,dstRef), dstAcc=resRefFlags(entries,dstRef), dstSz=resRefSize(entries,dstRef);
     if (!srcID || !dstID || srcID==dstID ||
-        srcID==readWord(header+40) || srcID==readWord(header+128) ||
-        dstID==readWord(header+40) || dstID==readWord(header+128) ||
+        srcID==resRefID(entries,0u) || srcID==resRefID(entries,8u) ||
+        dstID==resRefID(entries,0u) || dstID==resRefID(entries,8u) ||
         (srcAcc!=0x04 && srcAcc!=0x05) || dstAcc!=0x05) return false;
     const ResourceMeta srcMeta=metaOf(srcID), dstMeta=metaOf(dstID);
     if (!srcMeta.transferable || !dstMeta.transferable ||
         !srcMeta.width || !srcMeta.height || srcMeta.width!=dstMeta.width || srcMeta.height!=dstMeta.height ||
         srcMeta.bpp!=dstMeta.bpp || srcMeta.genFormat!=dstMeta.genFormat ||
-        srcMeta.length!=readWord(srcEntry+24) || readWord(srcEntry+28) ||
-        dstMeta.length!=readWord(dstEntry+24) || readWord(dstEntry+28)) return false;
+        !srcSz || srcMeta.length!=srcSz ||
+        !dstSz || dstMeta.length!=dstSz) return false;
     const U64 rowBytes=U64(srcMeta.width)*srcMeta.bpp;
     const U64 total=rowBytes*srcMeta.height;
     if (!rowBytes || (rowBytes%4) || rowBytes>srcMeta.pitch || rowBytes>dstMeta.pitch ||
@@ -354,9 +392,8 @@ bool planBlit3dSurfaceCopy(const unsigned char *header, U32 count, const unsigne
     }
     if (!hasRectlist || primCount!=1 || !validPrim) return false;
     // Validate 3-vertex fullscreen RECTLIST copy geometry in VB (allowing 4x RGBA32 coalesced width).
-    const auto *vbEntry=header+40+(vbRef/8)*88;
     U32 vbBytes=0;
-    const unsigned char *vb=driverOf(readWord(vbEntry),vbBytes);
+    const unsigned char *vb=driverOf(resRefID(entries,vbRef),vbBytes);
     if (!vb || U64(vbOff)+96>vbBytes) return false;
     const unsigned char *v=vb+vbOff;
     const float h=float(srcMeta.height);
@@ -408,21 +445,23 @@ bool planBlitsEx(const void *list, U64 listBytes, const void *commands,
     const U64 segBytes=listBytes-segOff;
     if (segBytes<40) return false;
     const U32 seq=readWord(header);
-    const U32 cmdStart=readWord(header+24), cmdEnd=readWord(header+28), count=readWord(header+32);
+    const U32 cmdStart=readWord(header+24), cmdEnd=readWord(header+28);
+    const U32 totalRes=readWord(header+32), groupCount=readWord(header+36);
     if (seq<2 || (seq&1) || readWord(header+4) || readWord(header+8)!=1 ||
         readWord(header+16)!=seq+1 || readWord(header+20) ||
         cmdStart>cmdEnd || cmdEnd>commandBytes || (cmdStart%4) || (cmdEnd%4) ||
-        count<1 || count>MaxResources || count!=readWord(header+36) ||
-        40+count*88>segBytes || readWord(header+12)!=(0x80000000u|(40+count*88))) return false;
+        !groupCount || groupCount>MaxResources || totalRes<groupCount || totalRes>groupCount*6u ||
+        40+groupCount*88>segBytes || readWord(header+12)!=(0x80000000u|(40+groupCount*88))) return false;
     const U32 end=cmdEnd-cmdStart;
     if (end>BlitPlan::MaxCommands) return false;
     const auto *cmd=rawCmd+cmdStart;
+    const auto *entries=header+40;
     // Empty command buffer commit (e.g. QuartzCore/AppKit fence-only submit: rc>=1, end==0).
     if (!end) {
         plan.isNoOp=true;
         return true;
     }
-    if (count<2 || end<68) return false;
+    if (totalRes<2 || end<68) return false;
     // Empty synchronizeResource: command buffer (0x10000 + 0x10001 only, zero vendor batch).
     if (end==68 && readWord(cmd)==0x10000 && readWord(cmd+4)==28 &&
         readWord(cmd+28)==0x10001 && readWord(cmd+32)==40 &&
@@ -435,19 +474,18 @@ bool planBlitsEx(const void *list, U64 listBytes, const void *commands,
     }
     // Check for verified pure MTLLoadActionClear render pass or 0x30001 3D full-surface copy.
     if (end==176 && readWord(cmd+28)==0x10005)
-        return planRenderClear(header,count,cmd,end,metaOf,driverOf,plan);
+        return planRenderClear(header,groupCount,cmd,end,metaOf,driverOf,plan);
     if (end==184 && readWord(cmd+28)==0x10003 && readWord(cmd+60)==0x30001)
-        return planBlit3dSurfaceCopy(header,count,cmd,end,metaOf,driverOf,plan);
-    if (count<3) return false;
+        return planBlit3dSurfaceCopy(header,groupCount,cmd,end,metaOf,driverOf,plan);
+    if (totalRes<3) return false;
     auto resolveResource=[&](U32 ref, bool write, bool allowTileY, U32 &outID, ResourceMeta &outMeta) {
-        if (ref%8 || ref/8<2 || ref/8>=count) return false;
-        const auto *entry=header+40+(ref/8)*88;
-        const U32 id=readWord(entry), access=readWord(entry+72);
-        if (!id || id==readWord(header+40) || id==readWord(header+128) ||
+        if (!validResRef(entries,groupCount,ref) || ref==0u || ref==8u) return false;
+        const U32 id=resRefID(entries,ref), access=resRefFlags(entries,ref), rsz=resRefSize(entries,ref);
+        if (!id || id==resRefID(entries,0u) || id==resRefID(entries,8u) ||
             (access!=0x15 && (write || access!=0x14))) return false;
         const ResourceMeta meta=metaOf(id);
         if (!meta.transferable || (!allowTileY && meta.isTileY) || !meta.length ||
-            meta.length!=readWord(entry+24) || readWord(entry+28))
+            !rsz || meta.length!=rsz)
             return false;
         outID=id;
         outMeta=meta;
