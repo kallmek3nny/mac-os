@@ -1840,6 +1840,46 @@ int main() {
                     assert(planRender(inhSub,*pool,*rplan) && rplan->valid && rplan->drawCount==2u);
                     assert(rplan->draws[1].topology==5u && rplan->draws[1].vertexCount==4u &&
                            rplan->draws[1].targetID==rRtID && rplan->draws[1].isHwVertexFetch);
+
+                    // Wave 30: Pooled >192B clear VB resolved via 3DSTATE_VERTEX_BUFFERS VA + 16B-stride depth-only clear!
+                    const U32 dClrVbID=addBuf(4096,true,false,false,0,0,0,0,0);
+                    auto *dcv=pool->buffers[dClrVbID-1].map.buf.data()+Page;
+                    const U64 dcvVa=pool->vaOf(dClrVbID);
+                    // Put a 16B-stride depth-only clear RECTLIST (cz=0.5f) at offset 256 in dClrVbID (no 0x10005 needed!)
+                    auto putF=[&](U32 off, float val) { U32 b=0; std::memcpy(&b,&val,4); writeU32(dcv,off,b); };
+                    putF(256+0, 64.0f); putF(256+4, 32.0f); putF(256+8, 0.5f); putF(256+12, 1.0f);
+                    putF(256+16, 0.0f); putF(256+20, 32.0f); putF(256+24, 0.5f); putF(256+28, 1.0f);
+                    putF(256+32, 0.0f); putF(256+36,  0.0f); putF(256+40, 0.5f); putF(256+44, 1.0f);
+                    U32 dcbo=0;
+                    auto dcemit=[&](std::initializer_list<U32> ws2) { for (U32 v : ws2) { writeU32(ib2,dcbo,v); dcbo+=4; } };
+                    const U64 clrVa=dcvVa+256u;
+                    dcemit({0x78080003u, (0u<<26)|16u, U32(clrVa&0xffffffffu), U32(clrVa>>32), 48u});
+                    dcemit({0x78100007u, 0u,0,0,0,0, 0,0u,0}); // vsEn=0
+                    dcemit({0x784b0000u, 0x0fu});             // RECTLIST
+                    dcemit({0x7b000008u, 0u, 3u, 0u, 1u, 0u, 0u, 0,0,0}); // depth-only clear!
+                    dcemit({0x78100007u, 0x00u, 0,0,0,0, 0,1u,0}); // vsEn=1
+                    dcemit({0x7820000au, 0x40u, 0,0,0,0, 1u,(4u<<16), 0,0,0,0});
+                    dcemit({0x784b0000u, 4u});
+                    dcemit({0x7b000008u, 0u, 3u, 0u, 1u, 0u, 0u, 0,0,0});
+                    dcemit({0x05000000u});
+                    const U32 dcRes[8]={inhBatchID,dClrVbID,rInstID,rDynID,rSurfID,rRtID,rVbID,wA64ID};
+                    const U32 dcSubSz=24u+8u*88u;
+                    U32 dccp=0;
+                    auto dctok=[&](std::initializer_list<U32> ws2) { for (U32 v : ws2) { writeU32(inhC,dccp,v); dccp+=4; } };
+                    dctok({0x10000u,28u, 0,0,0,0,0});
+                    dctok({0x10003u,32u, 0, 2*8, 3*8, 4*8, 0, 0});
+                    dctok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0,0,0});
+                    dctok({0x10001u,40u, dcbo/4, dcbo/4, 1,0,0,0,0,0});
+                    writeU32(inhS,0,2u); writeU32(inhS,8,1u); writeU32(inhS,12,0x80000000u|(16u+dcSubSz));
+                    writeU32(inhS,16,3u); writeU32(inhS,24,0u); writeU32(inhS,28,dccp);
+                    writeU32(inhS,32,8u); writeU32(inhS,36,8u);
+                    for (U32 k=0;k<8u;++k) {
+                        writeU32(inhS,40+k*88,dcRes[k]);
+                        writeU32(inhS,40+k*88+24,pool->buffers[dcRes[k]-1].length);
+                        writeU32(inhS,40+k*88+72,(k==5) ? 0x03u : 0x01u);
+                    }
+                    assert(planRender(inhSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u);
+                    assert(!rplan->draws[0].doClear && rplan->draws[0].clearDepthBits==0x3f000000u);
                 }
                 // Reject reason telemetry check: unknown token sets rejectReason==3 and rejectDetail==(sz<<16)|tok!
                 pcp=0;

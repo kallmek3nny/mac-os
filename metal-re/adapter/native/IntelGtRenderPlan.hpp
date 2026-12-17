@@ -398,6 +398,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
     __builtin_memset(curVsConst, 0, sizeof(out.parseVsConst));
     __builtin_memset(curPsConst, 0, sizeof(out.parsePsConst));
     U32 curVbStride = 0u, curIbFormat = 0u;
+    U64 curVbVa0 = 0ull;
     auto *curVbStrides = out.parseVbStrides;
     auto *curVbPatchSlot = out.parseVbPatchSlot; // stores resolved resource IDs so VBs persist across sub-segments!
     auto *curVbPatchOff = out.parseVbPatchOff;
@@ -703,7 +704,11 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     const U32 vbdw0 = readWord(batch + o + (1u + bi * 4u) * 4u);
                     const U32 vbi = (vbdw0 >> 26) & 0x1Fu;
                     curVbStrides[vbi] = vbdw0 & 0xFFFu;
-                    if (bi == 0u) curVbStride = vbdw0 & 0xFFFu;
+                    if (bi == 0u) {
+                        curVbStride = vbdw0 & 0xFFFu;
+                        curVbVa0 = U64(readWord(batch + o + (1u + bi * 4u + 1u) * 4u)) |
+                                   (U64(readWord(batch + o + (1u + bi * 4u + 2u) * 4u)) << 32);
+                    }
                     for (U32 pi = hwVbPatchCount; pi > 0u; --pi) {
                         const auto &vp = hwVbPatches[pi - 1u];
                         const bool isClearBuf = (vp.len >= vp.off && ((vp.len - vp.off) == 96u || (vp.len - vp.off) == 192u));
@@ -809,40 +814,89 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                 if (!resolveRt(drawDw, rtID, rtMeta)) return false;
 
                 if (!vsEn && flags == 0u && topo == 0x0fu && vCount == 3u) {
+                    const float w = float(rtMeta.width), h = float(rtMeta.height);
+                    auto tryClearVerts = [&](const unsigned char *v, U32 avail) -> bool {
+                        if (curVbStride != 16u && avail >= 96u) {
+                            const float x0 = readFloat(v + 64), y0 = readFloat(v + 68);
+                            const float x1 = readFloat(v + 0),  y1 = readFloat(v + 4);
+                            const float cz = readFloat(v + 8);
+                            if (x0 >= 0.0f && y0 >= 0.0f && x1 > x0 && y1 > y0 && x1 <= w && y1 <= h &&
+                                cz >= 0.0f && cz <= 1.0f) {
+                                const float expPos[3][4] = {{x1, y1, cz, 1.0f}, {x0, y1, cz, 1.0f}, {x0, y0, cz, 1.0f}};
+                                bool posOk = true;
+                                for (U32 vi = 0; vi < 3u && posOk; ++vi)
+                                    for (U32 c = 0; c < 4u; ++c)
+                                        if (readFloat(v + vi * 32u + c * 4u) != expPos[vi][c]) posOk = false;
+                                const float r = readFloat(v + 16), g = readFloat(v + 20), bl = readFloat(v + 24), a = readFloat(v + 28);
+                                if (posOk && isFiniteFloat(r) && isFiniteFloat(g) && isFiniteFloat(bl) && isFiniteFloat(a)) {
+                                    pendingClear = true;
+                                    pendingClearRtID = rtID;
+                                    // Stage 4 GPU clear always expects linear BGRA8 (or exact linear f32 RGBA) and lets
+                                    // Tiger Lake's RT hardware perform RGBA swizzle / sRGB encoding / FP16 conversion.
+                                    pendingClearBgra = packClearPixel(r, g, bl, a, GenFmtBGRA8Unorm);
+                                    pendingClearRgbaBits[0] = readWord(v + 16);
+                                    pendingClearRgbaBits[1] = readWord(v + 20);
+                                    pendingClearRgbaBits[2] = readWord(v + 24);
+                                    pendingClearRgbaBits[3] = readWord(v + 28);
+                                    pendingClearDepthBits = readWord(v + 8);
+                                    return true;
+                                }
+                            }
+                        }
+                        if (avail >= 48u) {
+                            // Depth/stencil-only 16B-stride clear RECTLIST (x, y, cz, 1.0f) — preserve color target!
+                            const float x0 = readFloat(v + 32), y0 = readFloat(v + 36);
+                            const float x1 = readFloat(v + 0),  y1 = readFloat(v + 4);
+                            const float cz = readFloat(v + 8);
+                            if (x0 >= 0.0f && y0 >= 0.0f && x1 > x0 && y1 > y0 && x1 <= w && y1 <= h &&
+                                cz >= 0.0f && cz <= 1.0f) {
+                                const float expPos[3][4] = {{x1, y1, cz, 1.0f}, {x0, y1, cz, 1.0f}, {x0, y0, cz, 1.0f}};
+                                bool posOk = true;
+                                for (U32 vi = 0; vi < 3u && posOk; ++vi)
+                                    for (U32 c = 0; c < 4u; ++c)
+                                        if (readFloat(v + vi * 16u + c * 4u) != expPos[vi][c]) posOk = false;
+                                if (posOk) {
+                                    curClearDepthBits = readWord(v + 8);
+                                    return true;
+                                }
+                            }
+                        }
+                        return false;
+                    };
+                    const U32 vStride = (curVbStride == 16u) ? 16u : 32u;
                     bool foundClear = false;
-                    for (U32 ci = clearVbCount; ci > 0u; --ci) {
+                    for (U32 ci = clearVbCount; ci > 0u && !foundClear; --ci) {
                         const auto &cv = clearVbs[ci - 1];
                         if (cv.batchDw > drawDw) continue;
                         U32 vbBytes = 0;
                         const unsigned char *vb = pool.driverBytesOf(slotID(cv.slot), vbBytes);
-                        if (!vb || U64(cv.off) + 96u > vbBytes) return fail(11u, 1u);
-                        const unsigned char *v = vb + cv.off;
-                        const float w = float(rtMeta.width), h = float(rtMeta.height);
-                        const float x0 = readFloat(v + 64), y0 = readFloat(v + 68);
-                        const float x1 = readFloat(v + 0),  y1 = readFloat(v + 4);
-                        const float cz = readFloat(v + 8);
-                        if (!(x0 >= 0.0f && y0 >= 0.0f && x1 > x0 && y1 > y0 && x1 <= w && y1 <= h &&
-                              cz >= 0.0f && cz <= 1.0f)) return fail(11u, 2u);
-                        const float expPos[3][4] = {{x1, y1, cz, 1.0f}, {x0, y1, cz, 1.0f}, {x0, y0, cz, 1.0f}};
-                        for (U32 vi = 0; vi < 3u; ++vi)
-                            for (U32 c = 0; c < 4u; ++c)
-                                if (readFloat(v + vi * 32u + c * 4u) != expPos[vi][c]) return fail(11u, 3u);
-                        const float r = readFloat(v + 16), g = readFloat(v + 20), bl = readFloat(v + 24), a = readFloat(v + 28);
-                        if (!isFiniteFloat(r) || !isFiniteFloat(g) || !isFiniteFloat(bl) || !isFiniteFloat(a)) return fail(11u, 4u);
-                        pendingClear = true;
-                        pendingClearRtID = rtID;
-                        // Stage 4 GPU clear always expects linear BGRA8 (or exact linear f32 RGBA) and lets
-                        // Tiger Lake's RT hardware perform RGBA swizzle / sRGB encoding / FP16 conversion.
-                        pendingClearBgra = packClearPixel(r, g, bl, a, GenFmtBGRA8Unorm);
-                        pendingClearRgbaBits[0] = readWord(v + 16);
-                        pendingClearRgbaBits[1] = readWord(v + 20);
-                        pendingClearRgbaBits[2] = readWord(v + 24);
-                        pendingClearRgbaBits[3] = readWord(v + 28);
-                        pendingClearDepthBits = readWord(v + 8);
-                        foundClear = true;
-                        break;
+                        const U64 off = U64(cv.off) + U64(vStart) * vStride;
+                        if (vb && off < vbBytes && tryClearVerts(vb + off, U32(vbBytes - off))) foundClear = true;
                     }
-                    if (!foundClear) return fail(11u, 5u);
+                    for (U32 vi = hwVbPatchCount; vi > 0u && !foundClear; --vi) {
+                        const auto &vp = hwVbPatches[vi - 1];
+                        if (vp.batchDw > drawDw) continue;
+                        U32 vbBytes = 0;
+                        const unsigned char *vb = pool.driverBytesOf(slotID(vp.slot), vbBytes);
+                        const U64 off = U64(vp.off) + U64(vStart) * vStride;
+                        if (vb && off < vbBytes && tryClearVerts(vb + off, U32(vbBytes - off))) foundClear = true;
+                    }
+                    if (!foundClear && curVbVa0 >= ScratchVA + Page && curVbVa0 < ScratchVA + PoolBytes) {
+                        for (U32 g = 0; g < groupCount && !foundClear; ++g) {
+                            const U32 lanes = resGroupLaneCount(entries, g);
+                            for (U32 lane = 0; lane < lanes && !foundClear; ++lane) {
+                                const U32 id = slotID((g << 3) | lane);
+                                const U64 bva = pool.vaOf(id);
+                                U32 vbBytes = 0;
+                                const unsigned char *vb = pool.driverBytesOf(id, vbBytes);
+                                if (bva && vb && curVbVa0 >= bva) {
+                                    const U64 off = (curVbVa0 - bva) + U64(vStart) * vStride;
+                                    if (off < vbBytes && tryClearVerts(vb + off, U32(vbBytes - off))) foundClear = true;
+                                }
+                            }
+                        }
+                    }
+                    if (!foundClear) return fail(11u, (curVbStride << 16) | (hwVbPatchCount & 0xFFu) | ((vStart & 0xFFu) << 8));
                 } else if (vsEn && (psSimd8 || psSimd16) && vCount <= 65520u && topo >= 1u && topo <= 6u) {
                     if (out.drawCount >= RenderPlan::MaxDraws) return fail(13u, out.drawCount);
                     U32 instID = curInstID, dynID = curDynID, surfID = curSurfID;
