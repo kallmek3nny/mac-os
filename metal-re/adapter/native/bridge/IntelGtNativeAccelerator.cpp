@@ -279,6 +279,10 @@ bool IntelGtNativeAccelerator::start(IOService *provider) {
     setProperty("IOGLBundleName", "AppleIntelICLGraphicsGLDriver");
     setProperty("IOVARendererID", 17301632u, 32);
     setProperty("VRAM,totalMB", 1536u, 32);
+    // CoreDisplay::get_acceleration_flags() reads AccelCaps via IORegistryEntryGetProperty:
+    // bit 0 (0x1) -> 0x100 (required by update_gl_acceleration for hardware display compositing),
+    // bit 1 (0x2) -> 2D, bit 3 (0x8) -> 0x400 (Metal/DisplayPipe).
+    setProperty("AccelCaps", 0x0000000bu, 32);
     setProperty("IOClass", "IntelGtNativeAccelerator");
     if (OSDictionary *dpCaps = OSDictionary::withCapacity(2)) {
         dpCaps->setObject("DisplayPipeSupported", kOSBooleanTrue);

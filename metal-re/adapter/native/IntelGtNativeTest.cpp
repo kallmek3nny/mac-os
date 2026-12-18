@@ -529,6 +529,7 @@ bool IntelGtNativeTest::start(IOService *provider) {
     trace=getRegistryEntryID()<<24;
     online=true;
     setProperty("IntelGtNativeTestABI",1u,32);
+    setProperty("AccelCaps",0x0000000bu,32);
     setProperty("NativeBackendID",driver->getRegistryEntryID(),64);
     setProperty("NativeTranslatorConnected",kOSBooleanFalse);
 #ifndef IGGT_NATIVE_HOST_TEST

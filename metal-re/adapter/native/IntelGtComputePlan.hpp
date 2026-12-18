@@ -547,48 +547,39 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
             }
             U32 bti = 0u, effFmt = tm.genFormat;
             bool btiOk = false;
-            // Step 1 (Wave 40+45, binary-verified from 0x40004 eOff+12 >> 16):
-            // high16 encodes ssOff >> 4 (0 -> 0x00, 4 -> 0x40, 8 -> 0x80).
-            // Apple zero-fills BTI[0..K-1] for A64 buffers and places texture(0) (ssOff=0) at BTI[K]
-            // immediately before the first non-zero BTI entry (or at maxBti-1 if single texture);
-            // therefore for targetSsOff==0 scan backwards from (firstNonZero ? firstNonZero : maxBti)-1!
-            if (targetSsOff == 0u) {
-                U32 firstNZ = 0u;
-                for (U32 c = 0u; c < maxBti; ++c) {
-                    if (btOff + c * 4u + 4u <= surfBytes && readWord(surf + btOff + c * 4u) != 0u) {
-                        firstNZ = c;
-                        break;
+            // Step 1 (Wave 40+45+46, binary-verified from 0x40004 eOff+12 >> 16):
+            // high16 encodes ssOff >> 4 (0 -> 0x00, 4 -> 0x40, 8 -> 0x80, 0x80 -> 0x800).
+            // Apple fills BTI[0..K-1] for A64 buffers with the chunk's base ssOff (0 on CB#1,
+            // or a non-zero base like 0x40/0x800 on reused command queues) and places texture(0)
+            // at BTI[K] — the LAST slot of the contiguous run of entries equal to targetSsOff.
+            // Scan the first contiguous run matching targetSsOff and pick the highest unused BTI!
+            if ((targetSsOff & 63u) == 0u && targetSsOff + 64u <= surfBytes) {
+                const U32 dw0 = readWord(surf + targetSsOff + 0u);
+                const U32 st = dw0 >> 29;
+                const U32 ssFmt = (dw0 >> 18) & 0x1FFu;
+                if ((st == 1u || st == 0u) && isComputeTexFormatSupported(ssFmt, tm.bpp)) {
+                    const U32 scanLim = (targetSsOff == 0u) ? maxBti : (btCount ? maxBti : 8u);
+                    bool foundRun = false;
+                    U32 runStart = 0u, runEnd = 0u;
+                    for (U32 c = 0u; c < scanLim; ++c) {
+                        if (btOff + c * 4u + 4u > surfBytes) break;
+                        const U32 ssOff = readWord(surf + btOff + c * 4u);
+                        if (ssOff == targetSsOff) {
+                            if (!foundRun) { runStart = c; foundRun = true; }
+                            runEnd = c;
+                        } else if (foundRun) {
+                            break;
+                        }
                     }
-                }
-                const U32 startCand = firstNZ ? (firstNZ - 1u) : (maxBti ? (maxBti - 1u) : 0u);
-                for (U32 step = 0u; step <= startCand; ++step) {
-                    const U32 cand = startCand - step;
-                    if ((usedBtiMask & (1u << cand)) || btOff + cand * 4u + 4u > surfBytes) continue;
-                    const U32 ssOff = readWord(surf + btOff + cand * 4u);
-                    if (ssOff != 0u || 64u > surfBytes) continue;
-                    const U32 dw0 = readWord(surf + 0u);
-                    const U32 st = dw0 >> 29;
-                    const U32 ssFmt = (dw0 >> 18) & 0x1FFu;
-                    if ((st == 1u || st == 0u) && isComputeTexFormatSupported(ssFmt, tm.bpp)) {
-                        bti = cand;
-                        effFmt = ssFmt;
-                        btiOk = true;
-                        break;
-                    }
-                }
-            } else {
-                for (U32 cand = 0u; cand < 8u; ++cand) {
-                    if ((usedBtiMask & (1u << cand)) || btOff + cand * 4u + 4u > surfBytes) continue;
-                    const U32 ssOff = readWord(surf + btOff + cand * 4u);
-                    if (ssOff != targetSsOff || (ssOff & 63u) || ssOff + 64u > surfBytes) continue;
-                    const U32 dw0 = readWord(surf + ssOff + 0u);
-                    const U32 st = dw0 >> 29;
-                    const U32 ssFmt = (dw0 >> 18) & 0x1FFu;
-                    if ((st == 1u || st == 0u) && isComputeTexFormatSupported(ssFmt, tm.bpp)) {
-                        bti = cand;
-                        effFmt = ssFmt;
-                        btiOk = true;
-                        break;
+                    if (foundRun) {
+                        for (U32 step = 0u; step <= (runEnd - runStart); ++step) {
+                            const U32 cand = runEnd - step;
+                            if (usedBtiMask & (1u << cand)) continue;
+                            bti = cand;
+                            effFmt = ssFmt;
+                            btiOk = true;
+                            break;
+                        }
                     }
                 }
             }

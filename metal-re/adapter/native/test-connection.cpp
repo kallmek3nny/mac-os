@@ -1428,6 +1428,29 @@ int main() {
                 assert(planCompute(tSub,*pool,*cplan) && cplan->valid && cplan->useRawIndirect &&
                        cplan->texIn.resID==tIn1ID && cplan->texIn.bti==1u &&
                        cplan->texOut.resID==tOutID && cplan->texOut.bti==2u);
+
+                // Wave 46: Reused-queue non-zero chunk base ssOff=0x800 (BTI=[0x800, 0x800, 0x840], btCount=3)
+                // and single-texture ssOff=0x40 (BTI=[0x40, 0x40], btCount=2) resolve to BTI[1] (NOT BTI[0])!
+                writeU32(tSurf,0x800u+0u,(1u<<29)|(GenFmtBGRA8Unorm<<18)|(1u<<16)|(1u<<14));
+                writeU32(tSurf,0x800u+8u,(63u<<16)|63u);
+                writeU32(tSurf,0x840u+0u,(1u<<29)|(GenFmtBGRA8Unorm<<18)|(1u<<16)|(1u<<14));
+                writeU32(tSurf,0x840u+8u,(63u<<16)|63u);
+                writeU32(tSurf,0x100+0*4,0x800u); writeU32(tSurf,0x100+1*4,0x800u); writeU32(tSurf,0x100+2*4,0x840u);
+                writeU32(tc,64+32+0*32+12,(0x80u<<16)|0u);
+                writeU32(tc,64+32+1*32+12,(0x84u<<16)|2u);
+                assert(planCompute(tSub,*pool,*cplan) && cplan->valid && cplan->useRawIndirect &&
+                       cplan->texIn.resID==tIn1ID && cplan->texIn.bti==1u &&
+                       cplan->texOut.resID==tOutID && cplan->texOut.bti==2u);
+
+                // Single-texture write-only kernel with buffer(0) at BTI[0]=0x40 + texture(0) at BTI[1]=0x40 (btCount=2)
+                writeU32(ciDyn,0x20c0+16u,0x100u|2u);
+                writeU32(tSurf,0x100+0*4,0x40u); writeU32(tSurf,0x100+1*4,0x40u);
+                writeU32(tc,68,56u); writeU32(tc,64+16,1u);
+                writeU32(tc,64+32+0*32,9*8); writeU32(tc,64+32+0*32+4,0u); writeU32(tc,64+32+0*32+12,(4u<<16)|2u);
+                writeU32(tc,120,0x40001u); writeU32(tc,124,28u); writeU32(tc,120+12,40u);
+                writeU32(ts,28,28u+36u+56u+28u);
+                assert(planCompute(tSub,*pool,*cplan) && cplan->valid && cplan->useRawIndirect &&
+                       cplan->texOut.resID==tOutID && cplan->texOut.bti==1u && cplan->texIn.resID==0u);
                 writeU32(ciDyn,0x20c0+16u,origBt);
                 writeU32(ciBatch,24+16u,origW4);
                 writeU32(ciBatch,24+40u,origGy);

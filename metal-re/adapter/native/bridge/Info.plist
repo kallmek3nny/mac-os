@@ -30,6 +30,7 @@
             <key>IOGLBundleName</key><string>AppleIntelICLGraphicsGLDriver</string>
             <key>IOVARendererID</key><integer>17301632</integer>
             <key>VRAM,totalMB</key><integer>1536</integer>
+            <key>AccelCaps</key><integer>11</integer>
             <key>IOPropertyMatch</key>
             <dict>
                 <key>IntelGtNativeTestABI</key><integer>1</integer>
