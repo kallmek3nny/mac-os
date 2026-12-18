@@ -1092,10 +1092,35 @@ static void testGen11Translate() {
             assert(w57Out.find("cmp (4|M4) (ne)f0.1 null:ud")!=std::string::npos);
             assert(w57Out.find("shl (4|M0) r122.0<1>:ud r20.1<8;4,2>:ud 29:uw")!=std::string::npos);
             assert(w57Out.find("mul (4|M0) r122.0<1>:ud r42.0<8;4,2>:uw r44.1<8;4,2>:uw")!=std::string::npos);
-            // Negative controls: removed Gen11 dp4/pln/line & unhandled 64-bit ordered cmp (lt) must fail closed!
-            assert(!translateGen11ToGen12Asm("L0:\ndp4 (8|M0) r20.0<1>:f r22.0<8;8,1>:f r24.0<8;8,1>:f\n(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n",curbe,16,1,1,w57Out,false,nullptr,nullptr,8u,true));
+            // Negative controls: removed Gen11 pln/line, unsupported dp4 (1|M0), & unhandled 64-bit ordered cmp (lt) must fail closed!
+            assert(!translateGen11ToGen12Asm("L0:\ndp4 (1|M0) r20.0<1>:f r22.0<0;1,0>:f r24.0<0;1,0>:f\n(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n",curbe,16,1,1,w57Out,false,nullptr,nullptr,8u,true));
             assert(!translateGen11ToGen12Asm("L0:\npln (8|M0) r20.0<1>:f r22.0<0;1,0>:f r24.0<8;8,1>:f\n(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n",curbe,16,1,1,w57Out,false,nullptr,nullptr,8u,true));
             assert(!translateGen11ToGen12Asm("L0:\n(W) cmp (1|M0) (lt)f0.0 null:uq r4.0<0;1,0>:uq 0:uq\n(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n",curbe,16,1,1,w57Out,false,nullptr,nullptr,8u,true));
+
+            // Wave 60: 64-bit immediate mov, 64-bit subtraction (add rD:uq rA:uq -rB:uq via subb {AccWrEn}),
+            // and full dp2/dp3/dp4/dph (.sat) lowering in both Compute & 3D Render!
+            const char *w60Snip =
+                "L0:\n"
+                "(W) mov (1|M0) r10.0<1>:uq 0x123456789ABCDEF0:uq\n"
+                "(W) mov (8|M0) r12.0<1>:q -1:q\n"
+                "(W) add (1|M0) r16.0<1>:uq r10.0<0;1,0>:uq -r4.0<0;1,0>:uq\n"
+                "(W) add (8|M0) r18.0<1>:uq r12.0<4;4,1>:uq -r20.0<4;4,1>:uq\n"
+                "dp2 (8|M0) r24.0<1>:f r26.0<8;8,1>:f r28.0<0;4,1>:f\n"
+                "dp3.sat (8|M0) r30.0<1>:f r26.0<8;8,1>:f -r28.0<8;8,1>:f\n"
+                "dp4 (8|M0) r32.0<1>:f r26.0<8;8,1>:f r28.0<8;8,1>:f\n"
+                "dph (4|M0) r34.0<1>:f r26.0<4;4,1>:f r28.0<4;4,1>:f\n"
+                "(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n";
+            std::string w60Out;
+            assert(translateGen11ToGen12Asm(w60Snip,curbe,16,1,1,w60Out,false,nullptr,nullptr,8u,true));
+            assert(w60Out.find(":uq")==std::string::npos && w60Out.find(":q")==std::string::npos);
+            assert(w60Out.find("dp2")==std::string::npos && w60Out.find("dp3")==std::string::npos &&
+                   w60Out.find("dp4")==std::string::npos && w60Out.find("dph")==std::string::npos);
+            assert(w60Out.find("mov (1|M0) r10.0<1>:ud 0x9abcdef0:ud")!=std::string::npos &&
+                   w60Out.find("mov (1|M0) r10.1<1>:ud 0x12345678:ud")!=std::string::npos);
+            assert(w60Out.find("subb (1|M0) r16.0<1>:ud r10.0<0;1,0>:ud r4.0<0;1,0>:ud {AccWrEn}")!=std::string::npos);
+            assert(w60Out.find("subb (4|M4) r19.0<2>:ud r13.0<8;4,2>:ud r21.0<8;4,2>:ud {AccWrEn}")!=std::string::npos);
+            assert(w60Out.find("add.sat (4|M4) r30.4<1>:f")!=std::string::npos);
+            assert(w60Out.find("mov (1|M0) r122.3<1>:f r28.3<0;1,0>:f")!=std::string::npos);
         }
     }
 
