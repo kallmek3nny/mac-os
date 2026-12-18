@@ -2366,6 +2366,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_iokit_v3_end_to_end 20 checks, 0 failures
     "test_nv_ga107_iokit_v3_end_to_end": 20,
+    # GA107 GR global SM order (9240 B off-stack multi-element RPC), GR context save buffer size,
+    # live resident GR0 channel forensics, Falcon/RISC-V DMEM heap usage & engine arch discovery.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_gr_ctx_flcn610 20 checks, 0 failures
+    "test_nv_ga107_gr_ctx_flcn610": 20,
+    # Ampere 0xC797 16-viewport clip boxes & FPU-free IEEE-754 [minZ, maxZ] depth clamping,
+    # back-face stencil ref/masks, stencil clear value, lossless stencil compression & ZBC mask.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ampere_viewport_stencil610 20 checks, 0 failures
+    "test_nv_ampere_viewport_stencil610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

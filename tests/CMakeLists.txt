@@ -960,3 +960,7 @@ add_kext_test(test_nv_ga107_iokit_boot_orchestrator610 test_nv_ga107_iokit_boot_
 # Vertical host-mock Apple IOKit 32-selector ABI v3 + orchestrator + userspace SDK + Metal 3 bridge E2E suite.
 add_kext_test(test_nv_ga107_iokit_v3_end_to_end test_nv_ga107_iokit_v3_end_to_end.cpp)
 target_include_directories(test_nv_ga107_iokit_v3_end_to_end PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/kextshim ${CMAKE_CURRENT_SOURCE_DIR}/../tools)
+
+# GA107 GR global SM order/ctx size/resident channel + FLCN DMEM/arch and Ampere 0xC797 viewport clip/depth + back-stencil/ZBC.
+add_kext_test(test_nv_ga107_gr_ctx_flcn610 test_nv_ga107_gr_ctx_flcn610.cpp)
+add_kext_test(test_nv_ampere_viewport_stencil610 test_nv_ampere_viewport_stencil610.cpp)
