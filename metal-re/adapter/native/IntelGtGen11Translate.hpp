@@ -380,17 +380,124 @@ inline bool lowerSharedQOp(const std::string &prefix, const std::string &op,
     };
 
     GenReg d, s0, s1;
-    // 0. 64-bit equality/zero compare: cmp (eq|ne|ze|nz)fX.Y null:q/:uq rS0:q/:uq (0 | rS1:q/:uq)
+    // 0. 64-bit equality/zero AND ordered compare:
+    //    cmp (eq|ne|ze|nz|lt|le|gt|ge)fX.Y null:q/:uq rS0:q/:uq (rS1:q/:uq | imm64)
     if (op == "cmp" && ops.size() == 3 && !flagMod.empty() &&
         (ops[0] == "null:q" || ops[0] == "null:uq") &&
-        (flagMod.rfind("(eq)", 0) == 0 || flagMod.rfind("(ne)", 0) == 0 ||
-         flagMod.rfind("(ze)", 0) == 0 || flagMod.rfind("(nz)", 0) == 0) &&
         parseGenReg(ops[1], s0) && (s0.type == "q" || s0.type == "uq")) {
+        const size_t rp = flagMod.find(')');
+        if (rp == std::string::npos || rp < 2u) return false;
+        const std::string cmpOp = flagMod.substr(1, rp - 1);
+        const std::string fReg = trimWs(flagMod.substr(rp + 1));
+        const bool isEqOp = (cmpOp == "eq" || cmpOp == "ne" || cmpOp == "ze" || cmpOp == "nz");
+        const bool isOrdOp = (cmpOp == "lt" || cmpOp == "le" || cmpOp == "gt" || cmpOp == "ge");
+        if (!isEqOp && !isOrdOp) return false;
+        if (fReg.size() < 4 || fReg[0] != 'f' || fReg[2] != '.') return false;
         if (w == 2u) return false;
-        long long immCmp = 0;
-        const bool cmpZero = (!parseGenReg(ops[2], s1) && parseImmInt(ops[2], immCmp) && immCmp == 0);
-        const bool cmpReg  = (!cmpZero && parseGenReg(ops[2], s1) && (s1.type == "q" || s1.type == "uq"));
-        if (!cmpZero && !cmpReg) return false;
+        U64 immBits = 0ull;
+        const bool cmpReg = parseGenReg(ops[2], s1) && (s1.type == "q" || s1.type == "uq");
+        const bool cmpImm = (!cmpReg && parseImmU64(ops[2], immBits));
+        if (!cmpReg && !cmpImm) return false;
+        const bool cmpZero = (cmpImm && immBits == 0ull);
+        const U32 loImm = static_cast<U32>(immBits & 0xFFFFFFFFull);
+        const U32 hiImm = static_cast<U32>(immBits >> 32);
+        const bool isSigned = (s0.type == "q" || ops[0] == "null:q");
+        const char *hiTy = isSigned ? "d" : "ud";
+        auto fmtImmHi = [&]() -> std::string {
+            char b[32];
+            if (isSigned) std::snprintf(b, sizeof(b), "%d:d", static_cast<int>(hiImm));
+            else std::snprintf(b, sizeof(b), "0x%x:ud", hiImm);
+            return b;
+        };
+        auto fmtImmLo = [&]() -> std::string {
+            char b[32];
+            std::snprintf(b, sizeof(b), "0x%x:ud", loImm);
+            return b;
+        };
+
+        if (isOrdOp) {
+            if (!prefix.empty() && prefix != "(W) ") return false;
+            const std::string predF = (prefix == "(W) ") ? ("(W&" + fReg + ") ") : ("(" + fReg + ") ");
+            const U32 hiLessVal = (cmpOp == "lt" || cmpOp == "le") ? 1u : 0u;
+            const U32 hiGreaterVal = 1u - hiLessVal;
+            if (isScalar) {
+                if (s0.sub < 0 || s0.sub >= 4 || (cmpReg && (s1.sub < 0 || s1.sub >= 4))) return false;
+                const std::string aLo = "r" + std::to_string(s0.reg) + "." + std::to_string(s0.sub * 2) + "<0;1,0>:ud";
+                const std::string bLo = cmpReg
+                    ? ("r" + std::to_string(s1.reg) + "." + std::to_string(s1.sub * 2) + "<0;1,0>:ud")
+                    : fmtImmLo();
+                if (!preserveHi) {
+                    std::snprintf(lineBuf, sizeof(lineBuf),
+                                  "%scmp (1|M0) %snull:ud %s %s\n",
+                                  prefix.c_str(), flagMod.c_str(), aLo.c_str(), bLo.c_str());
+                    oss << lineBuf;
+                    return true;
+                }
+                const U32 sc = pickFreeGrfBlock(usedReg, 1u, prefScratch, avoidLo, avoidHi);
+                if (!sc) return false;
+                const std::string aHi = "r" + std::to_string(s0.reg) + "." + std::to_string(s0.sub * 2 + 1) + "<0;1,0>:" + hiTy;
+                const std::string bHi = cmpReg
+                    ? ("r" + std::to_string(s1.reg) + "." + std::to_string(s1.sub * 2 + 1) + "<0;1,0>:" + hiTy)
+                    : fmtImmHi();
+                std::snprintf(lineBuf, sizeof(lineBuf),
+                              "%smov (1|M0) r%u.0<1>:ud 0:ud\n"
+                              "%scmp (1|M0) (%s)%s null:ud %s %s\n"
+                              "%smov (1|M0) r%u.0<1>:ud 1:ud\n"
+                              "%scmp (1|M0) (lt)%s null:%s %s %s\n"
+                              "%smov (1|M0) r%u.0<1>:ud %u:ud\n"
+                              "%scmp (1|M0) (gt)%s null:%s %s %s\n"
+                              "%smov (1|M0) r%u.0<1>:ud %u:ud\n"
+                              "%scmp (1|M0) (ne)%s null:ud r%u.0<0;1,0>:ud 0:ud\n",
+                              prefix.c_str(), sc,
+                              prefix.c_str(), cmpOp.c_str(), fReg.c_str(), aLo.c_str(), bLo.c_str(),
+                              predF.c_str(), sc,
+                              prefix.c_str(), fReg.c_str(), hiTy, aHi.c_str(), bHi.c_str(),
+                              predF.c_str(), sc, hiLessVal,
+                              prefix.c_str(), fReg.c_str(), hiTy, aHi.c_str(), bHi.c_str(),
+                              predF.c_str(), sc, hiGreaterVal,
+                              prefix.c_str(), fReg.c_str(), sc);
+                oss << lineBuf;
+                return true;
+            }
+            const bool s0Vec = qIsVec(s0, ops[1]), s0Bc = qIsBc(s0, ops[1]);
+            const bool s1Vec = cmpReg && qIsVec(s1, ops[2]), s1Bc = cmpReg && qIsBc(s1, ops[2]);
+            if ((!s0Vec && !s0Bc) || (cmpReg && !s1Vec && !s1Bc)) return false;
+            const U32 sc = preserveHi ? pickFreeGrfBlock(usedReg, 1u, prefScratch, avoidLo, avoidHi) : 0u;
+            if (preserveHi && !sc) return false;
+            for (U32 c = 0u; c < nChunks; ++c) {
+                const U32 cm = mOff + c * 4u;
+                const std::string aLo = qChunkOp(s0, s0Vec, false, c, "ud");
+                const std::string bLo = cmpReg ? qChunkOp(s1, s1Vec, false, c, "ud") : fmtImmLo();
+                if (!preserveHi) {
+                    std::snprintf(lineBuf, sizeof(lineBuf),
+                                  "%scmp (4|M%u) %snull:ud %s %s\n",
+                                  prefix.c_str(), cm, flagMod.c_str(), aLo.c_str(), bLo.c_str());
+                } else {
+                    const std::string aHi = qChunkOp(s0, s0Vec, true, c, hiTy);
+                    const std::string bHi = cmpReg ? qChunkOp(s1, s1Vec, true, c, hiTy) : fmtImmHi();
+                    std::snprintf(lineBuf, sizeof(lineBuf),
+                                  "%smov (4|M%u) r%u.0<1>:ud 0:ud\n"
+                                  "%scmp (4|M%u) (%s)%s null:ud %s %s\n"
+                                  "%smov (4|M%u) r%u.0<1>:ud 1:ud\n"
+                                  "%scmp (4|M%u) (lt)%s null:%s %s %s\n"
+                                  "%smov (4|M%u) r%u.0<1>:ud %u:ud\n"
+                                  "%scmp (4|M%u) (gt)%s null:%s %s %s\n"
+                                  "%smov (4|M%u) r%u.0<1>:ud %u:ud\n"
+                                  "%scmp (4|M%u) (ne)%s null:ud r%u.0<4;4,1>:ud 0:ud\n",
+                                  prefix.c_str(), cm, sc,
+                                  prefix.c_str(), cm, cmpOp.c_str(), fReg.c_str(), aLo.c_str(), bLo.c_str(),
+                                  predF.c_str(), cm, sc,
+                                  prefix.c_str(), cm, fReg.c_str(), hiTy, aHi.c_str(), bHi.c_str(),
+                                  predF.c_str(), cm, sc, hiLessVal,
+                                  prefix.c_str(), cm, fReg.c_str(), hiTy, aHi.c_str(), bHi.c_str(),
+                                  predF.c_str(), cm, sc, hiGreaterVal,
+                                  prefix.c_str(), cm, fReg.c_str(), sc);
+                }
+                oss << lineBuf;
+            }
+            return true;
+        }
+
         if (isScalar) {
             if (s0.sub < 0 || s0.sub >= 4 || (cmpReg && (s1.sub < 0 || s1.sub >= 4))) return false;
             if (!preserveHi) {
@@ -399,9 +506,12 @@ inline bool lowerSharedQOp(const std::string &prefix, const std::string &op,
                                   "%scmp (1|M0) %snull:ud r%d.%d<0;1,0>:ud 0:ud\n",
                                   prefix.c_str(), flagMod.c_str(), s0.reg, s0.sub * 2);
                 } else {
+                    const std::string bLo = cmpReg
+                        ? ("r" + std::to_string(s1.reg) + "." + std::to_string(s1.sub * 2) + "<0;1,0>:ud")
+                        : fmtImmLo();
                     std::snprintf(lineBuf, sizeof(lineBuf),
-                                  "%scmp (1|M0) %snull:ud r%d.%d<0;1,0>:ud r%d.%d<0;1,0>:ud\n",
-                                  prefix.c_str(), flagMod.c_str(), s0.reg, s0.sub * 2, s1.reg, s1.sub * 2);
+                                  "%scmp (1|M0) %snull:ud r%d.%d<0;1,0>:ud %s\n",
+                                  prefix.c_str(), flagMod.c_str(), s0.reg, s0.sub * 2, bLo.c_str());
                 }
                 oss << lineBuf;
                 return true;
@@ -415,13 +525,21 @@ inline bool lowerSharedQOp(const std::string &prefix, const std::string &op,
                               prefix.c_str(), sc, s0.reg, s0.sub * 2, s0.reg, s0.sub * 2 + 1,
                               prefix.c_str(), flagMod.c_str(), sc);
             } else {
+                const std::string bLo = cmpReg
+                    ? ("r" + std::to_string(s1.reg) + "." + std::to_string(s1.sub * 2) + "<0;1,0>:ud")
+                    : fmtImmLo();
+                char bHiBuf[32];
+                std::snprintf(bHiBuf, sizeof(bHiBuf), "0x%x:ud", hiImm);
+                const std::string bHi = cmpReg
+                    ? ("r" + std::to_string(s1.reg) + "." + std::to_string(s1.sub * 2 + 1) + "<0;1,0>:ud")
+                    : std::string(bHiBuf);
                 std::snprintf(lineBuf, sizeof(lineBuf),
-                              "%sxor (1|M0) r%u.0<1>:ud r%d.%d<0;1,0>:ud r%d.%d<0;1,0>:ud\n"
-                              "%sxor (1|M0) r%u.1<1>:ud r%d.%d<0;1,0>:ud r%d.%d<0;1,0>:ud\n"
+                              "%sxor (1|M0) r%u.0<1>:ud r%d.%d<0;1,0>:ud %s\n"
+                              "%sxor (1|M0) r%u.1<1>:ud r%d.%d<0;1,0>:ud %s\n"
                               "%sor (1|M0) r%u.0<1>:ud r%u.0<0;1,0>:ud r%u.1<0;1,0>:ud\n"
                               "%scmp (1|M0) %snull:ud r%u.0<0;1,0>:ud 0:ud\n",
-                              prefix.c_str(), sc, s0.reg, s0.sub * 2, s1.reg, s1.sub * 2,
-                              prefix.c_str(), sc, s0.reg, s0.sub * 2 + 1, s1.reg, s1.sub * 2 + 1,
+                              prefix.c_str(), sc, s0.reg, s0.sub * 2, bLo.c_str(),
+                              prefix.c_str(), sc, s0.reg, s0.sub * 2 + 1, bHi.c_str(),
                               prefix.c_str(), sc, sc, sc,
                               prefix.c_str(), flagMod.c_str(), sc);
             }
@@ -431,9 +549,11 @@ inline bool lowerSharedQOp(const std::string &prefix, const std::string &op,
         const bool s0Vec = qIsVec(s0, ops[1]), s0Bc = qIsBc(s0, ops[1]);
         const bool s1Vec = cmpReg && qIsVec(s1, ops[2]), s1Bc = cmpReg && qIsBc(s1, ops[2]);
         if ((!s0Vec && !s0Bc) || (cmpReg && !s1Vec && !s1Bc)) return false;
-        const U32 needSc = preserveHi ? (cmpReg ? 2u : 1u) : 0u;
+        const U32 needSc = preserveHi ? (cmpZero ? 1u : 2u) : 0u;
         const U32 sc = needSc ? pickFreeGrfBlock(usedReg, needSc, prefScratch, avoidLo, avoidHi) : 0u;
         if (needSc && !sc) return false;
+        char bHiImmBuf[32];
+        std::snprintf(bHiImmBuf, sizeof(bHiImmBuf), "0x%x:ud", hiImm);
         for (U32 c = 0u; c < nChunks; ++c) {
             const U32 cm = mOff + c * 4u;
             const std::string aLo = qChunkOp(s0, s0Vec, false, c, "ud");
@@ -443,7 +563,7 @@ inline bool lowerSharedQOp(const std::string &prefix, const std::string &op,
                                   "%scmp (4|M%u) %snull:ud %s 0:ud\n",
                                   prefix.c_str(), cm, flagMod.c_str(), aLo.c_str());
                 } else {
-                    const std::string bLo = qChunkOp(s1, s1Vec, false, c, "ud");
+                    const std::string bLo = cmpReg ? qChunkOp(s1, s1Vec, false, c, "ud") : fmtImmLo();
                     std::snprintf(lineBuf, sizeof(lineBuf),
                                   "%scmp (4|M%u) %snull:ud %s %s\n",
                                   prefix.c_str(), cm, flagMod.c_str(), aLo.c_str(), bLo.c_str());
@@ -457,8 +577,8 @@ inline bool lowerSharedQOp(const std::string &prefix, const std::string &op,
                               prefix.c_str(), cm, flagMod.c_str(), sc);
             } else {
                 const std::string aHi = qChunkOp(s0, s0Vec, true, c, "ud");
-                const std::string bLo = qChunkOp(s1, s1Vec, false, c, "ud");
-                const std::string bHi = qChunkOp(s1, s1Vec, true, c, "ud");
+                const std::string bLo = cmpReg ? qChunkOp(s1, s1Vec, false, c, "ud") : fmtImmLo();
+                const std::string bHi = cmpReg ? qChunkOp(s1, s1Vec, true, c, "ud") : std::string(bHiImmBuf);
                 std::snprintf(lineBuf, sizeof(lineBuf),
                               "%sxor (4|M%u) r%u.0<1>:ud %s %s\n"
                               "%sxor (4|M%u) r%u.0<1>:ud %s %s\n"

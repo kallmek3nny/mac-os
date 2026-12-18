@@ -76,14 +76,22 @@ OSDefineMetaClassAndStructors(IntelGtAGDCControl, AppleGraphicsDeviceControl)
 IOService *IntelGtAGDCControl::findBootFramebuffer() {
     if (!fLock) return nullptr;
     IOLockLock(fLock);
-    if (fBootFb && !fBootFb->isInactive()) {
+    // Permanently cache only once IntelGtPanel has attached; if we currently hold a fallback
+    // IONDRVFramebuffer (e.g. from early boot before IntelGtPanel started), re-scan so AGDC
+    // immediately upgrades to IntelGtPanel as soon as it attaches on IGPU@2.
+    if (fBootFb && !fBootFb->isInactive() && fBootFb->metaCast("IntelGtPanel")) {
         IOService *res = fBootFb;
         IOLockUnlock(fLock);
         return res;
     }
-    OSSafeReleaseNULL(fBootFb);
+    IOService *oldFb = nullptr;
+    if (fBootFb && fBootFb->isInactive()) {
+        oldFb = fBootFb;
+        fBootFb = nullptr;
+    }
     IOService *pci = fPciDevice;
     IOLockUnlock(fLock);
+    OSSafeReleaseNULL(oldFb);
     if (!pci || pci->isInactive()) return nullptr;
     IOService *found = nullptr;
     IOService *fallback = nullptr;
@@ -106,14 +114,25 @@ IOService *IntelGtAGDCControl::findBootFramebuffer() {
     }
     it->release();
     if (!found) return nullptr;
+    IOService *replaced = nullptr;
+    bool changed = false;
     IOLockLock(fLock);
-    if (!fBootFb) {
+    if (fBootFb != found) {
+        replaced = fBootFb;
         fBootFb = found;
         found = nullptr;
+        changed = true;
     }
     IOService *res = fBootFb;
+    const uint64_t fbId = res ? res->getRegistryEntryID() : 0ull;
+    const bool isPanel = (res && res->metaCast("IntelGtPanel") != nullptr);
     IOLockUnlock(fLock);
+    OSSafeReleaseNULL(replaced);
     OSSafeReleaseNULL(found);
+    if (changed) {
+        setProperty("IntelGtAGDCBootFbID", fbId, 64);
+        setProperty("IntelGtAGDCBootFbIsPanel", isPanel);
+    }
     return res;
 }
 
