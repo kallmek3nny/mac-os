@@ -684,12 +684,12 @@ template<class Mapping> struct Storage {
     }
     bool readTileYRect(U32 id, U64 baseOff, U32 tyPitch, U32 srcByteX, U32 srcY,
                        void *dst, U32 dstPitch, U32 rowBytes, U32 rows,
-                       unsigned char *scratch, U32 scratchCap) const {
+                       unsigned char *scratch, U32 scratchCap, bool allowRaw=false) const {
         if (!rowBytes || !rows) return true;
         if (!id || id>bufferCount || !dst || !tyPitch || (tyPitch & 127u) || (baseOff & 4095u) ||
             dstPitch<rowBytes || srcByteX>tyPitch || rowBytes>tyPitch-srcByteX) return false;
         const auto &b=buffers[id-1];
-        if (!b.transferable || !b.map.region.cpu) return false;
+        if ((!b.transferable && !(allowRaw && b.isDriverBuffer)) || !b.map.region.cpu) return false;
         const U32 endY=srcY+rows;
         if (endY<srcY) return false;
         const U32 alignedEndY=(endY+31u)&~31u;
@@ -728,7 +728,7 @@ template<class Mapping> struct Storage {
             for (U32 tOff=0;tOff<usedTiles;tOff+=maxTiles) {
                 const U32 cnt=(usedTiles-tOff<maxTiles) ? (usedTiles-tOff) : maxTiles;
                 const U32 txBase=txFirst+tOff;
-                if (!readData(id,bandBase+U64(txBase)*4096u,scratch,cnt*4096u)) return false;
+                if (!readData(id,bandBase+U64(txBase)*4096u,scratch,cnt*4096u,allowRaw)) return false;
                 for (U32 y=yStart;y<yEnd;++y) {
                     const U32 inTileRow=y&31u;
                     unsigned char *dstRow=out+U64(y-srcY)*dstPitch;
@@ -802,7 +802,7 @@ template<class Mapping> struct Storage {
                 const U32 txBase=txFirst+tOff;
                 const bool partialX=((txBase<<7)<dstByteX || ((txBase+cnt)<<7)>endByteX);
                 const U64 chunkOff=bandBase+U64(txBase)*4096u;
-                if ((partialY || partialX) && !readData(id,chunkOff,scratch,cnt*4096u)) return false;
+                if ((partialY || partialX) && !readData(id,chunkOff,scratch,cnt*4096u,allowRaw)) return false;
                 for (U32 y=yStart;y<yEnd;++y) {
                     const U32 inTileRow=y&31u;
                     const unsigned char *srcRow=in+U64(y-dstY)*srcPitch;
@@ -823,7 +823,7 @@ template<class Mapping> struct Storage {
                         }
                     }
                 }
-                if (!writeData(id,chunkOff,scratch,cnt*4096u)) return false;
+                if (!writeData(id,chunkOff,scratch,cnt*4096u,allowRaw)) return false;
             }
         }
         return true;

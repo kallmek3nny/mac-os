@@ -128,10 +128,10 @@ bool executeTransferIO(const Transfer &op, const Storage<Mapping> &pool,
     if (!anyTileY && (rows==1 || (dstPitch==rowBytes && (!hasSrc || srcPitch==rowBytes)))) {
         for (U64 off=0;off<total;) {
             const U32 chunk=(total-off>BlitPlan::MaxBytes) ? U32(BlitPlan::MaxBytes) : U32(total-off);
-            if (hasSrc && !pool.readData(op.src.id,U64(op.src.offset)+off,data,chunk)) return false;
+            if (hasSrc && !pool.readData(op.src.id,U64(op.src.offset)+off,data,chunk,op.srcIsHeapBacking)) return false;
             if (!dispatchChunk(chunk)) return false;
             const U32 padded=(chunk+LaneBytes-1u)&~(LaneBytes-1u);
-            if (!pool.writeData(op.dst.id,U64(op.dst.offset)+off,data+((padded+63u)&~63u),chunk)) return false;
+            if (!pool.writeData(op.dst.id,U64(op.dst.offset)+off,data+((padded+63u)&~63u),chunk,op.dstIsHeapBacking)) return false;
             off+=chunk;
         }
         return true;
@@ -145,9 +145,9 @@ bool executeTransferIO(const Transfer &op, const Storage<Mapping> &pool,
         if (hasSrc) {
             const bool rdOk=op.srcIsTileY
                 ? pool.readTileYRect(op.src.id,op.src.offset,srcPitch,op.srcTileX,op.srcTileY+y,
-                                     data,rowBytes,rowBytes,batchRows,scratch,scratchCap)
+                                     data,rowBytes,rowBytes,batchRows,scratch,scratchCap,op.srcIsHeapBacking)
                 : pool.readRows(op.src.id,U64(op.src.offset)+U64(y)*srcPitch,srcPitch,
-                                data,rowBytes,rowBytes,batchRows);
+                                data,rowBytes,rowBytes,batchRows,op.srcIsHeapBacking);
             if (!rdOk) return false;
         }
         if (!dispatchChunk(batchBytes)) return false;
@@ -155,9 +155,9 @@ bool executeTransferIO(const Transfer &op, const Storage<Mapping> &pool,
         const unsigned char *out=data+((padded+63u)&~63u);
         const bool wrOk=op.dstIsTileY
             ? pool.writeTileYRect(op.dst.id,op.dst.offset,dstPitch,op.dstTileX,op.dstTileY+y,
-                                  out,rowBytes,rowBytes,batchRows,scratch,scratchCap)
+                                  out,rowBytes,rowBytes,batchRows,scratch,scratchCap,op.dstIsHeapBacking)
             : pool.writeRows(op.dst.id,U64(op.dst.offset)+U64(y)*dstPitch,dstPitch,
-                             out,rowBytes,rowBytes,batchRows);
+                             out,rowBytes,rowBytes,batchRows,op.dstIsHeapBacking);
         if (!wrOk) return false;
         y+=batchRows;
     }

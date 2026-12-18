@@ -450,6 +450,107 @@ static void testTransfers() {
         assert(packUniformClearDword(1.0f,0.0f,0.0f,1.0f,0x3F800000u,0,0,0x3F800000u,GenFmtRG16Unorm,fDw) && fDw==0x0000FFFFu);
         assert(packUniformClearDword(1.0f,0.0f,0.0f,1.0f,0x3F800000u,0,0,0x3F800000u,GenFmtR16Float,fDw) && fDw==0x3C003C00u);
         assert(packUniformClearDword(1.0f,-0.5f,0.0f,1.0f,0x3F800000u,0xBF000000u,0,0x3F800000u,GenFmtRG16Float,fDw) && fDw==0xB8003C00u);
+
+        // Wave 64: MTLHeap-backed blits (0x30001 same-heap disjoint TileY->TileY + opType=1 heap buf->heap tex,
+        // 0x30002 fill + 0x30003 copy on MTLHeap DriverStorage buffers, and planRenderClear on MTLHeap RT with rtAcc=0x23)!
+        {
+            U32 hSsh[64]={};
+            // SSH@0x00: 32x32 BGRA8 TileY pitch=128 off=0x0000 (4096 bytes)
+            hSsh[0]=(1u<<29)|(GenFmtBGRA8Unorm<<18)|(3u<<12);
+            hSsh[2]=(31u<<16)|31u; hSsh[3]=127u; hSsh[8]=0x0000u;
+            // SSH@0x40: 32x32 BGRA8 TileY pitch=128 off=0x4000 (4096 bytes)
+            hSsh[16+0]=(1u<<29)|(GenFmtBGRA8Unorm<<18)|(3u<<12);
+            hSsh[16+2]=(31u<<16)|31u; hSsh[16+3]=127u; hSsh[16+8]=0x4000u;
+            // SSH@0x80: linear buffer pitch=128 off=0x8000 (for opType=1 buf->tex)
+            hSsh[32+3]=127u; hSsh[32+8]=0x8000u;
+            float hVb[24]={
+                32.0f,32.0f,1.0f,1.0f, 0.0f,0.0f,32.0f,32.0f,
+                 0.0f,32.0f,0.0f,1.0f, 0.0f,0.0f, 0.0f,32.0f,
+                 0.0f, 0.0f,0.0f,0.0f, 0.0f,0.0f, 0.0f, 0.0f,
+            };
+            unsigned char heapBacking[65536]={};
+            auto metaNone=[](U32)->ResourceMeta { return {}; };
+            auto drvHeap=[&](U32 id, U32 &len)->const unsigned char * {
+                if (id==11) { len=sizeof(batchBuf); return reinterpret_cast<const unsigned char *>(batchBuf); }
+                if (id==12) { len=sizeof(hVb); return reinterpret_cast<const unsigned char *>(hVb); }
+                if (id==13) { len=sizeof(hSsh); return reinterpret_cast<const unsigned char *>(hSsh); }
+                if (id==40) { len=sizeof(heapBacking); return heapBacking; }
+                len=0; return nullptr;
+            };
+            U32 hList[10+8*22]={2,0,1,0x80000000u|(40+8*88),3,0,0,184,8,8};
+            hList[10+0*22]=11; hList[10+1*22]=12;
+            hList[10+2*22]=14; hList[10+3*22]=13; hList[10+4*22]=15; // inst=14, ssh=13, dyn=15
+            hList[10+6*22]=40; hList[10+6*22+6]=65536u; hList[10+6*22+18]=0x05; // same MTLHeap id=40!
+            U32 hCmd[46]={
+                0x10000,28,0,0,0,0,0,
+                0x10003,32,5,16,32,24,40,0, // instRef=16(id14), dynRef=32(id15), sshRef=24(id13)
+                0x30001,56,8,24,0,0,0,0, 48,48,0x00,0x40,0,0x30000,
+                0x10005,28,10,1,8,0,96,
+                0x10001,40,51,60,1,0,0,0,0,0
+            };
+            // Same-heap disjoint TileY->TileY copy (0x0000 -> 0x4000) succeeds!
+            assert(planBlitsEx(hList,sizeof(hList),hCmd,sizeof(hCmd),metaNone,drvHeap,plan) &&
+                   plan.count==1u && plan.ops[0].src.id==40u && plan.ops[0].dst.id==40u &&
+                   plan.ops[0].src.offset==0x0000u && plan.ops[0].dst.offset==0x4000u &&
+                   plan.ops[0].srcIsTileY && plan.ops[0].dstIsTileY &&
+                   plan.ops[0].srcIsHeapBacking && plan.ops[0].dstIsHeapBacking);
+            // Negative control: overlapping offsets on same MTLHeap (0x0000 vs 0x0000) MUST refuse!
+            hSsh[16+8]=0x0000u;
+            assert(!planBlitsEx(hList,sizeof(hList),hCmd,sizeof(hCmd),metaNone,drvHeap,plan));
+            hSsh[16+8]=0x4000u;
+            // Negative control: binding state heap (ssh=13, slot 3) as src MUST refuse!
+            hCmd[23]=24u;
+            assert(!planBlitsEx(hList,sizeof(hList),hCmd,sizeof(hCmd),metaNone,drvHeap,plan));
+            hCmd[23]=48u;
+            // opType=1: MTLHeap linear buffer (@0x8000) -> MTLHeap TileY tex (@0x4000) on same heap!
+            hCmd[25]=0x80u; hCmd[26]=0x40u; hCmd[28]=0x10000u;
+            assert(planBlitsEx(hList,sizeof(hList),hCmd,sizeof(hCmd),metaNone,drvHeap,plan) &&
+                   plan.count==1u && !plan.ops[0].srcIsTileY && plan.ops[0].dstIsTileY &&
+                   plan.ops[0].src.offset==0x8000u && plan.ops[0].dst.offset==0x4000u &&
+                   plan.ops[0].srcIsHeapBacking && plan.ops[0].dstIsHeapBacking);
+            // 0x30002 fill + 0x30003 linear copy on MTLHeap DriverStorage buffer (id=40)!
+            U32 hbList[10+4*22]={2,0,1,0x80000000u|(40+4*88),3,0,0,228,4,4};
+            hbList[10+0*22]=11; hbList[10+1*22]=12;
+            hbList[10+2*22]=40; hbList[10+2*22+6]=65536u; hbList[10+2*22+18]=0x15;
+            U32 hbCmd[]={
+                0x10000,28,0,0,0,0,0,
+                0x30002,48,0,16,0xAA55CC33u,16384,0,4,0,0,64,1,
+                0x30003,112,0,0,0,0,0,0,16,16,0,256,2,256,1024,256,2,256,GenFmtR8Uint,0x10000,
+                0,0,0,0,0,0,256,1,
+                0x10001,40,0,56,1,0,0,0,0,0
+            };
+            assert(planBlitsEx(hbList,sizeof(hbList),hbCmd,sizeof(hbCmd),metaNone,drvHeap,plan) &&
+                   plan.count==2u && plan.ops[0].dstIsHeapBacking &&
+                   plan.ops[1].srcIsHeapBacking && plan.ops[1].dstIsHeapBacking &&
+                   plan.ops[1].dst.offset==1024u);
+            // planRenderClear (176B) targeting MTLHeap TileY RT @0x4000 with rtAcc=0x23!
+            float clrVb[24]={
+                32.0f,32.0f,0.0f,1.0f, 1.0f,0.0f,0.0f,1.0f,
+                 0.0f,32.0f,0.0f,1.0f, 1.0f,0.0f,0.0f,1.0f,
+                 0.0f, 0.0f,0.0f,1.0f, 1.0f,0.0f,0.0f,1.0f,
+            };
+            auto drvClr=[&](U32 id, U32 &len)->const unsigned char * {
+                if (id==11) { len=sizeof(batchBuf); return reinterpret_cast<const unsigned char *>(batchBuf); }
+                if (id==12) { len=sizeof(clrVb); return reinterpret_cast<const unsigned char *>(clrVb); }
+                if (id==13) { len=sizeof(hSsh); return reinterpret_cast<const unsigned char *>(hSsh); }
+                if (id==40) { len=sizeof(heapBacking); return heapBacking; }
+                len=0; return nullptr;
+            };
+            U32 hcList[10+8*22]={2,0,1,0x80000000u|(40+8*88),3,0,0,176,8,8};
+            hcList[10+0*22]=11; hcList[10+1*22]=12;
+            hcList[10+2*22]=14; hcList[10+3*22]=13; hcList[10+4*22]=15;
+            hcList[10+6*22]=40; hcList[10+6*22+6]=65536u; hcList[10+6*22+18]=0x23u;
+            U32 hcCmd[44]={
+                0x10000,28,0,0,0,0,0,
+                0x10005,28,10,1,8,0,96,
+                0x10003,32,5,16,32,24,40,0,
+                0x10004,48,0,0,1,0,0,0, 48,0x40,0,0,
+                0x10001,40,51,60,1,0,0,0,0,0
+            };
+            assert(planBlitsEx(hcList,sizeof(hcList),hcCmd,sizeof(hcCmd),metaNone,drvClr,plan) &&
+                   plan.count==1u && plan.ops[0].dst.id==40u && plan.ops[0].dst.offset==0x4000u &&
+                   plan.ops[0].dstIsHeapBacking && plan.ops[0].fill==0xFFFF0000u);
+        }
     }
 
     // ResourceRequest + IOSurfaceResource parsing tests.

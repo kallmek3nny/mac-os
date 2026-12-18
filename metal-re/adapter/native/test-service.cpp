@@ -1366,6 +1366,39 @@ void testService(IntelGtNativeTest &test) {
                 assert(test.executeRender(pool));
                 test.gt->lastRenderReq=nullptr;
                 assert(captured->colorFormat==GenFmtBGRA8sRGB && captured->loadAction==IGGT_LOAD_ACTION_LOAD);
+
+                // Wave 64: executeTransferIO via runIO on an MTLHeap DriverStorage buffer (fill + linear copy + TileY->TileY same-heap)!
+                {
+                    std::vector<unsigned char> hArena(IGGT_FULL_ARENA_BYTES, 0);
+                    unsigned char hScratch[16384]={};
+                    auto simBlit=[&](const IgGtFullComputeRequest &req, IgGtFullComputeResponse &rsp) -> bool {
+                        auto *d=hArena.data()+IGGT_FULL_DATA_OFFSET;
+                        if (req.csCodeOffset==CopyCode)
+                            std::memcpy(d+req.outBufOffset,d,req.inBufBytes);
+                        else {
+                            auto *out32=reinterpret_cast<U32 *>(d+req.outBufOffset);
+                            for (U32 i=0;i<req.outBufBytes/4u;++i) out32[i]=req.paramsBits[0];
+                        }
+                        rsp.groupsExecuted=req.groupCountX; rsp.passIndex=1u; rsp.fenceValue=1u;
+                        return true;
+                    };
+                    // 1) Fill 4096B @ offset 0 of heapTexBuf with 0xCC996633, then copy TileY 32x32 from 0 -> 16384!
+                    BlitPlan bp={};
+                    bp.count=2u;
+                    bp.ops[0].dst={heapTexBuf,0u}; bp.ops[0].length=4096u; bp.ops[0].rowBytes=4096u;
+                    bp.ops[0].rows=1u; bp.ops[0].dstPitch=4096u; bp.ops[0].fill=0xCC996633u;
+                    bp.ops[0].dstIsHeapBacking=true;
+                    bp.ops[1].src={heapTexBuf,0u}; bp.ops[1].dst={heapTexBuf,16384u};
+                    bp.ops[1].length=4096u; bp.ops[1].rowBytes=128u; bp.ops[1].rows=32u;
+                    bp.ops[1].srcPitch=128u; bp.ops[1].dstPitch=128u;
+                    bp.ops[1].srcIsTileY=true; bp.ops[1].dstIsTileY=true;
+                    bp.ops[1].srcIsHeapBacking=true; bp.ops[1].dstIsHeapBacking=true;
+                    assert(executeTransferIO(bp.ops[0],pool,hArena.data(),hArena.size(),simBlit,hScratch,sizeof(hScratch)));
+                    assert(executeTransferIO(bp.ops[1],pool,hArena.data(),hArena.size(),simBlit,hScratch,sizeof(hScratch)));
+                    U32 wA=0u, wB=0u;
+                    assert(pool.readData(heapTexBuf,0u,&wA,4u,true) && wA==0xCC996633u);
+                    assert(pool.readData(heapTexBuf,16384u,&wB,4u,true) && wB==0xCC996633u);
+                }
                 delete rp53;
                 for (U32 rid : {f32RtId,f32TyId,bigTexId,heapTexBuf}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }
             }
