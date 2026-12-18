@@ -1152,6 +1152,50 @@ void testService(IntelGtNativeTest &test) {
                 assert(test.executeCompute(pool,true));
                 U32 filledWord=0u;
                 assert(pool.readData(a64Id,0u,&filledWord,4u) && filledWord==0xCAFEBABEu);
+
+                // Wave 52: Reused-queue compute BTI reconciliation from iggt-shaderd IGA_GEN11 masks!
+                // Case 1 (TestA): planCompute guessed texOut.bti=0, shader writes BTI 1 -> snaps to texBti=1!
+                // Case 2 (boxBlur): planCompute guessed texIn=0, texOut=1, shader reads BTI 1 & writes BTI 2 -> snaps to 1 & 2!
+                // Case 3 (3-tex): planCompute guessed texIn=0, texIn2=1, texOut=2, shader reads BTI 1,2 & writes BTI 3 -> snaps to 1,2,3!
+                ComputePlan &rp52=*test.computePlan;
+                std::memset(&rp52,0,sizeof(rp52));
+                rp52.valid=true; rp52.kernelBytes=16u; rp52.kernel[0]=0x52;
+                rp52.curbeDwords=8u; rp52.iddCurbeReadRegs=2u; rp52.iddCrossThreadRegs=2u;
+                rp52.useRawIndirect=true; rp52.indirectBytes=64u;
+                rp52.groupCountX=4u; rp52.groupCountY=4u; rp52.threadsPerGroup=1u; rp52.simdWidth=8u;
+                rp52.texOut={tex0Id,32u,32u,128u,4u,GenFmtBGRA8Unorm,0u,false,true};
+                IgGtTranslateJob j52={};
+                j52.stage=IGGT_TRANS_STAGE_COMPUTE; j52.gen11Bytes=16u; j52.curbeDwords=8u;
+                j52.threadsPerGroup=1u; j52.groupCountY=4u; j52.simd16=0u; j52.reserved[1]=1u;
+                std::memcpy(j52.gen11,rp52.kernel,16u);
+                seedCache(j52, IGGT_TRANS_REPLY_COMP_TEX_MASK_VALID |
+                               ((1u<<1) << IGGT_TRANS_REPLY_COMP_TEX_WRITE_SHIFT));
+                IgGtFullComputeRequest cap52={};
+                test.gt->lastComputeReq=&cap52;
+                assert(test.executeCompute(pool,true));
+                assert(cap52.texBti==1u);
+                // Case 2 (boxBlur): texIn=0, texOut=1 -> reconciled to texIn=1, texOut=2!
+                rp52.kernel[0]=0x53; j52.gen11[0]=0x53;
+                rp52.texOut={tex0Id,32u,32u,128u,4u,GenFmtBGRA8Unorm,1u,false,true};
+                rp52.texIn ={tex1Id,32u,32u,64u,1u,GenFmtR8Unorm,0u,false,false};
+                seedCache(j52, IGGT_TRANS_REPLY_COMP_TEX_MASK_VALID |
+                               ((1u<<2) << IGGT_TRANS_REPLY_COMP_TEX_WRITE_SHIFT) |
+                               ((1u<<1) << IGGT_TRANS_REPLY_COMP_TEX_READ_SHIFT));
+                cap52={};
+                assert(test.executeCompute(pool,true));
+                assert(cap52.texBti==2u && cap52.texInBti==1u);
+                // Case 3 (3-tex shifted): texIn=0, texIn2=1, texOut=2 -> reconciled to texIn=1, texIn2=2, texOut=3!
+                rp52.kernel[0]=0x54; j52.gen11[0]=0x54;
+                rp52.texOut={tex0Id,32u,32u,128u,4u,GenFmtBGRA8Unorm,2u,false,true};
+                rp52.texIn ={tex1Id,32u,32u,64u,1u,GenFmtR8Unorm,0u,false,false};
+                rp52.texIn2={tex1Id,32u,32u,64u,1u,GenFmtR8Unorm,1u,false,false};
+                seedCache(j52, IGGT_TRANS_REPLY_COMP_TEX_MASK_VALID |
+                               ((1u<<3) << IGGT_TRANS_REPLY_COMP_TEX_WRITE_SHIFT) |
+                               (((1u<<1)|(1u<<2)) << IGGT_TRANS_REPLY_COMP_TEX_READ_SHIFT));
+                cap52={};
+                assert(test.executeCompute(pool,true));
+                test.gt->lastComputeReq=nullptr;
+                assert(cap52.texBti==3u && cap52.texInBti==1u && cap52.texIn2Bti==2u);
             }
             delete mrp;
             for (U32 rid : {vb0Id,vb1Id,ibId,hdCompTexId}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }

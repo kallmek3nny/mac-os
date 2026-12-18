@@ -17,7 +17,10 @@
 #define IGGT_TRANS_MAX_SHADER_BYTES   16384u
 #define IGGT_TRANS_MAX_CURBE_DWORDS   64u
 #define IGGT_TRANS_MAILBOX_BYTES      65536u
-#define IGGT_TRANS_REPLY_FLAG_RT_READ 0x00000001u /* PS uses hdc.rc RT Read (needs inter-draw RT flush) */
+#define IGGT_TRANS_REPLY_FLAG_RT_READ        0x00000001u /* PS uses hdc.rc RT Read (needs inter-draw RT flush) */
+#define IGGT_TRANS_REPLY_COMP_TEX_WRITE_SHIFT 8u         /* bits 15:8  = compute shader dc1 typed write/atomic BTI mask (0..7) */
+#define IGGT_TRANS_REPLY_COMP_TEX_READ_SHIFT  16u        /* bits 23:16 = compute shader smpl/dc1 typed read BTI mask (0..7) */
+#define IGGT_TRANS_REPLY_COMP_TEX_MASK_VALID  0x80000000u /* compute shader BTI masks populated from IGA_GEN11 disasm */
 
 struct IgGtTranslatorMapReply {
     unsigned long long userAddress;

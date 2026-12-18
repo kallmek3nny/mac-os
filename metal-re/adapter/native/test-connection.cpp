@@ -1055,6 +1055,22 @@ static void testGen11Translate() {
                 "send (16|M0) r40:f r30:ud 0x0a 0x02200819\n"
                 "sendc (16|M0) null r40:f 0x25 0x08031000 {EOT}\n";
             assert(!translateGen11RenderShaderAsm(psBadDc0,false,dc16Opts,psDc16Out));
+
+            // Wave 52: Exact compute shader texture BTI mask extraction from IGA_GEN11 disasm
+            // (smpl BTI 1 + dc1 typed-read BTI 2 -> rMask=0x06; dc1 typed-write BTI 3 -> wMask=0x08;
+            //  A64 dc1 BTI 0xFF ignored!).
+            const char *w52CompSnip =
+                "L0:\n"
+                "sends (8|M0) r10:f r4 r5 0x42 0x02420001\n"
+                "send (8|M0) r14:f r6:ud 0x0C 0x02214002\n"
+                "sends (8|M0) null:ud r8 r10 0x14C 0x02035003\n"
+                "sends (8|M0) null:ud r7 r11 0x4C 0x040681FF\n"
+                "(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n";
+            std::string w52Out;
+            U32 w52WMask=0u, w52RMask=0u;
+            assert(translateGen11ToGen12Asm(w52CompSnip,curbe,16,1,1,w52Out,false,nullptr,nullptr,8u,true,
+                                            &w52WMask,&w52RMask));
+            assert(w52WMask==(1u<<3) && w52RMask==((1u<<1)|(1u<<2)));
         }
     }
 

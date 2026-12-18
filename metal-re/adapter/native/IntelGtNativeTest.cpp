@@ -1582,8 +1582,8 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
     bcopy(plan.curbe,scratchJob->curbe,plan.curbeDwords*sizeof(U32));
     bcopy(plan.kernel,scratchJob->gen11,plan.kernelBytes);
 
-    U32 gen12Bytes=0;
-    if (!translateShader(*scratchJob,renderCodeBuf,gen12Bytes)) return cfail(5u,plan.kernelBytes);
+    U32 gen12Bytes=0, compReplyFlags=0;
+    if (!translateShader(*scratchJob,renderCodeBuf,gen12Bytes,&compReplyFlags)) return cfail(5u,plan.kernelBytes);
 
     SInt32 slot=-1;
     IOMemoryDescriptor *arena=acquirePrivateArena(slot);
@@ -1709,13 +1709,60 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
         auto toStage4Fmt=[](U32 genFmt) -> U32 {
             return (genFmt==GenFmtRGBA32Float) ? IGGT_SURF_FMT_RGBA32_FLOAT : genFmt;
         };
+        U32 texOutBti=plan.texOut.bti;
+        U32 texInBti=plan.texIn.bti;
+        U32 texIn2Bti=plan.texIn2.bti;
+        if (hasAnyTex && (compReplyFlags & IGGT_TRANS_REPLY_COMP_TEX_MASK_VALID)) {
+            const U32 wMask=(compReplyFlags >> IGGT_TRANS_REPLY_COMP_TEX_WRITE_SHIFT) & 0xFFu;
+            const U32 rMask=(compReplyFlags >> IGGT_TRANS_REPLY_COMP_TEX_READ_SHIFT) & 0xFFu;
+            const U32 minBti=plan.useRawIndirect ? 0u : 2u;
+            auto singleBit=[&](U32 m, U32 &outBit) -> bool {
+                if (!m || (m & (m - 1u))!=0u) return false;
+                U32 bit=0u;
+                while (((m >> bit) & 1u)==0u) ++bit;
+                if (bit<minBti || bit>7u) return false;
+                outBit=bit;
+                return true;
+            };
+            U32 usedMask=0u;
+            if (hasTexOut) {
+                U32 exactW=0u;
+                if (singleBit(wMask,exactW)) texOutBti=exactW;
+                usedMask|=(1u<<texOutBti);
+            }
+            if (hasTexIn && !hasTexIn2) {
+                U32 exactR=0u;
+                const U32 availR=rMask & ~usedMask;
+                if (singleBit(availR,exactR)) texInBti=exactR;
+                else if (!hasTexOut && singleBit(rMask,exactR)) texInBti=exactR;
+            } else if (hasTexIn && hasTexIn2) {
+                const U32 availR=rMask & ~usedMask;
+                const bool in1Ok=((availR & (1u<<texInBti))!=0u) && (texInBti>=minBti);
+                const bool in2Ok=((availR & (1u<<texIn2Bti))!=0u) && (texIn2Bti>=minBti) && (texIn2Bti!=texInBti);
+                if (!in1Ok || !in2Ok) {
+                    U32 bits[8]={}, cnt=0u;
+                    for (U32 b=minBti; b<8u; ++b) if (availR & (1u<<b)) bits[cnt++]=b;
+                    if (cnt==2u) {
+                        if (plan.texIn.bti<=plan.texIn2.bti) { texInBti=bits[0]; texIn2Bti=bits[1]; }
+                        else                                 { texInBti=bits[1]; texIn2Bti=bits[0]; }
+                    } else {
+                        U32 rem=availR;
+                        if (in1Ok) rem&=~(1u<<texInBti);
+                        if (in2Ok) rem&=~(1u<<texIn2Bti);
+                        U32 fixBit=0u;
+                        if (!in1Ok && in2Ok && singleBit(rem,fixBit)) texInBti=fixBit;
+                        else if (in1Ok && !in2Ok && singleBit(rem,fixBit)) texIn2Bti=fixBit;
+                    }
+                }
+            }
+        }
         if (hasTexOut) {
             req.texOffset=0u;
             req.texWidth=plan.texOut.width;
             req.texHeight=plan.texOut.height;
             req.texPitchBytes=texOutPitch;
             req.texFormat=toStage4Fmt(plan.texOut.genFormat);
-            req.texBti=plan.texOut.bti;
+            req.texBti=texOutBti;
         }
         if (hasTexIn) {
             req.texInOffset=texInOff;
@@ -1723,7 +1770,7 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
             req.texInHeight=plan.texIn.height;
             req.texInPitchBytes=texInPitch;
             req.texInFormat=toStage4Fmt(plan.texIn.genFormat);
-            req.texInBti=plan.texIn.bti;
+            req.texInBti=texInBti;
         }
         if (hasTexIn2) {
             req.texIn2Offset=texIn2Off;
@@ -1731,7 +1778,7 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
             req.texIn2Height=plan.texIn2.height;
             req.texIn2PitchBytes=texIn2Pitch;
             req.texIn2Format=toStage4Fmt(plan.texIn2.genFormat);
-            req.texIn2Bti=plan.texIn2.bti;
+            req.texIn2Bti=texIn2Bti;
         }
         IgGtFullComputeResponse resp={};
         ok=(ok && gt->runFullCompute(req,resp,slot)==kIOReturnSuccess &&
@@ -1763,8 +1810,8 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
                 setProperty("NativeLastPass",resp.passIndex,32);
                 setProperty("NativeLastFence",resp.fenceValue,32);
                 if (hasAnyTex || plan.lastTexHint) {
-                    const U32 tinfo=((hasTexOut ? 1u : 0u) << 24) | ((plan.texOut.bti & 0xFFu) << 16) |
-                                    ((hasTexIn ? 1u : 0u) << 8) | (plan.texIn.bti & 0xFFu);
+                    const U32 tinfo=((hasTexOut ? 1u : 0u) << 24) | ((texOutBti & 0xFFu) << 16) |
+                                    ((hasTexIn ? 1u : 0u) << 8) | (texInBti & 0xFFu);
                     setProperty("NativeLastCompTexInfo",tinfo,32);
                     setProperty("NativeLastCompTexAcc",plan.lastTexAcc,32);
                     setProperty("NativeLastCompTexHint",plan.lastTexHint,32);

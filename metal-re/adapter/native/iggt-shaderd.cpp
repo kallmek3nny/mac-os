@@ -52,7 +52,13 @@ bool translateOne(const IgGtTranslateJob &job, IgGtTranslateReply &reply) {
         std::memcpy(plan.localR1, job.localR1, sizeof(plan.localR1));
         std::memcpy(plan.localR2, job.localR2, sizeof(plan.localR2));
         plan.valid = true;
-        ok = translateGen11BinaryToGen12(plan, out, &err);
+        U32 texWriteMask = 0u, texReadMask = 0u;
+        ok = translateGen11BinaryToGen12(plan, out, &err, &texWriteMask, &texReadMask);
+        if (ok) {
+            reply.reserved |= IGGT_TRANS_REPLY_COMP_TEX_MASK_VALID |
+                              ((texWriteMask & 0xFFu) << IGGT_TRANS_REPLY_COMP_TEX_WRITE_SHIFT) |
+                              ((texReadMask & 0xFFu) << IGGT_TRANS_REPLY_COMP_TEX_READ_SHIFT);
+        }
     } else if (job.stage == IGGT_TRANS_STAGE_VS || job.stage == IGGT_TRANS_STAGE_PS) {
         const bool isVs = (job.stage == IGGT_TRANS_STAGE_VS);
         RenderTranslateOptions opts = {};

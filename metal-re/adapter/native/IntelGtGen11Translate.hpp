@@ -1075,6 +1075,9 @@ inline bool lowerInt32Mul(const std::string &prefix, const std::string &execSize
 }
 
 // Pure deterministic Gen11 disassembly -> Tiger Lake 12p1 assembly translator.
+// Optionally reports exact BTI bitmasks (0..7) referenced by compute texture ops:
+//   *outTexWriteBtiMask: dc1 Typed Surface Write (msgType 0x0D) / Typed Atomic (0x06/0x07)
+//   *outTexReadBtiMask:  smpl Sampler (sfid 0x2) / dc1 Typed Surface Read (msgType 0x05)
 inline bool translateGen11ToGen12Asm(const std::string &gen11Asm,
                                      const U32 *curbe, U32 curbeDwords,
                                      U32 threadsPerGroup, U32 groupCountY,
@@ -1083,8 +1086,13 @@ inline bool translateGen11ToGen12Asm(const std::string &gen11Asm,
                                      const U32 *localR1 = nullptr,
                                      const U32 *localR2 = nullptr,
                                      U32 simdWidth = 0u,
-                                     bool rawIndirect = false) {
+                                     bool rawIndirect = false,
+                                     U32 *outTexWriteBtiMask = nullptr,
+                                     U32 *outTexReadBtiMask = nullptr) {
     outGen12Asm.clear();
+    if (outTexWriteBtiMask) *outTexWriteBtiMask = 0u;
+    if (outTexReadBtiMask) *outTexReadBtiMask = 0u;
+    U32 texWriteMask = 0u, texReadMask = 0u;
     const U32 simd = simdWidth ? simdWidth : (simd16 ? 16u : 8u);
     if (simd != 8u && simd != 16u && simd != 32u) return false;
     bool usedReg[128] = {};
@@ -1329,8 +1337,24 @@ inline bool translateGen11ToGen12Asm(const std::string &gen11Asm,
             char *endp = nullptr;
             U32 exVal = static_cast<U32>(std::strtoul(exS.c_str(), &endp, 0));
             if (!endp || *endp != '\0') return false;
-            const char *sfid = gen11SfidName(exVal & 0xFu);
+            const U32 sfidCode = exVal & 0xFu;
+            const char *sfid = gen11SfidName(sfidCode);
             if (!sfid) return false;
+            char *descEnd = nullptr;
+            const U32 descVal = static_cast<U32>(std::strtoul(desc.c_str(), &descEnd, 0));
+            if (descEnd && *descEnd == '\0') {
+                const U32 bti = descVal & 0xFFu;
+                if (bti < 8u) {
+                    if (sfidCode == 0x2u) {
+                        texReadMask |= (1u << bti);
+                    } else if (sfidCode == 0xCu) {
+                        const U32 msgType = (descVal >> 14) & 0x1Fu;
+                        if (msgType == 0x05u) texReadMask |= (1u << bti);
+                        else if (msgType == 0x0Du || msgType == 0x06u || msgType == 0x07u)
+                            texWriteMask |= (1u << bti);
+                    }
+                }
+            }
             U32 gen12Ex = exVal & ~0x3Fu;
             std::snprintf(lineBuf, sizeof(lineBuf), "%s%s.%s %s %s %s %s 0x%x %s%s\n",
                           prefix.c_str(), isCond ? "sendc" : "send", sfid,
@@ -1457,6 +1481,8 @@ inline bool translateGen11ToGen12Asm(const std::string &gen11Asm,
         oss << "\n";
     }
     if (!sawEot) return false;
+    if (outTexWriteBtiMask) *outTexWriteBtiMask = texWriteMask;
+    if (outTexReadBtiMask) *outTexReadBtiMask = texReadMask;
     outGen12Asm = oss.str();
     return true;
 }
@@ -2129,8 +2155,12 @@ inline bool translateGen11RenderBinaryToGen12(const unsigned char *gen11Bin, U32
 // End-to-end binary translation: Gen11 binary -> IGA_GEN11 disasm -> Gen12p1 rewriter -> IGA_GEN12p1 binary.
 inline bool translateGen11BinaryToGen12(const ComputePlan &plan,
                                         std::vector<unsigned char> &outGen12Bin,
-                                        std::string *outError = nullptr) {
+                                        std::string *outError = nullptr,
+                                        U32 *outTexWriteBtiMask = nullptr,
+                                        U32 *outTexReadBtiMask = nullptr) {
     outGen12Bin.clear();
+    if (outTexWriteBtiMask) *outTexWriteBtiMask = 0u;
+    if (outTexReadBtiMask) *outTexReadBtiMask = 0u;
     if (!plan.valid || !plan.kernelBytes) return false;
 
     // 1. Disassemble Gen11 binary with Intel IGA_GEN11.
@@ -2160,7 +2190,8 @@ inline bool translateGen11BinaryToGen12(const ComputePlan &plan,
                                   plan.simd16,
                                   plan.hasLocalPayload ? plan.localR1 : nullptr,
                                   plan.hasLocalPayload ? plan.localR2 : nullptr,
-                                  plan.simdWidth, plan.useRawIndirect)) {
+                                  plan.simdWidth, plan.useRawIndirect,
+                                  outTexWriteBtiMask, outTexReadBtiMask)) {
         if (outError) *outError = "translateGen11ToGen12Asm rejected kernel";
         return false;
     }
