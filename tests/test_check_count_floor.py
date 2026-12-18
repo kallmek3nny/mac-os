@@ -2331,6 +2331,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_engine_topology_board610 20 checks, 0 failures
     "test_nv_ga107_engine_topology_board610": 20,
+    # Ampere 0xC7C0 shader/TIC/TSC cache invalidation barriers, 49-bit VA compute TIC/TSC & bindless
+    # texture pool binding, CWD ref-counter/SKED/PCAS2 graph actions, and compute MME atomics.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ampere_compute_cache_graph610 20 checks, 0 failures
+    "test_nv_ampere_compute_cache_graph610": 20,
+    # GA107 PERF power-source/GPU-idle/aggressive-P-state/PerfMon HW reservation controls and FB
+    # timeline semaphore surface layout, Static BAR1 VRAM aperture & live WPR1/WPR2 verification.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_perf_bar1_sem610 20 checks, 0 failures
+    "test_nv_ga107_perf_bar1_sem610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

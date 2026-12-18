@@ -944,3 +944,7 @@ add_kext_test(test_nv_ampere_instanced_msaa_cond610 test_nv_ampere_instanced_msa
 # Ampere 0xC7B5 hardware component-remap/constant-fill/64-bit/atomic semaphores and GA107 active engine/GPC-TPC-ZCULL/OEM board discovery.
 add_kext_test(test_nv_ampere_ce_remap_sem610 test_nv_ampere_ce_remap_sem610.cpp)
 add_kext_test(test_nv_ga107_engine_topology_board610 test_nv_ga107_engine_topology_board610.cpp)
+
+# Ampere 0xC7C0 shader/TIC/TSC cache barriers + CWD PCAS2 graph + MME atomics and GA107 PERF power/idle/PerfMon + Static BAR1/Sem/WPR controls.
+add_kext_test(test_nv_ampere_compute_cache_graph610 test_nv_ampere_compute_cache_graph610.cpp)
+add_kext_test(test_nv_ga107_perf_bar1_sem610 test_nv_ga107_perf_bar1_sem610.cpp)
