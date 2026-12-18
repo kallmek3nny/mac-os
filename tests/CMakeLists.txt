@@ -928,3 +928,7 @@ target_include_directories(test_nv_ga107_iokit_v2_end_to_end PRIVATE ${CMAKE_CUR
 # GA107 live supported classlist/brand/FIFO runlist controls and NV0041 per-surface L2/compression/page-size/tag controls.
 add_kext_test(test_nv_ga107_class_list_fifo610 test_nv_ga107_class_list_fifo610.cpp)
 add_kext_test(test_nv_ga107_surface_mem_ctrl610 test_nv_ga107_surface_mem_ctrl610.cpp)
+
+# GA107 GSP firmware/heap telemetry + event notifier subscription and Ampere 0xC797 ZCULL + MME atomic reductions.
+add_kext_test(test_nv_ga107_gsp_event_heap610 test_nv_ga107_gsp_event_heap610.cpp)
+add_kext_test(test_nv_ampere_zcull_mme610 test_nv_ampere_zcull_mme610.cpp)

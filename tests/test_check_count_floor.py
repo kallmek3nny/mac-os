@@ -2291,6 +2291,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_surface_mem_ctrl610 20 checks, 0 failures
     "test_nv_ga107_surface_mem_ctrl610": 20,
+    # GA107 GSP firmware version/feature query, GSP-RM heap pressure monitor (>=85% warning),
+    # asynchronous event notifier subscription (<200 bounds) & SW trigger control.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_gsp_event_heap610 20 checks, 0 failures
+    "test_nv_ga107_gsp_event_heap610": 20,
+    # Ampere 0xC797 Hierarchical-Z (ZCULL) bank discovery + region/storage planner/encoder and
+    # 49-bit VA MME hardware DMA atomic reduction encoders (ADD..XOR, 4B/8B + SYSMEMBAR/SYNC).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ampere_zcull_mme610 20 checks, 0 failures
+    "test_nv_ampere_zcull_mme610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on
