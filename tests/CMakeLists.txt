@@ -948,3 +948,7 @@ add_kext_test(test_nv_ga107_engine_topology_board610 test_nv_ga107_engine_topolo
 # Ampere 0xC7C0 shader/TIC/TSC cache barriers + CWD PCAS2 graph + MME atomics and GA107 PERF power/idle/PerfMon + Static BAR1/Sem/WPR controls.
 add_kext_test(test_nv_ampere_compute_cache_graph610 test_nv_ampere_compute_cache_graph610.cpp)
 add_kext_test(test_nv_ga107_perf_bar1_sem610 test_nv_ga107_perf_bar1_sem610.cpp)
+
+# GA107 8-stage extended live silicon audit orchestrator and unified 3-engine Metal 3 frame encoder (0xC7C0 + 0xC797 + 0xC7B5).
+add_kext_test(test_nv_ga107_extended_probe610 test_nv_ga107_extended_probe610.cpp)
+add_kext_test(test_nv_ga107_metal3_frame_encoder610 test_nv_ga107_metal3_frame_encoder610.cpp)

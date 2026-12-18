@@ -2341,6 +2341,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_perf_bar1_sem610 20 checks, 0 failures
     "test_nv_ga107_perf_bar1_sem610": 20,
+    # GA107 unified 8-stage extended live silicon audit orchestrator across topology/classlist/FIFO/
+    # GSP-heap/ZCULL/PERF-BAR1-WPR/RC-watchdog/VASpace/core-events with READY/DEGRADED/FATAL verdicts.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_extended_probe610 20 checks, 0 failures
+    "test_nv_ga107_extended_probe610": 20,
+    # Unified 3-engine GA107 Metal 3 frame encoder composing 0xC7C0 compute prepass, 0xC797 3D render
+    # pass (ZCULL/UPPER_LEFT/MSAA/MVP/predicated instanced draw) & 0xC7B5 PRIME RGBA8->BGRA8 present.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_metal3_frame_encoder610 20 checks, 0 failures
+    "test_nv_ga107_metal3_frame_encoder610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

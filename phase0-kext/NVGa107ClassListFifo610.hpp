@@ -49,6 +49,7 @@
 #define NV_CLASS_ID_KEPLER_CHANNEL_GROUP_A                 0x0000a06cu
 #define NV_CLASS_ID_VOLTA_USERMODE_A                       0x0000c361u
 #define NV_CLASS_ID_TURING_USERMODE_A                      0x0000c461u
+#define NV_CLASS_ID_AMPERE_USERMODE_A                      0x0000c561u
 #define NV_CLASS_ID_AMPERE_CHANNEL_GPFIFO_A                0x0000c56fu
 #define NV_CLASS_ID_AMPERE_B_3D                            0x0000c797u
 #define NV_CLASS_ID_AMPERE_DMA_COPY_B                      0x0000c7b5u
@@ -141,7 +142,8 @@ static inline NVGspRm610Status nvGa107QuerySupportedClassList610(
         else if (cid == NV_CLASS_ID_AMPERE_CHANNEL_GPFIFO_A) out->hasAmpereGpfifo_C56F = true;
         else if (cid == NV_CLASS_ID_KEPLER_CHANNEL_GROUP_A)  out->hasChannelGroup_A06C = true;
         else if (cid == NV_CLASS_ID_FERMI_VASPACE_A)    out->hasVaspace_90F1 = true;
-        else if (cid == NV_CLASS_ID_VOLTA_USERMODE_A || cid == NV_CLASS_ID_TURING_USERMODE_A)
+        else if (cid == NV_CLASS_ID_VOLTA_USERMODE_A || cid == NV_CLASS_ID_TURING_USERMODE_A ||
+                 cid == NV_CLASS_ID_AMPERE_USERMODE_A)
             out->hasUsermodeDoorbell = true;
     }
     out->allRequiredGa107Present =
