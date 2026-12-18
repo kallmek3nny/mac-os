@@ -84,7 +84,7 @@ struct NVGa107OemBoardInfo610 {
     bool valid;
 };
 
-static inline NVU32 nvGa107Popcount32(NVU32 v)
+static inline NVU32 nvGa107TopoPopcount32(NVU32 v)
 {
     NVU32 c = 0u;
     while (v != 0u) { c += (v & 1u); v >>= 1; }
@@ -226,7 +226,7 @@ static inline NVGspRm610Status nvGa107GpuQueryGpcTpcZcullFloorplan610(
         if (st != NV_GSP_RM610_OK) return st;
         if (hdr.paramsSize < sizeof(out8)) return NV_GSP_RM610_ERR_WIRE_FORMAT;
         out->tpcMaskPerGpc[g] = nvGspRm610Get32(out8 + 4u);
-        out->totalTpcCount += nvGa107Popcount32(out->tpcMaskPerGpc[g]);
+        out->totalTpcCount += nvGa107TopoPopcount32(out->tpcMaskPerGpc[g]);
 
         unsigned char zIn[8] = {}; unsigned char zOut[8] = {};
         nvGspRm610Put32(zIn + 0u, g);
@@ -242,7 +242,7 @@ static inline NVGspRm610Status nvGa107GpuQueryGpcTpcZcullFloorplan610(
         if (st != NV_GSP_RM610_OK) return st;
         if (hdr.paramsSize < sizeof(zOut)) return NV_GSP_RM610_ERR_WIRE_FORMAT;
         out->zcullMaskPerGpc[g] = nvGspRm610Get32(zOut + 4u);
-        out->totalZcullCount += nvGa107Popcount32(out->zcullMaskPerGpc[g]);
+        out->totalZcullCount += nvGa107TopoPopcount32(out->zcullMaskPerGpc[g]);
     }
 
     if (out->totalGpcCount == 0u || out->totalTpcCount == 0u)

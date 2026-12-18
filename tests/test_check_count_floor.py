@@ -2351,6 +2351,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_metal3_frame_encoder610 20 checks, 0 failures
     "test_nv_ga107_metal3_frame_encoder610": 20,
+    # GA107 complete 32-selector macOS IOUserClient ABI v3 (0..31) with zero raw VA exposure, client
+    # slot bounds checking, GC6 gating, reserved-zero rejection & privileged admin enforcement.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_user_client_v3610 20 checks, 0 failures
+    "test_nv_ga107_user_client_v3610": 20,
+    # GA107 top-level macOS IOService boot-to-Metal3-ready lifecycle orchestrator unifying 8-stage
+    # extended silicon audit, IRQ/Xid supervisor fault isolation, 32-selector v3 dispatch & sleep/wake.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_iokit_boot_orchestrator610 20 checks, 0 failures
+    "test_nv_ga107_iokit_boot_orchestrator610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

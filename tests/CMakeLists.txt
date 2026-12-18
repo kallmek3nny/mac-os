@@ -952,3 +952,7 @@ add_kext_test(test_nv_ga107_perf_bar1_sem610 test_nv_ga107_perf_bar1_sem610.cpp)
 # GA107 8-stage extended live silicon audit orchestrator and unified 3-engine Metal 3 frame encoder (0xC7C0 + 0xC797 + 0xC7B5).
 add_kext_test(test_nv_ga107_extended_probe610 test_nv_ga107_extended_probe610.cpp)
 add_kext_test(test_nv_ga107_metal3_frame_encoder610 test_nv_ga107_metal3_frame_encoder610.cpp)
+
+# GA107 32-selector macOS IOUserClient ABI v3 and unified IOService boot-to-Metal3-ready lifecycle orchestrator.
+add_kext_test(test_nv_ga107_user_client_v3610 test_nv_ga107_user_client_v3610.cpp)
+add_kext_test(test_nv_ga107_iokit_boot_orchestrator610 test_nv_ga107_iokit_boot_orchestrator610.cpp)

@@ -235,9 +235,9 @@ int main()
               std::strcmp(oem.board699PartNumber, "699-1G142-0000-000") == 0);
 
     // 10. Popcount helper matches known bitmasks!
-    checkBool("nvGa107Popcount32 accurate across 0, 0x1f, 0x55555555, 0xffffffff",
-              nvGa107Popcount32(0u) == 0u && nvGa107Popcount32(0x1fu) == 5u &&
-              nvGa107Popcount32(0x55555555u) == 16u && nvGa107Popcount32(0xffffffffu) == 32u);
+    checkBool("nvGa107TopoPopcount32 accurate across 0, 0x1f, 0x55555555, 0xffffffff",
+              nvGa107TopoPopcount32(0u) == 0u && nvGa107TopoPopcount32(0x1fu) == 5u &&
+              nvGa107TopoPopcount32(0x55555555u) == 16u && nvGa107TopoPopcount32(0xffffffffu) == 32u);
 
     // 11. Sanitizer replaces non-printable ASCII control characters with '?'!
     const unsigned char raw[5] = {'A', 0x07u, '0', '1', 0u};
