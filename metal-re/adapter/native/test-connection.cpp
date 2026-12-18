@@ -2980,6 +2980,99 @@ int main() {
                            rplan->draws[0].isHwVertexFetch && rplan->draws[0].hwVbID==rHeapID &&
                            rplan->draws[0].hwVbOffset==0x100u && rplan->draws[0].isIndexed &&
                            rplan->draws[0].ibID==rHeapID && rplan->draws[0].ibOffset==0x500u);
+
+                    // Wave 66: Mixed Blit -> Render -> Blit (nSub=3) + Blit -> Compute -> Blit (nSub=3)
+                    // + strict no-reordering negative control (Render -> Blit -> Render refuses with rejectReason==28)!
+                    {
+                        b58=512u;
+                        b58emit({0x782a0000u, 0x300u});
+                        b58emit({0x781f0004u, (1u<<22), 0,0,0,0});
+                        b58emit({0x78100007u, 0x00u, 0,0,0,0, 0,1u,0});
+                        b58emit({0x7820000au, 0x40u, 0,0,0,0, 1u,(4u<<16), 0,0,0,0});
+                        b58emit({0x784b0000u, 4u});
+                        b58emit({0x7b000008u, 0u, 3u, 0u, 1u, 0u, 0u, 0,0,0});
+                        b58emit({0x05000000u});
+                        const U32 b66Len=(b58-512u)/4u;
+                        const U32 mSrcID=addBuf(4096u,false,true,false,0,0,0,0,0);
+                        const U32 mDstID=addBuf(4096u,false,true,false,0,0,0,0,0);
+                        const U32 mxSeg=addList(8192u), mxCmd=addList(8192u);
+                        auto *ms=pool->lists[mxSeg-1].region.cpu;
+                        auto *mc=pool->lists[mxCmd-1].region.cpu;
+                        U32 mcp=0u;
+                        auto mtok=[&](std::initializer_list<U32> ws) {
+                            for (U32 w : ws) { writeU32(mc,mcp,w); mcp+=4u; }
+                        };
+                        // cmd[0]: sub0 preBlit (0x30002 fill mSrcID 64B with 0x11223344)
+                        const U32 c0Start=mcp;
+                        mtok({0x10000u,28u, 0,0,0,0,0});
+                        mtok({0x30002u,48u, 0, 2*8, 0x11223344u, 16384u, 0u, 4u, 0,0, 16u, 1u});
+                        mtok({0x10001u,40u, 0,56u,1u,0,0,0,0,0});
+                        const U32 c0End=mcp;
+                        // cmd[1]: sub1 render pass (b66Len batch @512 in rBatchID)
+                        const U32 c1Start=mcp;
+                        mtok({0x10000u,28u, 0,0,512u,0,0});
+                        mtok({0x10003u,32u, 0, 2*8, 3*8, 4*8, 0, 0});
+                        mtok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0x500u, 0u, 0});
+                        mtok({0x10001u,40u, b66Len, b66Len, 1,0,0,0,0,0});
+                        const U32 c1End=mcp;
+                        // cmd[2]: sub2 postBlit (0x30003 copy 64B mSrcID -> mDstID)
+                        const U32 c2Start=mcp;
+                        mtok({0x10000u,28u, 0,0,0,0,0});
+                        mtok({0x30003u,112u, 0, 0,0,0,0,0, 2*8, 3*8, 0,64,2,64, 0,64,2,64,
+                              GenFmtR8Uint,0x10000u,0u,0, 0,0,0,0, 64,1});
+                        mtok({0x10001u,40u, 0,56u,1u,0,0,0,0,0});
+                        const U32 c2End=mcp;
+                        // Build nSub=3 segment list: Blit(sub0, rc=3) -> Render(sub1, rc=6) -> Blit(sub2, rc=4)
+                        const U32 s0Sz=24u+3u*88u, s1Sz=24u+6u*88u, s2Sz=24u+4u*88u;
+                        const U32 totS=16u+s0Sz+s1Sz+s2Sz;
+                        writeU32(ms,0,2u); writeU32(ms,8,3u); writeU32(ms,12,0x80000000u|totS);
+                        auto putSub=[&](U32 off, U32 sSeq, U32 cs0, U32 ce0, std::initializer_list<U32> ids, std::initializer_list<U32> accs) {
+                            const U32 n=U32(ids.size());
+                            writeU32(ms,off+0,sSeq); writeU32(ms,off+8,cs0); writeU32(ms,off+12,ce0);
+                            writeU32(ms,off+16,n); writeU32(ms,off+20,n);
+                            U32 k=0u;
+                            auto itA=accs.begin();
+                            for (U32 id : ids) {
+                                writeU32(ms,off+24+k*88,id);
+                                writeU32(ms,off+24+k*88+24,pool->buffers[id-1].length);
+                                writeU32(ms,off+24+k*88+72,*itA++);
+                                ++k;
+                            }
+                        };
+                        putSub(16u, 3u, c0Start, c0End, {gapBatchID,rClrVbID,mSrcID}, {1u,1u,0x15u});
+                        putSub(16u+s0Sz, 4u, c1Start, c1End, {gapBatchID,rClrVbID,rInstID,rDynID,rSurfID,ciTexID}, {1u,1u,1u,1u,1u,0x03u});
+                        putSub(16u+s0Sz+s1Sz, 5u, c2Start, c2End, {gapBatchID,rClrVbID,mSrcID,mDstID}, {1u,1u,0x14u,0x15u});
+                        Submission mxSub={0,1,mxCmd,mxSeg,241,242};
+                        assert(planRender(mxSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u &&
+                               rplan->hasPreBlit && rplan->preBlit.count==1u && rplan->preBlit.ops[0].dst.id==mSrcID &&
+                               rplan->hasPostBlit && rplan->postBlit.count==1u &&
+                               rplan->postBlit.ops[0].src.id==mSrcID && rplan->postBlit.ops[0].dst.id==mDstID);
+
+                        // Negative control: Render(sub0) -> non-empty Blit(sub1) -> Render(sub2) MUST refuse (rejectReason==28)!
+                        const U32 badTot=16u+s1Sz+s0Sz+s1Sz;
+                        writeU32(ms,12,0x80000000u|badTot);
+                        putSub(16u, 3u, c1Start, c1End, {gapBatchID,rClrVbID,rInstID,rDynID,rSurfID,ciTexID}, {1u,1u,1u,1u,1u,0x03u});
+                        putSub(16u+s1Sz, 4u, c0Start, c0End, {gapBatchID,rClrVbID,mSrcID}, {1u,1u,0x15u});
+                        putSub(16u+s1Sz+s0Sz, 5u, c1Start, c1End, {gapBatchID,rClrVbID,rInstID,rDynID,rSurfID,ciTexID}, {1u,1u,1u,1u,1u,0x03u});
+                        assert(!planRender(mxSub,*pool,*rplan) && rplan->rejectReason==28u && rplan->rejectDetail==0x31002u);
+
+                        // Blit(sub0) -> Compute(sub1, empty 0x40000+0x40001) -> Blit(sub2) in planCompute!
+                        const U32 ccStart=mcp;
+                        mtok({0x40000u,28u, 0,0,0,0,0});
+                        mtok({0x40001u,28u, 0,0,0,0,0});
+                        const U32 ccEnd=mcp;
+                        const U32 scSz=24u+2u*88u;
+                        const U32 cTot=16u+s0Sz+scSz+s2Sz;
+                        writeU32(ms,12,0x80000000u|cTot);
+                        putSub(16u, 3u, c0Start, c0End, {gapBatchID,rClrVbID,mSrcID}, {1u,1u,0x15u});
+                        putSub(16u+s0Sz, 4u, ccStart, ccEnd, {gapBatchID,rClrVbID}, {1u,1u});
+                        putSub(16u+s0Sz+scSz, 5u, c2Start, c2End, {gapBatchID,rClrVbID,mSrcID,mDstID}, {1u,1u,0x14u,0x15u});
+                        auto *w66c=new ComputePlan();
+                        assert(planCompute(mxSub,*pool,*w66c,0u) && w66c->valid && w66c->isNoOp &&
+                               w66c->hasPreBlit && w66c->preBlit.count==1u && w66c->preBlit.ops[0].dst.id==mSrcID &&
+                               w66c->hasPostBlit && w66c->postBlit.count==1u && w66c->postBlit.ops[0].dst.id==mDstID);
+                        delete w66c;
+                    }
                 }
             }
         }

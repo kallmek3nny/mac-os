@@ -443,7 +443,7 @@ class IntelGtNativeTest final : public IOService {
     IOMemoryDescriptor *acquirePrivateArena(SInt32 &slot);
     bool translateShader(const IgGtTranslateJob &job, unsigned char *outBin, U32 &outBytes, U32 *outReplyFlags=nullptr);
     bool execute(const Storage<Mapping> &pool);
-    bool executeCompute(const Storage<Mapping> &pool, bool runPostBlit=true);
+    bool executeCompute(const Storage<Mapping> &pool, bool runPostBlit=true, bool runPreBlit=true);
     bool executeRender(const Storage<Mapping> &pool);
     bool presentDisplayPipeSurface(task_t task, U32 surfaceID, U32 *outErr=nullptr);
     void publishCounts();
@@ -1538,7 +1538,7 @@ bool IntelGtNativeTest::execute(const Storage<Mapping> &pool) {
     return ok;
 }
 
-bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPostBlit) {
+bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPostBlit, bool runPreBlit) {
     const auto &plan=*computePlan;
     auto cfail=[&](U32 site, U32 detail=0u) -> bool {
         lastExecFailSite=site;
@@ -1548,6 +1548,10 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
         return false;
     };
     if (!plan.valid) return cfail(1u,plan.kernelBytes);
+    if (runPreBlit && plan.hasPreBlit && plan.preBlit.count) {
+        work->plan=plan.preBlit;
+        if (!execute(pool)) return cfail(10u,plan.preBlit.count);
+    }
     if (plan.isNoOp) {
         if (runPostBlit && plan.hasPostBlit && plan.postBlit.count) {
             work->plan=plan.postBlit;
@@ -1840,8 +1844,18 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         return false;
     };
     if (!plan.valid || plan.drawCount>RenderPlan::MaxDraws) return rfail(1u,plan.drawCount);
+    if (plan.hasPreBlit && plan.preBlit.count) {
+        work->plan=plan.preBlit;
+        if (!execute(pool)) return rfail(17u,plan.preBlit.count);
+    }
     if (!plan.drawCount) {
-        if (plan.isNoOp) return true;
+        if (plan.isNoOp) {
+            if (plan.hasPostBlit && plan.postBlit.count) {
+                work->plan=plan.postBlit;
+                if (!execute(pool)) return rfail(18u,plan.postBlit.count);
+            }
+            return true;
+        }
         if (!plan.clearOnly || !plan.targetID || !plan.width || !plan.height || !plan.pitch)
             return rfail(1u,0u);
         const U32 bpp=plan.bpp ? plan.bpp : 4u;
@@ -1916,6 +1930,10 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                                    externalScratch,rowBytes,plan.targetIsHeapBacking);
         }
         if (!cok) return rfail(16u,plan.targetID);
+        if (plan.hasPostBlit && plan.postBlit.count) {
+            work->plan=plan.postBlit;
+            if (!execute(pool)) return rfail(18u,plan.postBlit.count);
+        }
         return true;
     }
 
@@ -2729,6 +2747,10 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
     }
     gt->releaseClientArena(slot);
     arena->release();
+    if (ok && plan.hasPostBlit && plan.postBlit.count) {
+        work->plan=plan.postBlit;
+        if (!execute(pool)) return rfail(18u,plan.postBlit.count);
+    }
     return ok;
 }
 
@@ -2807,10 +2829,10 @@ IOReturn IOAccelIntelGtUserClient::submit(const Submission &request) {
     if (mode==ModeBlit) ok=service->execute(*shared->storage);
     else if (mode==ModeCompute) {
         const U32 runWalkers=computeWalkers ? computeWalkers : 1u;
-        ok=service->executeCompute(*shared->storage,runWalkers==1u);
+        ok=service->executeCompute(*shared->storage,runWalkers==1u,true);
         for (U32 w=1u; ok && w<runWalkers; ++w) {
             ok=planCompute(request,*shared->storage,*service->computePlan,w) &&
-               service->executeCompute(*shared->storage,(w+1u)==runWalkers);
+               service->executeCompute(*shared->storage,(w+1u)==runWalkers,false);
         }
     }
     else ok=service->executeRender(*shared->storage);

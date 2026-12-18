@@ -70,6 +70,8 @@ struct ComputePlan {
     U32  rejectDetail;
     U32  rejectExtra;
     U32  totalWalkers;
+    bool hasPreBlit;
+    BlitPlan preBlit;
     bool hasPostBlit;
     BlitPlan postBlit;
     bool isNoOp;
@@ -116,6 +118,8 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     out.rejectDetail = 0u;
     out.rejectExtra = 0u;
     out.totalWalkers = 0u;
+    out.hasPreBlit = false;
+    out.preBlit = {};
     out.hasPostBlit = false;
     out.postBlit = {};
     out.isNoOp = false;
@@ -270,7 +274,9 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                 walkers[wi].walkersInSub = static_cast<unsigned short>(subWalkers);
             prevBatchID = batchID;
             prevBatchCursorDw = batchStartDw + batchEndDw;
-        } else if (firstTok == 0x10000u && sub > 0u) {
+        } else if (firstTok == 0x10000u && (sawComputeSub || nSub > 1u)) {
+            BlitPlan &dstBlit = sawComputeSub ? out.postBlit : out.preBlit;
+            bool &hasBlitFlag = sawComputeSub ? out.hasPostBlit : out.hasPreBlit;
             if (cmdLen == 68u) {
                 if (readWord(cmd + 4u) != 28u || readWord(cmd + 28u) != 0x10001u || readWord(cmd + 32u) != 40u)
                     return cfail(1u, 0x20003u);
@@ -279,13 +285,13 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                 if (!planBlitsSubSegment(entries, groupCount, totalRes, cmd, cmdLen,
                                          [&](U32 id) { return pool.metaOf(id); },
                                          [&](U32 id, U32 &len) { return pool.driverBytesOf(id, len); },
-                                         out.postBlit, &bStep, out.hasPostBlit)) {
+                                         dstBlit, &bStep, hasBlitFlag)) {
                     const U32 tok3 = (cmdLen >= 64u) ? (readWord(cmd + 60u) & 0xFFu) : 0u;
                     return cfail(1u, 0x200000u | ((bStep & 0xFFu) << 12) | (tok3 << 8) | (cmdLen & 0xFFu));
                 }
-                if (!out.postBlit.isNoOp && out.postBlit.count > 0u) {
-                    out.hasPostBlit = true;
-                    sawNonEmptyPostBlit = true;
+                if (!dstBlit.isNoOp && dstBlit.count > 0u) {
+                    hasBlitFlag = true;
+                    if (sawComputeSub) sawNonEmptyPostBlit = true;
                 }
             } else {
                 return cfail(1u, 0x20003u);

@@ -118,6 +118,10 @@ struct RenderPlan {
     bool isNoOp;
     U32 clearBgra;
     U32 clearRgbaBits[4];
+    bool hasPreBlit;
+    BlitPlan preBlit;
+    bool hasPostBlit;
+    BlitPlan postBlit;
     U32 drawCount;
     RenderDrawPlan draws[MaxDraws];
     // Heap-resident parser & execution scratch (keeps kernel stack frames well below 2 KiB):
@@ -474,6 +478,10 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
     out.isNoOp = false;
     out.clearBgra = 0;
     __builtin_memset(out.clearRgbaBits, 0, sizeof(out.clearRgbaBits));
+    out.hasPreBlit = false;
+    out.preBlit = {};
+    out.hasPostBlit = false;
+    out.postBlit = {};
     out.drawCount = 0;
     out.rejectReason = 0u;
     out.rejectDetail = 0u;
@@ -546,6 +554,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
     U32  curSgvsBaseVertElem = 0u, curSgvsBaseVertComp = 0u;
     U32  curSgvsBaseInstElem = 0u, curSgvsBaseInstComp = 0u;
     bool pendingClear = false;
+    bool sawRenderSub = false, sawNonEmptyPostBlit = false;
     U32 pendingClearRtID = 0u, pendingClearRtOff = 0u, pendingClearBgra = 0u, pendingClearDepthBits = 0x3f800000u;
     bool pendingClearRtHeap = false;
     ResourceMeta pendingClearMeta = {};
@@ -567,7 +576,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
         if (readWord(subHdr + 4)) return fail(2u, 0x20000u | (readWord(subHdr + 4) & 0xFFFFu));
         if (cmdStart > cmdEnd || cmdEnd > cmdReg->bytes || (cmdStart % 4) || (cmdEnd % 4))
             return fail(2u, 0x30000u | (cmdEnd & 0xFFFFu));
-        if (!groupCount || groupCount > MaxResources || (sub == 0u && totalRes < 5u) || totalRes < 2u)
+        if (!groupCount || groupCount > MaxResources || totalRes < 2u)
             return fail(2u, 0x40000u | (totalRes & 0xFFFFu));
         if (totalRes < groupCount || totalRes > groupCount * 6u)
             return fail(2u, 0x50000u | ((totalRes & 0xFFu) << 8) | (groupCount & 0xFFu));
@@ -582,6 +591,47 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
         auto slotSz   = [&](U32 ref) -> U32  { return resRefSize(entries, ref); };
 
         if (readWord(cmd) != 0x10000u || readWord(cmd + 4) != 28u) return fail(2u, readWord(cmd));
+        // Detect mixed Blit sub-segments inside a multi-subsegment Render command buffer:
+        //   - Pre-render blits (before first render sub-segment) -> out.preBlit (e.g. VB/texture upload)
+        //   - Post-render blits (after render sub-segments) -> out.postBlit (e.g. RT readback / copy)
+        //   - Strict no-reordering guard: refuses Render after a non-empty postBlit!
+        if (nSub > 1u) {
+            const bool isSync68 = (end == 68u && readWord(cmd + 28) == 0x10001u &&
+                                   readWord(cmd + 32) == 40u && readWord(cmd + 36) == 0u &&
+                                   readWord(cmd + 40) == 56u);
+            bool isBlitSub = isSync68 ||
+                             (end == 184u && readWord(cmd + 28) == 0x10003u && readWord(cmd + 60) == 0x30001u);
+            if (!isBlitSub) {
+                bool hasBlitTok = false, hasRtTok = false;
+                for (U32 tp = 28u; tp + 8u <= end; ) {
+                    const U32 tk = readWord(cmd + tp), tsz = readWord(cmd + tp + 4u);
+                    if (tsz < 12u || tp + tsz > end || (tsz % 4)) break;
+                    if (tk == 0x30002u || tk == 0x30003u || tk == 0x30001u) hasBlitTok = true;
+                    if (tk == 0x10004u) hasRtTok = true;
+                    tp += tsz;
+                }
+                isBlitSub = (hasBlitTok && !hasRtTok);
+            }
+            if (isBlitSub) {
+                BlitPlan &dstBlit = sawRenderSub ? out.postBlit : out.preBlit;
+                bool &hasBlitFlag = sawRenderSub ? out.hasPostBlit : out.hasPreBlit;
+                U32 bStep = 0u;
+                if (!planBlitsSubSegment(entries, groupCount, totalRes, cmd, end,
+                                         [&](U32 id) { return pool.metaOf(id); },
+                                         [&](U32 id, U32 &len) { return pool.driverBytesOf(id, len); },
+                                         dstBlit, &bStep, hasBlitFlag))
+                    return fail(28u, (sawRenderSub ? 0x20000u : 0x10000u) | ((bStep & 0xFFu) << 8) | (sub & 0xFFu));
+                if (!dstBlit.isNoOp && dstBlit.count > 0u) {
+                    hasBlitFlag = true;
+                    if (sawRenderSub) sawNonEmptyPostBlit = true;
+                }
+                curSubOff += subBytes;
+                continue;
+            }
+        }
+        if (sawNonEmptyPostBlit) return fail(28u, 0x31000u | (sub & 0xFFFu));
+        if (!sawRenderSub && totalRes < 5u) return fail(2u, 0x40000u | (totalRes & 0xFFFFu));
+        sawRenderSub = true;
         const U32 batchRef = readWord(cmd + 12u);
         const U32 batchBaseBytes = readWord(cmd + 16u);
         if (readWord(cmd + 8u) || (batchRef && !validRef(batchRef)) ||
@@ -1782,6 +1832,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
     }
 
     if (curSubOff != totalSegBytes) return fail(17u, 0x10000u | out.drawCount);
+    if (!sawRenderSub) return fail(28u, 0u);
     if (!out.drawCount) {
         if (pendingClear && pendingClearRtID && pendingClearMeta.width && pendingClearMeta.height) {
             out.targetID            = pendingClearRtID;

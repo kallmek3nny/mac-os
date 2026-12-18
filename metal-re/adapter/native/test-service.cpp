@@ -1461,6 +1461,39 @@ void testService(IntelGtNativeTest &test) {
                     test.gt->lastComputeReq=nullptr;
                     U32 postW=0u;
                     assert(pool.readData(heapTexBuf,4096u,&postW,4u,true) && postW==0xCAFEBABEu);
+
+                    // Wave 66: executeRender with preBlit (fill vb0Id @0 with 0x778899AA) + clearOnly + postBlit (copy vb0Id -> vb1Id)!
+                    std::memset(rp53,0,sizeof(*rp53));
+                    rp53->valid=true; rp53->isNoOp=true;
+                    rp53->hasPreBlit=true; rp53->preBlit.count=1u;
+                    rp53->preBlit.ops[0].dst={vb0Id,0u}; rp53->preBlit.ops[0].length=64u;
+                    rp53->preBlit.ops[0].rowBytes=64u; rp53->preBlit.ops[0].rows=1u;
+                    rp53->preBlit.ops[0].dstPitch=64u; rp53->preBlit.ops[0].fill=0x778899AAu;
+                    rp53->hasPostBlit=true; rp53->postBlit.count=1u;
+                    rp53->postBlit.ops[0].src={vb0Id,0u}; rp53->postBlit.ops[0].dst={vb1Id,0u};
+                    rp53->postBlit.ops[0].length=64u; rp53->postBlit.ops[0].rowBytes=64u;
+                    rp53->postBlit.ops[0].rows=1u; rp53->postBlit.ops[0].srcPitch=64u; rp53->postBlit.ops[0].dstPitch=64u;
+                    *test.renderPlan=*rp53;
+                    assert(test.executeRender(pool));
+                    U32 rPre=0u, rPost=0u;
+                    assert(pool.readData(vb0Id,0u,&rPre,4u) && rPre==0x778899AAu);
+                    assert(pool.readData(vb1Id,0u,&rPost,4u) && rPost==0x778899AAu);
+
+                    // executeCompute with preBlit (fill vb0Id with 0x55667788) + isNoOp + postBlit (copy vb0Id -> vb1Id)!
+                    ComputePlan cp66={};
+                    cp66.valid=true; cp66.isNoOp=true;
+                    cp66.hasPreBlit=true; cp66.preBlit.count=1u;
+                    cp66.preBlit.ops[0].dst={vb0Id,0u}; cp66.preBlit.ops[0].length=64u;
+                    cp66.preBlit.ops[0].rowBytes=64u; cp66.preBlit.ops[0].rows=1u;
+                    cp66.preBlit.ops[0].dstPitch=64u; cp66.preBlit.ops[0].fill=0x55667788u;
+                    cp66.hasPostBlit=true; cp66.postBlit.count=1u;
+                    cp66.postBlit.ops[0].src={vb0Id,0u}; cp66.postBlit.ops[0].dst={vb1Id,0u};
+                    cp66.postBlit.ops[0].length=64u; cp66.postBlit.ops[0].rowBytes=64u;
+                    cp66.postBlit.ops[0].rows=1u; cp66.postBlit.ops[0].srcPitch=64u; cp66.postBlit.ops[0].dstPitch=64u;
+                    *test.computePlan=cp66;
+                    assert(test.executeCompute(pool,true,true));
+                    U32 cPost=0u;
+                    assert(pool.readData(vb1Id,0u,&cPost,4u) && cPost==0x55667788u);
                 }
                 delete rp53;
                 for (U32 rid : {f32RtId,f32TyId,bigTexId,heapTexBuf}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }
