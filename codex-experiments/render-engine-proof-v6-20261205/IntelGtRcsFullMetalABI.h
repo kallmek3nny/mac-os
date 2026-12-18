@@ -120,6 +120,9 @@
 #define IGGT_BLEND_INV_SRC1_ALPHA        26u
 
 /* Verified Intel Gen12 RENDER_SURFACE_STATE surface formats (0 defaults to BGRA8_UNORM = 0x0C0). */
+#define IGGT_SURF_FMT_RGBA32_FLOAT       0x200u /* sentinel -> HW 0x000 R32G32B32A32_FLOAT (16 bpp) */
+#define IGGT_SURF_FMT_RGBA32_SINT        0x001u /* 16 bpp */
+#define IGGT_SURF_FMT_RGBA32_UINT        0x002u /* 16 bpp */
 #define IGGT_SURF_FMT_RGBA16_UNORM       0x080u /* 8 bpp */
 #define IGGT_SURF_FMT_RGBA16_SNORM       0x081u /* 8 bpp */
 #define IGGT_SURF_FMT_RGBA16_FLOAT       0x084u /* 8 bpp */

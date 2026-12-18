@@ -128,11 +128,12 @@ inline bool supportedLinearFormat(U32 genFormat, U32 bpp) {
     return bpp && formatBpp(genFormat)==bpp;
 }
 
-// Formats accepted by Stage 4 IntelGtRcsFullMetal (excludes 0x000 RGBA32Float which aliases
-// Stage 4's fmt==0 BGRA8_UNORM default, and excludes packed YCrCb video formats).
+// Formats accepted by Stage 4 IntelGtRcsFullMetal (excludes packed YCrCb video formats;
+// GenFmtRGBA32Float=0x000 maps to IGGT_SURF_FMT_RGBA32_FLOAT=0x200u when calling Stage 4).
 inline bool stage4SurfaceFormatSupported(U32 genFormat, U32 bpp) {
-    if (!genFormat || !supportedLinearFormat(genFormat, bpp)) return false;
+    if (!supportedLinearFormat(genFormat, bpp)) return false;
     switch (genFormat) {
+        case GenFmtRGBA32Float: case GenFmtRGBA32Sint:  case GenFmtRGBA32Uint:
         case GenFmtRGBA16Unorm: case GenFmtRGBA16Snorm: case GenFmtRGBA16Float: case GenFmtRG32Float:
         case GenFmtBGRA8Unorm:  case GenFmtBGRA8sRGB:   case GenFmtRGB10A2Unorm:
         case GenFmtRGBA8Unorm:  case GenFmtRGBA8sRGB:   case GenFmtRGBA8Sint:
@@ -435,11 +436,12 @@ template<class Mapping> struct Storage {
         if (b.isExternal) return b.externalData;
         return b.map.region.cpu+Page;
     }
-    bool readRows(U32 id, U64 baseOff, U32 srcPitch, void *dst, U32 dstPitch, U32 rowBytes, U32 rows) const {
+    bool readRows(U32 id, U64 baseOff, U32 srcPitch, void *dst, U32 dstPitch, U32 rowBytes, U32 rows,
+                  bool allowRaw=false) const {
         if (!rows || !rowBytes) return true;
         if (!id || id>bufferCount || !dst || dstPitch<rowBytes || srcPitch<rowBytes) return false;
         const auto &b=buffers[id-1];
-        if (!b.transferable || !b.map.region.cpu) return false;
+        if ((!b.transferable && !(allowRaw && b.isDriverBuffer)) || !b.map.region.cpu) return false;
         const U64 needed=U64(rows-1u)*srcPitch+rowBytes;
         if (baseOff>b.length || needed>b.length-baseOff) return false;
         auto *out=static_cast<unsigned char *>(dst);
@@ -455,11 +457,12 @@ template<class Mapping> struct Storage {
             __builtin_memcpy(out+U64(y)*dstPitch,base+baseOff+U64(y)*srcPitch,rowBytes);
         return true;
     }
-    bool writeRows(U32 id, U64 baseOff, U32 dstPitch, const void *src, U32 srcPitch, U32 rowBytes, U32 rows) const {
+    bool writeRows(U32 id, U64 baseOff, U32 dstPitch, const void *src, U32 srcPitch, U32 rowBytes, U32 rows,
+                   bool allowRaw=false) const {
         if (!rows || !rowBytes) return true;
         if (!id || id>bufferCount || !src || srcPitch<rowBytes || dstPitch<rowBytes) return false;
         const auto &b=buffers[id-1];
-        if (!b.transferable || !b.map.region.cpu) return false;
+        if ((!b.transferable && !(allowRaw && b.isDriverBuffer)) || !b.map.region.cpu) return false;
         const U64 needed=U64(rows-1u)*dstPitch+rowBytes;
         if (baseOff>b.length || needed>b.length-baseOff) return false;
         const auto *in=static_cast<const unsigned char *>(src);
@@ -475,11 +478,11 @@ template<class Mapping> struct Storage {
             __builtin_memcpy(base+baseOff+U64(y)*dstPitch,in+U64(y)*srcPitch,rowBytes);
         return true;
     }
-    bool readData(U32 id, U64 offset, void *dst, U32 len) const {
-        return readRows(id,offset,len,dst,len,len,1u);
+    bool readData(U32 id, U64 offset, void *dst, U32 len, bool allowRaw=false) const {
+        return readRows(id,offset,len,dst,len,len,1u,allowRaw);
     }
-    bool writeData(U32 id, U64 offset, const void *src, U32 len) const {
-        return writeRows(id,offset,len,src,len,len,1u);
+    bool writeData(U32 id, U64 offset, const void *src, U32 len, bool allowRaw=false) const {
+        return writeRows(id,offset,len,src,len,len,1u,allowRaw);
     }
     bool readDownsampledRows(U32 id, U64 baseOff, U32 srcPitch, U32 srcW, U32 srcH, U32 ds, U32 tbpp,
                              void *dst, U32 dstPitch, U32 dstW, U32 dstH,
@@ -514,12 +517,12 @@ template<class Mapping> struct Storage {
     // 4 KiB-tile streamed readData/writeData path for external IOSurface/UserPtr descriptors).
     bool readTileYToLinear(U32 id, U64 baseOff, U32 tyPitch, void *dst, U32 dstPitch,
                            U32 width, U32 height, U32 bpp,
-                           unsigned char *scratch, U32 scratchCap) const {
+                           unsigned char *scratch, U32 scratchCap, bool allowRaw=false) const {
         if (!width || !height || !bpp) return true;
         if (!id || id>bufferCount || !dst || !tyPitch || (tyPitch & 127u) ||
             U64(width)*bpp>tyPitch || U64(width)*bpp>dstPitch) return false;
         const auto &b=buffers[id-1];
-        if (!b.transferable || !b.map.region.cpu) return false;
+        if ((!b.transferable && !(allowRaw && b.isDriverBuffer)) || !b.map.region.cpu) return false;
         const U32 alignedH=(height+31u)&~31u;
         const U64 needed=U64(alignedH)*tyPitch;
         if (baseOff>b.length || needed>b.length-baseOff) return false;
@@ -624,12 +627,12 @@ template<class Mapping> struct Storage {
     }
     bool writeLinearToTileY(U32 id, U64 baseOff, U32 tyPitch, const void *src, U32 srcPitch,
                             U32 width, U32 height, U32 bpp,
-                            unsigned char *scratch, U32 scratchCap) const {
+                            unsigned char *scratch, U32 scratchCap, bool allowRaw=false) const {
         if (!width || !height || !bpp) return true;
         if (!id || id>bufferCount || !src || !tyPitch || (tyPitch & 127u) ||
             U64(width)*bpp>tyPitch || U64(width)*bpp>srcPitch) return false;
         const auto &b=buffers[id-1];
-        if (!b.transferable || !b.map.region.cpu) return false;
+        if ((!b.transferable && !(allowRaw && b.isDriverBuffer)) || !b.map.region.cpu) return false;
         const U32 alignedH=(height+31u)&~31u;
         const U64 needed=U64(alignedH)*tyPitch;
         if (baseOff>b.length || needed>b.length-baseOff) return false;
@@ -879,8 +882,9 @@ template<class Mapping> struct Storage {
         b.isIOSurface=false;
         b.isTileY=false;
         b.isExternal=false;
+        const U32 texDepth=readReqWord(in,0x0c);
         if (!isBuf && baseOpt==DriverStorage && (args.shape&0xffu)==1u &&
-            readReqWord(in,0x0c)==1u && texMips>=1u) {
+            texDepth>=1u && texDepth<=64u && texMips>=1u) {
             const U32 w=readReqWord(in,8)&0xffffu, h=readReqWord(in,8)>>16;
             const U32 pitch=readReqWord(in,0x70);
             const U32 tileMode=readReqWord(in,0x84)>>16;

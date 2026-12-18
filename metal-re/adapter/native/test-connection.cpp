@@ -1379,7 +1379,24 @@ int main() {
                        cplan->texIn.resID==tBufTexID && cplan->texIn.bti==0u &&
                        cplan->texIn.width==64u && cplan->texIn.height==64u &&
                        cplan->texIn.pitch==320u && cplan->texIn.bpp==4u &&
-                       cplan->texIn.baseOffset==256u && !cplan->texIn.isTileY);
+                       cplan->texIn.baseOffset==256u && !cplan->texIn.isTileY && !cplan->texIn.isHeapBacking);
+
+                // Wave 43: MTLHeap-backed TileY RGBA32Float (0x000, 16 bpp) texture at eOff+4=0x4000 inside a
+                // DriverStorage buffer (!transferable, isDriverBuffer=true, matching binary-verified MTLHeap)!
+                const U32 tHeapID=addBuf(1024*1024,true,false,false,0,0,0,0,0);
+                writeU32(tSurf,0x40u+0u,(1u<<29)|(GenFmtRGBA32Float<<18)|(1u<<16)|(1u<<14)|(3u<<12)); // 2D TileY RGBA32F!
+                writeU32(tSurf,0x40u+8u,(31u<<16)|31u); // 32x32
+                writeU32(tSurf,0x40u+12u,512u-1u);      // pitch=512 (32*16, 128B aligned!)
+                writeU32(tSurf,0x40u+32u,0u);
+                writeU32(tc,64+32+1*32+4,0x4000u);      // sub-allocation offset 0x4000 inside MTLHeap!
+                writeU32(ts,40+8*88,tHeapID);
+                writeU32(ts,40+8*88+24,1024u*1024u);
+                assert(planCompute(tSub,*pool,*cplan) && cplan->valid && cplan->useRawIndirect &&
+                       cplan->texIn2.resID==tHeapID && cplan->texIn2.bti==1u &&
+                       cplan->texIn2.width==32u && cplan->texIn2.height==32u &&
+                       cplan->texIn2.pitch==512u && cplan->texIn2.bpp==16u &&
+                       cplan->texIn2.genFormat==GenFmtRGBA32Float && cplan->texIn2.isTileY &&
+                       cplan->texIn2.baseOffset==0x4000u && cplan->texIn2.isHeapBacking);
                 writeU32(ciDyn,0x20c0+16u,origBt);
                 writeU32(ciBatch,24+16u,origW4);
                 writeU32(ciBatch,24+40u,origGy);

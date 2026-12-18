@@ -1610,16 +1610,19 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
                       (estIn2Off+estIn2B>IGGT_FULL_TEX_BYTES);
         compTexBaseOff=useCompExtTex ? IGGT_FULL_COMPUTE_TEX_EXT_OFFSET : IGGT_FULL_TEX_OFFSET;
         const U32 compTexCap=useCompExtTex ? IGGT_FULL_COMPUTE_TEX_EXT_BYTES : IGGT_FULL_TEX_BYTES;
-        const U32 compMaxPitch=useCompExtTex ? 16384u : 8192u;
+        const U32 compMaxPitch=useCompExtTex ? 32768u : 8192u;
         auto uploadCompTex=[&](const ComputeTexBinding &tb, U32 dstOff, U32 dstPitch, U64 totalB) -> bool {
-            if (!pool.sizeOf(tb.resID) || dstPitch>compMaxPitch || dstOff>compTexCap || totalB>compTexCap-dstOff)
+            U32 rawLen=0u;
+            const bool hasBacking=tb.isHeapBacking ? (pool.driverBytesOf(tb.resID,rawLen)!=nullptr && rawLen>0u)
+                                                   : (pool.sizeOf(tb.resID)!=0u);
+            if (!hasBacking || dstPitch>compMaxPitch || dstOff>compTexCap || totalB>compTexCap-dstOff)
                 return false;
             if (useTexTileY)
-                return pool.readData(tb.resID,0u,base+compTexBaseOff+dstOff,U32(totalB));
+                return pool.readData(tb.resID,tb.baseOffset,base+compTexBaseOff+dstOff,U32(totalB),tb.isHeapBacking);
             if (tb.isTileY)
                 return pool.readTileYToLinear(tb.resID,tb.baseOffset,tb.pitch,base+compTexBaseOff+dstOff,dstPitch,
-                                              tb.width,tb.height,tb.bpp,externalScratch,ExternalScratchBytes);
-            return pool.readRows(tb.resID,tb.baseOffset,tb.pitch,base+compTexBaseOff+dstOff,dstPitch,tb.width*tb.bpp,tb.height);
+                                              tb.width,tb.height,tb.bpp,externalScratch,ExternalScratchBytes,tb.isHeapBacking);
+            return pool.readRows(tb.resID,tb.baseOffset,tb.pitch,base+compTexBaseOff+dstOff,dstPitch,tb.width*tb.bpp,tb.height,tb.isHeapBacking);
         };
         if (hasTexOut) {
             texOutPitch=estOutP;
@@ -1675,12 +1678,15 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
                 req.crossThreadRegs=plan.iddCrossThreadRegs;
             }
         }
+        auto toStage4Fmt=[](U32 genFmt) -> U32 {
+            return (genFmt==GenFmtRGBA32Float) ? IGGT_SURF_FMT_RGBA32_FLOAT : genFmt;
+        };
         if (hasTexOut) {
             req.texOffset=0u;
             req.texWidth=plan.texOut.width;
             req.texHeight=plan.texOut.height;
             req.texPitchBytes=texOutPitch;
-            req.texFormat=plan.texOut.genFormat;
+            req.texFormat=toStage4Fmt(plan.texOut.genFormat);
             req.texBti=plan.texOut.bti;
         }
         if (hasTexIn) {
@@ -1688,7 +1694,7 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
             req.texInWidth=plan.texIn.width;
             req.texInHeight=plan.texIn.height;
             req.texInPitchBytes=texInPitch;
-            req.texInFormat=plan.texIn.genFormat;
+            req.texInFormat=toStage4Fmt(plan.texIn.genFormat);
             req.texInBti=plan.texIn.bti;
         }
         if (hasTexIn2) {
@@ -1696,7 +1702,7 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
             req.texIn2Width=plan.texIn2.width;
             req.texIn2Height=plan.texIn2.height;
             req.texIn2PitchBytes=texIn2Pitch;
-            req.texIn2Format=plan.texIn2.genFormat;
+            req.texIn2Format=toStage4Fmt(plan.texIn2.genFormat);
             req.texIn2Bti=plan.texIn2.bti;
         }
         IgGtFullComputeResponse resp={};
@@ -1713,12 +1719,12 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
             auto writebackCompTex=[&](const ComputeTexBinding &tb, U32 srcOff, U32 srcPitch) -> bool {
                 if (useTexTileY) {
                     const U32 outRows=(tb.height+31u)&~31u;
-                    return pool.writeData(tb.resID,0u,base+compTexBaseOff+srcOff,srcPitch*outRows);
+                    return pool.writeData(tb.resID,tb.baseOffset,base+compTexBaseOff+srcOff,srcPitch*outRows,tb.isHeapBacking);
                 }
                 if (tb.isTileY)
                     return pool.writeLinearToTileY(tb.resID,tb.baseOffset,tb.pitch,base+compTexBaseOff+srcOff,srcPitch,
-                                                   tb.width,tb.height,tb.bpp,externalScratch,ExternalScratchBytes);
-                return pool.writeRows(tb.resID,tb.baseOffset,tb.pitch,base+compTexBaseOff+srcOff,srcPitch,tb.width*tb.bpp,tb.height);
+                                                   tb.width,tb.height,tb.bpp,externalScratch,ExternalScratchBytes,tb.isHeapBacking);
+                return pool.writeRows(tb.resID,tb.baseOffset,tb.pitch,base+compTexBaseOff+srcOff,srcPitch,tb.width*tb.bpp,tb.height,tb.isHeapBacking);
             };
             if (ok && hasTexOut && plan.texOut.writable) ok=writebackCompTex(plan.texOut,0u,texOutPitch);
             if (ok && hasTexIn && plan.texIn.writable) ok=writebackCompTex(plan.texIn,texInOff,texInPitch);

@@ -21,6 +21,7 @@ struct ComputeTexBinding {
     bool isTileY;
     bool writable;
     U32 baseOffset = 0u;
+    bool isHeapBacking = false;
 };
 
 struct ComputePlan {
@@ -453,15 +454,28 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                     continue;
                 }
             }
-            const U32 tid = refID(texToks[ti].ref);
+            const U32 ref = texToks[ti].ref;
+            const U32 tid = refID(ref);
             ResourceMeta tm = pool.metaOf(tid);
             const U32 targetSsOff = texToks[ti].surfOff << 4u;
             const U32 maxBti = (btCount && btCount < 8u) ? btCount : 8u;
             U32 baseOff = texToks[ti].baseOff;
             U32 diagD0 = 0u, diagW = tm.width, diagH = tm.height;
-            // Wave 41-42: Support buffer-backed 2D/1D textures ([MTLBuffer newTextureWithDescriptor:offset:bytesPerRow:])!
-            // pool.metaOf(tid) sees the underlying MTLBuffer (width==height==bpp==genFormat==0);
-            // decode exact linear texture geometry and byte offset (0x40004 eOff+4 + SSH DW8) from SSH.
+            bool isHeapBacking = false;
+            U32 backingLen = tm.length;
+            // Wave 41-43: Support BOTH buffer-backed 2D/1D textures ([MTLBuffer newTextureWithDescriptor:...])
+            // AND MTLHeap-backed Linear/TileY textures ([MTLHeap newTextureWithDescriptor:...], allocated as
+            // DriverStorage buffer with !tm.transferable, strictly excluding state heaps 0/8/dyn/inst/surf!).
+            const bool canDecodeFromSsh = tid && !tm.isIOSurface && !tm.width && !tm.height &&
+                (tm.transferable ||
+                 (ref != 0u && ref != 8u && ref != dynRef && ref != instRef && (surfRef == ~0u || ref != surfRef)));
+            if (canDecodeFromSsh && !tm.transferable) {
+                U32 rawLen = 0u;
+                if (pool.driverBytesOf(tid, rawLen) && rawLen > 0u) {
+                    backingLen = rawLen;
+                    isHeapBacking = true;
+                }
+            }
             auto tryDecodeBufTexAt = [&](U32 ssOff) -> bool {
                 if ((ssOff & 63u) || ssOff + 64u > surfBytes) return false;
                 const U32 dw0 = readWord(surf + ssOff + 0u);
@@ -477,26 +491,37 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                 const U32 ssH = (st == 0u) ? 1u : (((dw2 >> 16) & 0x3FFFu) + 1u);
                 const U32 ssPitch = (st == 0u) ? (ssW * ssBpp) : ((dw3 & 0x3FFFFu) + 1u);
                 const U64 fullOff = U64(texToks[ti].baseOff) + U64(ssOffLo);
+                const bool isTy = (tileMode == 3u && st == 1u);
+                const U64 neededBytes = isTy
+                    ? (U64((ssH + 31u) & ~31u) * ssPitch)
+                    : (U64(ssH - 1u) * ssPitch + U64(ssW) * ssBpp);
                 diagD0 = dw0; diagW = ssW; diagH = ssH;
-                if ((st == 1u || st == 0u) && tileMode == 0u && ssOffHi == 0u && fullOff <= 0xFFFFFFFFull &&
+                if ((st == 1u || st == 0u) && (tileMode == 0u || isTy) && ssOffHi == 0u && fullOff <= 0xFFFFFFFFull &&
                     ssW >= 1u && ssW <= 1920u && ssH >= 1u && ssH <= 1080u &&
                     isComputeTexFormatSupported(ssFmt, ssBpp) &&
+                    (!isTy || (ssPitch & 127u) == 0u) &&
                     U64(ssW) * ssBpp <= ssPitch && ssPitch <= MaxTexturePitch &&
-                    fullOff + U64(ssH - 1u) * ssPitch + U64(ssW) * ssBpp <= tm.length) {
+                    fullOff <= backingLen && neededBytes <= backingLen - fullOff) {
                     tm.width = ssW; tm.height = ssH; tm.pitch = ssPitch;
-                    tm.bpp = ssBpp; tm.genFormat = ssFmt; tm.isTileY = false;
+                    tm.bpp = ssBpp; tm.genFormat = ssFmt; tm.isTileY = isTy;
+                    tm.length = backingLen;
+                    tm.transferable = true;
                     baseOff = U32(fullOff);
                     return true;
                 }
                 return false;
             };
-            if (tid && tm.transferable && !tm.isIOSurface && !tm.isTileY && !tm.width && !tm.height) {
+            if (canDecodeFromSsh && (tm.transferable || isHeapBacking)) {
                 bool decoded = tryDecodeBufTexAt(targetSsOff);
                 if (!decoded) {
                     for (U32 cand = 0u; cand < maxBti; ++cand) {
                         if ((usedBtiMask & (1u << cand)) || btOff + cand * 4u + 4u > surfBytes) continue;
                         if (tryDecodeBufTexAt(readWord(surf + btOff + cand * 4u))) { decoded = true; break; }
                     }
+                }
+                if (!decoded && isHeapBacking) {
+                    tm.transferable = false;
+                    isHeapBacking = false;
                 }
             }
             if (!tid || !tm.transferable ||
@@ -514,9 +539,11 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                                  (((diagD0 >> 18) & 0x1FFu) << 7) | (tm.bpp & 0x7Fu));
             }
             if (tm.isTileY) {
-                if (baseOff != 0u || (tm.pitch & 127u) || U64((tm.height + 31u) & ~31u) * tm.pitch > tm.length) return cfail(7u, 0x20001u);
+                const U64 tyNeed = U64((tm.height + 31u) & ~31u) * tm.pitch;
+                if ((tm.pitch & 127u) || baseOff > tm.length || tyNeed > tm.length - baseOff) return cfail(7u, 0x20001u);
             } else {
-                if (U64(baseOff) + U64(tm.height - 1u) * tm.pitch + U64(tm.width) * tm.bpp > tm.length) return cfail(7u, 0x20002u);
+                const U64 linNeed = U64(tm.height - 1u) * tm.pitch + U64(tm.width) * tm.bpp;
+                if (baseOff > tm.length || linNeed > tm.length - baseOff) return cfail(7u, 0x20002u);
             }
             U32 bti = 0u, effFmt = tm.genFormat;
             bool btiOk = false;
@@ -578,11 +605,11 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                 out.lastTexHint = ((texToks[ti].surfOff & 0xFFu) << 16) | ((bti & 0xFFu) << 8) | (pureWrite ? 1u : 0u);
             }
             if (pureWrite && !out.texOut.resID) {
-                out.texOut = {tid, tm.width, tm.height, tm.pitch, tm.bpp, effFmt, bti, tm.isTileY, true, baseOff};
+                out.texOut = {tid, tm.width, tm.height, tm.pitch, tm.bpp, effFmt, bti, tm.isTileY, true, baseOff, isHeapBacking};
             } else if (!out.texIn.resID && (!out.texOut.resID || bti != out.texOut.bti)) {
-                out.texIn = {tid, tm.width, tm.height, tm.pitch, tm.bpp, effFmt, bti, tm.isTileY, anyWrite, baseOff};
+                out.texIn = {tid, tm.width, tm.height, tm.pitch, tm.bpp, effFmt, bti, tm.isTileY, anyWrite, baseOff, isHeapBacking};
             } else if (!out.texIn2.resID && (!out.texOut.resID || bti != out.texOut.bti) && bti != out.texIn.bti) {
-                out.texIn2 = {tid, tm.width, tm.height, tm.pitch, tm.bpp, effFmt, bti, tm.isTileY, anyWrite, baseOff};
+                out.texIn2 = {tid, tm.width, tm.height, tm.pitch, tm.bpp, effFmt, bti, tm.isTileY, anyWrite, baseOff, isHeapBacking};
             }
         }
         // If all bound textures carried 0x20 (e.g. multi-walker read+write reuse 0x27), promote the
@@ -594,9 +621,10 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                 out.texOut = out.texIn; out.texIn = {};
             }
         } else {
-            // When a dedicated pure-write texOut exists, keep sampled (0x20) inputs read-only.
-            if (out.texIn.resID && (out.texIn.resID != out.texOut.resID)) out.texIn.writable = false;
-            if (out.texIn2.resID && (out.texIn2.resID != out.texOut.resID)) out.texIn2.writable = false;
+            // When a dedicated pure-write texOut exists, keep sampled inputs at distinct BTIs read-only
+            // (note: two MTLHeap sub-allocations share the same resID with distinct BTIs and baseOffsets!).
+            if (out.texIn.resID && out.texIn.bti != out.texOut.bti) out.texIn.writable = false;
+            if (out.texIn2.resID && out.texIn2.bti != out.texOut.bti) out.texIn2.writable = false;
         }
     }
 

@@ -112,10 +112,14 @@ static inline bool igGtRcsFullValidateShader(const IGU32 *codeHeapDwords, IGU32 
 }
 
 static inline IGU32 igGtRcsFullResolveSurfaceFormat(IGU32 fmt) {
+    if (fmt == IGGT_SURF_FMT_RGBA32_FLOAT) return 0x000u;
     return fmt ? fmt : IGGT_SURF_FMT_BGRA8_UNORM;
 }
 
 static inline IGU32 igGtRcsFullSurfaceBpp(IGU32 fmt) {
+    if (fmt == IGGT_SURF_FMT_RGBA32_FLOAT || fmt == IGGT_SURF_FMT_RGBA32_SINT ||
+        fmt == IGGT_SURF_FMT_RGBA32_UINT)
+        return 16u;
     const IGU32 f = igGtRcsFullResolveSurfaceFormat(fmt);
     if (f == IGGT_SURF_FMT_BGRA8_UNORM || f == IGGT_SURF_FMT_BGRA8_SRGB ||
         f == IGGT_SURF_FMT_RGB10A2_UNORM || f == IGGT_SURF_FMT_RGBA8_UNORM ||
@@ -1065,7 +1069,7 @@ static inline bool igGtRcsFullValidateComputeRequest(const IgGtFullComputeReques
     const IGU32 texPoolBytes = texExt ? IGGT_FULL_COMPUTE_TEX_EXT_BYTES : IGGT_FULL_TEX_BYTES;
     const IGU32 maxTexW = texExt ? IGGT_FULL_MAX_WIDTH : IGGT_FULL_MAX_TEX_DIM;
     const IGU32 maxTexH = texExt ? IGGT_FULL_MAX_HEIGHT : IGGT_FULL_MAX_TEX_DIM;
-    const IGU32 maxTexPitch = texExt ? 16384u : 8192u;
+    const IGU32 maxTexPitch = texExt ? 32768u : 8192u;
     if ((req->flags & IGGT_FULL_COMPUTE_BIND_TEX) != 0u) {
         const bool hasTexOut = (req->texWidth != 0u || req->texHeight != 0u);
         const bool hasTexIn = (req->texInWidth != 0u || req->texInHeight != 0u);
