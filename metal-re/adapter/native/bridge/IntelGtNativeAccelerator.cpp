@@ -216,6 +216,16 @@ IOReturn IntelGtAGDCControl::vendor_doDeviceAttribute(uint32_t attribute,
     }
 
     // 0x921: kAGDCGetLinkConfig (176 bytes = 0xb0)
+    // Binary-verified Tahoe 25G342 IOPresentment::__GatherAGDCLogicalDeviceCapabilities &
+    // IOPresentmentCreateEndPointDictionary:
+    //   +0x08: flags (0x1 = link valid | 0x4 = internal eDP | 0x10 = online -> 0x15)
+    //   +0x2c: PixelClock (u64 Hz = 353800000)
+    //   +0x34: MinPixelClock, +0x3c: MaxPixelClock
+    //   +0x44: HorizontalActive (1920), +0x48: HorizontalBlanking (160)
+    //   +0x4c: HorizontalSyncOffset (48), +0x50: HorizontalSyncPulseWidth (32)
+    //   +0x54: VerticalActive (1080), +0x58: VerticalBlanking (100)
+    //   +0x5c: VerticalSyncOffset (3), +0x60: VerticalSyncPulseWidth (5)
+    //   +0xa4: activePort (1), +0xac: tailFlag (0x80000000)
     if (attribute == 0x921u) {
         if (!inBuf || inLen < 4u || !outBuf || !outLen || *outLen < 0xb0u) return kIOReturnBadArgument;
         if ((fSeenMask & 8u) == 0u) { fSeenMask |= 8u; setProperty("IntelGtAGDCSeenMask", fSeenMask, 32); }
@@ -223,13 +233,78 @@ IOReturn IntelGtAGDCControl::vendor_doDeviceAttribute(uint32_t attribute,
         memcpy(&port, inBuf, 4);
         auto *b = reinterpret_cast<uint8_t *>(outBuf);
         bzero(b, 0xb0u);
-        const uint32_t flags = 0x4u;        // internal eDP
+        const uint32_t flags = 0x15u;          // valid + internal eDP + online
+        const uint64_t pclk = 353800000ull;    // measured 1920x1080 @ 144Hz panel pixel clock (Hz)
+        const uint32_t hAct = 1920u, hBlk = 160u, hSyncOff = 48u, hSyncW = 32u;
+        const uint32_t vAct = 1080u, vBlk = 100u, vSyncOff = 3u, vSyncW = 5u;
+        const uint32_t activePort = 1u;
         const uint32_t tailFlag = 0x80000000u;
         memcpy(b + 0x00u, &port, 4);
         memcpy(b + 0x08u, &flags, 4);
+        memcpy(b + 0x2cu, &pclk, 8);
+        memcpy(b + 0x34u, &pclk, 8);
+        memcpy(b + 0x3cu, &pclk, 8);
+        memcpy(b + 0x44u, &hAct, 4);
+        memcpy(b + 0x48u, &hBlk, 4);
+        memcpy(b + 0x4cu, &hSyncOff, 4);
+        memcpy(b + 0x50u, &hSyncW, 4);
+        memcpy(b + 0x54u, &vAct, 4);
+        memcpy(b + 0x58u, &vBlk, 4);
+        memcpy(b + 0x5cu, &vSyncOff, 4);
+        memcpy(b + 0x60u, &vSyncW, 4);
+        memcpy(b + 0xa4u, &activePort, 4);
         memcpy(b + 0xacu, &tailFlag, 4);
         *outLen = 0xb0u;
         return kIOReturnSuccess;
+    }
+
+    // 0x711: kAGDCGetDisplayPipeCapabilityExtended (6508 bytes = 0x196c)
+    // Binary-verified Tahoe 25G342 IOPresentment::__GatherAGDCDisplayPipelineCapabilities &
+    // AppleIntelFramebufferController::getDisplayPipeCapabilityExtended:
+    //   +0x00: port (u32), +0x04: capType (u32), +0x08: count (u32, 1..8)
+    //   capType == 0x10 (Plane): 2 planes (primary + overlay), stride 0x32c starting at +0x0c:
+    //     +0x00: flags (0xa01c4), +0x04: blendType (u64 = 1),
+    //     +0x1c: upScaleCount (u64 = 1), +0x24: {minW,minH,maxW,maxH}, +0x34: pixelFormats (0x01030003u), +0x38: filterType (2)
+    //     +0x1a4: downScaleCount (u64 = 1), +0x1ac: {minW,minH,maxW,maxH}, +0x1bc: pixelFormats (0x01030003u), +0x1c0: filterType (2)
+    if (attribute == 0x711u) {
+        if (!inBuf || inLen < 0x196cu || !outBuf || !outLen || *outLen < 0x196cu)
+            return kIOReturnBadArgument;
+        if ((fSeenMask & 32u) == 0u) { fSeenMask |= 32u; setProperty("IntelGtAGDCSeenMask", fSeenMask, 32); }
+        uint32_t port = 0u, capType = 0u, reqCount = 0u;
+        memcpy(&port, reinterpret_cast<const uint8_t *>(inBuf) + 0x00u, 4);
+        memcpy(&capType, reinterpret_cast<const uint8_t *>(inBuf) + 0x04u, 4);
+        memcpy(&reqCount, reinterpret_cast<const uint8_t *>(inBuf) + 0x08u, 4);
+        if (!reqCount || reqCount > 8u) return kIOReturnBadArgument;
+        auto *b = reinterpret_cast<uint8_t *>(outBuf);
+        bzero(b, 0x196cu);
+        memcpy(b + 0x00u, &port, 4);
+        memcpy(b + 0x04u, &capType, 4);
+        if (capType == 0x10u) {
+            const uint32_t planeCount = (reqCount >= 2u) ? 2u : 1u;
+            memcpy(b + 0x08u, &planeCount, 4);
+            const uint32_t pFlags = 0x000a01c4u;
+            const uint64_t blendType = 1ull;
+            const uint64_t scaleCnt = 1ull;
+            const uint32_t dims[4] = {1920u, 1080u, 1920u, 1080u};
+            const uint32_t fmts = 0x01030003u; // BGRA8 + RGB10A2 + RGBA16F
+            const uint32_t filt = 2u;
+            for (uint32_t i = 0u; i < planeCount; ++i) {
+                uint8_t *e = b + 0x0cu + i * 0x32cu;
+                memcpy(e + 0x00u, &pFlags, 4);
+                memcpy(e + 0x04u, &blendType, 8);
+                memcpy(e + 0x1cu, &scaleCnt, 8);
+                memcpy(e + 0x24u, dims, 16);
+                memcpy(e + 0x34u, &fmts, 4);
+                memcpy(e + 0x38u, &filt, 4);
+                memcpy(e + 0x1a4u, &scaleCnt, 8);
+                memcpy(e + 0x1acu, dims, 16);
+                memcpy(e + 0x1bcu, &fmts, 4);
+                memcpy(e + 0x1c0u, &filt, 4);
+            }
+            *outLen = 0x196cu;
+            return kIOReturnSuccess;
+        }
+        return kIOReturnUnsupported;
     }
 
     // 0x988: kAGDCGetStreamConfig (36 bytes = 0x24)
