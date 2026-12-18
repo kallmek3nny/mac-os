@@ -2030,9 +2030,15 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         return true;
     };
     U32 vsBufCursor=VsBufArenaStart;
+    U32 drawsInChunk=0u;
     for (U32 d=0;d<plan.drawCount;++d) {
         const auto &src=plan.draws[d];
-        if (src.passStart) { vsBufCursor=VsBufArenaStart; stagedA64Cnt=0; }
+        if (src.passStart || drawsInChunk>=IGGT_FULL_MAX_DRAWS) {
+            vsBufCursor=VsBufArenaStart;
+            stagedA64Cnt=0;
+            drawsInChunk=0u;
+        }
+        ++drawsInChunk;
         U32 vsBufVa=0;
         const U32 e0Grfs=src.hwElemMask ? (src.hwElemMask & 0xFu) : 4u;
         const bool needHwA64=(src.isHwVertexFetch &&

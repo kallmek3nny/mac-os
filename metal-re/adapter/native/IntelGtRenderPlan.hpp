@@ -865,10 +865,13 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
             } else if (hdr == 0x784d0000u && dwords >= 2u) {
                 const U32 dw1 = readWord(batch + o + 4);
                 blendEn = ((dw1 >> 29) & 1u) != 0u;
-                srcAlp  = (dw1 >> 24) & 0x1Fu;
-                dstAlp  = (dw1 >> 19) & 0x1Fu;
+                const bool indepAlpha = ((dw1 >> 7) & 1u) != 0u;
                 srcCol  = (dw1 >> 14) & 0x1Fu;
                 dstCol  = (dw1 >> 9)  & 0x1Fu;
+                const U32 rawSrcAlp = (dw1 >> 24) & 0x1Fu;
+                const U32 rawDstAlp = (dw1 >> 19) & 0x1Fu;
+                srcAlp  = (indepAlpha || (rawSrcAlp && rawDstAlp)) ? rawSrcAlp : srcCol;
+                dstAlp  = (indepAlpha || (rawSrcAlp && rawDstAlp)) ? rawDstAlp : dstCol;
             } else if (hdr == 0x7b000008u && dwords >= 10u) {
                 const U32 drawDw = o / 4u;
                 const U32 flags  = readWord(batch + o + 4);
@@ -1097,11 +1100,21 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     dr.srcAlphaFactor = srcAlp;
                     dr.dstAlphaFactor = dstAlp;
                     if (dyn && blendStateOff != ~0u && blendStateOff + 12u <= dynBytes) {
+                        const U32 bdw0 = readWord(dyn + blendStateOff + 0u);
                         const U32 bdw1 = readWord(dyn + blendStateOff + 4u);
                         dr.colorWriteDisableMask = bdw1 & 0xFu;
                         const U32 cop = (bdw1 >> 18) & 7u, aop = (bdw1 >> 5) & 7u;
                         dr.colorBlendOp = (cop <= 4u) ? cop : 0u;
                         dr.alphaBlendOp = (aop <= 4u) ? aop : 0u;
+                        if (!dr.blendEnable && ((bdw1 >> 31) & 1u) != 0u) {
+                            dr.blendEnable    = true;
+                            dr.srcColorFactor = (bdw1 >> 26) & 0x1Fu;
+                            dr.dstColorFactor = (bdw1 >> 21) & 0x1Fu;
+                            const bool bIndep = ((bdw0 >> 30) & 1u) != 0u;
+                            const U32 bSa = (bdw1 >> 13) & 0x1Fu, bDa = (bdw1 >> 8) & 0x1Fu;
+                            dr.srcAlphaFactor = (bIndep || (bSa && bDa)) ? bSa : dr.srcColorFactor;
+                            dr.dstAlphaFactor = (bIndep || (bSa && bDa)) ? bDa : dr.dstColorFactor;
+                        }
                     }
                     if (dyn && ccStateOff != ~0u && ccStateOff + 24u <= dynBytes) {
                         for (U32 ci = 0u; ci < 4u; ++ci) {

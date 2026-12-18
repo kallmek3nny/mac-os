@@ -1260,6 +1260,37 @@ void testService(IntelGtNativeTest &test) {
                                px[2]==0x40400000u && px[3]==0x40800000u);
                     }
                 }
+                // Wave 58: 66-draw chunked executeRender pass (chunk 0=64 draws CLEAR, chunk 1=2 draws LOAD)
+                // verifying per-chunk vsBufCursor reset to 0x100000 so 65..256-draw passes get 4x data arena capacity!
+                std::memset(rp53,0,sizeof(*rp53));
+                rp53->valid=true; rp53->drawCount=66u;
+                for (U32 d=0u;d<66u;++d) {
+                    auto &cd=rp53->draws[d];
+                    cd.targetID=rtId; cd.targetWidth=64; cd.targetHeight=32; cd.targetPitch=256;
+                    cd.targetBpp=4; cd.targetGenFormat=GenFmtBGRA8Unorm;
+                    cd.passStart=(d==0u); cd.doClear=(d==0u);
+                    cd.topology=4u; cd.vertexCount=3u; cd.instanceCount=1u;
+                    cd.sbeAttrs=1u; cd.vsConstGrfs=2u; cd.psConstGrfs=0u;
+                    cd.vsBufID=a64Id; cd.vsBufOffset=0u; cd.vsBufBytes=4096u; cd.vsBufBti=1u;
+                    cd.vsBytes=16u; cd.psBytes=16u; cd.vs[0]=0x58; cd.ps[0]=0x59;
+                }
+                IgGtTranslateJob v58J={}, p58J={};
+                v58J.stage=IGGT_TRANS_STAGE_VS; v58J.gen11Bytes=16u; v58J.constGrfs=2u; v58J.sbeAttrs=1u;
+                v58J.vsBufBaseVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+0x100000u; v58J.vsBufBti=1u;
+                v58J.gen11[0]=0x58;
+                p58J.stage=IGGT_TRANS_STAGE_PS; p58J.gen11Bytes=16u; p58J.sbeAttrs=1u; p58J.curbeDwords=2u;
+                p58J.gen11[0]=0x59;
+                seedCache(v58J,0u); seedCache(p58J,0u);
+                const U32 rPassesBefore=test.render3DPasses;
+                *test.renderPlan=*rp53;
+                test.gt->lastRenderReq=captured;
+                assert(test.executeRender(pool));
+                test.gt->lastRenderReq=nullptr;
+                // Chunk 0 (64 draws) + chunk 1 (2 draws) = 2 render passes, last chunk has drawCount==2 & LOAD!
+                assert(test.render3DPasses==rPassesBefore+2u &&
+                       captured->drawCount==2u && captured->loadAction==IGGT_LOAD_ACTION_LOAD &&
+                       test.renderPlan->execVsBufOffs[0]==0x100000u &&
+                       test.renderPlan->execVsBufOffs[64]==0x100000u);
                 delete rp53;
                 for (U32 rid : {f32RtId,f32TyId}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }
             }

@@ -2628,6 +2628,56 @@ int main() {
                     writeU32(hc,28u+12u,99u*8u); // invalid resource ref in 0x40003 -> must refuse!
                     assert(!planCompute(hSub,*pool,*w54c,0u) && w54c->rejectReason==2u && w54c->rejectDetail==0x40003u);
                     delete w54c;
+
+                    // Wave 58: (a) 3DSTATE_PS_BLEND with indepAlpha=0 & zero alpha factors inherits color factors
+                    // (prevents invalid factor 0 rejection on Tiger Lake hardware), and
+                    // (b) BLEND_STATE DW1 bit 31 fallback when 3DSTATE_PS_BLEND left blendEn=0!
+                    U32 b58=512u;
+                    auto b58emit=[&](std::initializer_list<U32> ws2) { for (U32 v : ws2) { writeU32(gb,b58,v); b58+=4; } };
+                    // Case (a): PS_BLEND has blendEn=1, srcCol=2 (SRC_COLOR), dstCol=18 (INV_SRC_COLOR), indepAlpha=0, rawSrcAlp=0, rawDstAlp=0!
+                    b58emit({0x784d0000u, (1u<<29)|(2u<<14)|(18u<<9)});
+                    b58emit({0x781f0004u, (1u<<22), 0,0,0,0});
+                    b58emit({0x78100007u, 0x00u, 0,0,0,0, 0,1u,0});
+                    b58emit({0x7820000au, 0x40u, 0,0,0,0, 1u,(4u<<16), 0,0,0,0});
+                    b58emit({0x784b0000u, 4u});
+                    b58emit({0x7b000008u, 0u, 3u, 0u, 1u, 0u, 0u, 0,0,0});
+                    b58emit({0x05000000u});
+                    const U32 b58Len=(b58-512u)/4u;
+                    gcp=0;
+                    gtok({0x10000u,28u, 0,0,512u,0,0});
+                    gtok({0x10003u,32u, 0, 2*8, 3*8, 4*8, 0, 0});
+                    gtok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0,0,0});
+                    gtok({0x10001u,40u, b58Len, b58Len, 1,0,0,0,0,0});
+                    writeU32(gs,28,gcp);
+                    assert(planRender(gSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u &&
+                           rplan->draws[0].blendEnable &&
+                           rplan->draws[0].srcColorFactor==2u && rplan->draws[0].dstColorFactor==18u &&
+                           rplan->draws[0].srcAlphaFactor==2u && rplan->draws[0].dstAlphaFactor==18u);
+                    // Case (b): PS_BLEND has blendEn=0, BLEND_STATE @rDyn+0x200 has DW1 bit 31=1 (src=3, dst=19, indepAlpha=0)
+                    writeU32(rDyn,0x200u+0u,0u);
+                    writeU32(rDyn,0x200u+4u,(1u<<31)|(3u<<26)|(19u<<21)|(1u<<18));
+                    writeU32(rDyn,0x200u+8u,0u);
+                    b58=512u;
+                    b58emit({0x78240000u, 0x201u}); // BLEND_STATE_POINTERS -> 0x200
+                    b58emit({0x784d0000u, 1u<<30}); // PS_BLEND blendEn=0
+                    b58emit({0x781f0004u, (1u<<22), 0,0,0,0});
+                    b58emit({0x78100007u, 0x00u, 0,0,0,0, 0,1u,0});
+                    b58emit({0x7820000au, 0x40u, 0,0,0,0, 1u,(4u<<16), 0,0,0,0});
+                    b58emit({0x784b0000u, 4u});
+                    b58emit({0x7b000008u, 0u, 3u, 0u, 1u, 0u, 0u, 0,0,0});
+                    b58emit({0x05000000u});
+                    const U32 b58Len2=(b58-512u)/4u;
+                    gcp=0;
+                    gtok({0x10000u,28u, 0,0,512u,0,0});
+                    gtok({0x10003u,32u, 0, 2*8, 3*8, 4*8, 0, 0});
+                    gtok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0,0,0});
+                    gtok({0x10001u,40u, b58Len2, b58Len2, 1,0,0,0,0,0});
+                    writeU32(gs,28,gcp);
+                    assert(planRender(gSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u &&
+                           rplan->draws[0].blendEnable &&
+                           rplan->draws[0].srcColorFactor==3u && rplan->draws[0].dstColorFactor==19u &&
+                           rplan->draws[0].srcAlphaFactor==3u && rplan->draws[0].dstAlphaFactor==19u &&
+                           rplan->draws[0].colorBlendOp==1u);
                 }
             }
         }
