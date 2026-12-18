@@ -1295,6 +1295,30 @@ static void testGen11Translate() {
             // (2|M0) 32x32 mul lowers to (2|M0) 16-bit partial products!
             assert(w71Out.find("mul (2|M0) r122.0<1>:ud r28.0<4;2,2>:uw r30.1<4;2,2>:uw")!=std::string::npos &&
                    w71Out.find("add (2|M0) r26.0<1>:ud r123.0<2;2,1>:ud r122.0<2;2,1>:ud")!=std::string::npos);
+
+            // Wave 72: 64-bit bitwise and/or/xor full 64-bit immediate hiImm fix, 64-bit not, (4|M0) low-16 mul,
+            // and RG11B10Float HW vertex unpacking!
+            const char *w72Snip =
+                "L0:\n"
+                "(W) and (1|M0) r10.0<1>:uq r10.0<0;1,0>:uq 0x0000FFFF12345678:uq\n"
+                "(W) not (8|M0) r12.0<1>:uq r14.0<4;4,1>:uq\n"
+                "(W) mul (4|M0) r20.0<1>:uw r22.0<4;4,1>:ud r24.0<4;4,1>:ud\n"
+                "(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n";
+            std::string w72Out;
+            assert(translateGen11ToGen12Asm(w72Snip,curbe,16,1,1,w72Out,false,nullptr,nullptr,8u,true));
+            assert(w72Out.find(":uq")==std::string::npos);
+            assert(w72Out.find("and (1|M0) r10.0<1>:ud r10.0<0;1,0>:ud 0x12345678:ud")!=std::string::npos &&
+                   w72Out.find("and (1|M0) r10.1<1>:ud r10.1<0;1,0>:ud 0xffff:ud")!=std::string::npos);
+            assert(w72Out.find("not (4|M4) r13.1<2>:ud r15.1<8;4,2>:ud")!=std::string::npos);
+            assert(w72Out.find("mul (4|M0) r20.0<1>:uw r22.0<8;4,2>:uw r24.0<8;4,2>:uw")!=std::string::npos);
+            // RG11B10Float HW vertex unpack: R=1.0 (exp=15,m=0 -> 0x3C0), G=2.0 (exp=16,m=0 -> 0x400), B=0.5 (exp=14,m=0 -> 0x1C0)!
+            U32 rg11b10Word = (0x3C0u) | (0x400u << 11) | (0x1C0u << 22);
+            unsigned char rg11Vtx[4]={}; std::memcpy(rg11Vtx,&rg11b10Word,4u);
+            U32 rg11Out[4]={};
+            HwVertexElem rg11El={GenFmtRG11B10Float,0u,0u,false,0u,false,0u,0u};
+            assert(unpackHwElement(rg11Vtx,4u,rg11El,rg11Out) &&
+                   rg11Out[0]==0x3F800000u && rg11Out[1]==0x40000000u &&
+                   rg11Out[2]==0x3F000000u && rg11Out[3]==0x3F800000u);
         }
     }
 
@@ -3278,6 +3302,27 @@ int main() {
             assert(parseIOSurfaceResource(sreq,sizeof(sreq),psr) && psr.bpp==2u && psr.genFormat==GenFmtR16Uint);
             writeReqWord(sreq,0x084,0x00030182u); writeReqWord(sreq,0xe80,GenFmtYCrCbNormal);
             assert(parseIOSurfaceResource(sreq,sizeof(sreq),psr) && psr.bpp==2u && psr.genFormat==GenFmtYCrCbNormal);
+            // Wave 72: Cube texture (faces=6) and Shared-mode 1-bpp linear R8 texture allocate as transferable!
+            unsigned char cubeReq[IntelRequestBytes]={};
+            ResourceRequest crr={}; crr.shape=0x04000106u; crr.options=DriverStorage; crr.length=6u*64u*256u;
+            std::memcpy(cubeReq,&crr,sizeof(crr));
+            writeReqWord(cubeReq,0x008,(64u<<16)|64u); writeReqWord(cubeReq,0x00c,1u);
+            writeReqWord(cubeReq,0x070,256u); writeReqWord(cubeReq,0x080,(4u<<16)|1u);
+            writeReqWord(cubeReq,0x084,(3u<<16)|GenFmtBGRA8Unorm);
+            writeReqWord(cubeReq,0xe78,256u); writeReqWord(cubeReq,0xe80,GenFmtBGRA8Unorm);
+            assert(wsPool->allocate(cubeReq,sizeof(cubeReq),&rep,sizeof(rep),101u,fakeOpen)==Result::Success);
+            const ResourceMeta cm=wsPool->metaOf(wsPool->bufferCount);
+            assert(cm.transferable && cm.isTileY && cm.width==64u && cm.height==64u && cm.genFormat==GenFmtBGRA8Unorm);
+            unsigned char r8SharedReq[IntelRequestBytes]={};
+            ResourceRequest rrr={}; rrr.shape=BufferShape; rrr.options=ApplicationBuffer; rrr.length=4096u;
+            std::memcpy(r8SharedReq,&rrr,sizeof(rrr));
+            writeReqWord(r8SharedReq,0x008,(64u<<16)|64u); writeReqWord(r8SharedReq,0x00c,1u);
+            writeReqWord(r8SharedReq,0x070,64u); writeReqWord(r8SharedReq,0x080,(1u<<16)|1u);
+            writeReqWord(r8SharedReq,0x084,GenFmtR8Unorm);
+            writeReqWord(r8SharedReq,0xe78,64u); writeReqWord(r8SharedReq,0xe80,GenFmtR8Unorm);
+            assert(wsPool->allocate(r8SharedReq,sizeof(r8SharedReq),&rep,sizeof(rep),102u,fakeOpen)==Result::Success);
+            const ResourceMeta rm72=wsPool->metaOf(wsPool->bufferCount);
+            assert(rm72.transferable && !rm72.isTileY && rm72.width==64u && rm72.height==64u && rm72.genFormat==GenFmtR8Unorm);
             assert(formatBpp(GenFmtB5G6R5Unorm)==2u && formatBpp(GenFmtR32Uint)==4u &&
                    formatBpp(GenFmtRG32Float)==8u && formatBpp(GenFmtRGBA32Float)==16u);
             // Untracked, Mipmap, Cube, RGBA16F, RG8, MTLHeap allocations all parse cleanly!

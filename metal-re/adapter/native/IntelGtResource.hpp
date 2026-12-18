@@ -887,8 +887,9 @@ template<class Mapping> struct Storage {
         b.isTileY=false;
         b.isExternal=false;
         const U32 texDepth=readReqWord(in,0x0c);
-        if (!isBuf && baseOpt==DriverStorage && (args.shape&0xffu)==1u &&
-            texDepth>=1u && texDepth<=64u && texMips>=1u) {
+        const U32 texFaces=args.shape&0xffu;
+        if (!isBuf && (baseOpt==DriverStorage || (baseOpt==ApplicationBuffer && bpp==1u)) &&
+            (texFaces==1u || texFaces==6u) && texDepth>=1u && texDepth<=2048u && texMips>=1u) {
             const U32 w=readReqWord(in,8)&0xffffu, h=readReqWord(in,8)>>16;
             const U32 pitch=readReqWord(in,0x70);
             const U32 tileMode=readReqWord(in,0x84)>>16;

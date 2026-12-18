@@ -291,6 +291,15 @@ inline bool unpackHwElement(const unsigned char *vtx, U32 stride, const HwVertex
         outBits[3] = f32BitsOf(float(c3) * (1.0f / 3.0f));
         return true;
     }
+    if (el.format == GenFmtRG11B10Float) {
+        if (el.offset + 4u > stride) return false;
+        const U32 w = readWord(vtx + el.offset);
+        const U32 r11 = w & 0x7FFu, g11 = (w >> 11) & 0x7FFu, b10 = (w >> 22) & 0x3FFu;
+        outBits[0] = fp16ToF32Bits(((r11 >> 6) << 10) | ((r11 & 0x3Fu) << 4));
+        outBits[1] = fp16ToF32Bits(((g11 >> 6) << 10) | ((g11 & 0x3Fu) << 4));
+        outBits[2] = fp16ToF32Bits(((b10 >> 5) << 10) | ((b10 & 0x1Fu) << 5));
+        return true;
+    }
     if (el.format == 0x0c7u || el.format == 0x0c0u) {
         if (el.offset + 4u > stride) return false;
         const unsigned char *c = vtx + el.offset;
@@ -1725,8 +1734,9 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                                     // Honor [MTLTexture newTextureViewWithPixelFormat:] same-bpp view format from SSH DW0!
                                     if (tb.surfOff + 64u <= surfBytes) {
                                         const U32 vdw0 = readWord(surf + tb.surfOff + 0u);
+                                        const U32 vst = vdw0 >> 29;
                                         const U32 vFmt = (vdw0 >> 18) & 0x1FFu;
-                                        if ((vdw0 >> 29) == 1u && formatBpp(vFmt) == tm.bpp &&
+                                        if ((vst == 1u || vst == 0u || vst == 3u) && formatBpp(vFmt) == tm.bpp &&
                                             isRenderSurfaceFormatSupported(vFmt, tm.bpp))
                                             tfmt = vFmt;
                                     }
