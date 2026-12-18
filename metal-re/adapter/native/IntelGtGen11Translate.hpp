@@ -658,32 +658,18 @@ inline bool lowerSharedQOp(const std::string &prefix, const std::string &op,
                 const int s0Lo = s0Vec ? (s0.sub * 2 + k * 2) : (s0.sub * 2), s0Hi = s0Lo + 1;
                 if (s1IsNarrow) {
                     const int s1Sub = s1Vec ? (s1.sub + k) : s1.sub;
+                    const char *addTy = (s1.type == "w" || s1.type == "d") ? "d" : "ud";
                     if (preserveHi) {
-                        hasAccMul = false;
-                        if (s1.type == "w" || s1.type == "d") {
-                            std::snprintf(lineBuf, sizeof(lineBuf),
-                                          "%smov (1|M0) r%d.%d<1>:d r%d.%d<0;1,0>:%s\n"
-                                          "%saddc (1|M0) r%d.%d<1>:ud r%d.%d<0;1,0>:ud r%d.%d<0;1,0>:ud {AccWrEn}\n"
-                                          "%sasr (1|M0) r%d.%d<1>:d r%d.%d<0;1,0>:d 31:w\n"
-                                          "%sadd (1|M0) r%d.%d<1>:ud r%d.%d<0;1,0>:ud acc0.0<0;1,0>:ud\n"
-                                          "%sadd (1|M0) r%d.%d<1>:ud r%d.%d<0;1,0>:ud r%d.%d<0;1,0>:ud\n",
-                                          prefix.c_str(), d.reg, dHi, s1.reg, s1Sub, s1.type.c_str(),
-                                          prefix.c_str(), d.reg, dLo, s0.reg, s0Lo, d.reg, dHi,
-                                          prefix.c_str(), d.reg, dHi, d.reg, dHi,
-                                          prefix.c_str(), d.reg, dHi, d.reg, dHi,
-                                          prefix.c_str(), d.reg, dHi, d.reg, dHi, s0.reg, s0Hi);
-                        } else {
-                            std::snprintf(lineBuf, sizeof(lineBuf),
-                                          "%saddc (1|M0) r%d.%d<1>:ud r%d.%d<0;1,0>:ud r%d.%d<0;1,0>:%s {AccWrEn}\n"
-                                          "%sadd (1|M0) r%d.%d<1>:ud r%d.%d<0;1,0>:ud acc0.0<0;1,0>:ud\n",
-                                          prefix.c_str(), d.reg, dLo, s0.reg, s0Lo, s1.reg, s1Sub, s1.type.c_str(),
-                                          prefix.c_str(), d.reg, dHi, s0.reg, s0Hi);
-                        }
+                        std::snprintf(lineBuf, sizeof(lineBuf),
+                                      "%sadd (1|M0) r%d.%d<1>:%s r%d.%d<0;1,0>:%s r%d.%d<0;1,0>:%s\n"
+                                      "%smov (1|M0) r%d.%d<1>:ud r%d.%d<0;1,0>:ud\n",
+                                      prefix.c_str(), d.reg, dLo, addTy, s0.reg, s0Lo, addTy, s1.reg, s1Sub, s1.type.c_str(),
+                                      prefix.c_str(), d.reg, dHi, s0.reg, s0Hi);
                     } else {
                         std::snprintf(lineBuf, sizeof(lineBuf),
-                                      "%sadd (1|M0) r%d.%d<1>:ud r%d.%d<0;1,0>:ud r%d.%d<0;1,0>:%s\n"
+                                      "%sadd (1|M0) r%d.%d<1>:%s r%d.%d<0;1,0>:%s r%d.%d<0;1,0>:%s\n"
                                       "%smov (1|M0) r%d.%d<1>:ud 0:ud\n",
-                                      prefix.c_str(), d.reg, dLo, s0.reg, s0Lo, s1.reg, s1Sub, s1.type.c_str(),
+                                      prefix.c_str(), d.reg, dLo, addTy, s0.reg, s0Lo, addTy, s1.reg, s1Sub, s1.type.c_str(),
                                       prefix.c_str(), d.reg, dHi);
                     }
                 } else if (s1IsQ) {

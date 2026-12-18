@@ -988,9 +988,9 @@ static void testGen11Translate() {
                 "(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n";
             assert(!translateGen11ToGen12Asm(badFdiv,curbe,4,32,1,srgbOut,false,nullptr,nullptr,32u,true));
 
-            // Wave 44: WindowServer 2496B compute idioms:
+            // Wave 44-45: WindowServer 2496B compute idioms:
             //   1) scalar 32x32->16 mul (mul (1|M0) r2.0<2>:w r6.0<0;1,0>:d r73.1<0;1,0>:d) -> 16x16 mul on low words
-            //   2) 2-wide 64-bit add (add (2|M0) r8.0<1>:uq r4.0<0;1,0>:uq r2.0<2;2,1>:w) -> 2 scalar 64-bit addc lanes!
+            //   2) 2-wide 64-bit add (add (2|M0) r8.0<1>:uq r4.0<0;1,0>:uq r2.0<2;2,1>:w) -> 2 clean scalar add+mov lanes (no addc/acc0)!
             const char *ws2496Snip =
                 "L0:\n"
                 "(W) mul (1|M0) r2.0<2>:w r6.0<0;1,0>:d r73.1<0;1,0>:d\n"
@@ -999,8 +999,9 @@ static void testGen11Translate() {
             std::string wsOut;
             assert(translateGen11ToGen12Asm(ws2496Snip,curbe,16,1,1,wsOut,false,nullptr,nullptr,8u,true));
             assert(wsOut.find("mul (1|M0) r2.0<2>:w r6.0<0;1,0>:w r73.2<0;1,0>:w")!=std::string::npos);
-            assert(wsOut.find("addc (1|M0) r8.0<1>:ud r4.0<0;1,0>:ud r8.1<0;1,0>:ud {AccWrEn}")!=std::string::npos);
-            assert(wsOut.find("addc (1|M0) r8.2<1>:ud r4.0<0;1,0>:ud r8.3<0;1,0>:ud {AccWrEn}")!=std::string::npos);
+            assert(wsOut.find("add (1|M0) r8.0<1>:d r4.0<0;1,0>:d r2.0<0;1,0>:w")!=std::string::npos);
+            assert(wsOut.find("add (1|M0) r8.2<1>:d r4.0<0;1,0>:d r2.1<0;1,0>:w")!=std::string::npos);
+            assert(wsOut.find("addc")==std::string::npos);
             assert(wsOut.find(":uq")==std::string::npos);
         }
     }
@@ -1412,6 +1413,21 @@ int main() {
                        cplan->texIn2.pitch==512u && cplan->texIn2.bpp==16u &&
                        cplan->texIn2.genFormat==GenFmtRGBA32Float && cplan->texIn2.isTileY &&
                        cplan->texIn2.baseOffset==0x4000u && cplan->texIn2.isHeapBacking);
+
+                // Wave 45: Buffer-slot BTI[0]=0 + texture(0) at BTI[1]=0 + texture(1) at BTI[2]=0x40 (btCount=3)!
+                // targetSsOff==0 must resolve to BTI[1] (NOT unused buffer slot BTI[0])!
+                writeU32(tSurf,0x100+0*4,0x00u); writeU32(tSurf,0x100+1*4,0x00u); writeU32(tSurf,0x100+2*4,0x40u);
+                writeU32(tc,68,88u); writeU32(tc,64+16,2u); // 2 textures: surfOff=0 (0x00) and surfOff=4 (0x40)
+                writeU32(tc,64+32+0*32,7*8); writeU32(tc,64+32+0*32+4,0u); writeU32(tc,64+32+0*32+12,(0u<<16)|0u);
+                writeU32(tc,64+32+1*32,9*8); writeU32(tc,64+32+1*32+4,0u); writeU32(tc,64+32+1*32+12,(4u<<16)|2u);
+                writeU32(tc,152,0x40001u); writeU32(tc,156,28u); writeU32(tc,152+12,40u);
+                writeU32(ts,28,28u+36u+88u+28u);
+                writeU32(ts,40+7*88,tIn1ID); writeU32(ts,40+7*88+24,64u*256u);
+                writeU32(tSurf,0x40u+0u,(1u<<29)|(GenFmtBGRA8Unorm<<18)|(1u<<16)|(1u<<14));
+                writeU32(tSurf,0x40u+8u,(63u<<16)|63u);
+                assert(planCompute(tSub,*pool,*cplan) && cplan->valid && cplan->useRawIndirect &&
+                       cplan->texIn.resID==tIn1ID && cplan->texIn.bti==1u &&
+                       cplan->texOut.resID==tOutID && cplan->texOut.bti==2u);
                 writeU32(ciDyn,0x20c0+16u,origBt);
                 writeU32(ciBatch,24+16u,origW4);
                 writeU32(ciBatch,24+40u,origGy);
