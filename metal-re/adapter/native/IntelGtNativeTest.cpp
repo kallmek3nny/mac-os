@@ -390,6 +390,15 @@ class IntelGtNativeTest final : public IOService {
     IOLock *vblGate=nullptr;
 #ifndef IGGT_NATIVE_HOST_TEST
     IOWorkLoop *vblWorkLoop=nullptr;
+    IONotifier *accelNotify=nullptr;
+    static bool onAccelPublished(void *target, void *, IOService *svc, IONotifier *) {
+        auto *self=static_cast<IntelGtNativeTest *>(target);
+        if (!self || self->isInactive() || !svc || svc->isInactive() || svc->getProvider()!=self) return true;
+        // CoreDisplay::get_acceleration_flags() reads AccelCaps via IORegistryEntryGetProperty
+        // directly from IntelGtNativeAccelerator (bit 0 -> 0x100 display accel, bit 1 -> 2D, bit 3 -> 0x400).
+        svc->setProperty("AccelCaps",0x0000000bu,32);
+        return true;
+    }
 #endif
     IntelGtBringup *gt=nullptr;
     Work *work=nullptr;
@@ -546,6 +555,10 @@ bool IntelGtNativeTest::start(IOService *provider) {
         setProperty("IOAccelDisplayPipeCapabilities",dpCaps);
         dpCaps->release();
     }
+    if (OSDictionary *accMatch=serviceMatching("IntelGtNativeAccelerator")) {
+        accelNotify=addMatchingNotification(gIOPublishNotification,accMatch,onAccelPublished,this);
+        accMatch->release();
+    }
 #endif
     publishCounts();
     registerService();
@@ -571,6 +584,12 @@ void IntelGtNativeTest::publishCounts() {
 }
 
 void IntelGtNativeTest::stop(IOService *provider) {
+#ifndef IGGT_NATIVE_HOST_TEST
+    if (accelNotify) {
+        accelNotify->remove();
+        accelNotify=nullptr;
+    }
+#endif
     if (gate) {
         Guard guard(gate);
         online=false;
