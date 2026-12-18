@@ -9,6 +9,7 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/IOLocks.h>
 #include <IOKit/graphics/IOAccelerator.h>
+#include <IOKit/graphics/IOFramebuffer.h>
 #include <libkern/c++/OSBoolean.h>
 #include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSIterator.h>
@@ -65,6 +66,7 @@ private:
 public:
     bool start(IOService *provider) override;
     void stop(IOService *provider) override;
+    void refreshBootFramebuffer() { (void)findBootFramebuffer(); }
     IOReturn vendor_doDeviceAttribute(uint32_t attribute,
                                       unsigned long *inBuf, size_t inLen,
                                       unsigned long *outBuf, size_t *outLen,
@@ -202,10 +204,48 @@ IOReturn IntelGtAGDCControl::vendor_doDeviceAttribute(uint32_t attribute,
     return kIOReturnUnsupported;
 }
 
+// Lightweight non-display IOFramebuffer vendor marker attached under IntelGtNativeAccelerator
+// only when iggt-agdc=1 is active. Never enters IOFramebuffer::start() or IODisplayWrangler,
+// refuses all open()/newUserClient() calls, and leaves IONDRVFramebuffer/.Display_boot untouched,
+// while letting CoreDisplay::__GetSystemGPUVendors detect "Intel" (vendor mask 0x2) so
+// CoreDisplay::UseIOPresentment() returns true for hardware IOSurface DisplayPipe presentation.
+class IntelGtVendorFramebuffer final : public IOFramebuffer {
+    OSDeclareDefaultStructors(IntelGtVendorFramebuffer)
+public:
+    bool start(IOService *provider) override {
+        if (!IOService::start(provider)) return false;
+        setProperty("IntelGtVendorMarkerABI", 1u, 32);
+        registerService();
+        return true;
+    }
+    void stop(IOService *provider) override { IOService::stop(provider); }
+    void free() override { IOService::free(); }
+    IOReturn open(void) override { return kIOReturnUnsupported; }
+    IOReturn enableController(void) override { return kIOReturnUnsupported; }
+    IOItemCount getConnectionCount(void) override { return 0; }
+    IOReturn getAttribute(IOSelect, uintptr_t *) override { return kIOReturnUnsupported; }
+    IOReturn setAttribute(IOSelect, uintptr_t) override { return kIOReturnUnsupported; }
+    IOReturn newUserClient(task_t, void *, UInt32, OSDictionary *, IOUserClient **handler) override {
+        if (handler) *handler = nullptr;
+        return kIOReturnUnsupported;
+    }
+    IODeviceMemory *getApertureRange(IOPixelAperture) override { return nullptr; }
+    const char *getPixelFormats(void) override { return "\0"; }
+    IOItemCount getDisplayModeCount(void) override { return 0; }
+    IOReturn getDisplayModes(IODisplayModeID *) override { return kIOReturnUnsupported; }
+    IOReturn getInformationForDisplayMode(IODisplayModeID, IODisplayModeInformation *) override { return kIOReturnUnsupported; }
+    UInt64 getPixelFormatsForDisplayMode(IODisplayModeID, IOIndex) override { return 0; }
+    IOReturn getPixelInformation(IODisplayModeID, IOIndex, IOPixelAperture, IOPixelInformation *) override { return kIOReturnUnsupported; }
+    IOReturn getCurrentDisplayMode(IODisplayModeID *, IOIndex *) override { return kIOReturnUnsupported; }
+};
+
+OSDefineMetaClassAndStructors(IntelGtVendorFramebuffer, IOFramebuffer)
+
 class IntelGtNativeAccelerator final : public IOAccelerator {
     OSDeclareDefaultStructors(IntelGtNativeAccelerator)
 private:
     IntelGtAGDCControl *fAgdc = nullptr;
+    IntelGtVendorFramebuffer *fVendorMarker = nullptr;
 public:
     bool start(IOService *provider) override;
     void stop(IOService *provider) override;
@@ -241,8 +281,8 @@ bool IntelGtNativeAccelerator::start(IOService *provider) {
     registerService();
 
     // Opt-in boot-arg gate (iggt-agdc=1, published by IntelGtNativeTest as IntelGtAGDCRequested):
-    // publish AppleGraphicsDeviceControl child only when explicitly requested so normal
-    // login-safe macOS boots never enter CoreDisplay/IOPresentment AGDC bringup unexpectedly.
+    // publish AppleGraphicsDeviceControl child and IntelGtVendorFramebuffer marker only when
+    // explicitly requested so normal login-safe macOS boots never enter CoreDisplay IOPresentment.
     if (provider->getProperty("IntelGtAGDCRequested") == kOSBooleanTrue) {
         auto *agdc = OSTypeAlloc(IntelGtAGDCControl);
         if (agdc) {
@@ -258,13 +298,32 @@ bool IntelGtNativeAccelerator::start(IOService *provider) {
                 agdc->release();
             }
         }
+        auto *marker = OSTypeAlloc(IntelGtVendorFramebuffer);
+        if (marker) {
+            if (marker->init(nullptr) && marker->attach(this)) {
+                if (marker->start(this)) {
+                    fVendorMarker = marker;
+                    setProperty("IntelGtVendorMarkerAttached", kOSBooleanTrue);
+                } else {
+                    marker->detach(this);
+                    marker->release();
+                }
+            } else {
+                marker->release();
+            }
+        }
     } else {
         setProperty("IntelGtAGDCAttached", kOSBooleanFalse);
+        setProperty("IntelGtVendorMarkerAttached", kOSBooleanFalse);
     }
     return true;
 }
 
 void IntelGtNativeAccelerator::stop(IOService *provider) {
+    if (fVendorMarker) {
+        fVendorMarker->terminate(0);
+        OSSafeReleaseNULL(fVendorMarker);
+    }
     if (fAgdc) {
         fAgdc->terminate();
         fAgdc->release();

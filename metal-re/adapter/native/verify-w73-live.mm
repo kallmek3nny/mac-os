@@ -177,23 +177,24 @@ fragment float4 psHeap(VOut in [[stage_in]], texture2d<float> tex [[texture(0)]]
             if (lib) {
                 MTLHeapDescriptor *hd = [MTLHeapDescriptor new];
                 hd.size = 1024 * 1024;
-                hd.storageMode = MTLStorageModeShared;
+                hd.storageMode = MTLStorageModePrivate;
                 id<MTLHeap> heap = [dev newHeapWithDescriptor:hd];
                 MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:32 height:32 mipmapped:NO];
-                td.storageMode = MTLStorageModeShared;
+                td.storageMode = MTLStorageModePrivate;
                 td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsagePixelFormatView;
                 id<MTLTexture> hTexA = heap ? [heap newTextureWithDescriptor:td] : nil;
                 id<MTLTexture> hTexB = heap ? [heap newTextureWithDescriptor:td] : nil;
-                id<MTLBuffer> hVb = heap ? [heap newBufferWithLength:256 options:MTLResourceStorageModeShared] : nil;
+                id<MTLBuffer> hVb = heap ? [heap newBufferWithLength:256 options:MTLResourceStorageModePrivate] : nil;
+                id<MTLBuffer> vbStage = [dev newBufferWithLength:256 options:MTLResourceStorageModeShared];
                 id<MTLBuffer> hRead = [dev newBufferWithLength:32 * 32 * 4 options:MTLResourceStorageModeShared];
-                bool allocOk = (heap && hTexA && hTexB && hVb && hRead);
+                bool allocOk = (heap && hTexA && hTexB && hVb && vbStage && hRead);
                 if (allocOk) {
                     const float quad[12] = {
                         -1.0f, -1.0f, 0.0f, 0.0f,
                          3.0f, -1.0f, 2.0f, 0.0f,
                         -1.0f,  3.0f, 0.0f, 2.0f,
                     };
-                    std::memcpy(hVb.contents, quad, sizeof(quad));
+                    std::memcpy(vbStage.contents, quad, sizeof(quad));
                     id<MTLTexture> srgbView = [hTexA newTextureViewWithPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB];
                     NSError *err = nil;
                     MTLRenderPipelineDescriptor *rpd = [MTLRenderPipelineDescriptor new];
@@ -202,8 +203,11 @@ fragment float4 psHeap(VOut in [[stage_in]], texture2d<float> tex [[texture(0)]]
                     rpd.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
                     id<MTLRenderPipelineState> rps = [dev newRenderPipelineStateWithDescriptor:rpd error:&err];
 
-                    // Clear hTexA via sRGB view to linear (0.214, 0.214, 0.214, 1.0) -> ~0x80 sRGB, copy same-heap hTexA -> hTexB, then sample hTexB!
+                    // Upload VB into Private MTLHeap, clear hTexA via sRGB view to linear (0.214,0.214,0.214,1.0) -> ~0x80 sRGB, copy same-heap hTexA -> hTexB!
                     id<MTLCommandBuffer> cb = [q commandBuffer];
+                    id<MTLBlitCommandEncoder> preBe = [cb blitCommandEncoder];
+                    [preBe copyFromBuffer:vbStage sourceOffset:0 toBuffer:hVb destinationOffset:0 size:sizeof(quad)];
+                    [preBe endEncoding];
                     MTLRenderPassDescriptor *rp1 = [MTLRenderPassDescriptor renderPassDescriptor];
                     rp1.colorAttachments[0].texture = srgbView;
                     rp1.colorAttachments[0].loadAction = MTLLoadActionClear;

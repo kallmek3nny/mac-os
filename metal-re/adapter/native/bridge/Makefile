@@ -12,13 +12,13 @@ all: $(CONTENTS)/MacOS/$(NAME) $(CONTENTS)/Info.plist
 	codesign --force --sign - build/$(NAME).kext
 	codesign --verify --strict build/$(NAME).kext
 
-build/bridge.o: IntelGtNativeAccelerator.cpp
+build/bridge.o: IntelGtNativeAccelerator.cpp IntelGtAGDCProtocol.hpp
 	mkdir -p build
 	xcrun clang++ $(FLAGS) -fapple-kext -fno-rtti -fno-exceptions -nostdinc++ -std=c++17 -c $< -o $@
 
 build/module.o: $(KMOD_SOURCE)
 	mkdir -p build
-	xcrun clang $(FLAGS) -Wno-unused-parameter -DKEXT_BUNDLE_ID=local.nv3050.IntelGtNativeAccelerator \
+	xcrun clang $(FLAGS) -Wno-unused-parameter -DKEXT_BUNDLE_ID=local.nv3050.$(NAME) \
 	    '-DKEXT_BUNDLE_VERSION="0.1.0"' -c $< -o $@
 
 $(CONTENTS)/MacOS/$(NAME): build/bridge.o build/module.o

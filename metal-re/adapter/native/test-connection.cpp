@@ -1218,8 +1218,10 @@ static void testGen11Translate() {
                    w60Out.find("dp4")==std::string::npos && w60Out.find("dph")==std::string::npos);
             assert(w60Out.find("mov (1|M0) r10.0<1>:ud 0x9abcdef0:ud")!=std::string::npos &&
                    w60Out.find("mov (1|M0) r10.1<1>:ud 0x12345678:ud")!=std::string::npos);
-            assert(w60Out.find("subb (1|M0) r16.0<1>:ud r10.0<0;1,0>:ud r4.0<0;1,0>:ud {AccWrEn}")!=std::string::npos);
-            assert(w60Out.find("subb (4|M4) r19.0<2>:ud r13.0<8;4,2>:ud r21.0<8;4,2>:ud {AccWrEn}")!=std::string::npos);
+            // Wave 60+75b: 64-bit immediate mov + pure-ALU 64-bit subtraction (zero addc/subb/acc0),
+            assert(w60Out.find("addc")==std::string::npos && w60Out.find("subb")==std::string::npos);
+            assert(w60Out.find("shr (1|M0) r122.2<1>:ud r122.2<0;1,0>:ud 31:uw")!=std::string::npos);
+            assert(w60Out.find("mov (4|M4) r19.0<2>:ud r122.0<4;4,1>:ud")!=std::string::npos);
             assert(w60Out.find("add.sat (4|M4) r30.4<1>:f")!=std::string::npos);
             assert(w60Out.find("mov (1|M0) r122.3<1>:f r28.3<0;1,0>:f")!=std::string::npos);
 
@@ -1246,6 +1248,44 @@ static void testGen11Translate() {
             assert(w67Out.find("(f0.1) sel (4|M4) r45.1<2>:ud r47.1<8;4,2>:ud r49.1<8;4,2>:ud")!=std::string::npos);
             // Negative control: unpredicated sel (lt) on :uq must still fail closed!
             assert(!translateGen11ToGen12Asm("L0:\nsel (8|M0) (lt)f0.0 r44.0<1>:uq r46.0<4;4,1>:uq r48.0<4;4,1>:uq\n(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n",curbe,16,1,1,w67Out,false,nullptr,nullptr,8u,true));
+
+            // Wave 77: WindowServer SkyLight 3-BTI VS (BTI 0 pos + BTI 1 uv + BTI 2 dc0 oword block read x4)
+            // + CoherentBit (0x800) zero-copy k=0xc0 texture option!
+            {
+                const char *wsVs336 =
+                    "L0:\n"
+                    "shl (8|M0) r0.0<1>:d r2.0<8;8,1>:d 3:w\n"
+                    "(W) mov (1|M0) r3.2<1>:f 0.0:f\n"
+                    "send (8|M0) r6:f r0:f 0xC 0x02206C00\n"
+                    "(W) send (16|M0) r4:w r3:f 0xA 0x02284302\n"
+                    "send (8|M0) r24:f r0:f 0xC 0x02206C01\n"
+                    "sends (8|M0) null:ud r127 r119 0x226 0x02080027 {EOT}\n";
+                RenderTranslateOptions vopt = {};
+                vopt.vsBufBaseVa = 0x03500000u; vopt.vsBufBti = 1u;
+                vopt.vsBuf1Va    = 0x03501000u; vopt.vsBuf1Bti = 0u;
+                vopt.vsBuf2Va    = 0x03502000u; vopt.vsBuf2Bti = 2u;
+                std::string wsVsOut;
+                assert(translateGen11RenderShaderAsm(wsVs336, true, vopt, wsVsOut));
+                assert(wsVsOut.find("0x03501000:ud")!=std::string::npos &&
+                       wsVsOut.find("0x03500000:ud")!=std::string::npos &&
+                       wsVsOut.find("0x03502000:ud")!=std::string::npos &&
+                       wsVsOut.find("send.dc1 (16|M0) r4 r100 null 0x0 0x022d0bff")!=std::string::npos);
+                // Negative control: unmapped BTI 2 must fail closed!
+                vopt.vsBuf2Va = 0u;
+                assert(!translateGen11RenderShaderAsm(wsVs336, true, vopt, wsVsOut));
+                // k=0xc0 with CoherentBit (0xc30 = 0x430 | 0x800) must parse cleanly!
+                unsigned char ureq[IntelRequestBytes]={};
+                writeReqWord(ureq,0x000,UserPtrKind); writeReqWord(ureq,0x008,(1024u<<16)|1024u);
+                writeReqWord(ureq,0x00c,1u); writeReqWord(ureq,0x020,ColorShape);
+                writeReqWord(ureq,0x024,DriverStorage|CoherentBit);
+                U64 ulen=1024u*4096u, uaddr=0x7f0000000ULL;
+                std::memcpy(ureq+0x40,&uaddr,8); std::memcpy(ureq+0x58,&ulen,8);
+                writeReqWord(ureq,0x070,4096u); writeReqWord(ureq,0x080,(4u<<16)|1u);
+                writeReqWord(ureq,0x084,0x000300c0u); writeReqWord(ureq,0xe78,4096u);
+                writeReqWord(ureq,0xe80,GenFmtBGRA8Unorm);
+                UserPtrRequest up={};
+                assert(parseUserPtrResource(ureq,sizeof(ureq),up) && up.width==1024u && up.height==1024u);
+            }
 
             // Wave 68: 64-bit ordered compare (lt/le/gt/ge on :q signed & :uq unsigned, scalar + vector, reg + 64-bit imm)
             // + non-zero 64-bit immediate eq/ne compare!
@@ -3031,12 +3071,12 @@ int main() {
                     gtok({0x10000u,28u, 0,0,512u,0,0});
                     gtok({0x10003u,32u, 0, 2*8, 3*8, 4*8, 0, 0});
                     gtok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0,0,0});
-                    gtok({0x10009u,48u, 0, 0, 1u, 0,0,0, 6*8, 0x500u, 0x2000u, 0});
+                    gtok({0x10009u,48u, 0, 0, 1u, 0,0,0, 6*8, 0x500u, 0x1000u, 0});
                     gtok({0x10001u,40u, b62Len, b62Len, 1,0,0,0,0,0});
                     writeU32(gs,28,gcp);
                     assert(planRender(gSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u &&
                            rplan->draws[0].psTexID==rHeapID && rplan->draws[0].psTexIsHeapBacking &&
-                           rplan->draws[0].psTexIsTileY && rplan->draws[0].psTexOffset==0x3000u &&
+                           rplan->draws[0].psTexIsTileY && rplan->draws[0].psTexOffset==0x1000u &&
                            rplan->draws[0].psTexWidth==32u && rplan->draws[0].psTexHeight==32u &&
                            rplan->draws[0].psTexGenFormat==GenFmtBGRA8sRGB);
                     // Negative control: binding state heap (rInstID = slot 2) via 0x10009 must NOT treat it as MTLHeap!
@@ -3055,7 +3095,7 @@ int main() {
                     assert(planRender(gSub,*pool,*rplan) && rplan->draws[0].psTexID==ciTexID &&
                            !rplan->draws[0].psTexIsHeapBacking && rplan->draws[0].psTexGenFormat==GenFmtBGRA8sRGB);
 
-                    // Wave 63: (a) MTLHeap-backed TileY render target in 0x10004 (rtSurfOff=0x500, rtResOff=0x4000, DW8=0x1000 -> 0x5000),
+                    // Wave 63: (a) MTLHeap-backed TileY render target in 0x10004 (rtSurfOff=0x500, 0x10004+40=0x10000 SSH base, DW8=0x1000 -> offset 0x1000),
                     // (b) state heap refusal negative control on RT0, and (c) MTLTextureView RT format override!
                     writeU32(gs,40+5*88,rHeapID);
                     writeU32(gs,40+5*88+24,65536u);
@@ -3063,12 +3103,12 @@ int main() {
                     gcp=0;
                     gtok({0x10000u,28u, 0,0,512u,0,0});
                     gtok({0x10003u,32u, 0, 2*8, 3*8, 4*8, 0, 0});
-                    gtok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0x500u, 0x4000u, 0});
+                    gtok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0x500u, 0x10000u, 0});
                     gtok({0x10001u,40u, b62Len, b62Len, 1,0,0,0,0,0});
                     writeU32(gs,28,gcp);
                     assert(planRender(gSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u &&
                            rplan->targetID==rHeapID && rplan->targetIsHeapBacking && rplan->targetIsTileY &&
-                           rplan->targetOffset==0x5000u && rplan->width==32u && rplan->height==32u &&
+                           rplan->targetOffset==0x1000u && rplan->width==32u && rplan->height==32u &&
                            rplan->genFormat==GenFmtBGRA8sRGB);
                     // Negative control: state heap (rInstID) as RT0 must refuse cleanly with rejectReason=10!
                     writeU32(gs,40+5*88,rInstID);
@@ -3345,11 +3385,21 @@ int main() {
             assert(parseIOSurfaceResource(sreq,sizeof(sreq),psr) && psr.bpp==1u && psr.pitch==64u);
             // 2-bpp IOSurfaces (shape=0x02000101: B5G6R5, R16Uint, YCrCbNormal) + 4/8/16-bpp Gen formats
             writeReqWord(sreq,0x020,0x02000101u); writeReqWord(sreq,0x070,128u);
-            writeReqWord(sreq,0x080,(2u<<16)|1u); writeReqWord(sreq,0x084,0x0003010cu);
+            writeReqWord(sreq,0x080,(2u<<16)|1u); writeReqWord(sreq,0x084,0x00030000u|GenFmtR16Uint);
             writeReqWord(sreq,0xe78,128u); writeReqWord(sreq,0xe80,GenFmtR16Uint);
             assert(parseIOSurfaceResource(sreq,sizeof(sreq),psr) && psr.bpp==2u && psr.genFormat==GenFmtR16Uint);
             writeReqWord(sreq,0x084,0x00030182u); writeReqWord(sreq,0xe80,GenFmtYCrCbNormal);
             assert(parseIOSurfaceResource(sreq,sizeof(sreq),psr) && psr.bpp==2u && psr.genFormat==GenFmtYCrCbNormal);
+            // Wave 76c: Displayable linear CoreDisplay DisplaySurface IOSurface (1920x1080 BGRA8, tileMode=0 -> tailPitch=0)
+            // parses cleanly, while tiled IOSurface (tileMode=3) with tailPitch=0 still refuses!
+            writeReqWord(sreq,0x008,(1080u<<16)|1920u); writeReqWord(sreq,0x020,0x04000101u);
+            writeReqWord(sreq,0x070,7680u); writeReqWord(sreq,0x080,(4u<<16)|1u);
+            writeReqWord(sreq,0x084,GenFmtBGRA8Unorm); writeReqWord(sreq,0xe78,0u);
+            writeReqWord(sreq,0xe80,GenFmtBGRA8Unorm);
+            assert(parseIOSurfaceResource(sreq,sizeof(sreq),psr) && psr.width==1920u && psr.height==1080u &&
+                   psr.pitch==7680u && psr.bpp==4u && psr.genFormat==GenFmtBGRA8Unorm);
+            writeReqWord(sreq,0x084,0x00030000u|GenFmtBGRA8Unorm);
+            assert(!parseIOSurfaceResource(sreq,sizeof(sreq),psr));
             // Wave 72: Cube texture (faces=6) and Shared-mode 1-bpp linear R8 texture allocate as transferable!
             unsigned char cubeReq[IntelRequestBytes]={};
             ResourceRequest crr={}; crr.shape=0x04000106u; crr.options=DriverStorage; crr.length=6u*64u*256u;

@@ -73,18 +73,29 @@ bool translateOne(const IgGtTranslateJob &job, IgGtTranslateReply &reply) {
         opts.hwElemCount     = job.reserved[1];
         opts.psAttrStartGrf  = isVs ? 0u : job.reserved[2];
         opts.hwElemMask      = isVs ? job.reserved[2] : 0u;
-        opts.psBuf0Va        = (job.curbeDwords >= 1u) ? job.curbe[0] : 0u;
-        opts.psBuf1Va        = (job.curbeDwords >= 2u) ? job.curbe[1] : 0u;
-        if (job.curbeDwords >= 8u) {
-            opts.psBuf2Va  = job.curbe[2];
-            opts.psBuf3Va  = job.curbe[3];
-            opts.psBuf0Bti = job.curbe[4] ? job.curbe[4] : 0x10u;
-            opts.psBuf1Bti = job.curbe[5] ? job.curbe[5] : 0x11u;
-            opts.psBuf2Bti = job.curbe[6];
-            opts.psBuf3Bti = job.curbe[7];
+        if (isVs) {
+            if (job.curbeDwords >= 8u) {
+                opts.vsBuf1Va  = job.curbe[0];
+                opts.vsBuf2Va  = job.curbe[1];
+                opts.vsBuf3Va  = job.curbe[2];
+                opts.vsBuf1Bti = job.curbe[4];
+                opts.vsBuf2Bti = job.curbe[5];
+                opts.vsBuf3Bti = job.curbe[6];
+            }
         } else {
-            opts.psBuf0Bti = (job.curbeDwords >= 3u && job.curbe[2]) ? job.curbe[2] : 0x10u;
-            opts.psBuf1Bti = (job.curbeDwords >= 4u && job.curbe[3]) ? job.curbe[3] : 0x11u;
+            opts.psBuf0Va        = (job.curbeDwords >= 1u) ? job.curbe[0] : 0u;
+            opts.psBuf1Va        = (job.curbeDwords >= 2u) ? job.curbe[1] : 0u;
+            if (job.curbeDwords >= 8u) {
+                opts.psBuf2Va  = job.curbe[2];
+                opts.psBuf3Va  = job.curbe[3];
+                opts.psBuf0Bti = job.curbe[4] ? job.curbe[4] : 0x10u;
+                opts.psBuf1Bti = job.curbe[5] ? job.curbe[5] : 0x11u;
+                opts.psBuf2Bti = job.curbe[6];
+                opts.psBuf3Bti = job.curbe[7];
+            } else {
+                opts.psBuf0Bti = (job.curbeDwords >= 3u && job.curbe[2]) ? job.curbe[2] : 0x10u;
+                opts.psBuf1Bti = (job.curbeDwords >= 4u && job.curbe[3]) ? job.curbe[3] : 0x11u;
+            }
         }
         ok = translateGen11RenderBinaryToGen12(job.gen11, job.gen11Bytes,
                                                isVs, opts, out, &err, &hasRtRead);

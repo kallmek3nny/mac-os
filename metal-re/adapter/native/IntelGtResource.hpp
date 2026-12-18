@@ -37,8 +37,8 @@ static_assert(sizeof(ResourceState)==0x130 && __builtin_offsetof(ResourceState,i
 
 enum : U32 { IntelRequestBytes=3784, MaxResources=1024, PoolBytes=1024u*1024u*1024u };
 constexpr U32 BufferShape=0x01000101, ColorShape=0x04000101;
-constexpr U32 ApplicationBuffer=0x470, DriverStorage=0x430, UntrackedBit=0x1000, PrivateBit=0x2000;
-constexpr U32 OptionMask=PrivateBit|UntrackedBit;
+constexpr U32 ApplicationBuffer=0x470, DriverStorage=0x430, CoherentBit=0x0800, UntrackedBit=0x1000, PrivateBit=0x2000;
+constexpr U32 OptionMask=PrivateBit|UntrackedBit|CoherentBit;
 constexpr U32 UserPtrBufferKind=0x80, IOSurfaceKind=0x82, UserPtrKind=0xc0;
 constexpr U32 MaxTextureDim=8192, MaxTexturePitch=65536;
 
@@ -59,13 +59,13 @@ constexpr U32 GenFmtBGRA8sRGB=0x0c1;
 constexpr U32 GenFmtRGB10A2Unorm=0x0c2;
 constexpr U32 GenFmtRGBA8Unorm=0x0c7;
 constexpr U32 GenFmtRGBA8sRGB=0x0c8;
-constexpr U32 GenFmtRGBA8Sint=0x0c9;
-constexpr U32 GenFmtRGBA8Uint=0x0ca;
-constexpr U32 GenFmtRGBA8Snorm=0x0cb;
+constexpr U32 GenFmtRGBA8Snorm=0x0c9;
+constexpr U32 GenFmtRGBA8Sint=0x0ca;
+constexpr U32 GenFmtRGBA8Uint=0x0cb;
 constexpr U32 GenFmtRG16Unorm=0x0cc;
-constexpr U32 GenFmtRG16Sint=0x0cd;
-constexpr U32 GenFmtRG16Uint=0x0ce;
-constexpr U32 GenFmtRG16Snorm=0x0cf;
+constexpr U32 GenFmtRG16Snorm=0x0cd;
+constexpr U32 GenFmtRG16Sint=0x0ce;
+constexpr U32 GenFmtRG16Uint=0x0cf;
 constexpr U32 GenFmtRG16Float=0x0d0;
 constexpr U32 GenFmtBGR10A2Unorm=0x0d1;
 constexpr U32 GenFmtRG11B10Float=0x0d3;
@@ -77,13 +77,13 @@ constexpr U32 GenFmtB5G6R5Unorm=0x100;
 constexpr U32 GenFmtB5G5R5A1Unorm=0x102;
 constexpr U32 GenFmtB4G4R4A4Unorm=0x104;
 constexpr U32 GenFmtRG8Unorm=0x106;
-constexpr U32 GenFmtRG8Sint=0x107;
-constexpr U32 GenFmtRG8Uint=0x108;
-constexpr U32 GenFmtRG8Snorm=0x109;
+constexpr U32 GenFmtRG8Snorm=0x107;
+constexpr U32 GenFmtRG8Sint=0x108;
+constexpr U32 GenFmtRG8Uint=0x109;
 constexpr U32 GenFmtR16Unorm=0x10a;
 constexpr U32 GenFmtR16Snorm=0x10b;
-constexpr U32 GenFmtR16Uint=0x10c;
-constexpr U32 GenFmtR16Sint=0x10d;
+constexpr U32 GenFmtR16Sint=0x10c;
+constexpr U32 GenFmtR16Uint=0x10d;
 constexpr U32 GenFmtR16Float=0x10e;
 constexpr U32 GenFmtB5G5R5X1Unorm=0x10f;
 constexpr U32 GenFmtR8Unorm=0x140;
@@ -95,6 +95,7 @@ constexpr U32 GenFmtYCrCbNormal=0x182;
 constexpr U32 GenFmtYCrCbSwapUVY=0x183;
 constexpr U32 GenFmtYCrCbSwapUV=0x186;
 constexpr U32 GenFmtYCrCbSwapY=0x187;
+constexpr U32 GenFmtR10G10B10A2Snorm=0x1b3;
 
 inline U32 formatBpp(U32 genFormat) {
     switch (genFormat) {
@@ -213,9 +214,15 @@ inline bool parseIOSurfaceResource(const void *in, U64 bytes, SurfaceRequest &su
     const U32 width=dims&0xffffu, height=dims>>16;
     const U32 mips=fmtMip&0xffffu, bpp=fmtMip>>16;
     const U32 genFormat=fmtTile&0xffffu;
+    const U32 tileMode=fmtTile>>16;
+    // Displayable linear IOSurfaces (e.g. CoreDisplay::DisplaySurfacePool, tileMode==0) leave
+    // vidMemRowBytes (tailPitch @0xe78) == 0 because Apple's MTLIGAccelDevice only aligns
+    // vidMemRowBytes for TileX (2) / TileY (3). Accept tailPitch==0 for linear IOSurfaces.
+    const bool tailPitchOk=(tileMode==0u && tailPitch==0u) ||
+                           (tailPitch>=pitch && tailPitch<=MaxTexturePitch);
     if (!width || width>MaxTextureDim || !height || height>MaxTextureDim || depth!=1 || mips!=1 ||
         ((args.shape>>24)&0xffu)!=bpp || !supportedLinearFormat(genFormat,bpp) || tailFmt!=genFormat ||
-        pitch<width*bpp || pitch>MaxTexturePitch || tailPitch<pitch || tailPitch>MaxTexturePitch) return false;
+        pitch<width*bpp || pitch>MaxTexturePitch || !tailPitchOk) return false;
     const U64 total=U64(pitch)*height;
     if (!total || total>PoolBytes) return false;
     surface={U32(args.external),width,height,pitch,bpp,genFormat,U32(total)};

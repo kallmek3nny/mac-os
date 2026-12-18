@@ -290,14 +290,16 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
         } else if (firstTok == 0x10000u && (sawComputeSub || nSub > 1u)) {
             BlitPlan &dstBlit = sawComputeSub ? out.postBlit : out.preBlit;
             bool &hasBlitFlag = sawComputeSub ? out.hasPostBlit : out.hasPreBlit;
-            if (cmdLen == 68u) {
-                if (readWord(cmd + 4u) != 28u || readWord(cmd + 28u) != 0x10001u || readWord(cmd + 32u) != 40u)
-                    return cfail(1u, 0x20003u);
+            if (cmdLen == 68u && readWord(cmd + 4u) == 28u &&
+                readWord(cmd + 28u) == 0x10001u && readWord(cmd + 32u) == 40u &&
+                readWord(cmd + 36u) == 0u) {
+                // Empty synchronizeResource / trailing fence sub-segment (drawDw == 0).
             } else if (cmdLen >= 68u) {
                 U32 bStep = 0u;
                 if (!planBlitsSubSegment(entries, groupCount, totalRes, cmd, cmdLen,
                                          [&](U32 id) { return pool.metaOf(id); },
                                          [&](U32 id, U32 &len) { return pool.driverBytesOf(id, len); },
+                                         [&](U32 id) { return pool.vaOf(id); },
                                          dstBlit, &bStep, hasBlitFlag)) {
                     const U32 tok3 = (cmdLen >= 64u) ? (readWord(cmd + 60u) & 0xFFu) : 0u;
                     return cfail(1u, 0x200000u | ((bStep & 0xFFu) << 12) | (tok3 << 8) | (cmdLen & 0xFFu));
