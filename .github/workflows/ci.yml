@@ -219,3 +219,12 @@ jobs:
             -c metal-re/adapter/native/IntelGtNativeTest.cpp \
             -o build/ci-native-stub/IntelGtNativeTest.o
           nm -ju build/ci-native-stub/IntelGtNativeTest.o | head -n 40
+
+      - name: build verify-w73-live Metal silicon test harness with Apple Clang
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun clang++ -std=c++17 -O2 -fobjc-arc -Wall -Wextra -Werror \
+            -framework Metal -framework Foundation \
+            metal-re/adapter/native/verify-w73-live.mm \
+            -o build/verify-w73-live
