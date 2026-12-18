@@ -2321,6 +2321,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ampere_instanced_msaa_cond610 20 checks, 0 failures
     "test_nv_ampere_instanced_msaa_cond610": 20,
+    # Ampere 0xC7B5 hardware component-remapping (RGBA8<->BGRA8), zero-source constant VRAM fill,
+    # 64-bit timeline/timestamped & atomic-reduction semaphores, and physical aperture mode encoders.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ampere_ce_remap_sem610 20 checks, 0 failures
+    "test_nv_ampere_ce_remap_sem610": 20,
+    # GA107 live silicon simulation check, active engine enumeration (GET_ENGINES_V2), harvested
+    # GPC/TPC/ZCULL floorplan masks, and OEM InfoROM board identity discovery.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_engine_topology_board610 20 checks, 0 failures
+    "test_nv_ga107_engine_topology_board610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

@@ -940,3 +940,7 @@ add_kext_test(test_nv_ga107_rc_watchdog_iommu610 test_nv_ga107_rc_watchdog_iommu
 # GA107 NV90F1 sparse VASpace/heap + NVC36F fault buffer/WST notifier and Ampere 0xC797 instanced/MSAA/conditional rendering.
 add_kext_test(test_nv_ga107_vaspace_fault610 test_nv_ga107_vaspace_fault610.cpp)
 add_kext_test(test_nv_ampere_instanced_msaa_cond610 test_nv_ampere_instanced_msaa_cond610.cpp)
+
+# Ampere 0xC7B5 hardware component-remap/constant-fill/64-bit/atomic semaphores and GA107 active engine/GPC-TPC-ZCULL/OEM board discovery.
+add_kext_test(test_nv_ampere_ce_remap_sem610 test_nv_ampere_ce_remap_sem610.cpp)
+add_kext_test(test_nv_ga107_engine_topology_board610 test_nv_ga107_engine_topology_board610.cpp)
