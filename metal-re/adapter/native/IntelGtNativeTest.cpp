@@ -414,7 +414,7 @@ class IntelGtNativeTest final : public IOService {
     U32 activeJobId=0, nextJobId=0, jobStatus=0, jobOutBytes=0, jobReplyFlags=0;
     unsigned char *jobOutBuf=nullptr;
     bool jobPending=false, jobInFlight=false, jobDone=false;
-    int jobPendingEvent=0, jobDoneEvent=0;
+    int jobPendingEvent=0, jobDoneEvent=0, jobIdleEvent=0;
     U32 clients=0, pools=0, passes=0, submissions=0, notifications=0;
     U32 computeShaders=0, render3DPasses=0, cacheHits=0, cacheMisses=0;
     U32 allocFails=0, submitRejects=0, execFails=0;
@@ -600,6 +600,7 @@ void IntelGtNativeTest::stop(IOService *provider) {
             jobStatus=1u;
             IOLockWakeup(transGate,&jobPendingEvent,false);
             IOLockWakeup(transGate,&jobDoneEvent,false);
+            IOLockWakeup(transGate,&jobIdleEvent,false);
         }
     }
     IOService::stop(provider);
@@ -794,6 +795,7 @@ void IOAccelIntelGtUserClient::closeResources() {
                 service->jobStatus=1u;
                 IOLockWakeup(service->transGate,&service->jobPendingEvent,false);
                 IOLockWakeup(service->transGate,&service->jobDoneEvent,false);
+                IOLockWakeup(service->transGate,&service->jobIdleEvent,false);
             }
         }
         {
@@ -1451,16 +1453,29 @@ bool IntelGtNativeTest::translateShader(const IgGtTranslateJob &job, unsigned ch
     hashTranslateJob(job,hLo,hHi);
 
     Guard tguard(transGate);
-    for (U32 i=0;i<ShaderCache::Slots;++i) {
-        auto &e=shaderCache->entries[i];
-        if (e.valid && e.hashLo==hLo && e.hashHi==hHi && e.stage==job.stage && e.gen11Bytes==job.gen11Bytes) {
-            e.lastUsed=++shaderCache->lruClock;
-            bcopy(e.gen12,outBin,e.gen12Bytes);
-            outBytes=e.gen12Bytes;
-            if (outReplyFlags) *outReplyFlags=e.replyFlags;
-            ++cacheHits;
-            return true;
+    auto lookupCache=[&]() -> bool {
+        for (U32 i=0;i<ShaderCache::Slots;++i) {
+            auto &e=shaderCache->entries[i];
+            if (e.valid && e.hashLo==hLo && e.hashHi==hHi && e.stage==job.stage && e.gen11Bytes==job.gen11Bytes) {
+                e.lastUsed=++shaderCache->lruClock;
+                bcopy(e.gen12,outBin,e.gen12Bytes);
+                outBytes=e.gen12Bytes;
+                if (outReplyFlags) *outReplyFlags=e.replyFlags;
+                ++cacheHits;
+                return true;
+            }
         }
+        return false;
+    };
+    if (lookupCache()) return true;
+    if (jobInFlight) {
+        U64 waitDeadline=0;
+        clock_interval_to_deadline(3000,kMillisecondScale,&waitDeadline);
+        while (jobInFlight && online && translator) {
+            const int wr=IOLockSleepDeadline(transGate,&jobIdleEvent,waitDeadline,THREAD_ABORTSAFE);
+            if (wr!=THREAD_AWAKENED) break;
+        }
+        if (lookupCache()) return true;
     }
     if (!translator || !mailbox || !online || jobInFlight) return false;
     const U32 id=++nextJobId ? nextJobId : ++nextJobId;
@@ -1491,7 +1506,10 @@ bool IntelGtNativeTest::translateShader(const IgGtTranslateJob &job, unsigned ch
     jobPending=false;
     jobInFlight=false;
     jobOutBuf=nullptr;
-    if (!ok) return false;
+    if (!ok) {
+        IOLockWakeup(transGate,&jobIdleEvent,false);
+        return false;
+    }
 
     outBytes=jobOutBytes;
     if (outReplyFlags) *outReplyFlags=rFlags;
@@ -1512,6 +1530,7 @@ bool IntelGtNativeTest::translateShader(const IgGtTranslateJob &job, unsigned ch
     slot.gen12Bytes=outBytes;
     slot.replyFlags=rFlags;
     bcopy(outBin,slot.gen12,outBytes);
+    IOLockWakeup(transGate,&jobIdleEvent,false);
     return true;
 }
 
@@ -2088,10 +2107,11 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             const bool unroll=((src.topology==5u || src.topology==3u) && (instCnt>1u || hasRestart));
             const U32 vertsPerPrim=(src.topology==5u) ? 3u : 2u;
             const U32 perInstVerts=unroll ? (stripPrims*vertsPerPrim) : src.vertexCount;
+            const U32 recBytes=(src.hwElemCount>4u) ? 128u : 64u;
             const U64 totalVerts64=U64(perInstVerts)*instCnt;
             if (!totalVerts64 || totalVerts64>IGGT_FULL_MAX_VERTICES ||
-                totalVerts64*64ull>U64(IGGT_FULL_DATA_BYTES-vsBufCursor)) return rfail(3u,U32(totalVerts64));
-            const U32 unpackedBytes=U32(totalVerts64*64ull);
+                totalVerts64*U64(recBytes)>U64(IGGT_FULL_DATA_BYTES-vsBufCursor)) return rfail(3u,U32(totalVerts64));
+            const U32 unpackedBytes=U32(totalVerts64*U64(recBytes));
             vsBufArenaOffs[d]=vsBufCursor;
             vsBufVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+vsBufCursor;
             vsBufCursor=(vsBufCursor+unpackedBytes+63u)&~63u;
@@ -2444,8 +2464,9 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 }
                 bzero(verts+(vertCursor+outV)*8u,32);
                 verts[(vertCursor+outV)*8u]=outV;
-                U32 *rec=a64Out+U64(outV)*16u;
-                bzero(rec,64);
+                const U32 recBytes=(src.hwElemCount>4u) ? 128u : 64u;
+                U32 *rec=a64Out+U64(outV)*(recBytes/4u);
+                bzero(rec,recBytes);
                 for (U32 ei=0u;ei<src.hwElemCount;++ei) {
                     U32 el[4]={};
                     if (!unpackElemFromVb(idx,inst,src.hwElems[ei],el)) return false;
@@ -2513,7 +2534,8 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             };
             if (src.isHwVertexFetch) {
                 if (useA64) {
-                    const U32 endOff=vsBufArenaOffs[d]+emittedVerts*64u;
+                    const U32 recBytes=(src.hwElemCount>4u) ? 128u : 64u;
+                    const U32 endOff=vsBufArenaOffs[d]+emittedVerts*recBytes;
                     if (endOff>maxVsBufEnd) maxVsBufEnd=endOff;
                 }
             } else if (src.vsBufID && src.vsBufBytes) {

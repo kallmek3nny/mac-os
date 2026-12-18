@@ -26,7 +26,7 @@ struct HwVertexBuf {
 };
 
 struct RenderDrawPlan {
-    enum : U32 { MaxShaderBytes = 8 * 1024, MaxHwElems = 4, MaxA64Bufs = 8, MaxPsBufs = 4 };
+    enum : U32 { MaxShaderBytes = 8 * 1024, MaxHwElems = 8, MaxA64Bufs = 8, MaxPsBufs = 4 };
     U32 targetID, targetWidth, targetHeight, targetPitch, targetBpp, targetGenFormat;
     U32 targetOffset;
     bool targetIsTileY;

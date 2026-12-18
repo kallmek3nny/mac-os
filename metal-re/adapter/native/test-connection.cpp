@@ -1319,6 +1319,20 @@ static void testGen11Translate() {
             assert(unpackHwElement(rg11Vtx,4u,rg11El,rg11Out) &&
                    rg11Out[0]==0x3F800000u && rg11Out[1]==0x40000000u &&
                    rg11Out[2]==0x3F000000u && rg11Out[3]==0x3F800000u);
+
+            // Wave 74: 6-element PBR/skinned VS HW A64 prologue emits 128B stride (shl 7:ud) and 6 dc1 reads!
+            RenderTranslateOptions vs6Opts = {};
+            vs6Opts.constGrfs = 2u; vs6Opts.sbeAttrs = 4u;
+            vs6Opts.vsBufBaseVa = 0x03500000u;
+            vs6Opts.isHwVertexFetch = true;
+            vs6Opts.hwElemCount = 6u;
+            vs6Opts.hwElemMask = 0x442433u; // e0=3, e1=3, e2=4, e3=2, e4=4, e5=4 GRFs -> dstRegs r4,r7,r10,r14,r16,r20!
+            std::string vs6Out;
+            assert(translateGen11RenderShaderAsm("L0:\nsend (8|M0) null:ud r124 0x26 0x02000010 {EOT}\n", true, vs6Opts, vs6Out));
+            assert(vs6Out.find("shl (8|M0) r102.0<1>:ud r4.0<8;8,1>:ud 7:ud")!=std::string::npos &&
+                   vs6Out.find("send.dc1 (8|M0) r4 r100 null 0x0 0x043468FF")!=std::string::npos &&
+                   vs6Out.find("send.dc1 (8|M0) r16 r100 null 0x0 0x044460FF")!=std::string::npos &&
+                   vs6Out.find("send.dc1 (8|M0) r20 r100 null 0x0 0x044460FF")!=std::string::npos);
         }
     }
 
@@ -2307,8 +2321,8 @@ int main() {
                    rplan->draws[0].hwElemMask==0x223u &&
                    rplan->draws[0].sgvsVertEn && rplan->draws[0].sgvsVertElem==2u && rplan->draws[0].sgvsVertComp==0u &&
                    rplan->draws[0].sgvsInstEn && rplan->draws[0].sgvsInstElem==2u && rplan->draws[0].sgvsInstComp==1u);
-            // Negative control: SGVS element index >= MaxHwElems (4) must refuse with rejectReason=31!
-            writeU32(mb,(9u+5u+3u+1u)*4u,(1u<<31)|(4u<<16));
+            // Negative control: SGVS element index >= MaxHwElems (8) must refuse with rejectReason=31!
+            writeU32(mb,(9u+5u+3u+1u)*4u,(1u<<31)|(8u<<16));
             assert(!planRender(mSub,*pool,*rplan) && rplan->rejectReason==31u);
             // Also verify 3DSTATE_VF_SGVS_2 (BaseVertex + BaseInstance) + explicit synthetic VERTEX_ELEMENT!
             writeU32(mb,(9u+5u+3u+1u)*4u,0u); // reset SGVS before Wave 22 test

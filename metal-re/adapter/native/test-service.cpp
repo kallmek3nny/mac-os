@@ -1580,6 +1580,53 @@ void testService(IntelGtNativeTest &test) {
                     assert((captured->draws[0].drawFlags & IGGT_FULL_DRAW_RAW_VIEWPORT)!=0u &&
                            captured->draws[0].vpScaleXBits==0x42A00000u && captured->draws[0].vpScaleYBits==0x42800000u &&
                            captured->draws[0].vpTransXBits==0x42700000u && captured->draws[0].vpTransYBits==0x42580000u);
+
+                    // Wave 74: 6-element PBR/skinned HW vertex fetch (128B/vert A64 records + SGVS at elem 5)!
+                    const float pbrVert[16]={
+                        1.0f,2.0f,3.0f,0.0f,   // e0 @0 (vec3)
+                        0.0f,1.0f,0.0f,0.0f,   // e1 @16 (vec3)
+                        0.5f,0.25f,0.0f,0.0f,  // e2 @32 (vec2)
+                        9.0f,8.0f,7.0f,1.0f    // e3 @48 (vec4), e4 @48 (vec4)
+                    };
+                    assert(pool.writeData(heapTexBuf,0x400u,pbrVert,sizeof(pbrVert),true));
+                    assert(pool.writeData(heapTexBuf,0x440u,pbrVert,sizeof(pbrVert),true));
+                    assert(pool.writeData(heapTexBuf,0x480u,pbrVert,sizeof(pbrVert),true));
+                    std::memset(rp53,0,sizeof(*rp53));
+                    rp53->valid=true; rp53->drawCount=1u;
+                    auto &d74=rp53->draws[0];
+                    d74.targetID=rtId; d74.targetWidth=64; d74.targetHeight=32; d74.targetPitch=256;
+                    d74.targetBpp=4; d74.targetGenFormat=GenFmtBGRA8Unorm;
+                    d74.passStart=true; d74.doClear=true;
+                    d74.topology=4u; d74.vertexCount=3u; d74.instanceCount=1u;
+                    d74.isHwVertexFetch=true; d74.hwVbCount=1u;
+                    d74.hwVbs[0]={heapTexBuf,0x400u,192u,64u};
+                    d74.hwVbID=heapTexBuf; d74.hwVbOffset=0x400u; d74.hwVbBytes=192u; d74.hwVbStride=64u;
+                    d74.hwElemCount=6u; d74.hwElemMask=0x244233u;
+                    d74.hwElems[0]={0x040u,0u,0u,false,0u,false,0u,0u};
+                    d74.hwElems[1]={0x040u,16u,0u,false,0u,false,0u,0u};
+                    d74.hwElems[2]={0x085u,32u,0u,false,0u,false,0u,0u};
+                    d74.hwElems[3]={GenFmtRGBA32Float,48u,0u,false,0u,false,0u,0u};
+                    d74.hwElems[4]={GenFmtRGBA32Float,48u,0u,false,0u,false,0u,0u};
+                    d74.hwElems[5]={GenFmtRGBA32Uint,0u,0u,false,0u,true,0u,2u}; // synthetic SGVS elem 5!
+                    d74.sgvsVertEn=true; d74.sgvsVertElem=5u; d74.sgvsVertComp=0u;
+                    d74.sgvsInstEn=true; d74.sgvsInstElem=5u; d74.sgvsInstComp=1u;
+                    d74.sbeAttrs=1u; d74.vsConstGrfs=2u; d74.psConstGrfs=0u;
+                    d74.vsBytes=16u; d74.psBytes=16u; d74.vs[0]=0x74; d74.ps[0]=0x59;
+                    IgGtTranslateJob v74J={};
+                    v74J.stage=IGGT_TRANS_STAGE_VS; v74J.gen11Bytes=16u; v74J.constGrfs=2u; v74J.sbeAttrs=1u;
+                    v74J.vsBufBaseVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+0x100000u;
+                    v74J.reserved[0]=1u; v74J.reserved[1]=6u; v74J.reserved[2]=0x244233u;
+                    v74J.gen11[0]=0x74;
+                    seedCache(v74J,0u);
+                    *test.renderPlan=*rp53;
+                    test.gt->lastRenderReq=captured;
+                    assert(test.executeRender(pool));
+                    test.gt->lastRenderReq=nullptr;
+                    // 128B/vert = 32 dwords/vert! Verify vert 1: e4 @ 32+16 = 9.0f, SGVS elem 5 @ 32+20 = vid(1), iid(0)!
+                    assert(test.gt->lastRenderA64Verts[32u+16u]==f32u65(9.0f) &&
+                           test.gt->lastRenderA64Verts[32u+20u]==1u &&
+                           test.gt->lastRenderA64Verts[32u+21u]==0u &&
+                           test.gt->lastRenderA64Verts[64u+20u]==2u);
                 }
                 delete rp53;
                 for (U32 rid : {f32RtId,f32TyId,bigTexId,heapTexBuf}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }

@@ -2446,23 +2446,25 @@ inline bool translateGen11RenderShaderAsm(const std::string &gen11Asm, bool isVe
                 opts.constGrfs >= 1u && opts.constGrfs <= 2u) {
                 // Stage 4's 3DSTATE_CONSTANT_VS delivers exact constGrfs (1..2) and built-in
                 // 3DSTATE_VERTEX_ELEMENTS delivers pos + col immediately after — zero VS prologue needed!
-            } else if ((opts.hwElemCount >= 1u && opts.hwElemCount <= 4u) && opts.constGrfs <= 8u) {
-                // 1..4 vertex elements unpacked into 64B A64 records (e0@0, e1@16, e2@32, e3@48) at opts.vsBufBaseVa!
+            } else if ((opts.hwElemCount >= 1u && opts.hwElemCount <= 8u) && opts.constGrfs <= 8u) {
+                // 1..4 vertex elements unpacked into 64B A64 records (e0@0..e3@48),
+                // 5..8 vertex elements unpacked into 128B A64 records (e0@0..e7@112) at opts.vsBufBaseVa!
                 const U32 pA64 = scratchA64;
                 const U32 pOff = pA64 ? pickFreeGrf(usedReg, 102u, pA64, pA64 + 1u) : 0u;
                 if (!opts.vsBufBaseVa || !pA64 || !pOff) return false;
                 const U32 vidReg = 2u + stage4VsConstGrfs;
+                const U32 shiftBits = (opts.hwElemCount > 4u) ? 7u : 6u;
                 U32 dstReg = 2u + opts.constGrfs;
                 oss << "L_IGGT_VS_HW_A64_PROLOGUE:\n";
                 std::snprintf(lineBuf, sizeof(lineBuf),
-                              "(W) shl (8|M0) r%u.0<1>:ud r%u.0<8;8,1>:ud 6:ud\n"
+                              "(W) shl (8|M0) r%u.0<1>:ud r%u.0<8;8,1>:ud %u:ud\n"
                               "(W) mov (8|M0) r%u.0<2>:ud 0x%08x:ud\n"
                               "(W) mov (8|M0) r%u.1<2>:ud 0:ud\n"
                               "(W) add (8|M0) r%u.0<2>:ud r%u.0<16;8,2>:ud r%u.0<8;8,1>:ud\n",
-                              pOff, vidReg, pA64, opts.vsBufBaseVa, pA64, pA64, pA64, pOff);
+                              pOff, vidReg, shiftBits, pA64, opts.vsBufBaseVa, pA64, pA64, pA64, pOff);
                 oss << lineBuf;
                 const U32 defMask = (opts.hwElemCount == 3u) ? 0x424u :
-                                    ((opts.hwElemCount == 4u) ? 0x4224u : 0x4444u);
+                                    ((opts.hwElemCount == 4u) ? 0x4224u : 0x44444444u);
                 const U32 mask = opts.hwElemMask ? opts.hwElemMask : defMask;
                 for (U32 e = 0u; e < opts.hwElemCount; ++e) {
                     const U32 g = (mask >> (e * 4u)) & 0xFu;
