@@ -968,3 +968,7 @@ add_kext_test(test_nv_ampere_viewport_stencil610 test_nv_ampere_viewport_stencil
 # Ampere 0xC797 independent per-MRT/dual-source blending + primitive sizes and GA107 GDDR6 PHY/CBC/IS_KIND/remapper/carveout diagnostics.
 add_kext_test(test_nv_ampere_per_mrt_blend_prim610 test_nv_ampere_per_mrt_blend_prim610.cpp)
 add_kext_test(test_nv_ga107_vram_diag_cbc610 test_nv_ga107_vram_diag_cbc610.cpp)
+
+# GA107 FIFO physical channel/instmem/USERD/CTXSW/sched admin and Ampere 0xC797 6-stage pipeline/cache/RT-layer/MME macro loader.
+add_kext_test(test_nv_ga107_fifo_channel_admin610 test_nv_ga107_fifo_channel_admin610.cpp)
+add_kext_test(test_nv_ampere_3d_shader_cache_mme610 test_nv_ampere_3d_shader_cache_mme610.cpp)

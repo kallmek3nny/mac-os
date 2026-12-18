@@ -2386,6 +2386,16 @@ MEASURED = {
     # Measured 2026-12-18 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_vram_diag_cbc610 20 checks, 0 failures
     "test_nv_ga107_vram_diag_cbc610": 20,
+    # GA107 FIFO physical channel capacity, channel instBlock/RAMFC/methodBuf backing, USERD
+    # aperture/caching policy, GR CTXSW timeout watchdog & runlist scheduling policy controls.
+    # Measured 2026-12-18 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_fifo_channel_admin610 20 checks, 0 failures
+    "test_nv_ga107_fifo_channel_admin610": 20,
+    # Ampere 0xC797 6-stage pipeline shader binding (Vertex-A..Pixel), WFI/NO_WFI 3D shader cache
+    # barriers, FP32 NaN/cull/RT-layer controls, MME macro loader & shadow RAM scratch control.
+    # Measured 2026-12-18 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ampere_3d_shader_cache_mme610 20 checks, 0 failures
+    "test_nv_ampere_3d_shader_cache_mme610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on
