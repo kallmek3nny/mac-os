@@ -50,6 +50,7 @@ struct ComputePlan {
     ComputeBinding bindings[MaxBindings];
     ComputeTexBinding texOut;
     ComputeTexBinding texIn;
+    ComputeTexBinding texIn2;
     U32 arenaUsed;
     U32 groupCountX, groupCountY, threadsPerGroup;
     U32 simdWidth;
@@ -95,6 +96,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     out.bindingCount = 0;
     out.texOut = {};
     out.texIn = {};
+    out.texIn2 = {};
     out.arenaUsed = 0;
     out.simdWidth = 8u;
     out.simd16 = false;
@@ -406,8 +408,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     // and sampled CGImage 2D input texture BTI 5, or standalone MSL texture(0) at BTI 0/1
     // when useRawIndirect uses A64 stateless pointers for buffers rather than BTI 0/1!).
     const U32 fullCrossRegs = crossThreadRegs ? crossThreadRegs : (curbeReadRegs ? curbeReadRegs : 3u);
-    const bool useRawIndir = (simdMode > 0u) || (tpg > 1u && gy > 1u) || (fullCrossRegs > ComputePlan::MaxCurbeDwords / 8u);
-    const U32 minTexBti = useRawIndir ? 0u : 2u;
+    bool useRawIndir = (simdMode > 0u) || (tpg > 1u && gy > 1u) || (fullCrossRegs > ComputePlan::MaxCurbeDwords / 8u);
     if (texTokCount && surf && (btOff != 0u || btCount != 0u)) {
         // Scope 0x40004 texture binds to this walker: prefer tokens emitted in (prevWalkerDw .. walkerDw]
         // when multi-walker; otherwise inherit the latest 0x40004 group at or before walkerDw.
@@ -422,9 +423,9 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
             }
         }
         U32 usedBtiMask = 0u;
-        auto matchSurf2d = [&](U32 bti, const ResourceMeta &tm) -> bool {
+        auto matchSurf2d = [&](U32 bti, const ResourceMeta &tm, bool exactFmt, U32 &outFmt) -> bool {
             const U32 maxBti = (btCount && btCount < 8u) ? btCount : 8u;
-            if (bti < minTexBti || bti >= maxBti || (usedBtiMask & (1u << bti)) || btOff + bti * 4u + 4u > surfBytes)
+            if (bti >= maxBti || (usedBtiMask & (1u << bti)) || btOff + bti * 4u + 4u > surfBytes)
                 return false;
             const U32 ssOff = readWord(surf + btOff + bti * 4u);
             if ((ssOff & 63u) || ssOff + 64u > surfBytes) return false;
@@ -434,7 +435,10 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
             const U32 fmt = (dw0 >> 18) & 0x1FFu;
             const U32 w = (dw2 & 0x3FFFu) + 1u;
             const U32 h = ((dw2 >> 16) & 0x3FFFu) + 1u;
-            return fmt == tm.genFormat && w == tm.width && h == tm.height;
+            if (w != tm.width || h != tm.height) return false;
+            if (exactFmt ? (fmt != tm.genFormat) : !isComputeTexFormatSupported(fmt, tm.bpp)) return false;
+            outFmt = fmt;
+            return true;
         };
         for (U32 ti = 0u; ti < texTokCount; ++ti) {
             const U32 dw = texToks[ti].batchDw;
@@ -457,33 +461,86 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
             } else {
                 if (U64(tm.height) * tm.pitch > tm.length) return cfail(7u, 0x20002u);
             }
-            U32 bti = texToks[ti].surfOff;
+            U32 bti = 0u, effFmt = tm.genFormat;
             const U32 maxBti = (btCount && btCount < 8u) ? btCount : 8u;
+            const U32 targetSsOff = texToks[ti].surfOff << 4u;
             bool btiOk = false;
-            if (bti >= 2u && bti < maxBti && !(usedBtiMask & (1u << bti)) && btOff + bti * 4u + 4u <= surfBytes) {
-                const U32 ssOff = readWord(surf + btOff + bti * 4u);
-                if ((ssOff & 63u) == 0u && ssOff + 64u <= surfBytes) btiOk = true;
-            }
-            if (!btiOk) {
-                for (U32 cand = minTexBti; cand < maxBti; ++cand) {
-                    if (matchSurf2d(cand, tm)) { bti = cand; btiOk = true; break; }
+            // Step 1 (Wave 40, binary-verified from 0x40004 eOff+12 >> 16):
+            // high16 encodes ssOff >> 4 (0 -> 0x00, 4 -> 0x40, 8 -> 0x80). Match exact BTI pointer first!
+            const U32 scanLim = targetSsOff ? 8u : maxBti;
+            for (U32 cand = 0u; cand < scanLim; ++cand) {
+                if ((usedBtiMask & (1u << cand)) || btOff + cand * 4u + 4u > surfBytes) continue;
+                const U32 ssOff = readWord(surf + btOff + cand * 4u);
+                if (ssOff != targetSsOff || (ssOff & 63u) || ssOff + 64u > surfBytes) continue;
+                const U32 dw0 = readWord(surf + ssOff + 0u);
+                const U32 ssFmt = (dw0 >> 18) & 0x1FFu;
+                if ((dw0 >> 29) == 1u && isComputeTexFormatSupported(ssFmt, tm.bpp)) {
+                    bti = cand;
+                    effFmt = ssFmt;
+                    btiOk = true;
+                    break;
                 }
             }
-            if (!btiOk) return cfail(7u, (texToks[ti].surfOff << 16) | btCount);
+            // Step 2: Direct BTI hint (CoreImage BTI 4/5 & synthetic tests).
+            if (!btiOk && texToks[ti].surfOff >= 2u && texToks[ti].surfOff < maxBti &&
+                !(usedBtiMask & (1u << texToks[ti].surfOff)) &&
+                btOff + texToks[ti].surfOff * 4u + 4u <= surfBytes) {
+                const U32 ssOff = readWord(surf + btOff + texToks[ti].surfOff * 4u);
+                if ((ssOff & 63u) == 0u && ssOff + 64u <= surfBytes) {
+                    const U32 dw0 = readWord(surf + ssOff + 0u);
+                    const U32 ssFmt = (dw0 >> 18) & 0x1FFu;
+                    if ((dw0 >> 29) == 1u && isComputeTexFormatSupported(ssFmt, tm.bpp)) effFmt = ssFmt;
+                    bti = texToks[ti].surfOff;
+                    btiOk = true;
+                }
+            }
+            // Step 3: Fallback scan by 2D surface state geometry (exact fmt first, then compatible same-bpp view).
+            if (!btiOk) {
+                for (U32 cand = 0u; cand < maxBti; ++cand) {
+                    if (matchSurf2d(cand, tm, true, effFmt)) { bti = cand; btiOk = true; break; }
+                }
+            }
+            if (!btiOk) {
+                for (U32 cand = 0u; cand < maxBti; ++cand) {
+                    if (matchSurf2d(cand, tm, false, effFmt)) { bti = cand; btiOk = true; break; }
+                }
+            }
+            if (!btiOk) {
+                U32 d0 = 0u;
+                if ((targetSsOff & 63u) == 0u && targetSsOff + 64u <= surfBytes)
+                    d0 = readWord(surf + targetSsOff);
+                return cfail(7u, ((texToks[ti].surfOff & 0xFFu) << 20) | ((btCount & 0xFu) << 16) |
+                                 (((d0 >> 29) & 0x7u) << 12) | ((d0 >> 18) & 0x1FFu));
+            }
+            if (bti < 2u) useRawIndir = true;
             usedBtiMask |= (1u << bti);
             const U32 acc = refAcc(texToks[ti].ref);
-            // Output texture carries a direct BTI hint (>=minTexBti) and lacks bit 5 (0x20, sampled/read-only flag).
-            const bool isWriteOut = ((acc & 1u) != 0u) && ((acc & 0x20u) == 0u || !out.texOut.resID) &&
-                                    (texToks[ti].surfOff >= minTexBti || !out.texOut.resID);
+            const bool pureWrite = ((acc & 1u) != 0u) && ((acc & 0x20u) == 0u);
+            const bool anyWrite  = ((acc & 1u) != 0u);
             if (ti == 0u) {
                 out.lastTexAcc = acc;
-                out.lastTexHint = ((texToks[ti].surfOff & 0xFFu) << 16) | ((bti & 0xFFu) << 8) | (isWriteOut ? 1u : 0u);
+                out.lastTexHint = ((texToks[ti].surfOff & 0xFFu) << 16) | ((bti & 0xFFu) << 8) | (pureWrite ? 1u : 0u);
             }
-            if (isWriteOut && !out.texOut.resID) {
-                out.texOut = {tid, tm.width, tm.height, tm.pitch, tm.bpp, tm.genFormat, bti, tm.isTileY, true};
-            } else if (!out.texIn.resID && bti != out.texOut.bti) {
-                out.texIn = {tid, tm.width, tm.height, tm.pitch, tm.bpp, tm.genFormat, bti, tm.isTileY, false};
+            if (pureWrite && !out.texOut.resID) {
+                out.texOut = {tid, tm.width, tm.height, tm.pitch, tm.bpp, effFmt, bti, tm.isTileY, true};
+            } else if (!out.texIn.resID && (!out.texOut.resID || bti != out.texOut.bti)) {
+                out.texIn = {tid, tm.width, tm.height, tm.pitch, tm.bpp, effFmt, bti, tm.isTileY, anyWrite};
+            } else if (!out.texIn2.resID && (!out.texOut.resID || bti != out.texOut.bti) && bti != out.texIn.bti) {
+                out.texIn2 = {tid, tm.width, tm.height, tm.pitch, tm.bpp, effFmt, bti, tm.isTileY, anyWrite};
             }
+        }
+        // If all bound textures carried 0x20 (e.g. multi-walker read+write reuse 0x27), promote the
+        // last writable texture to texOut so writeback and texOut checks work cleanly.
+        if (!out.texOut.resID) {
+            if (out.texIn2.resID && out.texIn2.writable) {
+                out.texOut = out.texIn2; out.texIn2 = {};
+            } else if (out.texIn.resID && out.texIn.writable) {
+                out.texOut = out.texIn; out.texIn = {};
+            }
+        } else {
+            // When a dedicated pure-write texOut exists, keep sampled (0x20) inputs read-only.
+            if (out.texIn.resID && (out.texIn.resID != out.texOut.resID)) out.texIn.writable = false;
+            if (out.texIn2.resID && (out.texIn2.resID != out.texOut.resID)) out.texIn2.writable = false;
         }
     }
 

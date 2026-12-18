@@ -1313,6 +1313,64 @@ int main() {
             assert(cplan->simdWidth==8u && cplan->threadsPerGroup==4u && cplan->groupCountY==16u);
             assert(cplan->useRawIndirect && cplan->texOut.bti==0u);
             assert(cplan->samplerNearest && cplan->samplerUnorm && cplan->samplerAddrMode==0u && !cplan->samplerBorder);
+
+            // Wave 40: 3-texture 0x40004 (surfOff=0,4,8 -> ssOff=0x00,0x40,0x80 with btCount=3) +
+            // BGRA8Unorm shader view over BGRA8sRGB texture + auto useRawIndir for SIMD8 BTI 0/1/2!
+            {
+                const U32 tSegID=addList(4096), tCmdID=addList(4096);
+                auto *ts=pool->lists[tSegID-1].region.cpu;
+                auto *tc=pool->lists[tCmdID-1].region.cpu;
+                const U32 tOutID=addBuf(64*256,false,true,false,64,64,256,4,GenFmtBGRA8sRGB);
+                const U32 tIn1ID=addBuf(64*256,false,true,false,64,64,256,4,GenFmtBGRA8Unorm);
+                const U32 tIn2ID=addBuf(64*256,false,true,false,64,64,256,4,GenFmtBGRA8Unorm);
+                const U32 tSurfID=addBuf(4096,true,false,false,0,0,0,0,0);
+                auto *tSurf=pool->buffers[tSurfID-1].map.buf.data()+Page;
+                // btOff=0x100, btCount=3: BTI[0]->0x00, BTI[1]->0x40, BTI[2]->0x80 (all BGRA8Unorm views!)
+                writeU32(tSurf,0x100+0*4,0x00u); writeU32(tSurf,0x100+1*4,0x40u); writeU32(tSurf,0x100+2*4,0x80u);
+                for (U32 k=0;k<3u;++k) {
+                    writeU32(tSurf,k*0x40u+0u,(1u<<29)|(GenFmtBGRA8Unorm<<18)|(1u<<16)|(1u<<14));
+                    writeU32(tSurf,k*0x40u+8u,(63u<<16)|63u);
+                }
+                const U32 origBt=readWord(ciDyn+0x20c0+16u);
+                const U32 origW4=readWord(ciBatch+24+16u);
+                const U32 origGy=readWord(ciBatch+24+40u);
+                const U32 origIL=readWord(ciBatch+24+8u);
+                writeU32(ciDyn,0x20c0+16u,0x100u|3u);       // btOff=0x100, btCount=3!
+                writeU32(ciDyn,0x20c0+20u,(2u<<16));
+                writeU32(ciDyn,0x20c0+28u,2u);
+                writeU32(ciBatch,24+8u,64u);
+                writeU32(ciBatch,24+16u,(0u<<30)|0u);       // SIMD8, tpg=1, gy=1 (initially !useRawIndir!)
+                writeU32(ciBatch,24+40u,1u);
+                const U32 rcT=10u, s0T=24u+rcT*88u;
+                writeU32(ts,0,2u); writeU32(ts,8,1u); writeU32(ts,12,0x80000000u|(16u+s0T));
+                writeU32(ts,16,3u); writeU32(ts,24,0u); writeU32(ts,28,28u+36u+120u+28u);
+                writeU32(ts,32,rcT); writeU32(ts,36,rcT);
+                const U32 idsT[10]={ciBatchID,ciUniID,ciDynID,tSurfID,ciInstID,ciAuxID,ciAuxID,tIn1ID,tIn2ID,tOutID};
+                const U32 accT[10]={0x01,0x01,0x01,0x01,0x01,0x01,0x01,0x25,0x25,0x07};
+                for (U32 k=0;k<rcT;++k) {
+                    writeU32(ts,40+k*88,idsT[k]);
+                    writeU32(ts,40+k*88+24,pool->buffers[idsT[k]-1].length);
+                    writeU32(ts,40+k*88+72,accT[k]);
+                }
+                writeU32(tc,0,0x40000u); writeU32(tc,4,28u);
+                writeU32(tc,28,0x40002u); writeU32(tc,32,36u);
+                writeU32(tc,28+12,2*8); writeU32(tc,28+16,3*8); writeU32(tc,28+20,4*8);
+                // 0x40004 with 3 entries (24+3*32 = 120B): surfOff=0 (0x00), 4 (0x40), 8 (0x80)!
+                writeU32(tc,64,0x40004u); writeU32(tc,68,120u); writeU32(tc,64+8,6u); writeU32(tc,64+16,3u);
+                writeU32(tc,64+32+0*32,7*8); writeU32(tc,64+32+0*32+12,(0u<<16)|0u);
+                writeU32(tc,64+32+1*32,8*8); writeU32(tc,64+32+1*32+12,(4u<<16)|2u);
+                writeU32(tc,64+32+2*32,9*8); writeU32(tc,64+32+2*32+12,(8u<<16)|4u);
+                writeU32(tc,184,0x40001u); writeU32(tc,188,28u); writeU32(tc,184+12,40u);
+                Submission tSub={0,1,tCmdID,tSegID,81,82};
+                assert(planCompute(tSub,*pool,*cplan) && cplan->valid && cplan->useRawIndirect &&
+                       cplan->texOut.resID==tOutID && cplan->texOut.bti==2u && cplan->texOut.genFormat==GenFmtBGRA8Unorm &&
+                       cplan->texIn.resID==tIn1ID  && cplan->texIn.bti==0u &&
+                       cplan->texIn2.resID==tIn2ID && cplan->texIn2.bti==1u);
+                writeU32(ciDyn,0x20c0+16u,origBt);
+                writeU32(ciBatch,24+16u,origW4);
+                writeU32(ciBatch,24+40u,origGy);
+                writeU32(ciBatch,24+8u,origIL);
+            }
             // Restore original ciSub state
             writeU32(ciDyn,0x20c0+12u,0u);
             writeU32(ciDyn,0x20c0+20u,(2u<<16));

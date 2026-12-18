@@ -1069,7 +1069,8 @@ static inline bool igGtRcsFullValidateComputeRequest(const IgGtFullComputeReques
     if ((req->flags & IGGT_FULL_COMPUTE_BIND_TEX) != 0u) {
         const bool hasTexOut = (req->texWidth != 0u || req->texHeight != 0u);
         const bool hasTexIn = (req->texInWidth != 0u || req->texInHeight != 0u);
-        if (!hasTexOut && !hasTexIn) return false;
+        const bool hasTexIn2 = (req->texIn2Width != 0u || req->texIn2Height != 0u);
+        if (!hasTexOut && !hasTexIn && !hasTexIn2) return false;
         const IGU32 pitchAlign = texTileY ? 127u : 63u;
         if (hasTexOut) {
             const IGU32 bpp = igGtRcsFullSurfaceBpp(req->texFormat);
@@ -1094,6 +1095,20 @@ static inline bool igGtRcsFullValidateComputeRequest(const IgGtFullComputeReques
                 req->texInPitchBytes > maxTexPitch || (req->texInOffset & 4095u) != 0u ||
                 req->texInOffset > texPoolBytes ||
                 static_cast<IGU64>(req->texInPitchBytes) * inRows > texPoolBytes - req->texInOffset)
+                return false;
+        }
+        if (hasTexIn2) {
+            const IGU32 in2Bpp = igGtRcsFullSurfaceBpp(req->texIn2Format);
+            const IGU32 in2Rows = texTileY ? ((req->texIn2Height + 31u) & ~31u) : req->texIn2Height;
+            if (!in2Bpp || req->texIn2Bti < minTexBti || req->texIn2Bti > 7u ||
+                (hasTexOut && req->texIn2Bti == req->texBti) ||
+                (hasTexIn && req->texIn2Bti == req->texInBti) ||
+                req->texIn2Width == 0u || req->texIn2Width > maxTexW ||
+                req->texIn2Height == 0u || req->texIn2Height > maxTexH ||
+                req->texIn2PitchBytes < req->texIn2Width * in2Bpp || (req->texIn2PitchBytes & pitchAlign) != 0u ||
+                req->texIn2PitchBytes > maxTexPitch || (req->texIn2Offset & 4095u) != 0u ||
+                req->texIn2Offset > texPoolBytes ||
+                static_cast<IGU64>(req->texIn2PitchBytes) * in2Rows > texPoolBytes - req->texIn2Offset)
                 return false;
         }
     }
@@ -1186,6 +1201,13 @@ static inline bool igGtRcsFullWriteComputeImage(IGU32 *basePool, IGU32 baseBytes
             igGtRcsTriangleCopyRecord(surfPtr, 0x100u, texInSurf);
             bti[req->texInBti] = 0x100u;
         }
+        if (req->texIn2Width != 0u && req->texIn2Height != 0u) {
+            IGU32 texIn2Surf[16];
+            igGtRcsFullWrite2dTexSurf(texIn2Surf, compTexBaseVa + req->texIn2Offset,
+                                      req->texIn2Width, req->texIn2Height, req->texIn2PitchBytes, req->texIn2Format, texTileY);
+            igGtRcsTriangleCopyRecord(surfPtr, 0x180u, texIn2Surf);
+            bti[req->texIn2Bti] = 0x180u;
+        }
     }
     igGtRcsTriangleCopyRecord(surfPtr, 0x140u, bti);
 
@@ -1196,8 +1218,9 @@ static inline bool igGtRcsFullWriteComputeImage(IGU32 *basePool, IGU32 baseBytes
 
     // INTERFACE_DESCRIPTOR_DATA (8 dwords at IG_GTFM_DYN_VA + 0)
     // DW2 = 0x00180000u (DenormMode=1 | ThreadPreemptionDisable=1, matching silicon-proven IntelGtRcsCompute.hpp)
-    // When texIn is bound, emit a 16B bilinear clamp SAMPLER_STATE at DYN_VA + 0x40 and bind SamplerCount=1.
-    const bool hasComputeSampler = bindTex && req->texInWidth != 0u && req->texInHeight != 0u;
+    // When texIn or texIn2 is bound, emit a 16B SAMPLER_STATE at DYN_VA + 0x40 and bind SamplerCount=1.
+    const bool hasComputeSampler = bindTex && ((req->texInWidth != 0u && req->texInHeight != 0u) ||
+                                               (req->texIn2Width != 0u && req->texIn2Height != 0u));
     if (hasComputeSampler) {
         const bool cNearest = (req->flags & IGGT_FULL_COMPUTE_SAMPLER_NEAREST) != 0u;
         const bool cBorder = (req->flags & IGGT_FULL_COMPUTE_SAMPLER_BORDER) != 0u;

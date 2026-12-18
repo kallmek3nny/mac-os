@@ -271,7 +271,7 @@ struct IgGtFullComputeRequest {
     unsigned int outBufBytes;    /* 4..2097152, multiple of 4 */
     unsigned int groupCountX;    /* 1..4096 */
     unsigned int groupCountY;    /* 1..2048 */
-    unsigned int threadsPerGroup;/* 1..32 (1 thread = 8, 16, or 32 SIMD lanes) */
+    unsigned int threadsPerGroup;/* 1..64 (1 thread = 8, 16, or 32 SIMD lanes) */
     unsigned int flags;          /* IGGT_RENDER_FLAG_RELEASE_AFTER | IGGT_FULL_FLAG_FLUSH_CODE | IGGT_FULL_COMPUTE_* */
     unsigned int paramsBits[16]; /* 64 bytes of compute uniforms pushed via CURBE into r1..r2 */
     /* Optional 2D texture bindings for CoreImage / Metal compute kernels (when IGGT_FULL_COMPUTE_BIND_TEX set): */
@@ -291,6 +291,13 @@ struct IgGtFullComputeRequest {
     unsigned int indirectDataBytes; /* 32..16384, multiple of 32 */
     unsigned int curbeReadRegs;     /* IDD DW5[31:16] ConstantURBEntryReadLength (1..32 GRFs) */
     unsigned int crossThreadRegs;   /* IDD DW7[4:0] CrossThreadConstantDataReadLength (0..32 GRFs) */
+    /* Optional tertiary (2nd input/aux) 2D texture binding in TEX/COLOR arena (Wave 40): */
+    unsigned int texIn2Offset;
+    unsigned int texIn2Width;
+    unsigned int texIn2Height;
+    unsigned int texIn2PitchBytes;
+    unsigned int texIn2Format;
+    unsigned int texIn2Bti;
 };
 
 struct IgGtFullComputeResponse {
