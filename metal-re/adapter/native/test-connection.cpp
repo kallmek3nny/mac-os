@@ -987,6 +987,21 @@ static void testGen11Translate() {
                 "math.fdiv (16|M0) r24.0<1>:f r25.0<8;8,1>:f r9.0<8;8,1>:f\n"
                 "(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n";
             assert(!translateGen11ToGen12Asm(badFdiv,curbe,4,32,1,srgbOut,false,nullptr,nullptr,32u,true));
+
+            // Wave 44: WindowServer 2496B compute idioms:
+            //   1) scalar 32x32->16 mul (mul (1|M0) r2.0<2>:w r6.0<0;1,0>:d r73.1<0;1,0>:d) -> 16x16 mul on low words
+            //   2) 2-wide 64-bit add (add (2|M0) r8.0<1>:uq r4.0<0;1,0>:uq r2.0<2;2,1>:w) -> 2 scalar 64-bit addc lanes!
+            const char *ws2496Snip =
+                "L0:\n"
+                "(W) mul (1|M0) r2.0<2>:w r6.0<0;1,0>:d r73.1<0;1,0>:d\n"
+                "(W) add (2|M0) r8.0<1>:uq r4.0<0;1,0>:uq r2.0<2;2,1>:w\n"
+                "(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n";
+            std::string wsOut;
+            assert(translateGen11ToGen12Asm(ws2496Snip,curbe,16,1,1,wsOut,false,nullptr,nullptr,8u,true));
+            assert(wsOut.find("mul (1|M0) r2.0<2>:w r6.0<0;1,0>:w r73.2<0;1,0>:w")!=std::string::npos);
+            assert(wsOut.find("addc (1|M0) r8.0<1>:ud r4.0<0;1,0>:ud r8.1<0;1,0>:ud {AccWrEn}")!=std::string::npos);
+            assert(wsOut.find("addc (1|M0) r8.2<1>:ud r4.0<0;1,0>:ud r8.3<0;1,0>:ud {AccWrEn}")!=std::string::npos);
+            assert(wsOut.find(":uq")==std::string::npos);
         }
     }
 
