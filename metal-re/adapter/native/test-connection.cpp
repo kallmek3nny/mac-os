@@ -1003,6 +1003,58 @@ static void testGen11Translate() {
             assert(wsOut.find("add (1|M0) r8.2<1>:d r4.0<0;1,0>:d r2.1<0;1,0>:w")!=std::string::npos);
             assert(wsOut.find("addc")==std::string::npos);
             assert(wsOut.find(":uq")==std::string::npos);
+
+            // Wave 51:
+            //   1) Zero-scratch lrp & math.invm destination reuse (when all GRFs 16..123 are live) + overlap negative control
+            //   2) (2|M0) mov :q/:uq widen & copy (including in-place aliasing)
+            //   3) Vector (8|M0)/(16|M0) low-16-bit mul :w/:uw :d/:ud :d/:ud (zero scratch)
+            //   4) SIMD16 (16|M0) & SIMD4 (4|M0) PS dc0 -> dc1 A64 byte-gathering reads + fail-closed dc0 gate!
+            std::string fullLrp = fullCs.str() +
+                "lrp (16|M0) r30.0<1>:f r20.0<8;1>:f r22.0<8;1>:f r24.0<8;1>:f\n"
+                "math.invm (16|M0) (eo)f0.0 r34.mme0:f r20.nomme:f r22.nomme:f\n"
+                "(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n";
+            std::string lrpOut;
+            assert(translateGen11ToGen12Asm(fullLrp,curbe,4,32,1,lrpOut,false,nullptr,nullptr,32u,true));
+            assert(lrpOut.find("add (16|M0) r30.0<1>:f r22.0<8;8,1>:f -r24.0<8;8,1>:f")!=std::string::npos);
+            assert(lrpOut.find("math.inv (16|M0) r34.0<1>:f r22.0<8;8,1>:f")!=std::string::npos);
+            // Negative control: lrp dst overlaps src2 (r24) with 0 free GRFs -> must reject!
+            std::string badLrp = fullCs.str() +
+                "lrp (16|M0) r24.0<1>:f r20.0<8;1>:f r22.0<8;1>:f r24.0<8;1>:f\n"
+                "(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n";
+            assert(!translateGen11ToGen12Asm(badLrp,curbe,4,32,1,lrpOut,false,nullptr,nullptr,32u,true));
+
+            const char *w51VecSnip =
+                "L0:\n"
+                "(W) mov (2|M0) r10.0<1>:uq r6.0<2;2,1>:ud\n"
+                "(W) mov (2|M0) r12.0<1>:uq r10.0<2;2,1>:uq\n"
+                "(W) mul (16|M0) r14.0<1>:uw r20.0<8;8,1>:ud r22.0<8;8,1>:ud\n"
+                "(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n";
+            std::string w51Out;
+            assert(translateGen11ToGen12Asm(w51VecSnip,curbe,16,1,1,w51Out,false,nullptr,nullptr,16u,true));
+            assert(w51Out.find(":uq")==std::string::npos);
+            assert(w51Out.find("mul (8|M0) r14.0<1>:uw r20.0<16;8,2>:uw r22.0<16;8,2>:uw")!=std::string::npos);
+            assert(w51Out.find("mul (8|M8) r14.8<1>:uw r21.0<16;8,2>:uw r23.0<16;8,2>:uw")!=std::string::npos);
+
+            RenderTranslateOptions dc16Opts={};
+            dc16Opts.constGrfs=2u; dc16Opts.sbeAttrs=1u; dc16Opts.psSimd16=true;
+            dc16Opts.psBuf0Va=0x03500000u; dc16Opts.psBuf0Bti=0x10u;
+            const char *psDc16 =
+                "L0:\n"
+                "send (16|M0) r40:f r30:ud 0x0a 0x02200810\n"
+                "send (4|M0) r44:f r32:ud 0x0a 0x02100810\n"
+                "sendc (16|M0) null r40:f 0x25 0x08031000 {EOT}\n";
+            std::string psDc16Out;
+            assert(translateGen11RenderShaderAsm(psDc16,false,dc16Opts,psDc16Out));
+            assert(psDc16Out.find("send.dc1 (8|M0) r40")!=std::string::npos);
+            assert(psDc16Out.find("send.dc1 (8|M8) r41")!=std::string::npos);
+            assert(psDc16Out.find("send.dc1 (4|M0) r44")!=std::string::npos);
+            assert(psDc16Out.find("send.dc0")==std::string::npos);
+            // Negative control: unmapped dc0 BTI (0x19) must fail closed (never leak send.dc0)!
+            const char *psBadDc0 =
+                "L0:\n"
+                "send (16|M0) r40:f r30:ud 0x0a 0x02200819\n"
+                "sendc (16|M0) null r40:f 0x25 0x08031000 {EOT}\n";
+            assert(!translateGen11RenderShaderAsm(psBadDc0,false,dc16Opts,psDc16Out));
         }
     }
 
