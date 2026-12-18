@@ -1072,6 +1072,30 @@ static void testGen11Translate() {
             assert(translateGen11ToGen12Asm(w52CompSnip,curbe,16,1,1,w52Out,false,nullptr,nullptr,8u,true,
                                             &w52WMask,&w52RMask));
             assert(w52WMask==(1u<<3) && w52RMask==((1u<<1)|(1u<<2)));
+
+            // Wave 57: 64-bit :q/:uq cmp (eq/ne null-ptr & reg-reg), bitwise and/or/xor, shr, (4|M0) 32x32 mul,
+            // and Gen12p1 legality gate rejecting removed dp4/dp3/dp2/dph/line/pln & unhandled :uq cmp (lt)!
+            const char *w57Snip =
+                "L0:\n"
+                "(W) cmp (1|M0) (eq)f0.0 null:uq r4.0<0;1,0>:uq 0:uq\n"
+                "(W) cmp (8|M0) (ne)f0.1 null:uq r20.0<4;4,1>:uq r24.0<4;4,1>:uq\n"
+                "(W) and (8|M0) r28.0<1>:uq r20.0<4;4,1>:uq 0xFF:ud\n"
+                "(W) or (1|M0) r30.0<1>:uq r4.0<0;1,0>:uq r6.0<0;1,0>:uq\n"
+                "(W) xor (8|M0) r32.0<1>:uq r20.0<4;4,1>:uq r24.0<4;4,1>:uq\n"
+                "(W) shr (8|M0) r36.0<1>:uq r20.0<4;4,1>:uq 3:uw\n"
+                "(W) mul (4|M0) r40.0<1>:ud r42.0<4;4,1>:ud r44.0<4;4,1>:ud\n"
+                "(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n";
+            std::string w57Out;
+            assert(translateGen11ToGen12Asm(w57Snip,curbe,16,1,1,w57Out,false,nullptr,nullptr,8u,true));
+            assert(w57Out.find(":uq")==std::string::npos && w57Out.find(":q")==std::string::npos);
+            assert(w57Out.find("cmp (1|M0) (eq)f0.0 null:ud")!=std::string::npos);
+            assert(w57Out.find("cmp (4|M4) (ne)f0.1 null:ud")!=std::string::npos);
+            assert(w57Out.find("shl (4|M0) r122.0<1>:ud r20.1<8;4,2>:ud 29:uw")!=std::string::npos);
+            assert(w57Out.find("mul (4|M0) r122.0<1>:ud r42.0<8;4,2>:uw r44.1<8;4,2>:uw")!=std::string::npos);
+            // Negative controls: removed Gen11 dp4/pln/line & unhandled 64-bit ordered cmp (lt) must fail closed!
+            assert(!translateGen11ToGen12Asm("L0:\ndp4 (8|M0) r20.0<1>:f r22.0<8;8,1>:f r24.0<8;8,1>:f\n(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n",curbe,16,1,1,w57Out,false,nullptr,nullptr,8u,true));
+            assert(!translateGen11ToGen12Asm("L0:\npln (8|M0) r20.0<1>:f r22.0<0;1,0>:f r24.0<8;8,1>:f\n(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n",curbe,16,1,1,w57Out,false,nullptr,nullptr,8u,true));
+            assert(!translateGen11ToGen12Asm("L0:\n(W) cmp (1|M0) (lt)f0.0 null:uq r4.0<0;1,0>:uq 0:uq\n(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n",curbe,16,1,1,w57Out,false,nullptr,nullptr,8u,true));
         }
     }
 
