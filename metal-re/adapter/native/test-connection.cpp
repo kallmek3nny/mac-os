@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "IntelGtBlitPlan.hpp"
 #include "IntelGtGen11Translate.hpp"
+#include "bridge/IntelGtAGDCProtocol.hpp"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -2694,6 +2695,86 @@ int main() {
             delete wsPool;
         }
         delete pool;
-        std::puts("PASS end-to-end planCompute(CoreImage SIMD32+0x40004+nSub=2) & planRender(RGBA16F+R8+D32F+Viewport+Scissor+Sampler+BlendOp+Half4)");
+
+        // 6) Wave 55: Dependency-free AGDC attribute marshalling tests (0x1, 0x980, 0x925, 0x921, 0x711, 0x988 + negative controls)
+        {
+            using namespace IntelGtAGDC;
+            std::vector<uint8_t> out(kDisplayPipeCapBytes, 0xCCu);
+            std::vector<uint8_t> in(kDisplayPipeCapBytes, 0u);
+            DispatchInfo di = {};
+            // 0x1 VendorInfo
+            size_t len = out.size();
+            assert(handleAttribute(AttrVendorInfo, nullptr, 0, out.data(), &len, nullptr, &di) == Status::Success);
+            assert(len == kVendorInfoBytes && di.seenBit == SeenVendorInfo);
+            assert(readWord(out.data() + 0x00u) == 0x00010000u && readWord(out.data() + 0x24u) == 0x8086u &&
+                   std::strcmp(reinterpret_cast<const char *>(out.data() + 0x04u), "AppleIntelFramebufferController") == 0);
+            len = kVendorInfoBytes - 1u;
+            assert(handleAttribute(AttrVendorInfo, nullptr, 0, out.data(), &len, nullptr, &di) == Status::BadArgument);
+            // 0x980 GPUCapability (both null and non-null kernel fb pointer)
+            int fakeFb = 0x1234;
+            len = out.size();
+            assert(handleAttribute(AttrGPUCapability, nullptr, 0, out.data(), &len, &fakeFb, &di) == Status::Success);
+            assert(len == kGPUCapabilityBytes && di.seenBit == SeenGPUCapability && readWord(out.data() + 0x30u) == 1u);
+            void *gotFb = nullptr;
+            std::memcpy(&gotFb, out.data() + 0x3cu, sizeof(gotFb));
+            assert(gotFb == &fakeFb);
+            len = out.size();
+            assert(handleAttribute(AttrGPUCapability, nullptr, 0, out.data(), &len, nullptr, &di) == Status::Success &&
+                   readWord(out.data() + 0x30u) == 0u);
+            // 0x925 PortStatus: port 1 online, port 2 offline
+            uint32_t port = 1u;
+            len = out.size();
+            assert(handleAttribute(AttrGetPortStatus, &port, 4, out.data(), &len, nullptr, &di) == Status::Success &&
+                   len == kPortStatusBytes && readWord(out.data() + 0x08u) == 1u);
+            port = 2u; len = out.size();
+            assert(handleAttribute(AttrGetPortStatus, &port, 4, out.data(), &len, nullptr, &di) == Status::Success &&
+                   readWord(out.data() + 0x08u) == 0u);
+            // 0x921 LinkConfig: 1920x1080 @ 353.8 MHz, flags=0x15, tailFlag=0x80000000
+            port = 1u; len = out.size();
+            assert(handleAttribute(AttrGetLinkConfig, &port, 4, out.data(), &len, nullptr, &di) == Status::Success &&
+                   len == kLinkConfigBytes && di.seenBit == SeenLinkConfig);
+            uint64_t pclk = 0;
+            std::memcpy(&pclk, out.data() + 0x2cu, 8);
+            assert(readWord(out.data() + 0x08u) == 0x15u && pclk == 353800000ull &&
+                   readWord(out.data() + 0x44u) == 1920u && readWord(out.data() + 0x54u) == 1080u &&
+                   readWord(out.data() + 0xa4u) == 1u && readWord(out.data() + 0xacu) == 0x80000000u);
+            // 0x711 DisplayPipeCapExtended: capType=0x10 Plane (reqCount=8 -> 2 planes, dims 1x1..1920x1080, fmts=0x01030003)
+            writeU32(in.data(), 0x00u, 1u);
+            writeU32(in.data(), 0x04u, CapTypePlane);
+            writeU32(in.data(), 0x08u, 8u);
+            len = out.size();
+            assert(handleAttribute(AttrDisplayPipeCapExtended, in.data(), in.size(), out.data(), &len, nullptr, &di) == Status::Success);
+            assert(len == kDisplayPipeCapBytes && di.seenBit == SeenDisplayPipeCap && di.hasCapType711 &&
+                   di.capType711 == CapTypePlane && !di.unsupported711Cap && readWord(out.data() + 0x08u) == 2u);
+            for (U32 pi = 0u; pi < 2u; ++pi) {
+                const uint8_t *e = out.data() + 0x0cu + pi * kPlaneEntryStride;
+                assert(readWord(e + 0x00u) == kPlaneFlags &&
+                       readWord(e + 0x24u) == 1u && readWord(e + 0x28u) == 1u &&
+                       readWord(e + 0x2cu) == 1920u && readWord(e + 0x30u) == 1080u &&
+                       readWord(e + 0x34u) == kPlanePixelFormats && readWord(e + 0x38u) == 2u &&
+                       readWord(e + 0x1acu) == 1u && readWord(e + 0x1b0u) == 1u &&
+                       readWord(e + 0x1b4u) == 1920u && readWord(e + 0x1b8u) == 1080u &&
+                       readWord(e + 0x1bcu) == kPlanePixelFormats && readWord(e + 0x1c0u) == 2u);
+            }
+            // reqCount=1 -> returns 1 plane; reqCount=0 or 9 -> BadArgument; unknown capType=0x04 -> Unsupported + telemetry!
+            writeU32(in.data(), 0x08u, 1u); len = out.size();
+            assert(handleAttribute(AttrDisplayPipeCapExtended, in.data(), in.size(), out.data(), &len, nullptr, &di) == Status::Success &&
+                   readWord(out.data() + 0x08u) == 1u);
+            writeU32(in.data(), 0x08u, 0u); len = out.size();
+            assert(handleAttribute(AttrDisplayPipeCapExtended, in.data(), in.size(), out.data(), &len, nullptr, &di) == Status::BadArgument);
+            writeU32(in.data(), 0x08u, 9u); len = out.size();
+            assert(handleAttribute(AttrDisplayPipeCapExtended, in.data(), in.size(), out.data(), &len, nullptr, &di) == Status::BadArgument);
+            writeU32(in.data(), 0x04u, 0x04u); writeU32(in.data(), 0x08u, 2u); len = out.size();
+            assert(handleAttribute(AttrDisplayPipeCapExtended, in.data(), in.size(), out.data(), &len, nullptr, &di) == Status::Unsupported &&
+                   di.hasCapType711 && di.capType711 == 0x04u && di.unsupported711Cap);
+            // 0x988 StreamConfig + unknown attribute 0x999
+            port = 1u; len = out.size();
+            assert(handleAttribute(AttrGetStreamConfig, &port, 4, out.data(), &len, nullptr, &di) == Status::Success &&
+                   len == kStreamConfigBytes && di.seenBit == SeenStreamConfig);
+            len = out.size();
+            assert(handleAttribute(0x999u, nullptr, 0, out.data(), &len, nullptr, &di) == Status::Unsupported &&
+                   di.seenBit == 0u && !di.hasCapType711);
+        }
+        std::puts("PASS end-to-end planCompute(CoreImage SIMD32+0x40004+nSub=2) & planRender(RGBA16F+R8+D32F+Viewport+Scissor+Sampler+BlendOp+Half4) & AGDC");
     }
 }
