@@ -13,7 +13,7 @@
 #include "NVGa107UserClientExt610.hpp"
 #include "NVGa107UserClientFull610.hpp"
 #include "NVGa107UserClientTransport.hpp"
-#include "NVGa107UserClientV2610.hpp"
+#include "NVGa107IokitBootOrchestrator610.hpp"
 
 // Owns one kernel buffer and its GA107 device-domain mapping. Serialize calls
 // and call release() once the device can no longer access the allocation.
@@ -615,6 +615,47 @@ public:
             return handleFullMethod(pci, &v2Ctx->full, ws, selector, inBuf, inBytes, outBuf, outBytes);
         }
         return nvGa107UcDispatchV2Call610(v2Ctx, selector, inBuf, inBytes, outBuf, outBytes);
+    }
+
+    // Complete 32-selector (0..31) IOUserClient v3 handler: enforces optional
+    // NVGa107BootOrchestrator610 lifecycle state, preserves DMA sync/ownership on
+    // selectors 0..17, and routes selectors 18..31 through nvGa107UcDispatchV3Call610.
+    NVGa107UcStatus handleV3Method(
+        IOPCIDevice *pci,
+        NVGa107UcV3DispatchContext610 *v3Ctx,
+        NVGa107BootOrchestrator610 *optOrch,
+        NVGa107UcBridgeWorkspace *ws,
+        NVU32 selector,
+        const void *inBuf, NVU32 inBytes,
+        void *outBuf, NVU32 outBytes)
+    {
+        if (!v3Ctx || !v3Ctx->v2.full.ext.base.rt) return NV_GA107_UC_ERR_ARGUMENT;
+        if (optOrch && optOrch->initialized) {
+            const bool readOnlySummary = (selector == NV_GA107_UC_SEL_QUERY_EXTENDED_AUDIT ||
+                                          selector == NV_GA107_UC_SEL_QUERY_DEVICE_DESCRIPTOR ||
+                                          selector == NV_GA107_UC_SEL_QUERY_METAL_LIMITS);
+            if (optOrch->state == NV_ORCH_STATE_COLD || optOrch->state == NV_ORCH_STATE_STOPPED ||
+                optOrch->state == NV_ORCH_STATE_LINK_LOST ||
+                (optOrch->state == NV_ORCH_STATE_FAULT_QUARANTINED && !readOnlySummary)) {
+                ++optOrch->blockedUcCalls;
+                return NV_GA107_UC_ERR_RUNTIME;
+            }
+            v3Ctx->extendedAudit = &optOrch->auditReport;
+            v3Ctx->v2.gc6State = &optOrch->gc6State;
+            v3Ctx->v2.anyClientQuarantined = nvGa107SupervisorAnyClientQuarantined610(&optOrch->supervisor);
+        }
+        NVGa107UcStatus st = NV_GA107_UC_ERR_ARGUMENT;
+        if (selector < NV_GA107_UC_FULL_SELECTOR_COUNT) {
+            if (v3Ctx->v2.gc6State && v3Ctx->v2.gc6State->inGc6) st = NV_GA107_UC_ERR_RUNTIME;
+            else st = handleFullMethod(pci, &v3Ctx->v2.full, ws, selector, inBuf, inBytes, outBuf, outBytes);
+        } else {
+            st = nvGa107UcDispatchV3Call610(v3Ctx, selector, inBuf, inBytes, outBuf, outBytes);
+        }
+        if (optOrch && optOrch->initialized) {
+            if (st == NV_GA107_UC_OK) ++optOrch->dispatchedUcCalls;
+            else ++optOrch->blockedUcCalls;
+        }
+        return st;
     }
 
     // For IOService::stop() / setPowerState(sleep): returns all non-quarantined

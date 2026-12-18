@@ -69,6 +69,8 @@ public:
         fPCI = pci;
         fFullCtx = fullCtx;
         fV2Ctx = nullptr;
+        fV3Ctx = nullptr;
+        fOrch = nullptr;
         fWs = ws;
         fBound = true;
         IOLockUnlock(fLock);
@@ -91,6 +93,34 @@ public:
         fPCI = pci;
         fFullCtx = &v2Ctx->full;
         fV2Ctx = v2Ctx;
+        fV3Ctx = nullptr;
+        fOrch = nullptr;
+        fWs = ws;
+        fBound = true;
+        IOLockUnlock(fLock);
+        return true;
+    }
+
+    // For IOUserClient::start(provider) with complete 32-selector (0..31) V3 ABI
+    // & optional NVGa107BootOrchestrator610 lifecycle supervisor!
+    bool bindProviderV3(
+        IOPCIDevice *pci,
+        const NVGa107UcV3DispatchContext610 *v3Ctx,
+        NVGa107UcBridgeWorkspace *ws,
+        NVGa107BootOrchestrator610 *optOrch = nullptr)
+    {
+        if (!fLock || !pci || !v3Ctx || !v3Ctx->v2.full.ext.base.rt || !ws) return false;
+        IOLockLock(fLock);
+        if (fBound || fClosed) {
+            IOLockUnlock(fLock);
+            return false;
+        }
+        pci->retain();
+        fPCI = pci;
+        fFullCtx = &v3Ctx->v2.full;
+        fV2Ctx = &v3Ctx->v2;
+        fV3Ctx = v3Ctx;
+        fOrch = optOrch;
         fWs = ws;
         fBound = true;
         IOLockUnlock(fLock);
@@ -118,7 +148,15 @@ public:
         }
 
         NVGa107UcStatus st = NV_GA107_UC_ERR_ARGUMENT;
-        if (fV2Ctx) {
+        if (fV3Ctx) {
+            NVGa107UcV3DispatchContext610 localV3 = *fV3Ctx;
+            localV3.v2.full.ext.base.callerMayWrite =
+                fCallerMayWrite && fV3Ctx->v2.full.ext.base.callerMayWrite;
+            st = fBridge.handleV3Method(
+                fPCI, &localV3, fOrch, fWs, selector,
+                args->structureInput, args->structureInputSize,
+                args->structureOutput, args->structureOutputSize);
+        } else if (fV2Ctx) {
             NVGa107UcV2DispatchContext610 localV2 = *fV2Ctx;
             localV2.full.ext.base.callerMayWrite =
                 fCallerMayWrite && fV2Ctx->full.ext.base.callerMayWrite;
@@ -217,6 +255,8 @@ public:
             fPCI = nullptr;
             fFullCtx = nullptr;
             fV2Ctx = nullptr;
+            fV3Ctx = nullptr;
+            fOrch = nullptr;
             fWs = nullptr;
             fLock = nullptr;
             IOLockUnlock(lock);
@@ -239,6 +279,8 @@ private:
     IOPCIDevice *fPCI = nullptr;
     const NVGa107UcFullDispatchContext610 *fFullCtx = nullptr;
     const NVGa107UcV2DispatchContext610 *fV2Ctx = nullptr;
+    const NVGa107UcV3DispatchContext610 *fV3Ctx = nullptr;
+    NVGa107BootOrchestrator610 *fOrch = nullptr;
     NVGa107UcBridgeWorkspace *fWs = nullptr;
     bool fCallerMayWrite = false;
     bool fBound = false;

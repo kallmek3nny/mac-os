@@ -956,3 +956,7 @@ add_kext_test(test_nv_ga107_metal3_frame_encoder610 test_nv_ga107_metal3_frame_e
 # GA107 32-selector macOS IOUserClient ABI v3 and unified IOService boot-to-Metal3-ready lifecycle orchestrator.
 add_kext_test(test_nv_ga107_user_client_v3610 test_nv_ga107_user_client_v3610.cpp)
 add_kext_test(test_nv_ga107_iokit_boot_orchestrator610 test_nv_ga107_iokit_boot_orchestrator610.cpp)
+
+# Vertical host-mock Apple IOKit 32-selector ABI v3 + orchestrator + userspace SDK + Metal 3 bridge E2E suite.
+add_kext_test(test_nv_ga107_iokit_v3_end_to_end test_nv_ga107_iokit_v3_end_to_end.cpp)
+target_include_directories(test_nv_ga107_iokit_v3_end_to_end PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/kextshim ${CMAKE_CURRENT_SOURCE_DIR}/../tools)

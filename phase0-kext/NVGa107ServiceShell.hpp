@@ -219,6 +219,33 @@ public:
         return true;
     }
 
+    // Publish 10 extended 8-stage GA107 silicon audit telemetry keys into Apple IORegistry!
+    static bool publishExtendedAuditSummary(
+        IOService *svc,
+        const NVGa107ExtendedAuditReport610 *rep,
+        NVU32 *publishedCountOut = nullptr)
+    {
+        if (publishedCountOut) *publishedCountOut = 0u;
+        if (!svc || !rep) return false;
+        NVGa107UcExtendedAuditSummaryOut sum = {};
+        nvGa107UcBuildExtendedSummary(rep, &sum);
+
+        bool ok = true;
+        ok = ok && svc->setProperty("NVExtAuditVerdict", static_cast<unsigned long long>(sum.verdict), 64u);
+        ok = ok && svc->setProperty("NVExtLiveSilicon", sum.isLiveSilicon != 0u);
+        ok = ok && svc->setProperty("NVExtGspFirmwareVersion", sum.gspFirmwareVersion);
+        ok = ok && svc->setProperty("NVExtGspHeapUtilPct", static_cast<unsigned long long>(sum.gspHeapUtilizationPct), 64u);
+        ok = ok && svc->setProperty("NVExtAllGa107Classes", (sum.capabilityFlags & NV_UC_EXT_CAP_ALL_GA107_CLASSES) != 0u);
+        ok = ok && svc->setProperty("NVExtSem64Supported", (sum.capabilityFlags & NV_UC_EXT_CAP_SEM64) != 0u);
+        ok = ok && svc->setProperty("NVExtWpr2SizeMiB", static_cast<unsigned long long>(sum.wpr2SizeMiB), 64u);
+        ok = ok && svc->setProperty("NVExtStaticBar1SizeMiB", static_cast<unsigned long long>(sum.staticBar1SizeMiB), 64u);
+        ok = ok && svc->setProperty("NVExtZcullAliquotTotal", static_cast<unsigned long long>(sum.zcullAliquotTotal), 64u);
+        ok = ok && svc->setProperty("NVExtRcErrorCount", static_cast<unsigned long long>(sum.rcErrorCount), 64u);
+        if (!ok) return false;
+        if (publishedCountOut) *publishedCountOut = 10u;
+        return true;
+    }
+
     // For IOService::stop(): unmaps BAR0, releases retained IOPCIDevice, frees IOLock.
     void detachAndRelease()
     {

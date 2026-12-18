@@ -23,13 +23,13 @@ static int runOfflineAbiSelfTest()
 {
     int failures = 0;
     NVGa107UcSelectorSpec spec = {};
-    for (NVU32 sel = 0u; sel < NV_GA107_UC_V2_SELECTOR_COUNT; ++sel) {
-        if (!nvGa107UcLookupV2Selector(sel, &spec) || spec.selector != sel) {
+    for (NVU32 sel = 0u; sel < NV_GA107_UC_V3_SELECTOR_COUNT; ++sel) {
+        if (!nvGa107UcLookupV3Selector(sel, &spec) || spec.selector != sel) {
             std::printf("FAIL: selector %u lookup mismatch\n", sel);
             ++failures;
         }
     }
-    if (nvGa107UcLookupV2Selector(NV_GA107_UC_V2_SELECTOR_COUNT, &spec)) {
+    if (nvGa107UcLookupV3Selector(NV_GA107_UC_V3_SELECTOR_COUNT, &spec)) {
         std::printf("FAIL: out-of-range selector accepted\n");
         ++failures;
     }
@@ -63,7 +63,21 @@ static int runOfflineAbiSelfTest()
         sizeof(NVGa107UcFlushL2In) != 16u ||
         sizeof(NVGa107UcPcieControlIn) != 16u ||
         sizeof(NVGa107UcGc6ControlIn) != 16u ||
-        sizeof(NVGa107UcGc6ControlOut) != 16u) {
+        sizeof(NVGa107UcGc6ControlOut) != 16u ||
+        sizeof(NVGa107UcExtendedAuditSummaryOut) != 160u ||
+        sizeof(NVGa107UcVaspaceSparseOpIn) != 32u ||
+        sizeof(NVGa107UcIommuSysmemOpIn) != 16u ||
+        sizeof(NVGa107UcIommuSysmemOpOut) != 16u ||
+        sizeof(NVGa107UcMetal3FrameIn) != 144u ||
+        sizeof(NVGa107UcMetal3FrameOut) != 32u ||
+        sizeof(NVGa107UcVramFillIn) != 32u ||
+        sizeof(NVGa107UcVramFillOut) != 16u ||
+        sizeof(NVGa107UcSurfaceMemCtrlIn) != 24u ||
+        sizeof(NVGa107UcSurfaceMemCtrlOut) != 16u ||
+        sizeof(NVGa107UcPerfIdleIn) != 32u ||
+        sizeof(NVGa107UcPerfIdleOut) != 16u ||
+        sizeof(NVGa107UcAdminRcWatchdogIn) != 16u ||
+        sizeof(NVGa107UcAdminRcWatchdogOut) != 16u) {
         std::printf("FAIL: fixed-width ABI struct size drift\n");
         ++failures;
     }
@@ -72,13 +86,15 @@ static int runOfflineAbiSelfTest()
         offsetof(NVGa107UcEventSummaryOut, lastXidText) != 56u ||
         offsetof(NVGa107UcCapabilitiesOut, vramUsableBytes) != 40u ||
         offsetof(NVGa107UcRecoverChannelOut, mmuFaultString) != 40u ||
-        offsetof(NVGa107DeviceDescriptor610, marketingName) != 144u) {
+        offsetof(NVGa107DeviceDescriptor610, marketingName) != 144u ||
+        offsetof(NVGa107UcExtendedAuditSummaryOut, gspFirmwareVersion) != 64u ||
+        offsetof(NVGa107UcMetal3FrameIn, mvpMatrixDwords) != 64u) {
         std::printf("FAIL: fixed-width ABI struct offset drift\n");
         ++failures;
     }
     if (!failures) {
         std::printf("nv3050-ctl ABI v%u self-test OK (%u selectors verified)\n",
-                    NV_GA107_UC_ABI_VERSION, NV_GA107_UC_V2_SELECTOR_COUNT);
+                    NV_GA107_UC_V3_ABI_VERSION, NV_GA107_UC_V3_SELECTOR_COUNT);
     }
     return failures ? 1 : 0;
 }
@@ -172,6 +188,19 @@ static void printMetalLimits(const NVGa107UcMetalLimitsOut &m)
     std::printf("  flags: headless=%u BC=%u fp32Filter=%u nonUniformTG=%u raytracing=%u fnPtrs=%u\n",
                 (m.featureFlags >> 0) & 1u, (m.featureFlags >> 1) & 1u, (m.featureFlags >> 2) & 1u,
                 (m.featureFlags >> 3) & 1u, (m.featureFlags >> 4) & 1u, (m.featureFlags >> 5) & 1u);
+}
+
+static void printExtendedAudit(const NVGa107UcExtendedAuditSummaryOut &a)
+{
+    std::printf("GA107 Extended Live Silicon Audit (ABI v%u)\n", a.abiVersion);
+    std::printf("  verdict=%u stages=0x%02x liveSilicon=%u GPC=%u TPC=%u ZCULL=%u CE=%u\n",
+                a.verdict, a.completedStagesMask, a.isLiveSilicon,
+                a.totalGpcCount, a.totalTpcCount, a.totalZcullCount, a.copyEngineCount);
+    std::printf("  GSP: fw=\"%s\" heapUtil=%u%% WPR2=%u MiB StaticBAR1=%u MiB aliquots=%u RC=%u\n",
+                a.gspFirmwareVersion, a.gspHeapUtilizationPct,
+                a.wpr2SizeMiB, a.staticBar1SizeMiB, a.zcullAliquotTotal, a.rcErrorCount);
+    std::printf("  caps=0x%02x powerSource=%u OEM=\"%s\"\n",
+                a.capabilityFlags, a.powerSource, a.oemMarketingName);
 }
 
 #ifdef __APPLE__
@@ -360,6 +389,39 @@ static int runAppleCommand(const char *cmd, const char *serviceName)
             std::printf("%s: inGc6=%u rtd3Hot=%u entries=%u exits=%u\n",
                         cmd, go.inGc6, go.lastExitWasRtd3Hot, go.entryCount, go.exitCount);
         }
+    } else if (std::strcmp(cmd, "extended-audit") == 0) {
+        NVGa107UcExtendedAuditSummaryOut a = {};
+        size_t outSize = sizeof(a);
+        const kern_return_t kr = IOConnectCallStructMethod(
+            conn, NV_GA107_UC_SEL_QUERY_EXTENDED_AUDIT, nullptr, 0u, &a, &outSize);
+        if (kr != KERN_SUCCESS || outSize != sizeof(a)) {
+            std::fprintf(stderr, "QUERY_EXTENDED_AUDIT failed: kr=0x%x outSize=%zu\n", kr, outSize); rc = 3;
+        } else {
+            printExtendedAudit(a);
+        }
+    } else if (std::strcmp(cmd, "rc-status") == 0 || std::strcmp(cmd, "rc-clean") == 0) {
+        const NVGa107UcAdminRcWatchdogIn ri = {(std::strcmp(cmd, "rc-clean") == 0) ? 1u : 0u, 0u, 0u, 0u};
+        NVGa107UcAdminRcWatchdogOut ro = {};
+        size_t outSize = sizeof(ro);
+        const kern_return_t kr = IOConnectCallStructMethod(
+            conn, NV_GA107_UC_SEL_ADMIN_RC_WATCHDOG, &ri, sizeof(ri), &ro, &outSize);
+        if (kr != KERN_SUCCESS || outSize != sizeof(ro)) {
+            std::fprintf(stderr, "%s failed: kr=0x%x\n", cmd, kr); rc = 3;
+        } else {
+            std::printf("%s: rcErrors=%u watchdogFlags=0x%x rcRecovery=%u\n",
+                        cmd, ro.rcErrorCount, ro.watchdogFlags, ro.rcRecoveryEnabled);
+        }
+    } else if (std::strcmp(cmd, "power-source") == 0) {
+        const NVGa107UcPerfIdleIn pi = {0u, 0u, 0u, 0u, 0ull, 0ull};
+        NVGa107UcPerfIdleOut po = {};
+        size_t outSize = sizeof(po);
+        const kern_return_t kr = IOConnectCallStructMethod(
+            conn, NV_GA107_UC_SEL_PERF_IDLE_CONTROL, &pi, sizeof(pi), &po, &outSize);
+        if (kr != KERN_SUCCESS || outSize != sizeof(po)) {
+            std::fprintf(stderr, "power-source failed: kr=0x%x\n", kr); rc = 3;
+        } else {
+            std::printf("power-source: %s (%u)\n", po.powerSource == 0u ? "AC" : "BATTERY", po.powerSource);
+        }
     } else {
         std::fprintf(stderr, "unknown command '%s'\n", cmd);
         rc = 1;
@@ -371,7 +433,7 @@ static int runAppleCommand(const char *cmd, const char *serviceName)
 
 static void usage(const char *argv0)
 {
-    std::printf("Usage: %s [--service <IOServiceName>] <status|info|metal-limits|caps|telemetry|events|boost-max|boost-clear|flush-l2|pcie-gen4|gc6-enter|gc6-exit|recover-3d|smoke-copy|--self-test>\n", argv0);
+    std::printf("Usage: %s [--service <IOServiceName>] <status|info|extended-audit|metal-limits|caps|telemetry|events|power-source|rc-status|rc-clean|boost-max|boost-clear|flush-l2|pcie-gen4|gc6-enter|gc6-exit|recover-3d|smoke-copy|--self-test>\n", argv0);
 }
 
 int main(int argc, char **argv)
@@ -401,6 +463,7 @@ int main(int argc, char **argv)
     (void)&printTelemetry;
     (void)&printDeviceDescriptor;
     (void)&printMetalLimits;
+    (void)&printExtendedAudit;
     std::fprintf(stderr, "nv3050-ctl: live IOKit commands require macOS (run --self-test offline)\n");
     return 2;
 #endif

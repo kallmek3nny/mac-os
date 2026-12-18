@@ -182,6 +182,55 @@ public:
         return fInitialized ? fClient.flushL2Cache(aperture, actionFlags) : NV_GA107_UC_ERR_ARGUMENT;
     }
 
+    // --- Metal 3 / ABI v3 (selectors 24..31) high-level device operations ---
+    NVGa107UcStatus queryExtendedAudit(NVGa107UcExtendedAuditSummaryOut *out) const
+    {
+        return fClient.queryExtendedAudit(out);
+    }
+
+    NVGa107UcStatus reserveSparseVaRange(NVGspWprU64 pageSize, NVGspWprU64 lo, NVGspWprU64 hi) const
+    {
+        return fClient.vaspaceSparseOp(true, pageSize, lo, hi);
+    }
+
+    NVGa107UcStatus releaseSparseVaRange(NVGspWprU64 pageSize, NVGspWprU64 lo, NVGspWprU64 hi) const
+    {
+        return fClient.vaspaceSparseOp(false, pageSize, lo, hi);
+    }
+
+    NVGa107UcStatus mapSysmemIommu(NVU32 slot, NVGa107UcIommuSysmemOpOut *out) const
+    {
+        return fClient.iommuSysmemOp(slot, true, out);
+    }
+
+    NVGa107UcStatus unmapSysmemIommu(NVU32 slot, NVGa107UcIommuSysmemOpOut *out) const
+    {
+        return fClient.iommuSysmemOp(slot, false, out);
+    }
+
+    NVGa107UcStatus encodeMetal3Frame(const NVGa107UcMetal3FrameIn &in, NVGa107UcMetal3FrameOut *out) const
+    {
+        return fClient.encodeMetal3Frame(in, out);
+    }
+
+    NVGa107UcStatus fillVramBuffer(NVU32 slot, NVU32 elemCount, bool fill64,
+                                   NVU32 lo, NVU32 hi, NVGa107UcVramFillOut *out) const
+    {
+        return fClient.blitVramFill(slot, elemCount, fill64, lo, hi, out);
+    }
+
+    NVGa107UcStatus flushSurfaceL2(NVU32 slot, NVGa107UcSurfaceMemCtrlOut *out) const
+    {
+        const NVGa107UcSurfaceMemCtrlIn in = {slot, 1u, 0u, 3u, 0u, 0u};
+        return fClient.surfaceMemCtrl(in, out);
+    }
+
+    NVGa107UcStatus tagSurface(NVU32 slot, NVU32 tag, NVGa107UcSurfaceMemCtrlOut *out) const
+    {
+        const NVGa107UcSurfaceMemCtrlIn in = {slot, 2u, tag, 0u, 0u, 0u};
+        return fClient.surfaceMemCtrl(in, out);
+    }
+
 private:
     NVGa107Client fClient;
     NVGa107UcStatusOut fLastStatus = {};

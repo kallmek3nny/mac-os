@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Portable macOS Userspace C++ Client SDK for the GA107 (RTX 3050 Mobile)
-// 24-Selector IOUserClient Driver ABI (selectors 0..23).
+// 32-Selector IOUserClient Driver ABI v3 (selectors 0..31).
 //
 // Transport-agnostic:
 //   - On macOS: supply an IOConnectCallStructMethod callback via NVGa107ClientTransport.
-//   - Offline / tests: inject nvGa107UcDispatchV2Call610 or NVGa107UserClientSession.
+//   - Offline / tests: inject nvGa107UcDispatchV3Call610 or NVGa107UserClientSession.
 //
-// Zero external dependencies beyond phase0-kext/NVGa107UserClientV2610.hpp.
+// Zero external dependencies beyond phase0-kext/NVGa107UserClientV3610.hpp.
 
 #ifndef NV3050_CLIENT_SDK_HPP
 #define NV3050_CLIENT_SDK_HPP
 
-#include "NVGa107UserClientV2610.hpp"
+#include "NVGa107UserClientV3610.hpp"
 
 struct NVGa107ClientTransport {
     NVGa107UcStatus (*callStruct)(
@@ -192,6 +192,54 @@ public:
         const NVU32 flags = (isRtd3 ? 1u : 0u) | (cutCoreRail ? 2u : 0u);
         const NVGa107UcGc6ControlIn in = {enter ? 1u : 0u, flavorId, stepMask, flags};
         return call(NV_GA107_UC_SEL_GC6_CONTROL, &in, sizeof(in), out, sizeof(*out));
+    }
+
+    // --- V3 ABI Selectors (24..31) ---
+    NVGa107UcStatus queryExtendedAudit(NVGa107UcExtendedAuditSummaryOut *out) const
+    {
+        return call(NV_GA107_UC_SEL_QUERY_EXTENDED_AUDIT, nullptr, 0u, out, sizeof(*out));
+    }
+
+    NVGa107UcStatus vaspaceSparseOp(bool reserve, NVGspWprU64 pageSize,
+                                    NVGspWprU64 virtAddrLo, NVGspWprU64 virtAddrHi) const
+    {
+        const NVGa107UcVaspaceSparseOpIn in = {reserve ? 1u : 0u, 0u, pageSize, virtAddrLo, virtAddrHi};
+        return call(NV_GA107_UC_SEL_VASPACE_SPARSE_OP, &in, sizeof(in), nullptr, 0u);
+    }
+
+    NVGa107UcStatus iommuSysmemOp(NVU32 allocationSlot, bool map, NVGa107UcIommuSysmemOpOut *out) const
+    {
+        const NVGa107UcIommuSysmemOpIn in = {allocationSlot, map ? 1u : 0u, 0u, 0u};
+        return call(NV_GA107_UC_SEL_IOMMU_SYSMEM_OP, &in, sizeof(in), out, sizeof(*out));
+    }
+
+    NVGa107UcStatus encodeMetal3Frame(const NVGa107UcMetal3FrameIn &in, NVGa107UcMetal3FrameOut *out) const
+    {
+        return call(NV_GA107_UC_SEL_ENCODE_METAL3_FRAME, &in, sizeof(in), out, sizeof(*out));
+    }
+
+    NVGa107UcStatus blitVramFill(NVU32 allocationSlot, NVU32 elementCount, bool fill64Bit,
+                                 NVU32 constLo, NVU32 constHi, NVGa107UcVramFillOut *out) const
+    {
+        const NVGa107UcVramFillIn in = {
+            allocationSlot, elementCount, fill64Bit ? 1u : 0u, constLo, constHi, 0u, 0u, 0u
+        };
+        return call(NV_GA107_UC_SEL_BLIT_VRAM_FILL, &in, sizeof(in), out, sizeof(*out));
+    }
+
+    NVGa107UcStatus surfaceMemCtrl(const NVGa107UcSurfaceMemCtrlIn &in, NVGa107UcSurfaceMemCtrlOut *out) const
+    {
+        return call(NV_GA107_UC_SEL_SURFACE_MEM_CTRL, &in, sizeof(in), out, sizeof(*out));
+    }
+
+    NVGa107UcStatus perfIdleControl(const NVGa107UcPerfIdleIn &in, NVGa107UcPerfIdleOut *out) const
+    {
+        return call(NV_GA107_UC_SEL_PERF_IDLE_CONTROL, &in, sizeof(in), out, sizeof(*out));
+    }
+
+    NVGa107UcStatus adminRcWatchdog(const NVGa107UcAdminRcWatchdogIn &in, NVGa107UcAdminRcWatchdogOut *out) const
+    {
+        return call(NV_GA107_UC_SEL_ADMIN_RC_WATCHDOG, &in, sizeof(in), out, sizeof(*out));
     }
 
 private:

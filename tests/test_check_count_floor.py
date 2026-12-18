@@ -2361,6 +2361,11 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_iokit_boot_orchestrator610 20 checks, 0 failures
     "test_nv_ga107_iokit_boot_orchestrator610": 20,
+    # Vertical host-mock Apple IOKit 32-selector ABI v3 + NVGa107BootOrchestrator610 + extended
+    # IORegistry publisher + tools/nv3050-client.hpp + tools/nv3050-metal-bridge.hpp integration.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_iokit_v3_end_to_end 20 checks, 0 failures
+    "test_nv_ga107_iokit_v3_end_to_end": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on
