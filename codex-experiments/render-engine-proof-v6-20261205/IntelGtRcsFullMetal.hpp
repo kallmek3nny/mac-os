@@ -1186,13 +1186,16 @@ static inline bool igGtRcsFullWriteComputeImage(IGU32 *basePool, IGU32 baseBytes
     if (!rawIndirect) zeroDw(arenaDw(IGGT_FULL_UNI_OFFSET), 64u);
     zeroDw(arenaDw(IGGT_FULL_SURF_OFFSET), 128u);
 
-    // Surface states: BTI 0 = input (+0x40), BTI 1 = output (+0x80),
-    // optional compute 2D textures at +0xC0 / +0x100, binding table (8 entries) at +0x140.
+    // Surface states: +0x00 = SURFTYPE_NULL (safe sink for any unbound BTI 2..7),
+    // BTI 0 = input (+0x40), BTI 1 = output (+0x80),
+    // optional compute 2D textures at +0xC0 / +0x100 / +0x180, binding table (8 entries) at +0x140.
     IGU32 inSurf[16], outSurf[16];
+    const IGU32 nullSurf[16] = {7u << 29};
     igGtRcsFullWriteRawBufSurf(inSurf, IG_GTFM_DATA_VA + req->inBufOffset, req->inBufBytes);
     igGtRcsFullWriteRawBufSurf(outSurf, IG_GTFM_DATA_VA + req->outBufOffset, req->outBufBytes);
     IGU32 bti[8] = {0x40u, 0x80u, 0u, 0u, 0u, 0u, 0u, 0u};
     unsigned char *surfPtr = arenaBytesPtr + IGGT_FULL_SURF_OFFSET;
+    igGtRcsTriangleCopyRecord(surfPtr, 0x00u, nullSurf);
     igGtRcsTriangleCopyRecord(surfPtr, 0x40u, inSurf);
     igGtRcsTriangleCopyRecord(surfPtr, 0x80u, outSurf);
     const bool bindTex = (req->flags & IGGT_FULL_COMPUTE_BIND_TEX) != 0u;
@@ -1230,9 +1233,9 @@ static inline bool igGtRcsFullWriteComputeImage(IGU32 *basePool, IGU32 baseBytes
 
     // INTERFACE_DESCRIPTOR_DATA (8 dwords at IG_GTFM_DYN_VA + 0)
     // DW2 = 0x00180000u (DenormMode=1 | ThreadPreemptionDisable=1, matching silicon-proven IntelGtRcsCompute.hpp)
-    // When texIn or texIn2 is bound, emit a 16B SAMPLER_STATE at DYN_VA + 0x40 and bind SamplerCount=1.
-    const bool hasComputeSampler = bindTex && ((req->texInWidth != 0u && req->texInHeight != 0u) ||
-                                               (req->texIn2Width != 0u && req->texIn2Height != 0u));
+    // Whenever BIND_TEX is active, populate all 4 SAMPLER_STATE slots at DYN_VA + 0x40..0x7F
+    // (SamplerCount=1 covers 1..4 samplers, right before the 64B zeroed border color at DYN_VA + 0x80).
+    const bool hasComputeSampler = bindTex;
     if (hasComputeSampler) {
         const bool cNearest = (req->flags & IGGT_FULL_COMPUTE_SAMPLER_NEAREST) != 0u;
         const bool cBorder = (req->flags & IGGT_FULL_COMPUTE_SAMPLER_BORDER) != 0u;
@@ -1250,7 +1253,8 @@ static inline bool igGtRcsFullWriteComputeImage(IGU32 *basePool, IGU32 baseBytes
             0u, cBorder ? 0x80u : 0u,
             cRound | unormBit | (cAddr << 6) | (cAddr << 3) | cAddr,
         };
-        igGtRcsTriangleCopyRecord(arenaBytesPtr + IGGT_FULL_DYN_OFFSET, 0x40u, compSampler);
+        for (IGU32 si = 0u; si < 4u; ++si)
+            igGtRcsTriangleCopyRecord(arenaBytesPtr + IGGT_FULL_DYN_OFFSET, 0x40u + si * 16u, compSampler);
     }
     const IGU32 btiCount = bindTex ? 8u : 2u;
     const IGU32 iddCurbeLen = rawIndirect ? req->curbeReadRegs : 2u;

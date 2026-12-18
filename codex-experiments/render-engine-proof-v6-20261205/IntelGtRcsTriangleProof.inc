@@ -892,6 +892,11 @@ bool IntelGtBringup::stageTriangleImage() {
                 igGtHighResFlushCpuRange(fActiveFullArenaCPU+texBaseOff+fRcsFullComputeReq->texInOffset,
                                          fRcsFullComputeReq->texInPitchBytes*inRows);
             }
+            if (fRcsFullComputeReq->texIn2Width!=0u && fRcsFullComputeReq->texIn2Height!=0u) {
+                const UInt32 in2Rows=texTileY ? ((fRcsFullComputeReq->texIn2Height+31u)&~31u) : fRcsFullComputeReq->texIn2Height;
+                igGtHighResFlushCpuRange(fActiveFullArenaCPU+texBaseOff+fRcsFullComputeReq->texIn2Offset,
+                                         fRcsFullComputeReq->texIn2PitchBytes*in2Rows);
+            }
         }
         igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_BATCH_OFFSET,batchWords*4u);
         igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DYN_OFFSET,256u);
@@ -1029,15 +1034,28 @@ bool IntelGtBringup::checkTriangleReadback(bool completed, const volatile UInt32
             igGtHighResFlushCpuRange(
                 fActiveFullArenaCPU+IGGT_FULL_DATA_OFFSET+fRcsFullComputeReq->outBufOffset,
                 fRcsFullComputeReq->outBufBytes);
-            if ((fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_BIND_TEX)!=0u &&
-                fRcsFullComputeReq->texWidth!=0u && fRcsFullComputeReq->texHeight!=0u) {
+            if ((fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_BIND_TEX)!=0u) {
                 const bool texTileY=(fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_TEX_TILEY)!=0u;
                 const UInt32 texBaseOff=(fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_TEX_EXTENDED)
                     ? IGGT_FULL_COMPUTE_TEX_EXT_OFFSET : IGGT_FULL_TEX_OFFSET;
-                const UInt32 texRows=texTileY ? ((fRcsFullComputeReq->texHeight+31u)&~31u) : fRcsFullComputeReq->texHeight;
-                igGtHighResFlushCpuRange(
-                    fActiveFullArenaCPU+texBaseOff+fRcsFullComputeReq->texOffset,
-                    fRcsFullComputeReq->texPitchBytes*texRows);
+                if (fRcsFullComputeReq->texWidth!=0u && fRcsFullComputeReq->texHeight!=0u) {
+                    const UInt32 texRows=texTileY ? ((fRcsFullComputeReq->texHeight+31u)&~31u) : fRcsFullComputeReq->texHeight;
+                    igGtHighResFlushCpuRange(
+                        fActiveFullArenaCPU+texBaseOff+fRcsFullComputeReq->texOffset,
+                        fRcsFullComputeReq->texPitchBytes*texRows);
+                }
+                if (fRcsFullComputeReq->texInWidth!=0u && fRcsFullComputeReq->texInHeight!=0u) {
+                    const UInt32 inRows=texTileY ? ((fRcsFullComputeReq->texInHeight+31u)&~31u) : fRcsFullComputeReq->texInHeight;
+                    igGtHighResFlushCpuRange(
+                        fActiveFullArenaCPU+texBaseOff+fRcsFullComputeReq->texInOffset,
+                        fRcsFullComputeReq->texInPitchBytes*inRows);
+                }
+                if (fRcsFullComputeReq->texIn2Width!=0u && fRcsFullComputeReq->texIn2Height!=0u) {
+                    const UInt32 in2Rows=texTileY ? ((fRcsFullComputeReq->texIn2Height+31u)&~31u) : fRcsFullComputeReq->texIn2Height;
+                    igGtHighResFlushCpuRange(
+                        fActiveFullArenaCPU+texBaseOff+fRcsFullComputeReq->texIn2Offset,
+                        fRcsFullComputeReq->texIn2PitchBytes*in2Rows);
+                }
             }
         }
         setProperty("GTRcsTriangleReadbackPassed",ok);

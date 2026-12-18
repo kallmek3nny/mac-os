@@ -690,6 +690,42 @@ int main(int argc, char **argv) {
         fmt53Req.draws[0].texPitchBytes = 64u; fmt53Req.draws[0].texFormat = IGGT_SURF_FMT_R16_UINT;
         check(igGtRcsFullValidateRenderRequest(&fmt53Req, codeHeap),
               "3D render validates RGBA32_FLOAT RT + R16_UINT sampled texture");
+
+        // Wave 56: Compute SURFTYPE_NULL at surf+0x00, 4x SAMPLER_STATE on texOut-only BIND_TEX, & texIn2 BTI binding!
+        IgGtFullComputeRequest c56 = {};
+        c56.csCodeOffset = 0x12000u; c56.csCodeBytes = 16u;
+        c56.inBufOffset = 0u; c56.inBufBytes = 64u;
+        c56.outBufOffset = 64u; c56.outBufBytes = 64u;
+        c56.groupCountX = 2u; c56.groupCountY = 2u; c56.threadsPerGroup = 1u;
+        c56.flags = IGGT_FULL_FLAG_FLUSH_CODE | IGGT_FULL_COMPUTE_BIND_TEX | IGGT_FULL_COMPUTE_RAW_INDIRECT |
+                    IGGT_FULL_COMPUTE_SAMPLER_NEAREST | IGGT_FULL_COMPUTE_SAMPLER_WRAP;
+        c56.texOffset = 0u; c56.texWidth = 32u; c56.texHeight = 32u;
+        c56.texPitchBytes = 128u; c56.texFormat = IGGT_SURF_FMT_BGRA8_UNORM; c56.texBti = 3u;
+        c56.indirectDataBytes = 64u; c56.curbeReadRegs = 2u; c56.crossThreadRegs = 2u;
+        IGU32 c56Words = 0u;
+        check(igGtRcsFullWriteComputeImage(base.data(), IG_GTHR_BASE_BYTES, arena.data(), IGGT_FULL_ARENA_BYTES,
+                                           &c56, 0x52435356u, &c56Words),
+              "Wave 56 texOut-only BIND_TEX compute validates & composes");
+        const IGU32 *s56 = arena.data() + IGGT_FULL_SURF_OFFSET / 4u;
+        const IGU32 *d56 = arena.data() + IGGT_FULL_DYN_OFFSET / 4u;
+        check(s56[0] == (7u << 29) && s56[0x140u / 4u + 2u] == 0u && s56[0x140u / 4u + 3u] == 0xC0u,
+              "Compute surf+0x00 is SURFTYPE_NULL for unbound BTI 2..7 while BTI 3 binds texOut");
+        check(d56[3] == (0x40u | (1u << 2)) &&
+              d56[0x40u / 4u] == d56[0x50u / 4u] &&
+              d56[0x40u / 4u] == d56[0x60u / 4u] &&
+              d56[0x40u / 4u] == d56[0x70u / 4u] &&
+              d56[0x40u / 4u] != 0u,
+              "texOut-only BIND_TEX populates IDD SamplerCount=1 and all 4 SAMPLER_STATE slots (+0x40..+0x70)");
+        c56.texInOffset = 0x10000u; c56.texInWidth = 32u; c56.texInHeight = 32u;
+        c56.texInPitchBytes = 128u; c56.texInFormat = IGGT_SURF_FMT_RGBA8_UNORM; c56.texInBti = 1u;
+        c56.texIn2Offset = 0x20000u; c56.texIn2Width = 32u; c56.texIn2Height = 32u;
+        c56.texIn2PitchBytes = 128u; c56.texIn2Format = IGGT_SURF_FMT_RGBA32_FLOAT; c56.texIn2PitchBytes = 512u;
+        c56.texIn2Bti = 2u;
+        check(igGtRcsFullWriteComputeImage(base.data(), IG_GTHR_BASE_BYTES, arena.data(), IGGT_FULL_ARENA_BYTES,
+                                           &c56, 0x52435357u, &c56Words) &&
+              s56[0x140u / 4u + 2u] == 0x180u && (s56[0x180u / 4u] >> 29) == 1u &&
+              ((s56[0x180u / 4u] >> 18) & 0x1FFu) == 0x000u,
+              "3-texture compute binds texIn2 RGBA32_FLOAT (HW 0x000) at surf+0x180 via BTI 2");
     }
 
     if (argc >= 3) {
