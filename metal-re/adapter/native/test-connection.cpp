@@ -1367,11 +1367,12 @@ int main() {
                        cplan->texIn.resID==tIn1ID  && cplan->texIn.bti==0u &&
                        cplan->texIn2.resID==tIn2ID && cplan->texIn2.bti==1u);
 
-                // Wave 41: Buffer-backed 2D texture in 0x40004 (MTLBuffer with width=height=bpp=genFormat=0,
-                // geometry + baseOffset=256 + pitch=320 decoded from SSH RENDER_SURFACE_STATE DW0/DW2/DW3/DW8)!
+                // Wave 41-42: Buffer-backed 2D texture in 0x40004 (MTLBuffer with width=height=bpp=genFormat=0,
+                // geometry decoded from SSH DW0/DW2/DW3 + baseOffset from 0x40004 eOff+4=256 with SSH DW8=0)!
                 const U32 tBufTexID=addBuf(65536,false,true,false,0,0,0,0,0);
                 writeU32(tSurf,0x00u+12u,320u-1u); // DW3 pitch=320
-                writeU32(tSurf,0x00u+32u,256u);    // DW8 baseOffset=256
+                writeU32(tSurf,0x00u+32u,0u);      // DW8=0 (matching real 25G342!)
+                writeU32(tc,64+32+0*32+4,256u);    // 0x40004 eOff+4=256!
                 writeU32(ts,40+7*88,tBufTexID);
                 writeU32(ts,40+7*88+24,65536u);
                 assert(planCompute(tSub,*pool,*cplan) && cplan->valid && cplan->useRawIndirect &&

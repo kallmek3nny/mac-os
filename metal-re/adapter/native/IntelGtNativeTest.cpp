@@ -2624,10 +2624,18 @@ IOReturn IOAccelIntelGtUserClient::submit(const Submission &request) {
             char pname[24]={};
             proc_selfname(pname,sizeof(pname));
             char line[128]={};
-            snprintf(line,sizeof(line),"R#%u %s c=%u t=%#x n=%u rr=%u/%#x cr=%u/%#x|",
-                     service->submitRejects,pname,request.count,rFirstTok,rNSub,
-                     service->renderPlan->rejectReason,service->renderPlan->rejectDetail,
-                     service->computePlan->rejectReason,service->computePlan->rejectDetail);
+            if (service->computePlan->rejectExtra) {
+                snprintf(line,sizeof(line),"R#%u %s c=%u t=%#x n=%u rr=%u/%#x cr=%u/%#x x=%#x|",
+                         service->submitRejects,pname,request.count,rFirstTok,rNSub,
+                         service->renderPlan->rejectReason,service->renderPlan->rejectDetail,
+                         service->computePlan->rejectReason,service->computePlan->rejectDetail,
+                         service->computePlan->rejectExtra);
+            } else {
+                snprintf(line,sizeof(line),"R#%u %s c=%u t=%#x n=%u rr=%u/%#x cr=%u/%#x|",
+                         service->submitRejects,pname,request.count,rFirstTok,rNSub,
+                         service->renderPlan->rejectReason,service->renderPlan->rejectDetail,
+                         service->computePlan->rejectReason,service->computePlan->rejectDetail);
+            }
             service->appendRejectLog(line);
         }
 #endif
