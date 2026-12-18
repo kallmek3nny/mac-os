@@ -148,6 +148,13 @@ struct RenderPlan {
     U32        parseVbPatchSlot[32];
     U32        parseVbPatchOff[32];
     bool       parseVbHasPatch[32];
+    U32        parseVeVbIdxs[RenderDrawPlan::MaxHwElems];
+    HwVertexElem parseVe[RenderDrawPlan::MaxHwElems];
+    bool       parseVfInstEn[RenderDrawPlan::MaxHwElems];
+    U32        parseVfStepRate[RenderDrawPlan::MaxHwElems];
+    U32        parseUniqueVbis[RenderDrawPlan::MaxHwElems];
+    HwVertexBuf parseTmpVbs[RenderDrawPlan::MaxHwElems];
+    HwVertexElem parseTmpElems[RenderDrawPlan::MaxHwElems];
     U32        execVsBufOffs[MaxDraws];
     U32        execVsA64Offs[MaxDraws][RenderDrawPlan::MaxA64Bufs];
     U32        execPsA64Offs[MaxDraws][RenderDrawPlan::MaxA64Bufs];
@@ -297,9 +304,9 @@ inline bool unpackHwElement(const unsigned char *vtx, U32 stride, const HwVertex
         if (el.offset + 4u > stride) return false;
         const U32 w = readWord(vtx + el.offset);
         const U32 r11 = w & 0x7FFu, g11 = (w >> 11) & 0x7FFu, b10 = (w >> 22) & 0x3FFu;
-        outBits[0] = fp16ToF32Bits(((r11 >> 6) << 10) | ((r11 & 0x3Fu) << 4));
-        outBits[1] = fp16ToF32Bits(((g11 >> 6) << 10) | ((g11 & 0x3Fu) << 4));
-        outBits[2] = fp16ToF32Bits(((b10 >> 5) << 10) | ((b10 & 0x1Fu) << 5));
+        outBits[0] = fp16ToF32Bits(static_cast<unsigned short>(((r11 >> 6) << 10) | ((r11 & 0x3Fu) << 4)));
+        outBits[1] = fp16ToF32Bits(static_cast<unsigned short>(((g11 >> 6) << 10) | ((g11 & 0x3Fu) << 4)));
+        outBits[2] = fp16ToF32Bits(static_cast<unsigned short>(((b10 >> 5) << 10) | ((b10 & 0x1Fu) << 5)));
         return true;
     }
     if (el.format == 0x0c7u || el.format == 0x0c0u) {
@@ -559,10 +566,14 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
     __builtin_memset(curVbPatchOff, 0, sizeof(out.parseVbPatchOff));
     __builtin_memset(curVbHasPatch, 0, sizeof(out.parseVbHasPatch));
     U32 curVeCount = 0u, curVeVbIdx = 0u;
-    U32 curVeVbIdxs[RenderDrawPlan::MaxHwElems] = {};
-    HwVertexElem curVe[RenderDrawPlan::MaxHwElems] = {};
-    bool curVfInstEn[RenderDrawPlan::MaxHwElems] = {};
-    U32  curVfStepRate[RenderDrawPlan::MaxHwElems] = {};
+    auto *curVeVbIdxs   = out.parseVeVbIdxs;
+    auto *curVe         = out.parseVe;
+    auto *curVfInstEn   = out.parseVfInstEn;
+    auto *curVfStepRate = out.parseVfStepRate;
+    __builtin_memset(curVeVbIdxs, 0, sizeof(out.parseVeVbIdxs));
+    __builtin_memset(curVe, 0, sizeof(out.parseVe));
+    __builtin_memset(curVfInstEn, 0, sizeof(out.parseVfInstEn));
+    __builtin_memset(curVfStepRate, 0, sizeof(out.parseVfStepRate));
     bool curSgvsVertEn = false, curSgvsInstEn = false, curSgvsBaseVertEn = false, curSgvsBaseInstEn = false;
     U32  curSgvsVertElem = 0u, curSgvsVertComp = 0u;
     U32  curSgvsInstElem = 0u, curSgvsInstComp = 0u;
@@ -1539,10 +1550,13 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     };
                     if (curVeCount >= 1u && curVeCount <= RenderDrawPlan::MaxHwElems) {
                         bool exactPerVb = true;
-                        U32 uniqueVbis[RenderDrawPlan::MaxHwElems] = {};
+                        auto *uniqueVbis = out.parseUniqueVbis;
                         U32 uniqueVbCnt = 0u;
-                        HwVertexBuf tmpVbs[RenderDrawPlan::MaxHwElems] = {};
-                        HwVertexElem tmpElems[RenderDrawPlan::MaxHwElems] = {};
+                        auto *tmpVbs = out.parseTmpVbs;
+                        auto *tmpElems = out.parseTmpElems;
+                        __builtin_memset(uniqueVbis, 0, sizeof(out.parseUniqueVbis));
+                        __builtin_memset(tmpVbs, 0, sizeof(out.parseTmpVbs));
+                        __builtin_memset(tmpElems, 0, sizeof(out.parseTmpElems));
                         for (U32 ei = 0u; ei < curVeCount; ++ei) {
                             if (curVe[ei].isSynthetic) {
                                 tmpElems[ei] = curVe[ei];
