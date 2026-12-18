@@ -155,7 +155,26 @@ inline bool packUniformClearDword(float r, float g, float b, float a,
         outFill=packClearPixel(r,g,b,a,genFormat);
         return true;
     }
-    if (genFormat==GenFmtR32Float) { outFill=c0; return true; }
+    if (genFormat==GenFmtR32Float || genFormat==GenFmtR32Uint || genFormat==GenFmtR32Sint) {
+        outFill=c0;
+        return true;
+    }
+    if (genFormat==GenFmtR8Uint || genFormat==GenFmtR8Sint) {
+        const U32 v=c0 & 0xFFu;
+        outFill=v|(v<<8)|(v<<16)|(v<<24);
+        return true;
+    }
+    if (genFormat==GenFmtR16Uint || genFormat==GenFmtR16Sint) {
+        const U32 v=c0 & 0xFFFFu;
+        outFill=v|(v<<16);
+        return true;
+    }
+    if (genFormat==GenFmtB5G6R5Unorm) {
+        const U32 R=floatToUnormN(r,31u), G=floatToUnormN(g,63u), B=floatToUnormN(b,31u);
+        const U32 p=(R<<11)|(G<<5)|B;
+        outFill=p|(p<<16);
+        return true;
+    }
     if (genFormat==GenFmtR8Unorm) {
         const U32 R=floatToUnorm8(r,false);
         outFill=R|(R<<8)|(R<<16)|(R<<24);

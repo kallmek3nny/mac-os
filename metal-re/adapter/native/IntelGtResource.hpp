@@ -134,16 +134,20 @@ inline bool stage4SurfaceFormatSupported(U32 genFormat, U32 bpp) {
     if (!supportedLinearFormat(genFormat, bpp)) return false;
     switch (genFormat) {
         case GenFmtRGBA32Float: case GenFmtRGBA32Sint:  case GenFmtRGBA32Uint:
-        case GenFmtRGBA16Unorm: case GenFmtRGBA16Snorm: case GenFmtRGBA16Float: case GenFmtRG32Float:
+        case GenFmtRGBA16Unorm: case GenFmtRGBA16Snorm: case GenFmtRGBA16Sint:  case GenFmtRGBA16Uint:
+        case GenFmtRGBA16Float: case GenFmtRG32Float:   case GenFmtRG32Sint:    case GenFmtRG32Uint:
         case GenFmtBGRA8Unorm:  case GenFmtBGRA8sRGB:   case GenFmtRGB10A2Unorm:
         case GenFmtRGBA8Unorm:  case GenFmtRGBA8sRGB:   case GenFmtRGBA8Sint:
         case GenFmtRGBA8Uint:   case GenFmtRGBA8Snorm:  case GenFmtRG16Unorm:
-        case GenFmtRG16Snorm:   case GenFmtRG16Float:   case GenFmtBGR10A2Unorm:
-        case GenFmtRG11B10Float:case GenFmtR32Sint:     case GenFmtR32Uint:
-        case GenFmtR32Float:    case GenFmtRG8Unorm:    case GenFmtRG8Snorm:
-        case GenFmtR16Unorm:    case GenFmtR16Snorm:    case GenFmtR16Float:
-        case GenFmtR8Unorm:     case GenFmtR8Snorm:     case GenFmtR8Uint:
-        case GenFmtA8Unorm:
+        case GenFmtRG16Sint:    case GenFmtRG16Uint:    case GenFmtRG16Snorm:
+        case GenFmtRG16Float:   case GenFmtBGR10A2Unorm:case GenFmtRG11B10Float:
+        case GenFmtR32Sint:     case GenFmtR32Uint:     case GenFmtR32Float:
+        case GenFmtRGB9E5SharedExp:
+        case GenFmtB5G6R5Unorm: case GenFmtB5G5R5A1Unorm: case GenFmtB4G4R4A4Unorm:
+        case GenFmtRG8Unorm:    case GenFmtRG8Sint:     case GenFmtRG8Uint:     case GenFmtRG8Snorm:
+        case GenFmtR16Unorm:    case GenFmtR16Snorm:    case GenFmtR16Uint:     case GenFmtR16Sint:
+        case GenFmtR16Float:    case GenFmtR8Unorm:     case GenFmtR8Snorm:     case GenFmtR8Sint:
+        case GenFmtR8Uint:      case GenFmtA8Unorm:
             return true;
         default:
             return false;

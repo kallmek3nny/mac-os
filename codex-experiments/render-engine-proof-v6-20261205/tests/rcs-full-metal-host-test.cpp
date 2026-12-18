@@ -659,6 +659,37 @@ int main(int argc, char **argv) {
         s16Req.draws[0].drawFlags &= ~IGGT_FULL_DRAW_CUSTOM_PS;
         check(!igGtRcsFullValidateRenderRequest(&s16Req, codeHeap),
               "Reject PS_SIMD16 / PS_KILLS without CUSTOM_PS");
+
+        // Wave 53: Complete uncompressed Gen12 surface format coverage (integer, packed 16-bit, RGB9E5, RGBA32F).
+        check(igGtRcsFullSurfaceBpp(IGGT_SURF_FMT_RGBA16_SINT) == 8u &&
+              igGtRcsFullSurfaceBpp(IGGT_SURF_FMT_RGBA16_UINT) == 8u &&
+              igGtRcsFullSurfaceBpp(IGGT_SURF_FMT_RG32_SINT) == 8u &&
+              igGtRcsFullSurfaceBpp(IGGT_SURF_FMT_RG32_UINT) == 8u,
+              "8-bpp integer surface formats (RGBA16_SINT/UINT, RG32_SINT/UINT) report bpp=8");
+        check(igGtRcsFullSurfaceBpp(IGGT_SURF_FMT_RG16_SINT) == 4u &&
+              igGtRcsFullSurfaceBpp(IGGT_SURF_FMT_RG16_UINT) == 4u &&
+              igGtRcsFullSurfaceBpp(IGGT_SURF_FMT_RGB9E5_SHAREDEXP) == 4u,
+              "4-bpp surface formats (RG16_SINT/UINT, RGB9E5_SHAREDEXP) report bpp=4");
+        check(igGtRcsFullSurfaceBpp(IGGT_SURF_FMT_B5G6R5_UNORM) == 2u &&
+              igGtRcsFullSurfaceBpp(IGGT_SURF_FMT_B5G5R5A1_UNORM) == 2u &&
+              igGtRcsFullSurfaceBpp(IGGT_SURF_FMT_B4G4R4A4_UNORM) == 2u &&
+              igGtRcsFullSurfaceBpp(IGGT_SURF_FMT_RG8_SINT) == 2u &&
+              igGtRcsFullSurfaceBpp(IGGT_SURF_FMT_RG8_UINT) == 2u &&
+              igGtRcsFullSurfaceBpp(IGGT_SURF_FMT_R16_UINT) == 2u &&
+              igGtRcsFullSurfaceBpp(IGGT_SURF_FMT_R16_SINT) == 2u &&
+              igGtRcsFullSurfaceBpp(IGGT_SURF_FMT_R8_SINT) == 1u,
+              "2-bpp & 1-bpp packed/integer formats (B5G6R5, B5G5R5A1, B4G4R4A4, RG8_SINT/UINT, R16_UINT/SINT, R8_SINT) report exact bpp");
+        check(igGtRcsFullSurfaceBpp(0x1FFu) == 0u, "Unknown surface format 0x1FF rejected (bpp=0)");
+        IgGtFullRenderRequest fmt53Req = req;
+        fmt53Req.flags &= ~IGGT_HIGHRES_FLAG_PRESENT_SCANOUT;
+        fmt53Req.width = 64u; fmt53Req.height = 64u;
+        fmt53Req.colorFormat = IGGT_SURF_FMT_RGBA32_FLOAT;
+        fmt53Req.drawCount = 1u;
+        fmt53Req.draws[0].drawFlags = IGGT_FULL_DRAW_CUSTOM_VS | IGGT_FULL_DRAW_CUSTOM_PS | IGGT_FULL_DRAW_USE_TEX;
+        fmt53Req.draws[0].texWidth = 32u; fmt53Req.draws[0].texHeight = 32u;
+        fmt53Req.draws[0].texPitchBytes = 64u; fmt53Req.draws[0].texFormat = IGGT_SURF_FMT_R16_UINT;
+        check(igGtRcsFullValidateRenderRequest(&fmt53Req, codeHeap),
+              "3D render validates RGBA32_FLOAT RT + R16_UINT sampled texture");
     }
 
     if (argc >= 3) {

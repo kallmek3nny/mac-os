@@ -125,8 +125,12 @@
 #define IGGT_SURF_FMT_RGBA32_UINT        0x002u /* 16 bpp */
 #define IGGT_SURF_FMT_RGBA16_UNORM       0x080u /* 8 bpp */
 #define IGGT_SURF_FMT_RGBA16_SNORM       0x081u /* 8 bpp */
+#define IGGT_SURF_FMT_RGBA16_SINT        0x082u /* 8 bpp */
+#define IGGT_SURF_FMT_RGBA16_UINT        0x083u /* 8 bpp */
 #define IGGT_SURF_FMT_RGBA16_FLOAT       0x084u /* 8 bpp */
 #define IGGT_SURF_FMT_RG32_FLOAT         0x085u /* 8 bpp */
+#define IGGT_SURF_FMT_RG32_SINT          0x086u /* 8 bpp */
+#define IGGT_SURF_FMT_RG32_UINT          0x087u /* 8 bpp */
 #define IGGT_SURF_FMT_BGRA8_UNORM        0x0C0u /* 4 bpp */
 #define IGGT_SURF_FMT_BGRA8_SRGB         0x0C1u /* 4 bpp */
 #define IGGT_SURF_FMT_RGB10A2_UNORM      0x0C2u /* 4 bpp */
@@ -136,6 +140,8 @@
 #define IGGT_SURF_FMT_RGBA8_UINT         0x0CAu /* 4 bpp */
 #define IGGT_SURF_FMT_RGBA8_SNORM        0x0CBu /* 4 bpp */
 #define IGGT_SURF_FMT_RG16_UNORM         0x0CCu /* 4 bpp */
+#define IGGT_SURF_FMT_RG16_SINT          0x0CDu /* 4 bpp */
+#define IGGT_SURF_FMT_RG16_UINT          0x0CEu /* 4 bpp */
 #define IGGT_SURF_FMT_RG16_SNORM         0x0CFu /* 4 bpp */
 #define IGGT_SURF_FMT_RG16_FLOAT         0x0D0u /* 4 bpp */
 #define IGGT_SURF_FMT_BGR10A2_UNORM      0x0D1u /* 4 bpp */
@@ -143,13 +149,22 @@
 #define IGGT_SURF_FMT_R32_SINT           0x0D6u /* 4 bpp */
 #define IGGT_SURF_FMT_R32_UINT           0x0D7u /* 4 bpp */
 #define IGGT_SURF_FMT_R32_FLOAT          0x0D8u /* 4 bpp */
+#define IGGT_SURF_FMT_RGB9E5_SHAREDEXP   0x0D9u /* 4 bpp */
+#define IGGT_SURF_FMT_B5G6R5_UNORM       0x100u /* 2 bpp */
+#define IGGT_SURF_FMT_B5G5R5A1_UNORM     0x102u /* 2 bpp */
+#define IGGT_SURF_FMT_B4G4R4A4_UNORM     0x104u /* 2 bpp */
 #define IGGT_SURF_FMT_RG8_UNORM          0x106u /* 2 bpp */
+#define IGGT_SURF_FMT_RG8_SINT           0x107u /* 2 bpp */
+#define IGGT_SURF_FMT_RG8_UINT           0x108u /* 2 bpp */
 #define IGGT_SURF_FMT_RG8_SNORM          0x109u /* 2 bpp */
 #define IGGT_SURF_FMT_R16_UNORM          0x10Au /* 2 bpp */
 #define IGGT_SURF_FMT_R16_SNORM          0x10Bu /* 2 bpp */
+#define IGGT_SURF_FMT_R16_UINT           0x10Cu /* 2 bpp */
+#define IGGT_SURF_FMT_R16_SINT           0x10Du /* 2 bpp */
 #define IGGT_SURF_FMT_R16_FLOAT          0x10Eu /* 2 bpp */
 #define IGGT_SURF_FMT_R8_UNORM           0x140u /* 1 bpp */
 #define IGGT_SURF_FMT_R8_SNORM           0x141u /* 1 bpp */
+#define IGGT_SURF_FMT_R8_SINT            0x142u /* 1 bpp */
 #define IGGT_SURF_FMT_R8_UINT            0x143u /* 1 bpp */
 #define IGGT_SURF_FMT_A8_UNORM           0x144u /* 1 bpp */
 

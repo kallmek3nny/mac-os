@@ -1196,6 +1196,52 @@ void testService(IntelGtNativeTest &test) {
                 assert(test.executeCompute(pool,true));
                 test.gt->lastComputeReq=nullptr;
                 assert(cap52.texBti==3u && cap52.texInBti==1u && cap52.texIn2Bti==2u);
+
+                // Wave 53: executeRender maps RGBA32Float (0x000, bpp=16) -> IGGT_SURF_FMT_RGBA32_FLOAT (0x200)
+                // on BOTH colorFormat (with CLEAR_F32) and sampled texFormat, AND clearOnly writes 16B float4 pixels!
+                const U32 f32RtId=allocBuf(0x10000101u,DriverStorage,32u*512u,32,32,512,16,GenFmtRGBA32Float,0u);
+                auto *rp53=new RenderPlan();
+                std::memset(rp53,0,sizeof(*rp53));
+                rp53->valid=true; rp53->clearOnly=true; rp53->doClear=true;
+                rp53->targetID=f32RtId; rp53->width=32; rp53->height=32; rp53->pitch=512;
+                rp53->bpp=16; rp53->genFormat=GenFmtRGBA32Float;
+                rp53->clearRgbaBits[0]=0x3f800000u; rp53->clearRgbaBits[1]=0x40000000u;
+                rp53->clearRgbaBits[2]=0x40400000u; rp53->clearRgbaBits[3]=0x40800000u;
+                *test.renderPlan=*rp53;
+                assert(test.executeRender(pool));
+                U32 f32Px[4]={};
+                assert(pool.readData(f32RtId,512u+16u,f32Px,16u) &&
+                       f32Px[0]==0x3f800000u && f32Px[1]==0x40000000u &&
+                       f32Px[2]==0x40400000u && f32Px[3]==0x40800000u);
+                // Now 1-draw render into RGBA32Float RT sampling RGBA32Float texture -> colorFormat & texFormat == 0x200!
+                std::memset(rp53,0,sizeof(*rp53));
+                rp53->valid=true; rp53->drawCount=1u;
+                auto &d53=rp53->draws[0];
+                d53.targetID=f32RtId; d53.targetWidth=32; d53.targetHeight=32; d53.targetPitch=512;
+                d53.targetBpp=16; d53.targetGenFormat=GenFmtRGBA32Float;
+                d53.passStart=true; d53.doClear=true; d53.hasClearRgba=true;
+                d53.clearRgbaBits[0]=0x3f800000u; d53.clearRgbaBits[3]=0x3f800000u;
+                d53.topology=4u; d53.vertexCount=3u; d53.instanceCount=1u;
+                d53.sbeAttrs=1u; d53.vsConstGrfs=2u; d53.psConstGrfs=0u;
+                d53.psTexID=f32RtId; d53.psTexWidth=32; d53.psTexHeight=32; d53.psTexPitch=512;
+                d53.psTexBpp=16; d53.psTexGenFormat=GenFmtRGBA32Float; d53.psTexBti=1u;
+                d53.vsBytes=16u; d53.psBytes=16u; d53.vs[0]=0x53; d53.ps[0]=0x54;
+                IgGtTranslateJob v53J={}, p53J={};
+                v53J.stage=IGGT_TRANS_STAGE_VS; v53J.gen11Bytes=16u; v53J.constGrfs=2u; v53J.sbeAttrs=1u;
+                std::memcpy(v53J.gen11,d53.vs,16u);
+                p53J.stage=IGGT_TRANS_STAGE_PS; p53J.gen11Bytes=16u; p53J.sbeAttrs=1u;
+                p53J.psTexBti=1u; p53J.curbeDwords=2u;
+                std::memcpy(p53J.gen11,d53.ps,16u);
+                seedCache(v53J,0u); seedCache(p53J,0u);
+                *test.renderPlan=*rp53;
+                test.gt->lastRenderReq=captured;
+                assert(test.executeRender(pool));
+                test.gt->lastRenderReq=nullptr;
+                assert(captured->colorFormat==IGGT_SURF_FMT_RGBA32_FLOAT &&
+                       (captured->flags & IGGT_FULL_FLAG_CLEAR_F32)!=0u &&
+                       captured->draws[0].texFormat==IGGT_SURF_FMT_RGBA32_FLOAT);
+                delete rp53;
+                { U64 id64=f32RtId; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }
             }
             delete mrp;
             for (U32 rid : {vb0Id,vb1Id,ibId,hdCompTexId}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }

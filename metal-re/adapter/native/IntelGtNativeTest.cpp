@@ -1857,6 +1857,19 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 static_cast<unsigned short>(f32BitsToF16(plan.clearRgbaBits[3])),
             };
             for (U32 x=0;x<plan.width;++x) bcopy(px,externalScratch+U64(x)*8u,8u);
+        } else if (plan.genFormat==GenFmtRGBA16Unorm) {
+            unsigned short px[4]={
+                static_cast<unsigned short>(floatToUnormN(rgba[0],65535u)),
+                static_cast<unsigned short>(floatToUnormN(rgba[1],65535u)),
+                static_cast<unsigned short>(floatToUnormN(rgba[2],65535u)),
+                static_cast<unsigned short>(floatToUnormN(rgba[3],65535u)),
+            };
+            for (U32 x=0;x<plan.width;++x) bcopy(px,externalScratch+U64(x)*8u,8u);
+        } else if (plan.genFormat==GenFmtRG32Float || plan.genFormat==GenFmtRG32Uint || plan.genFormat==GenFmtRG32Sint) {
+            for (U32 x=0;x<plan.width;++x) bcopy(plan.clearRgbaBits,externalScratch+U64(x)*8u,8u);
+        } else if ((plan.genFormat==GenFmtRGBA32Float && bpp==16u) ||
+                   plan.genFormat==GenFmtRGBA32Uint || plan.genFormat==GenFmtRGBA32Sint) {
+            for (U32 x=0;x<plan.width;++x) bcopy(plan.clearRgbaBits,externalScratch+U64(x)*16u,16u);
         } else {
             U32 fillDw=plan.clearBgra;
             packUniformClearDword(rgba[0],rgba[1],rgba[2],rgba[3],
@@ -2155,18 +2168,20 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         const U32 texArenaOff=useExtTex ? IGGT_FULL_TEX_EXT_OFFSET : IGGT_FULL_TEX_OFFSET;
         const U32 texArenaCap=useExtTex ? IGGT_FULL_TEX_EXT_BYTES  : IGGT_FULL_TEX_BYTES;
         const U32 rtBpp=first.targetBpp ? first.targetBpp : 4u;
+        const bool isRtRgba32f=(first.targetGenFormat==GenFmtRGBA32Float && rtBpp==16u);
         const bool doClear=(!isCont && first.doClear);
         renderReq->width=first.targetWidth;
         renderReq->height=first.targetHeight;
-        renderReq->colorFormat=first.targetGenFormat;
+        renderReq->colorFormat=isRtRgba32f ? IGGT_SURF_FMT_RGBA32_FLOAT : first.targetGenFormat;
         renderReq->loadAction=doClear ? IGGT_LOAD_ACTION_CLEAR : IGGT_LOAD_ACTION_LOAD;
         // Use CLEAR_F32 for HDR/float/10-bit/16-bit/sRGB targets where 8-bit clearBgra loses
         // precision; keep centered clearBgra for linear BGRA8/RGBA8 UNORM so half-integer floats
         // like 0.1f (25.5/255) never round down -1 LSB across VS->SBE quad interpolation.
         const bool useClearF32=(doClear && first.hasClearRgba &&
-                                first.targetGenFormat!=0u &&
-                                first.targetGenFormat!=GenFmtBGRA8Unorm &&
-                                first.targetGenFormat!=GenFmtRGBA8Unorm);
+                                (isRtRgba32f ||
+                                 (first.targetGenFormat!=0u &&
+                                  first.targetGenFormat!=GenFmtBGRA8Unorm &&
+                                  first.targetGenFormat!=GenFmtRGBA8Unorm)));
         renderReq->clearColor=first.clearBgra;
         if (useClearF32)
             bcopy(first.clearRgbaBits,renderReq->clearColorRgbaBits,16u);
@@ -2548,11 +2563,12 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             auto stageTex=[&](U32 tid, U32 toff, U32 tw, U32 th, U32 tpitch, U32 tbppIn, U32 tfmt, bool tTileY,
                               U32 &outOff, U32 &outW, U32 &outH, U32 &outPitch, U32 &outFmt) -> bool {
                 const U32 tbpp=tbppIn ? tbppIn : 4u;
+                const U32 stage4Fmt=(tfmt==GenFmtRGBA32Float && tbpp==16u) ? IGGT_SURF_FMT_RGBA32_FLOAT : tfmt;
                 for (U32 k=0;k<stagedTexCnt;++k) {
                     const auto &st=stagedTex[k];
                     if (st.tid==tid && st.toff==toff && st.tw==tw && st.th==th &&
                         st.tpitch==tpitch && st.tbpp==tbpp && st.tfmt==tfmt && st.tTileY==tTileY) {
-                        outOff=st.outOff; outW=st.outW; outH=st.outH; outPitch=st.outPitch; outFmt=tfmt;
+                        outOff=st.outOff; outW=st.outW; outH=st.outH; outPitch=st.outPitch; outFmt=stage4Fmt;
                         return true;
                     }
                 }
@@ -2594,7 +2610,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                                                   dstTex,alignedPitch,dstW,dstH,
                                                   externalScratch,ExternalScratchBytes)) return false;
                 }
-                outOff=texCursor; outW=dstW; outH=dstH; outPitch=alignedPitch; outFmt=tfmt;
+                outOff=texCursor; outW=dstW; outH=dstH; outPitch=alignedPitch; outFmt=stage4Fmt;
                 if (stagedTexCnt<32u)
                     stagedTex[stagedTexCnt++]={tid,toff,tw,th,tpitch,tbpp,tfmt,tTileY,outOff,outW,outH,outPitch};
                 texCursor=(texCursor+U32(texBytes)+63u)&~63u;
