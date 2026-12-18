@@ -755,6 +755,41 @@ int main(int argc, char **argv) {
         check(!igGtRcsFullValidateComputeRequest(&c69, codeHeap), "Reject rightExecMask bits above SIMD16 width");
         c69.rightExecMask = 0x0FFFu; c69.groupCountZ = 257u;
         check(!igGtRcsFullValidateComputeRequest(&c69, codeHeap), "Reject groupCountZ > 256");
+
+        // Wave 70: 3DSTATE_SBE [[flat]] (DW3) + [[point_coord]] (DW2) + 3DSTATE_PS_EXTRA oDepth (DW1[27:26]) & HasUAV (DW1[12])!
+        IgGtFullRenderRequest w70Req = cReq;
+        w70Req.flags = (w70Req.flags & ~(IGGT_FULL_FLAG_TEX_EXTENDED | IGGT_FULL_FLAG_FLUSH_TEX)) | IGGT_RENDER_FLAG_DEPTH_ENABLE;
+        w70Req.flushTexOffset = 0u; w70Req.flushTexBytes = 0u;
+        w70Req.clearDepthBits = 0x3F800000u;
+        w70Req.draws[0].drawFlags = IGGT_FULL_DRAW_CUSTOM_VS | IGGT_FULL_DRAW_CUSTOM_PS |
+                                    IGGT_FULL_DRAW_PS_KILLS | IGGT_FULL_DRAW_PS_HAS_UAV;
+        w70Req.draws[0].vsCodeOffset = 0x10000u; w70Req.draws[0].vsCodeBytes = sizeof(IG_GTR3D_MVP_VS);
+        w70Req.draws[0].psCodeOffset = 0x11000u; w70Req.draws[0].psCodeBytes = sizeof(IG_GTR3D_LIT_TEX_PS);
+        w70Req.draws[0].sbePointSpriteMask = 0x00000002u;
+        w70Req.draws[0].sbeConstInterpMask = 0x00000005u;
+        w70Req.draws[0].psComputedDepthMode = 2u; // ON_GE ([[depth(greater)]])
+        IGU32 w70Words = 0u;
+        check(igGtRcsFullWriteRenderImage(base.data(), IG_GTHR_BASE_BYTES, arena.data(), IGGT_FULL_ARENA_BYTES,
+                                          &w70Req, nullptr, 0x52435370u, 0xD0000020u, &w70Words),
+              "Wave 70 SBE flat/pointSprite + PS oDepth/HasUAV validates & composes");
+        const IGU32 *w70B = arena.data() + IGGT_FULL_BATCH_OFFSET / 4u;
+        bool sawSbe70 = false, sawPsEx70 = false;
+        for (IGU32 i = 0u; i + 5u < w70Words; ++i) {
+            if (w70B[i] == 0x781F0004u && w70B[i + 2u] == 0x00000002u && w70B[i + 3u] == 0x00000005u)
+                sawSbe70 = true;
+            if (w70B[i] == 0x784F0000u &&
+                (w70B[i + 1u] & ((3u << 26) | (1u << 25) | (1u << 12))) == ((2u << 26) | (1u << 25) | (1u << 12)))
+                sawPsEx70 = true;
+        }
+        check(sawSbe70 && sawPsEx70,
+              "3DSTATE_SBE emits DW2 pointSprite & DW3 flat masks; 3DSTATE_PS_EXTRA emits oDepth=ON_GE & HasUAV");
+        w70Req.flags &= ~IGGT_RENDER_FLAG_DEPTH_ENABLE;
+        check(!igGtRcsFullValidateRenderRequest(&w70Req, codeHeap),
+              "Reject psComputedDepthMode != 0 without DEPTH_ENABLE");
+        w70Req.flags |= IGGT_RENDER_FLAG_DEPTH_ENABLE;
+        w70Req.draws[0].psComputedDepthMode = 4u;
+        check(!igGtRcsFullValidateRenderRequest(&w70Req, codeHeap),
+              "Reject psComputedDepthMode > 3");
     }
 
     if (argc >= 3) {

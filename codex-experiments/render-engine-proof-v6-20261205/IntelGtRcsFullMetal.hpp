@@ -244,7 +244,7 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
                                    IGGT_FULL_DRAW_VS_EXTRA_UNIFORMS | IGGT_FULL_DRAW_PS_PUSH_CONSTANTS |
                                    IGGT_FULL_DRAW_PS_EXTRA_CONSTANTS | IGGT_FULL_DRAW_USE_TEX |
                                    IGGT_FULL_DRAW_RT_READ | IGGT_FULL_DRAW_PS_SIMD16 |
-                                   IGGT_FULL_DRAW_PS_KILLS;
+                                   IGGT_FULL_DRAW_PS_KILLS | IGGT_FULL_DRAW_PS_HAS_UAV;
     for (IGU32 d = 0u; d < req->drawCount; ++d) {
         const IgGtFullDrawCmd &cmd = req->draws[d];
         if ((cmd.drawFlags & ~allowedDrawFlags) != 0u) return false;
@@ -272,7 +272,9 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
             for (IGU32 c = 0u; c < 4u; ++c)
                 if (!igGtRcsF32BitsFinite(cmd.blendConstRgbaBits[c])) return false;
         }
-        if (cmd.sbeAttrs > 16u || cmd.vsConstGrfs > 8u || cmd.psConstGrfs > 16u) return false;
+        if (cmd.sbeAttrs > 16u || cmd.vsConstGrfs > 8u || cmd.psConstGrfs > 16u ||
+            cmd.psComputedDepthMode > 3u) return false;
+        if (cmd.psComputedDepthMode != 0u && !depthEnabled) return false;
         if ((cmd.drawFlags & IGGT_FULL_DRAW_PS_PUSH_CONSTANTS) == 0u && cmd.psConstGrfs != 0u) return false;
         if (cmd.vsConstGrfs > 2u && (cmd.drawFlags & IGGT_FULL_DRAW_CUSTOM_VS) == 0u) return false;
         if (cmd.customViewport > 1u) return false;
@@ -309,7 +311,8 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
         } else {
             if (cmd.psMode > IGGT_PS_MODE_LIT_TEXTURE_2D) return false;
             if ((cmd.drawFlags & (IGGT_FULL_DRAW_PS_PUSH_CONSTANTS | IGGT_FULL_DRAW_PS_SIMD16 |
-                                  IGGT_FULL_DRAW_PS_KILLS)) != 0u) return false;
+                                  IGGT_FULL_DRAW_PS_KILLS | IGGT_FULL_DRAW_PS_HAS_UAV)) != 0u ||
+                cmd.psComputedDepthMode != 0u) return false;
             if ((cmd.psMode == IGGT_PS_MODE_TEXTURE_2D || cmd.psMode == IGGT_PS_MODE_LIT_TEXTURE_2D) && !useTex)
                 return false;
         }
@@ -894,7 +897,7 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
         };
         const IGU32 sbePkt[] = {
             0x781F0004u, (3u << 28) | (sbeAttrs << 22) | (1u << 21) | (sbeReadLen << 11) | (1u << 5),
-            0u, 0u, 0xFFFFFFFFu, 0xFFFFFFFFu,
+            cmd.sbePointSpriteMask, cmd.sbeConstInterpMask, 0xFFFFFFFFu, 0xFFFFFFFFu,
         };
         w.append(btiPkt);
         w.append(constVs);
@@ -933,10 +936,12 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
                                 (cmd.dstColorFactor << 9) | (indepAlpha ? (1u << 7) : 0u)) : 0u);
         const bool psSimd16 = customPs && ((cmd.drawFlags & IGGT_FULL_DRAW_PS_SIMD16) != 0u);
         const bool psKills  = customPs && ((cmd.drawFlags & IGGT_FULL_DRAW_PS_KILLS) != 0u);
+        const bool psHasUav = customPs && ((cmd.drawFlags & IGGT_FULL_DRAW_PS_HAS_UAV) != 0u);
         const IGU32 psDw3 = (1u << 30) | ((useTex || anyExtraTex) ? (1u << 27) : 0u) | (6u << 18);
         const IGU32 psDw6 = (63u << 23) | (psPush ? (1u << 11) : 0u) | (psSimd16 ? (1u << 1) : 1u);
         const IGU32 psDw7 = (psSimd16 ? 7u : 4u) << 16;
-        const IGU32 psExtraDw1 = (1u << 31) | (psKills ? (1u << 25) : 0u) | (1u << 8);
+        const IGU32 psExtraDw1 = (1u << 31) | ((cmd.psComputedDepthMode & 3u) << 26) |
+                                 (psKills ? (1u << 25) : 0u) | (psHasUav ? (1u << 12) : 0u) | (1u << 8);
 
         const IGU32 drawState[] = {
             0x78210000u, IG_GTHR_SFCLIP_BASE_OFFSET + d * 64u,

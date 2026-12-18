@@ -61,9 +61,12 @@ struct RenderDrawPlan {
     bool scissorEnable;
     U32 scissorMinX, scissorMinY, scissorMaxX, scissorMaxY;
     U32 sbeAttrs;
+    U32 sbePointSpriteMask, sbeConstInterpMask;
     U32 psAttrStartGrf;
     bool psSimd16;
     bool psKillsPixel;
+    bool psHasUav;
+    U32 psComputedDepthMode;
     U32 vsConstGrfs, psConstGrfs;
     U32 vsConstBits[64];
     U32 psConstBits[128];
@@ -519,8 +522,9 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
     ResourceMeta prevSubRtMeta = {};
     U32 vsKsp = 0, psKsp = 0, topo = 0, vsBtOff = 0, psBtOff = 0;
     U32 sfClipVpOff = ~0u, ccVpOff = ~0u, scissorOff = ~0u, blendStateOff = ~0u, ccStateOff = ~0u, psSamplerOff = ~0u;
-    bool vsEn = false, psSimd8 = false, psSimd16 = false, psKillsPixel = false, psFastClearEn = false;
-    U32 sbeAttrs = 1u, psAttrStartGrf = 4u;
+    bool vsEn = false, psSimd8 = false, psSimd16 = false, psKillsPixel = false, psHasUav = false, psFastClearEn = false;
+    U32 psComputedDepthMode = 0u;
+    U32 sbeAttrs = 1u, sbePointSpriteMask = 0u, sbeConstInterpMask = 0u, psAttrStartGrf = 4u;
     U32 cullMode = 1u, frontWinding = 0u, fillMode = 0u;
     bool curScissorEn = false, curDepthClamp = false;
     U32 curDepthBiasBits = 0u, curDepthSlopeBits = 0u, curDepthBiasClampBits = 0u;
@@ -972,7 +976,10 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                 psFastClearEn  = ((psDw6 >> 8) & 1u) != 0u;
                 psAttrStartGrf = (readWord(batch + o + 28) >> 16) & 0x7Fu;
             } else if (hdr == 0x784f0000u && dwords >= 2u) {
-                psKillsPixel   = ((readWord(batch + o + 4) >> 25) & 1u) != 0u;
+                const U32 peDw1 = readWord(batch + o + 4);
+                psComputedDepthMode = (peDw1 >> 26) & 3u;
+                psKillsPixel        = ((peDw1 >> 25) & 1u) != 0u;
+                psHasUav            = ((peDw1 >> 12) & 1u) != 0u;
             } else if ((hdr & 0xFFFF00FFu) == 0x78150009u && dwords >= 11u) {
                 if (!readPushConstants(batch + o, 8u, curVsConst, curVsConstGrfs)) return fail(7u, 0u);
             } else if ((hdr & 0xFFFF00FFu) == 0x78170009u && dwords >= 11u) {
@@ -1083,7 +1090,9 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
             } else if (hdr == 0x782a0000u && dwords >= 2u) {
                 psBtOff = readWord(batch + o + 4);
             } else if (hdr == 0x781f0004u && dwords >= 6u) {
-                sbeAttrs = (readWord(batch + o + 4) >> 22) & 0x3Fu;
+                sbeAttrs           = (readWord(batch + o + 4) >> 22) & 0x3Fu;
+                sbePointSpriteMask = readWord(batch + o + 8);
+                sbeConstInterpMask = readWord(batch + o + 12);
             } else if (hdr == 0x784b0000u && dwords >= 2u) {
                 topo = readWord(batch + o + 4) & 0x3Fu;
             } else if (hdr == 0x78500003u && dwords >= 5u) {
@@ -1434,10 +1443,14 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                             dr.scissorMaxY   = maxY;
                         }
                     }
-                    dr.sbeAttrs       = sbeAttrs;
-                    dr.psAttrStartGrf = psAttrStartGrf;
-                    dr.psSimd16       = psSimd16;
-                    dr.psKillsPixel   = psKillsPixel;
+                    dr.sbeAttrs            = sbeAttrs;
+                    dr.sbePointSpriteMask  = sbePointSpriteMask;
+                    dr.sbeConstInterpMask  = sbeConstInterpMask;
+                    dr.psAttrStartGrf      = psAttrStartGrf;
+                    dr.psSimd16            = psSimd16;
+                    dr.psKillsPixel        = psKillsPixel;
+                    dr.psHasUav            = psHasUav;
+                    dr.psComputedDepthMode = subHasDepth ? psComputedDepthMode : 0u;
                     dr.vsConstGrfs    = curVsConstGrfs;
                     dr.psConstGrfs    = curPsConstGrfs;
                     __builtin_memcpy(dr.vsConstBits, curVsConst, sizeof(out.parseVsConst));
@@ -1598,8 +1611,10 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                         }
                     }
                     if (iCount > 1u) {
-                        if (topo != 1u && topo != 2u && topo != 4u && topo != 5u) return fail(32u, topo);
-                        const U64 perInst = (topo == 5u) ? ((vCount >= 3u) ? U64(vCount - 2u) * 3u : 0ull) : U64(vCount);
+                        if (topo != 1u && topo != 2u && topo != 3u && topo != 4u && topo != 5u) return fail(32u, topo);
+                        const U64 perInst = (topo == 5u) ? ((vCount >= 3u) ? U64(vCount - 2u) * 3u : 0ull)
+                                          : ((topo == 3u) ? ((vCount >= 2u) ? U64(vCount - 1u) * 2u : 0ull)
+                                                          : U64(vCount));
                         if (!perInst || perInst * iCount > 65520ull)
                             return fail(33u, (iCount << 16) | (vCount & 0xFFFFu));
                     }

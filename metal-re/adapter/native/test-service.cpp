@@ -1542,6 +1542,31 @@ void testService(IntelGtNativeTest &test) {
                     test.gt->lastComputeReq=nullptr;
                     assert(cReq69.groupCountZ==3u && cReq69.slmSizeEnc==4u && cReq69.barrierEnable==1u &&
                            cReq69.rightExecMask==0x00FFu && cReq69.bottomExecMask==0xFFFFu);
+
+                    // Wave 70: executeRender unrolling indexed primitive-restart LINESTRIP (0xFFFF) -> LINELIST
+                    // AND forwarding sbePointSpriteMask, sbeConstInterpMask, psHasUav & psComputedDepthMode!
+                    const unsigned short lsIdx[6]={ 0u, 1u, 2u, 0xFFFFu, 1u, 2u }; // 2 segments + 1 segment = 3 segments = 6 verts!
+                    assert(pool.writeData(heapTexBuf,0x300u,lsIdx,sizeof(lsIdx),true));
+                    std::memset(rp53,0,sizeof(*rp53));
+                    rp53->valid=true; rp53->drawCount=1u;
+                    auto &d70=rp53->draws[0];
+                    d70.targetID=rtId; d70.targetWidth=64; d70.targetHeight=32; d70.targetPitch=256;
+                    d70.targetBpp=4; d70.targetGenFormat=GenFmtBGRA8Unorm;
+                    d70.passStart=true; d70.doClear=true; d70.hasDepth=true;
+                    d70.topology=3u; d70.vertexCount=6u; d70.instanceCount=2u; // 2 instances x 3 segments x 2 verts = 12 verts!
+                    d70.isIndexed=true; d70.ibID=heapTexBuf; d70.ibOffset=0x300u; d70.ibBytes=sizeof(lsIdx); d70.ibFormat=1u;
+                    d70.sbeAttrs=1u; d70.sbePointSpriteMask=2u; d70.sbeConstInterpMask=1u;
+                    d70.psHasUav=true; d70.psComputedDepthMode=1u;
+                    d70.vsConstGrfs=2u; d70.psConstGrfs=0u;
+                    d70.vsBytes=16u; d70.psBytes=16u; d70.vs[0]=0x53; d70.ps[0]=0x59;
+                    *test.renderPlan=*rp53;
+                    test.gt->lastRenderReq=captured;
+                    assert(test.executeRender(pool));
+                    test.gt->lastRenderReq=nullptr;
+                    assert(captured->draws[0].topology==2u && captured->draws[0].vertexCount==12u &&
+                           captured->draws[0].sbePointSpriteMask==2u && captured->draws[0].sbeConstInterpMask==1u &&
+                           (captured->draws[0].drawFlags & IGGT_FULL_DRAW_PS_HAS_UAV)!=0u &&
+                           captured->draws[0].psComputedDepthMode==1u);
                 }
                 delete rp53;
                 for (U32 rid : {f32RtId,f32TyId,bigTexId,heapTexBuf}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }

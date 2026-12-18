@@ -1967,14 +1967,15 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
     bzero(psReplyFlags,sizeof(plan.execPsReplyFlags));
     U32 localCodeCursor=0;
 
-    // Helper: inspect indexed TRISTRIP for Metal primitive restart (0xFFFF U16 / 0xFFFFFFFF U32)
-    // and compute exact unrolled triangle count across restart-delimited runs.
-    auto inspectStrip=[&](const RenderDrawPlan &s, bool &hasRestart, U32 &stripTris) -> bool {
+    // Helper: inspect indexed TRISTRIP(5) or LINESTRIP(3) for Metal primitive restart
+    // (0xFFFF U16 / 0xFFFFFFFF U32) and compute exact unrolled primitive count across restart-delimited runs.
+    auto inspectStrip=[&](const RenderDrawPlan &s, bool &hasRestart, U32 &stripPrims) -> bool {
         hasRestart=false;
-        stripTris=0u;
-        if (s.topology!=5u) return true;
+        stripPrims=0u;
+        if (s.topology!=5u && s.topology!=3u) return true;
+        const U32 minRun=(s.topology==5u) ? 3u : 2u;
         if (!s.isIndexed) {
-            stripTris=(s.vertexCount>=3u) ? (s.vertexCount-2u) : 0u;
+            stripPrims=(s.vertexCount>=minRun) ? (s.vertexCount-(minRun-1u)) : 0u;
             return true;
         }
         const U32 idxSz=(s.ibFormat==2u) ? 4u : 2u;
@@ -2002,7 +2003,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 else if (!pool.readData(s.ibID,U64(s.ibOffset)+byteOff,&rawIdx,4,true)) return false;
             }
             if (rawIdx==restartVal) { hasRestart=true; runLen=0u; }
-            else { ++runLen; if (runLen>=3u) ++stripTris; }
+            else { ++runLen; if (runLen>=minRun) ++stripPrims; }
         }
         return true;
     };
@@ -2081,11 +2082,12 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                                (src.hwElemCount==2u && (src.vsConstGrfs==0u || src.vsConstGrfs>2u || e0Grfs!=4u)) ||
                                (src.hwElemCount==1u && (src.vsConstGrfs==0u || src.vsConstGrfs>2u))));
         if (needHwA64) {
-            bool hasRestart=false; U32 stripTris=0u;
-            if (!inspectStrip(src,hasRestart,stripTris)) return rfail(2u,d);
+            bool hasRestart=false; U32 stripPrims=0u;
+            if (!inspectStrip(src,hasRestart,stripPrims)) return rfail(2u,d);
             const U32 instCnt=src.instanceCount ? src.instanceCount : 1u;
-            const bool unroll=(src.topology==5u && (instCnt>1u || hasRestart));
-            const U32 perInstVerts=unroll ? (stripTris*3u) : src.vertexCount;
+            const bool unroll=((src.topology==5u || src.topology==3u) && (instCnt>1u || hasRestart));
+            const U32 vertsPerPrim=(src.topology==5u) ? 3u : 2u;
+            const U32 perInstVerts=unroll ? (stripPrims*vertsPerPrim) : src.vertexCount;
             const U64 totalVerts64=U64(perInstVerts)*instCnt;
             if (!totalVerts64 || totalVerts64>IGGT_FULL_MAX_VERTICES ||
                 totalVerts64*64ull>U64(IGGT_FULL_DATA_BYTES-vsBufCursor)) return rfail(3u,U32(totalVerts64));
@@ -2299,13 +2301,14 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             const U32 localIdx=d-pStart;
             U32 vsOff=0u, psOff=0u;
             const U32 instCnt=src.instanceCount ? src.instanceCount : 1u;
-            bool hasRestart=false; U32 stripTris=0u;
-            if (!inspectStrip(src,hasRestart,stripTris)) { ok=false; break; }
-            const bool unrollStrip=(src.topology==5u && (instCnt>1u || hasRestart));
-            const U32 perInstVerts=unrollStrip ? (stripTris*3u) : src.vertexCount;
+            bool hasRestart=false; U32 stripPrims=0u;
+            if (!inspectStrip(src,hasRestart,stripPrims)) { ok=false; break; }
+            const bool unrollStrip=((src.topology==5u || src.topology==3u) && (instCnt>1u || hasRestart));
+            const U32 vertsPerPrim=(src.topology==5u) ? 3u : 2u;
+            const U32 perInstVerts=unrollStrip ? (stripPrims*vertsPerPrim) : src.vertexCount;
             const U64 emitted64=U64(perInstVerts)*instCnt;
             const U32 emittedVerts=(emitted64<=IGGT_FULL_MAX_VERTICES) ? U32(emitted64) : 0u;
-            const U32 outTopo=unrollStrip ? 4u : src.topology;
+            const U32 outTopo=unrollStrip ? ((src.topology==5u) ? 4u : 2u) : src.topology;
             if (!emittedVerts ||
                 !stageArenaCode(vsCodeIdx[d],vsCodeOffs[d],vsCodeLens[d],vsOff) ||
                 !stageArenaCode(psCodeIdx[d],psCodeOffs[d],psCodeLens[d],psOff) ||
@@ -2454,7 +2457,21 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
 
             U32 outV=0u;
             for (U32 inst=0u;inst<instCnt && ok;++inst) {
-                if (unrollStrip) {
+                if (unrollStrip && src.topology==3u) {
+                    U32 prev1=0u, runLen=0u;
+                    for (U32 vi=0u;vi<src.vertexCount && ok;++vi) {
+                        U32 rawIdx=0u, curIdx=0u;
+                        if (!fetchRawIndex(vi,rawIdx)) { ok=false; break; }
+                        if (src.isIndexed && rawIdx==restartVal) { runLen=0u; continue; }
+                        if (!applyBaseVertex(rawIdx,curIdx)) { ok=false; break; }
+                        if (runLen==0u) { prev1=curIdx; runLen=1u; }
+                        else {
+                            if (!emitOneVertex(outV++,prev1,inst) || !emitOneVertex(outV++,curIdx,inst)) { ok=false; break; }
+                            prev1=curIdx;
+                            ++runLen;
+                        }
+                    }
+                } else if (unrollStrip) {
                     U32 prev2=0u, prev1=0u, runLen=0u;
                     for (U32 vi=0u;vi<src.vertexCount && ok;++vi) {
                         U32 rawIdx=0u, curIdx=0u;
@@ -2571,7 +2588,11 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             dst.drawFlags=IGGT_FULL_DRAW_CUSTOM_VS | IGGT_FULL_DRAW_CUSTOM_PS |
                           ((psReplyFlags[d] & IGGT_TRANS_REPLY_FLAG_RT_READ) ? IGGT_FULL_DRAW_RT_READ : 0u) |
                           (src.psSimd16 ? IGGT_FULL_DRAW_PS_SIMD16 : 0u) |
-                          (src.psKillsPixel ? IGGT_FULL_DRAW_PS_KILLS : 0u);
+                          (src.psKillsPixel ? IGGT_FULL_DRAW_PS_KILLS : 0u) |
+                          (src.psHasUav ? IGGT_FULL_DRAW_PS_HAS_UAV : 0u);
+            dst.sbePointSpriteMask=src.sbePointSpriteMask;
+            dst.sbeConstInterpMask=src.sbeConstInterpMask;
+            dst.psComputedDepthMode=(src.hasDepth ? (src.psComputedDepthMode & 3u) : 0u);
             dst.vsCodeOffset=vsOff;
             dst.vsCodeBytes=vsCodeLens[d];
             dst.psCodeOffset=psOff;

@@ -80,6 +80,7 @@
 #define IGGT_FULL_DRAW_RT_READ           0x00000040u /* PS uses hdc.rc RT Read (0x044B4100); emit RT cache flush before draw */
 #define IGGT_FULL_DRAW_PS_SIMD16         0x00000080u /* Custom PS is SIMD16-only (3DSTATE_PS DW6 bit 1, StartGRF0 = 7) */
 #define IGGT_FULL_DRAW_PS_KILLS          0x00000100u /* PS uses discard_fragment() (3DSTATE_PS_EXTRA DW1 bit 25 PixelShaderKillsPixel) */
+#define IGGT_FULL_DRAW_PS_HAS_UAV        0x00000200u /* PS writes storage buffer/UAV (3DSTATE_PS_EXTRA DW1 bit 12 PixelShaderHasUAV) */
 
 /* Compute dispatch flags (strictly disjoint from IGGT_RENDER_FLAG_* and IGGT_FULL_FLAG_*) */
 #define IGGT_FULL_COMPUTE_SIMD16         0x00000100u
@@ -241,6 +242,10 @@ struct IgGtFullDrawCmd {
     unsigned int vsConstGrfs;         /* 0 uses legacy flag length (2/4), else 1..8 VS push constant GRFs */
     unsigned int psConstGrfs;         /* 0 uses legacy flag length (2/4), else 1..16 PS push constant GRFs */
     struct IgGtFullExtraTex extraTex[3]; /* Optional extra sampled textures bound at BTI 3, 4, 5 + samplers 1..3 */
+    /* Optional SBE interpolation & PS extra depth/UAV controls (Wave 70, 0-defaulted): */
+    unsigned int sbePointSpriteMask;  /* 3DSTATE_SBE DW2 PointSpriteTextureCoordinateEnable ([[point_coord]]) */
+    unsigned int sbeConstInterpMask;  /* 3DSTATE_SBE DW3 ConstantInterpolationEnable ([[flat]]) */
+    unsigned int psComputedDepthMode; /* 3DSTATE_PS_EXTRA DW1[27:26]: 0=OFF, 1=ON, 2=ON_GE, 3=ON_LE ([[depth(...)]]) */
 };
 
 struct IgGtFullRenderRequest {

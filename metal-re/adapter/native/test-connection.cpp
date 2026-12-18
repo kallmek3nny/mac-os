@@ -3170,6 +3170,30 @@ int main() {
                                (rplan->draws[0].psExtraTex[0].samplerFlags & 0x101u)==0x101u &&
                                rplan->draws[0].psExtraTex[0].samplerFilter==1u &&
                                rplan->draws[0].psExtraTex[0].samplerAddrMode==0u);
+
+                        // Wave 70: 3DSTATE_SBE flat (DW3) + pointSprite (DW2) + 3DSTATE_PS_EXTRA oDepth & HasUAV + instanced LINESTRIP(3)!
+                        b58=512u;
+                        b58emit({0x782a0000u, 0x300u});
+                        b58emit({0x781f0004u, (2u<<22), 0x00000002u, 0x00000001u, 0, 0}); // DW2=pointSprite, DW3=flat!
+                        b58emit({0x78100007u, 0x00u, 0,0,0,0, 0,1u,0});
+                        b58emit({0x7820000au, 0x40u, 0,0,0,0, 1u,(4u<<16), 0,0,0,0});
+                        b58emit({0x784f0000u, (1u<<31)|(3u<<26)|(1u<<25)|(1u<<12)|(1u<<8)}); // oDepth=ON_LE + Kills + HasUAV!
+                        b58emit({0x784b0000u, 3u}); // LINESTRIP!
+                        b58emit({0x7b000008u, 0u, 5u, 0u, 4u, 0u, 0u, 0,0,0}); // instanced LINESTRIP (iCount=4)!
+                        b58emit({0x05000000u});
+                        const U32 b70Len=(b58-512u)/4u;
+                        gcp=0;
+                        gtok({0x10000u,28u, 0,0,512u,0,0});
+                        gtok({0x10003u,32u, 0, 2*8, 3*8, 4*8, 0, 0});
+                        gtok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0x500u, 0u, 0});
+                        gtok({0x10006u,40u, 0, 0, 0, 0, 0, 0, 0, 0}); // depth enabled so oDepth is preserved!
+                        gtok({0x10001u,40u, b70Len, b70Len, 1,0,0,0,0,0});
+                        writeU32(gs,28,gcp);
+                        assert(planRender(gSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u &&
+                               rplan->draws[0].topology==3u && rplan->draws[0].instanceCount==4u &&
+                               rplan->draws[0].sbePointSpriteMask==2u && rplan->draws[0].sbeConstInterpMask==1u &&
+                               rplan->draws[0].psKillsPixel && rplan->draws[0].psHasUav &&
+                               rplan->draws[0].psComputedDepthMode==3u);
                     }
                 }
             }
