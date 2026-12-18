@@ -976,3 +976,6 @@ add_kext_test(test_nv_ampere_3d_shader_cache_mme610 test_nv_ampere_3d_shader_cac
 # Ampere 0xC56F host MEM_OP/TLB/64-bit timeline/WFI/YIELD sync and GA107 PCIe BAR/PEX/lane error diagnostics.
 add_kext_test(test_nv_ampere_host_sync_memop610 test_nv_ampere_host_sync_memop610.cpp)
 add_kext_test(test_nv_ga107_bus_pci_pex_diag610 test_nv_ga107_bus_pci_pex_diag610.cpp)
+
+# Unified GA107 cross-queue hardware sync compiler (Compute->3D->Present) and 4-stage silicon health forensics sweep.
+add_kext_test(test_nv_ga107_sync_health_forensics610 test_nv_ga107_sync_health_forensics610.cpp)

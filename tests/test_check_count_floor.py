@@ -2406,6 +2406,11 @@ MEASURED = {
     # Measured 2026-12-18 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_bus_pci_pex_diag610 20 checks, 0 failures
     "test_nv_ga107_bus_pci_pex_diag610": 20,
+    # Unified GA107 cross-queue hardware sync compiler (0xC56F ACQ/L2/SYS_MEMBAR/TLB/WFI/REL+TS +
+    # 0xC797 full graphics preamble) and 4-stage silicon hardware health/forensics sweep.
+    # Measured 2026-12-18 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_sync_health_forensics610 20 checks, 0 failures
+    "test_nv_ga107_sync_health_forensics610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on
