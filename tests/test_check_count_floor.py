@@ -2376,6 +2376,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ampere_viewport_stencil610 20 checks, 0 failures
     "test_nv_ampere_viewport_stencil610": 20,
+    # Ampere 0xC797 independent per-MRT (0..7) & dual-source blending, blend optimizations,
+    # provoking vertex, and FPU-free IEEE-754 line width & point size validation.
+    # Measured 2026-12-18 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ampere_per_mrt_blend_prim610 20 checks, 0 failures
+    "test_nv_ampere_per_mrt_blend_prim610": 20,
+    # GA107 GDDR6 PHY calibration lock diagnostics, PTE kind probe (FB_IS_KIND), Compression
+    # Backing Store PA/line-size validation, row-remapper histogram & UEFI/Display carveouts.
+    # Measured 2026-12-18 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_vram_diag_cbc610 20 checks, 0 failures
+    "test_nv_ga107_vram_diag_cbc610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

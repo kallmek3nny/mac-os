@@ -964,3 +964,7 @@ target_include_directories(test_nv_ga107_iokit_v3_end_to_end PRIVATE ${CMAKE_CUR
 # GA107 GR global SM order/ctx size/resident channel + FLCN DMEM/arch and Ampere 0xC797 viewport clip/depth + back-stencil/ZBC.
 add_kext_test(test_nv_ga107_gr_ctx_flcn610 test_nv_ga107_gr_ctx_flcn610.cpp)
 add_kext_test(test_nv_ampere_viewport_stencil610 test_nv_ampere_viewport_stencil610.cpp)
+
+# Ampere 0xC797 independent per-MRT/dual-source blending + primitive sizes and GA107 GDDR6 PHY/CBC/IS_KIND/remapper/carveout diagnostics.
+add_kext_test(test_nv_ampere_per_mrt_blend_prim610 test_nv_ampere_per_mrt_blend_prim610.cpp)
+add_kext_test(test_nv_ga107_vram_diag_cbc610 test_nv_ga107_vram_diag_cbc610.cpp)
