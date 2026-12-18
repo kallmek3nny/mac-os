@@ -23,7 +23,7 @@ struct HwVertexBuf {
 };
 
 struct RenderDrawPlan {
-    enum : U32 { MaxShaderBytes = 8 * 1024, MaxHwElems = 4, MaxA64Bufs = 4, MaxPsBufs = 4 };
+    enum : U32 { MaxShaderBytes = 8 * 1024, MaxHwElems = 4, MaxA64Bufs = 8, MaxPsBufs = 4 };
     U32 targetID, targetWidth, targetHeight, targetPitch, targetBpp, targetGenFormat;
     bool targetIsTileY;
     bool passStart;
@@ -427,7 +427,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
     U32 curSubOff = 16u;
 
     for (U32 sub = 0u; sub < nSub; ++sub) {
-        if (curSubOff + 24u > totalSegBytes) return false;
+        if (curSubOff + 24u > totalSegBytes) return fail(20u, sub);
         const unsigned char *subHdr = outer + curSubOff;
         const U32 subSeq     = readWord(subHdr + 0);
         const U32 cmdStart   = readWord(subHdr + 8);
@@ -449,14 +449,18 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
 
         if (end < 68u) return fail(2u, end);
         const unsigned char *cmd = cmdReg->cpu + cmdStart;
-        if (readWord(cmd) != 0x10000u || readWord(cmd + 4) != 28u) return fail(2u, readWord(cmd));
-        if (readWord(cmd + 8) || readWord(cmd + 12) || readWord(cmd + 24)) return fail(2u, 0x10000u);
-
         const unsigned char *entries = subHdr + 24u;
         auto validRef = [&](U32 ref) -> bool { return validResRef(entries, groupCount, ref); };
         auto slotID   = [&](U32 ref) -> U32  { return resRefID(entries, ref); };
         auto slotAcc  = [&](U32 ref) -> U32  { return resRefFlags(entries, ref); };
         auto slotSz   = [&](U32 ref) -> U32  { return resRefSize(entries, ref); };
+
+        if (readWord(cmd) != 0x10000u || readWord(cmd + 4) != 28u) return fail(2u, readWord(cmd));
+        const U32 batchRef = readWord(cmd + 12u);
+        const U32 batchBaseBytes = readWord(cmd + 16u);
+        if (readWord(cmd + 8u) || (batchRef && !validRef(batchRef)) ||
+            (batchBaseBytes & 3u) || (readWord(cmd + 24u) & ~1u))
+            return fail(2u, 0x10000u);
 
         auto *statePatches = out.statePatches; U32 statePatchCount = 0;
         auto *rtPatches    = out.rtPatches;    U32 rtPatchCount    = 0;
@@ -472,7 +476,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
         U32 pos = 28u;
         while (pos + 8u <= end) {
             const U32 tok = readWord(cmd + pos), sz = readWord(cmd + pos + 4);
-            if (sz < 12u || pos + sz > end || (sz % 4)) return false;
+            if (sz < 12u || pos + sz > end || (sz % 4)) return fail(21u, sz);
             const U32 batchDw = readWord(cmd + pos + 8);
             if (tok == 0x10003u && sz == 32u) {
                 const U32 instRef = readWord(cmd + pos + 12);
@@ -480,20 +484,20 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                 const U32 surfRef = readWord(cmd + pos + 20);
                 if (!validRef(instRef) || !validRef(dynRef) || !validRef(surfRef)) return fail(3u, 0x1003u);
                 const U32 iID = slotID(instRef), dID = slotID(dynRef), sID = slotID(surfRef);
-                if (!iID || !sID) return false;
+                if (!iID || !sID) return fail(22u, sub);
                 if (statePatchCount < 64u)
                     statePatches[statePatchCount++] = {batchDw, iID, dID, sID};
                 if (!curInstID) { curInstID = iID; curDynID = dID; curSurfID = sID; }
             } else if (tok == 0x10004u && sz >= 48u) {
-                const U32 rtCount = readWord(cmd + pos + 16);
+                const U32 rtCount = readWord(cmd + pos + 16) & 0xFFFFu;
                 const U32 rtRef   = readWord(cmd + pos + 32);
                 if (!rtCount || rtCount > 4u || 24u + rtCount * 24u != sz ||
                     !validRef(rtRef) || rtRef == 0u) return fail(3u, 0x0004u | (rtCount << 16));
                 if (rtPatchCount < 128u)
                     rtPatches[rtPatchCount++] = {batchDw, rtRef};
             } else if (tok == 0x10005u && sz >= 28u) {
-                const U32 vbCnt = readWord(cmd + pos + 12);
-                if (!vbCnt || 16u + vbCnt * 12u != sz) return false;
+                const U32 vbCnt = readWord(cmd + pos + 12) & 0xFFFFu;
+                if (!vbCnt || 16u + vbCnt * 12u != sz) return fail(23u, (vbCnt << 16) | (sz & 0xFFFFu));
                 for (U32 k = 0; k < vbCnt; ++k) {
                     const U32 vbRef = readWord(cmd + pos + 16u + k * 12u);
                     const U32 vbOff = readWord(cmd + pos + 20u + k * 12u);
@@ -512,8 +516,8 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                 if (ibPatchCount < 64u)
                     ibPatches[ibPatchCount++] = {batchDw, ibRef, ibOff, ibLen, 0u};
             } else if (tok == 0x1000du && sz >= 32u) {
-                const U32 cnt = readWord(cmd + pos + 16);
-                if (!cnt || 20u + cnt * 12u != sz) return false;
+                const U32 cnt = readWord(cmd + pos + 16) & 0xFFFFu;
+                if (!cnt || 20u + cnt * 12u != sz) return fail(24u, (cnt << 16) | (sz & 0xFFFFu));
                 for (U32 k = 0; k < cnt; ++k) {
                     const U32 ref     = readWord(cmd + pos + 20u + k * 12u);
                     const U32 surfOff = readWord(cmd + pos + 24u + k * 12u);
@@ -523,8 +527,8 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                         vsBufBinds[vsBufBindCount++] = {batchDw, ref, surfOff, resOff};
                 }
             } else if (tok == 0x1000cu && sz >= 32u) {
-                const U32 cnt = readWord(cmd + pos + 16);
-                if (!cnt || 20u + cnt * 12u != sz) return false;
+                const U32 cnt = readWord(cmd + pos + 16) & 0xFFFFu;
+                if (!cnt || 20u + cnt * 12u != sz) return fail(25u, (cnt << 16) | (sz & 0xFFFFu));
                 for (U32 k = 0; k < cnt; ++k) {
                     const U32 ref     = readWord(cmd + pos + 20u + k * 12u);
                     const U32 surfOff = readWord(cmd + pos + 24u + k * 12u);
@@ -534,12 +538,14 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                         psConstBinds[psConstBindCount++] = {batchDw, ref, surfOff, resOff};
                 }
             } else if (tok == 0x10009u && sz >= 48u) {
-                const U32 cnt = readWord(cmd + pos + 16);
-                if (!cnt || 24u + cnt * 24u != sz) return false;
+                const U32 cnt = readWord(cmd + pos + 16) & 0xFFFFu;
+                const U32 stride = (cnt && 24u + cnt * 24u == sz) ? 24u :
+                                   ((cnt && 24u + cnt * 32u == sz) ? 32u : 0u);
+                if (!cnt || !stride) return fail(26u, (cnt << 16) | (sz & 0xFFFFu));
                 for (U32 k = 0; k < cnt; ++k) {
-                    const U32 ref     = readWord(cmd + pos + 32u + k * 24u);
-                    const U32 surfOff = readWord(cmd + pos + 36u + k * 24u);
-                    const U32 resOff  = readWord(cmd + pos + 40u + k * 24u);
+                    const U32 ref     = readWord(cmd + pos + 32u + k * stride);
+                    const U32 surfOff = readWord(cmd + pos + 36u + k * stride);
+                    const U32 resOff  = readWord(cmd + pos + 40u + k * stride);
                     if (!validRef(ref)) return fail(3u, 0x1009u);
                     if (psTexBindCount < 128u)
                         psTexBinds[psTexBindCount++] = {batchDw, ref, surfOff, resOff};
@@ -570,8 +576,9 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
             pos += sz;
         }
         if (isEmptyTail && sawEnd && !rtPatchCount && (!batchLenDw || !prevSubRtID)) {
-            const U32 batchID = slotID(0);
-            if (batchID != prevBatchID) { batchCursorDw = 0u; prevBatchID = batchID; }
+            const U32 batchID = slotID(batchRef);
+            if (batchBaseBytes) { batchCursorDw = batchBaseBytes / 4u; prevBatchID = batchID; }
+            else if (batchID != prevBatchID) { batchCursorDw = 0u; prevBatchID = batchID; }
             batchCursorDw += batchLenDw;
             curSubOff += subBytes;
             continue;
@@ -579,11 +586,13 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
         if (!curInstID || !curSurfID || (!rtPatchCount && !prevSubRtID) || !sawEnd || !batchLenDw)
             return fail(4u, (curInstID?1u:0u)|(curSurfID?2u:0u)|((rtPatchCount||prevSubRtID)?4u:0u)|(sawEnd?8u:0u)|(batchLenDw?16u:0u));
 
-        const U32 batchID = slotID(0);
-        if (batchID != prevBatchID) { batchCursorDw = 0u; prevBatchID = batchID; }
+        const U32 batchID = slotID(batchRef);
+        if (batchBaseBytes) { batchCursorDw = batchBaseBytes / 4u; prevBatchID = batchID; }
+        else if (batchID != prevBatchID) { batchCursorDw = 0u; prevBatchID = batchID; }
         U32 batchBytes = 0u;
         const unsigned char *batchBase = pool.driverBytesOf(batchID, batchBytes);
-        if (!batchBase || U64(batchCursorDw + batchLenDw) * 4u > batchBytes) return false;
+        if (!batchBase || U64(batchCursorDw + batchLenDw) * 4u > batchBytes)
+            return fail(27u, ((sub & 0xFFu) << 24) | ((batchCursorDw & 0xFFFu) << 12) | (batchLenDw & 0xFFFu));
         const unsigned char *batch = batchBase + U64(batchCursorDw) * 4u;
         const U32 limit = batchLenDw * 4u;
 
@@ -598,7 +607,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
             for (U32 i = 0; i < rtPatchCount; ++i)
                 if (rtPatches[i].batchDw <= drawDw) rslot = rtPatches[i].rtSlot;
             const U32 rtID = slotID(rslot);
-            if (!rtID || rtID == slotID(0))
+            if (!rtID || rtID == slotID(batchRef))
                 return fail(10u, 0x10000u | (rtID & 0xFFFFu));
             if ((slotAcc(rslot) & 0xFFFFu) != 0x03u)
                 return fail(10u, 0x20000u | (slotAcc(rslot) & 0xFFFFu));
@@ -679,12 +688,15 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
             U32 dwords = 1u;
             if (type == 0u) {
                 const U32 miOp = (hdr >> 23) & 0x3Fu;
-                dwords = (miOp >= 0x20u || miOp == 0x22u) ? ((hdr & 0xFFu) + 2u) : 1u;
-                if (miOp == 0x00u) dwords = 1u;
+                if (miOp < 0x10u) dwords = 1u;
+                else if (miOp == 0x1Cu) dwords = (hdr & 0x1Fu) + 2u;               // MI_SEMAPHORE_WAIT
+                else if (miOp == 0x1Au || miOp == 0x26u) dwords = (hdr & 0x3Fu) + 2u; // MI_MATH / MI_FLUSH_DW
+                else if (miOp == 0x20u) dwords = (hdr & 0x3FFu) + 2u;              // MI_STORE_DATA_IMM
+                else dwords = (hdr & 0xFFu) + 2u;
             } else if (type == 3u) {
                 dwords = ((hdr & 0xFFFF0000u) == 0x69040000u) ? 1u : ((hdr & 0xFFu) + 2u);
             } else {
-                return false;
+                return fail(28u, ((sub & 0xFFu) << 24) | ((hdr >> 24) << 16) | ((o / 4u) & 0xFFFFu));
             }
             if (o + dwords * 4u > limit) break;
 
@@ -959,7 +971,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     const unsigned char *inst = pool.driverBytesOf(instID, instBytes);
                     const unsigned char *dyn  = dynID ? pool.driverBytesOf(dynID, dynBytes) : nullptr;
                     const unsigned char *surf = pool.driverBytesOf(surfID, surfBytes);
-                    if (!inst || !surf) return false;
+                    if (!inst || !surf) return fail(29u, (inst ? 1u : 0u) | (surf ? 2u : 0u));
 
                     // Empty hardware scissor rect discards 100% of fragments; skip cleanly rather than
                     // letting the draw render unclipped! Preserve pendingClear for any subsequent draw.
@@ -1158,7 +1170,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                                        dr.vsA64BufID, dr.vsA64BufOff, dr.vsA64BufBytes, dr.vsA64ConstQ, dr.vsA64Count) ||
                         !scanA64Consts(dr.psConstBits, curPsConstGrfs,
                                        dr.psA64BufID, dr.psA64BufOff, dr.psA64BufBytes, dr.psA64ConstQ, dr.psA64Count))
-                        return false;
+                        return fail(30u, (dr.vsA64Count << 16) | dr.psA64Count);
 
                     if (curVeCount >= 1u && curVeCount <= RenderDrawPlan::MaxHwElems) {
                         bool exactPerVb = true;
@@ -1231,14 +1243,16 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                             }
                         }
                     }
-                    if (dr.isHwVertexFetch && iCount != 1u && curSgvsInstId) return false;
+                    if (dr.isHwVertexFetch && iCount != 1u && curSgvsInstId)
+                        return fail(31u, (iCount << 16) | (curVeCount & 0xFFFFu));
                     if (iCount > 1u) {
-                        if (topo != 1u && topo != 2u && topo != 4u && topo != 5u) return false;
+                        if (topo != 1u && topo != 2u && topo != 4u && topo != 5u) return fail(32u, topo);
                         const U64 perInst = (topo == 5u) ? ((vCount >= 3u) ? U64(vCount - 2u) * 3u : 0ull) : U64(vCount);
-                        if (!perInst || perInst * iCount > 65520ull) return false;
+                        if (!perInst || perInst * iCount > 65520ull)
+                            return fail(33u, (iCount << 16) | (vCount & 0xFFFFu));
                     }
                     if (flags == 0x100u) {
-                        if (curIbFormat != 1u && curIbFormat != 2u) return false;
+                        if (curIbFormat != 1u && curIbFormat != 2u) return fail(34u, curIbFormat);
                         bool foundIb = false;
                         for (U32 ii = ibPatchCount; ii > 0; --ii) {
                             const auto &ip = ibPatches[ii - 1];
@@ -1256,7 +1270,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                                 }
                             }
                         }
-                        if (!foundIb) return false;
+                        if (!foundIb) return fail(35u, ibPatchCount);
                     }
                     // Match VS storage buffers & PS sampled textures by unique SURFACE_STATE offset
                     // inside the sub-segment (Apple may emit 0x1000d / 0x10009 at the end of the pass).

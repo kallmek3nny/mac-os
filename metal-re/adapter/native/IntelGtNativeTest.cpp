@@ -1547,7 +1547,15 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
         setProperty("NativeLastExecFailDetail",detail,32);
         return false;
     };
-    if (!plan.valid || !plan.kernelBytes || plan.kernelBytes>IGGT_TRANS_MAX_SHADER_BYTES ||
+    if (!plan.valid) return cfail(1u,plan.kernelBytes);
+    if (plan.isNoOp) {
+        if (runPostBlit && plan.hasPostBlit && plan.postBlit.count) {
+            work->plan=plan.postBlit;
+            if (!execute(pool)) return cfail(9u,plan.postBlit.count);
+        }
+        return true;
+    }
+    if (!plan.kernelBytes || plan.kernelBytes>IGGT_TRANS_MAX_SHADER_BYTES ||
         (!plan.bindingCount && !plan.texOut.resID)) return cfail(1u,plan.kernelBytes);
     const U32 simd = plan.simdWidth ? plan.simdWidth : (plan.simd32 ? 32u : (plan.simd16 ? 16u : 8u));
     if (simd!=8u && simd!=16u && simd!=32u) return cfail(2u,simd);
@@ -2605,7 +2613,7 @@ IOReturn IOAccelIntelGtUserClient::submit(const Submission &request) {
     U32 computeWalkers=1u;
     if (service->work->prepare(request,*shared->storage)) mode=ModeBlit;
     else if (planCompute(request,*shared->storage,*service->computePlan,0u)) {
-        computeWalkers=service->computePlan->totalWalkers ? service->computePlan->totalWalkers : 1u;
+        computeWalkers=service->computePlan->totalWalkers;
         bool allValid=true;
         if (computeWalkers>1u) {
             // Fail-closed: validate walkers 1..N-1 before executing walker 0 on hardware.
@@ -2674,10 +2682,11 @@ IOReturn IOAccelIntelGtUserClient::submit(const Submission &request) {
     bool ok=false;
     if (mode==ModeBlit) ok=service->execute(*shared->storage);
     else if (mode==ModeCompute) {
-        ok=service->executeCompute(*shared->storage,computeWalkers==1u);
-        for (U32 w=1u; ok && w<computeWalkers; ++w) {
+        const U32 runWalkers=computeWalkers ? computeWalkers : 1u;
+        ok=service->executeCompute(*shared->storage,runWalkers==1u);
+        for (U32 w=1u; ok && w<runWalkers; ++w) {
             ok=planCompute(request,*shared->storage,*service->computePlan,w) &&
-               service->executeCompute(*shared->storage,(w+1u)==computeWalkers);
+               service->executeCompute(*shared->storage,(w+1u)==runWalkers);
         }
     }
     else ok=service->executeRender(*shared->storage);

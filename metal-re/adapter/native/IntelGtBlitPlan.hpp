@@ -23,7 +23,7 @@ struct Transfer {
 };
 struct BlitPlan {
     enum : U32 { Limit=32, MaxBytes=128*1024, MaxTransferBytes=16*1024*1024 };
-    enum : U32 { MaxList=40+MaxResources*88, MaxCommands=28+Limit*112+40 };
+    enum : U32 { MaxList=40+MaxResources*88, MaxCommands=16*1024 };
     U32 count;
     bool isNoOp;
     Transfer ops[Limit];
@@ -217,7 +217,7 @@ inline bool isFiniteFloat(float v) {
 // Rejects any draw pass with custom geometry, extra 3DPRIMITIVEs, or non-RECTLIST topology.
 template<class MetaOf, class DriverOf>
 bool planRenderClear(const unsigned char *entries, U32 groupCount, const unsigned char *cmd, U32 end,
-                     MetaOf metaOf, DriverOf driverOf, BlitPlan &plan) {
+                     MetaOf metaOf, DriverOf driverOf, BlitPlan &plan, bool append=false) {
     if (end!=176 || groupCount<2u) return false;
     auto word=[&](U32 pos, U32 offset) { return readWord(cmd+pos+offset); };
     // Exact 5-token sequence: 0x10000(28), 0x10005(28), 0x10003(32), 0x10004(48), 0x10001(40).
@@ -320,8 +320,10 @@ bool planRenderClear(const unsigned char *entries, U32 groupCount, const unsigne
             op.dstPitch=U32(total);
         }
     }
-    plan.ops[0]=op;
-    plan.count=1;
+    const U32 dstIdx=append ? plan.count : 0u;
+    if (dstIdx>=BlitPlan::Limit) return false;
+    plan.ops[dstIdx]=op;
+    plan.count=dstIdx+1u;
     plan.isNoOp=false;
     return true;
 }
@@ -331,7 +333,8 @@ bool planRenderClear(const unsigned char *entries, U32 groupCount, const unsigne
 // (e.g. 1920x1080 BGRA8). Rejects any partial/shader/multi-draw stream.
 template<class MetaOf, class DriverOf>
 bool planBlit3dSurfaceCopy(const unsigned char *entries, U32 groupCount, const unsigned char *cmd, U32 end,
-                           MetaOf metaOf, DriverOf driverOf, BlitPlan &plan, U32 *outFailStep=nullptr) {
+                           MetaOf metaOf, DriverOf driverOf, BlitPlan &plan, U32 *outFailStep=nullptr,
+                           bool append=false) {
     auto bfail=[&](U32 step) -> bool { if (outFailStep) *outFailStep=step; return false; };
     if (end!=184 || groupCount<3u) return bfail(1u);
     auto word=[&](U32 pos, U32 offset) { return readWord(cmd+pos+offset); };
@@ -499,8 +502,10 @@ bool planBlit3dSurfaceCopy(const unsigned char *entries, U32 groupCount, const u
         op.srcPitch=srcPitch;
         op.dstPitch=dstPitch;
     }
-    plan.ops[0]=op;
-    plan.count=1;
+    const U32 dstIdx=append ? plan.count : 0u;
+    if (dstIdx>=BlitPlan::Limit) return bfail(15u);
+    plan.ops[dstIdx]=op;
+    plan.count=dstIdx+1u;
     plan.isNoOp=false;
     return true;
 }
@@ -510,14 +515,18 @@ bool planBlit3dSurfaceCopy(const unsigned char *entries, U32 groupCount, const u
 template<class MetaOf, class DriverOf>
 bool planBlitsSubSegment(const unsigned char *entries, U32 groupCount, U32 totalRes,
                          const unsigned char *cmd, U32 end,
-                         MetaOf metaOf, DriverOf driverOf, BlitPlan &plan, U32 *outFailStep=nullptr) {
+                         MetaOf metaOf, DriverOf driverOf, BlitPlan &plan, U32 *outFailStep=nullptr,
+                         bool append=false) {
     if (outFailStep) *outFailStep=0u;
-    plan.count=0;
-    plan.isNoOp=false;
+    if (!append) {
+        plan.count=0;
+        plan.isNoOp=false;
+    }
+    const U32 startN=append ? plan.count : 0u;
     if (end>BlitPlan::MaxCommands) return false;
     // Empty command buffer commit (e.g. QuartzCore/AppKit fence-only submit: rc>=1, end==0).
     if (!end) {
-        plan.isNoOp=true;
+        if (!append) plan.isNoOp=true;
         return true;
     }
     if (totalRes<2 || end<68) return false;
@@ -528,14 +537,14 @@ bool planBlitsSubSegment(const unsigned char *entries, U32 groupCount, U32 total
         (!readWord(cmd+48) || readWord(cmd+48)==0x800u)) {
         for (unsigned i=8;i<28;i+=4) if (readWord(cmd+i)) return false;
         for (unsigned i=52;i<68;i+=4) if (readWord(cmd+i)) return false;
-        plan.isNoOp=true;
+        if (!append) plan.isNoOp=true;
         return true;
     }
     // Check for verified pure MTLLoadActionClear render pass or 0x30001 3D full-surface/sub-rect copy.
     if (end==176 && readWord(cmd+28)==0x10005)
-        return planRenderClear(entries,groupCount,cmd,end,metaOf,driverOf,plan);
+        return planRenderClear(entries,groupCount,cmd,end,metaOf,driverOf,plan,append);
     if (end==184 && readWord(cmd+28)==0x10003 && readWord(cmd+60)==0x30001)
-        return planBlit3dSurfaceCopy(entries,groupCount,cmd,end,metaOf,driverOf,plan,outFailStep);
+        return planBlit3dSurfaceCopy(entries,groupCount,cmd,end,metaOf,driverOf,plan,outFailStep,append);
     if (totalRes<3) return false;
     auto resolveResource=[&](U32 ref, bool write, bool allowTileY, U32 &outID, ResourceMeta &outMeta) {
         if (!validResRef(entries,groupCount,ref) || ref==0u || ref==8u) return false;
@@ -563,16 +572,17 @@ bool planBlitsSubSegment(const unsigned char *entries, U32 groupCount, U32 total
     // The supported blit path has no inline Gen11 batch outside the blit tokens.
     if (readWord(cmd)!=0x10000 || readWord(cmd+4)!=28) return false;
     if (readWord(cmd+8) || readWord(cmd+12) || readWord(cmd+24)) return false;
-    U32 n=0, pos=28;
+    U32 n=startN, pos=28;
     while (end-pos>=8) {
         auto word=[&](U32 offset) { return readWord(cmd+pos+offset); };
         const U32 token=word(0), size=word(4);
         if (size>end-pos || size<12 || word(8)) return false;
         if (token==0x10001) {
-            if (size!=40 || size!=end-pos || !n || word(12)!=56 || word(16)!=1 ||
+            if (size!=40 || size!=end-pos || n==startN || word(12)!=56 || word(16)!=1 ||
                 (word(20) && word(20)!=0x800u) || word(24) || word(28) || word(32) ||
                 (word(36) && word(36)!=0x10000u)) return false;
             plan.count=n;
+            plan.isNoOp=false;
             return true;
         }
         if (n==BlitPlan::Limit) return false;
@@ -719,15 +729,33 @@ bool planBlitsEx(const void *list, U64 listBytes, const void *commands,
         plan.isNoOp=true;
         return true;
     }
-    if (segBytes<40 || seq<2 || (seq&1) || readWord(header+4) || nSub!=1 ||
-        readWord(header+16)!=seq+1 || readWord(header+20)) return false;
-    const U32 cmdStart=readWord(header+24), cmdEnd=readWord(header+28);
-    const U32 totalRes=readWord(header+32), groupCount=readWord(header+36);
-    if (cmdStart>cmdEnd || cmdEnd>commandBytes || (cmdStart%4) || (cmdEnd%4) ||
-        !groupCount || groupCount>MaxResources || totalRes<groupCount || totalRes>groupCount*6u ||
-        40+groupCount*88>segBytes || outerFlags!=(0x80000000u|(40+groupCount*88))) return false;
-    return planBlitsSubSegment(header+40,groupCount,totalRes,rawCmd+cmdStart,cmdEnd-cmdStart,
-                               metaOf,driverOf,plan);
+    const U32 totalSegBytes=outerFlags & 0x0FFFFFFFu;
+    if (segBytes<40 || seq<2 || (seq&1) || readWord(header+4) || !nSub || nSub>32u ||
+        !(outerFlags>>31) || totalSegBytes<40u || totalSegBytes>segBytes) return false;
+    U32 curSubOff=16u;
+    for (U32 sub=0u; sub<nSub; ++sub) {
+        if (curSubOff+24u>totalSegBytes) { plan.count=0; plan.isNoOp=false; return false; }
+        const unsigned char *sHdr=header+curSubOff;
+        const U32 subSeq=readWord(sHdr+0), subPad=readWord(sHdr+4);
+        const U32 cmdStart=readWord(sHdr+8), cmdEnd=readWord(sHdr+12);
+        const U32 totalRes=readWord(sHdr+16), groupCount=readWord(sHdr+20);
+        const bool seqOk=(sub==0u) ? (subSeq==seq+1u) : (subSeq>seq);
+        const U32 subBytes=24u+groupCount*88u;
+        if (!seqOk || subPad || !groupCount || groupCount>MaxResources ||
+            totalRes<groupCount || totalRes>groupCount*6u ||
+            curSubOff+subBytes>totalSegBytes ||
+            cmdStart>cmdEnd || cmdEnd>commandBytes || (cmdStart%4) || (cmdEnd%4)) {
+            plan.count=0; plan.isNoOp=false; return false;
+        }
+        if (!planBlitsSubSegment(sHdr+24u,groupCount,totalRes,rawCmd+cmdStart,cmdEnd-cmdStart,
+                                 metaOf,driverOf,plan,nullptr,sub>0u)) {
+            plan.count=0; plan.isNoOp=false; return false;
+        }
+        curSubOff+=subBytes;
+    }
+    if (curSubOff!=totalSegBytes) { plan.count=0; plan.isNoOp=false; return false; }
+    plan.isNoOp=(plan.count==0u);
+    return true;
 }
 
 // Backward-compatible overload for buffer-only unit tests.

@@ -1761,12 +1761,12 @@ int main() {
                    ub[0]==f32b(-1.0f) && ub[1]==f32b(1.0f));
             assert(hwElemGrfCount(GenFmtR8Snorm)==1u && unpackHwElement(ev,32,{GenFmtR8Snorm,16u},ub) && ub[0]==f32b(-1.0f));
 
-            // 4 A64 pointers in VS push constants succeed; 5th matched pointer refuses cleanly!
-            for (U32 q=0;q<4u;++q) { writeU32(wConst,q*8u,U32(wA64Va+q*16u)); writeU32(wConst,q*8u+4u,U32(wA64Va>>32)); }
-            assert(planRender(wSub,*pool,*rplan) && rplan->draws[0].vsA64Count==4u);
-            writeU32(wConst,4u*8u,U32(wA64Va+64u)); writeU32(wConst,4u*8u+4u,U32(wA64Va>>32));
-            assert(!planRender(wSub,*pool,*rplan));
-            writeU32(wConst,4u*8u,0u); writeU32(wConst,4u*8u+4u,0u);
+            // 8 A64 pointers in VS push constants succeed; 9th matched pointer refuses cleanly with rejectReason=30!
+            for (U32 q=0;q<8u;++q) { writeU32(wConst,q*8u,U32(wA64Va+q*16u)); writeU32(wConst,q*8u+4u,U32(wA64Va>>32)); }
+            assert(planRender(wSub,*pool,*rplan) && rplan->draws[0].vsA64Count==8u);
+            writeU32(wConst,8u*8u,U32(wA64Va+128u)); writeU32(wConst,8u*8u+4u,U32(wA64Va>>32));
+            assert(!planRender(wSub,*pool,*rplan) && rplan->rejectReason==30u);
+            for (U32 q=4u;q<9u;++q) { writeU32(wConst,q*8u,0u); writeU32(wConst,q*8u+4u,0u); }
 
             // Empty scissor rect on rSub (minX=20 > maxX=10) skips draw while preserving pending clear (clearOnly=true)!
             writeU32(rDyn,0xA0+4,(68u<<16)|10u);
@@ -2246,6 +2246,210 @@ int main() {
                 writeU32(ps2,28,pcp);
                 assert(!planRender(pSub,*pool,*rplan) && rplan->rejectReason==3u &&
                        rplan->rejectDetail==((16u<<16)|0x0099u));
+
+                // Wave 49: (a) Multi-subsegment planBlitsEx (nSub=3: fill + empty sync + linear copy),
+                // (b) Empty 0-dispatch compute encoder (mediaanalysisd R#3, totalRes=2, 56B 0x40000+0x40001),
+                // (c) Multi-subsegment compute (mediaanalysisd R#4, nSub=3: 2x 0x40000 with explicit batchBaseBytes
+                //     + flag bit 0 + extended 44B 0x40001 + trailing 0x10000 empty sync & order-refusal negative control),
+                // (d) Render 0x10000+16 batchBaseBytes skipping a dead gap + MI_SEMAPHORE_WAIT (0x1C w/ token bits) +
+                //     MI_MATH (0x1A) + dirty high-16 count in 0x10009 + non-zero rejectReason (27/28/31)!
+                {
+                    // (a) Multi-subsegment Blit (nSub=3): sub[0]=0x30002 fill, sub[1]=68B sync, sub[2]=0x30003 copy
+                    const U32 mbA=addBuf(4096,false,true,false,0,0,0,0,0);
+                    const U32 mbB=addBuf(4096,false,true,false,0,0,0,0,0);
+                    const U32 mbSegID=addList(4096), mbCmdID=addList(4096);
+                    auto *mbs=pool->lists[mbSegID-1].buf.data(), *mbc=pool->lists[mbCmdID-1].buf.data();
+                    U32 mbcp=0;
+                    auto mbtok=[&](std::initializer_list<U32> ws2) { for (U32 v : ws2) { writeU32(mbc,mbcp,v); mbcp+=4; } };
+                    const U32 c0S=mbcp;
+                    mbtok({0x10000u,28u, 0,0,0,0,0});
+                    mbtok({0x30002u,48u, 0, 2*8, 0x11223344u, 16384u, 0u, 4u, 0,0, 16u, 1u});
+                    mbtok({0x10001u,40u, 0, 56u, 1u, 0,0,0,0,0});
+                    const U32 c0E=mbcp, c1S=mbcp;
+                    mbtok({0x10000u,28u, 0,0,0,0,0});
+                    mbtok({0x10001u,40u, 0, 56u, 1u, 0,0,0,0,0});
+                    const U32 c1E=mbcp, c2S=mbcp;
+                    mbtok({0x10000u,28u, 0,0,0,0,0});
+                    mbtok({0x30003u,112u, 0, 0,0,0,0,0, 2*8, 3*8, 0, 64, 2, 64, 0, 64, 2, 64,
+                           GenFmtR8Uint, (1u<<16), 0, 0,0,0,0,0, 64, 1});
+                    mbtok({0x10001u,40u, 0, 56u, 1u, 0,0,0,0,0});
+                    const U32 c2E=mbcp;
+                    const U32 s0B=24+3*88, s1B=24+2*88, s2B=24+4*88;
+                    const U32 totB=16+s0B+s1B+s2B;
+                    writeU32(mbs,0,2u); writeU32(mbs,8,3u); writeU32(mbs,12,0x80000000u|totB);
+                    // sub[0]: batch, uni, mbA
+                    writeU32(mbs,16,3u); writeU32(mbs,24,c0S); writeU32(mbs,28,c0E); writeU32(mbs,32,3u); writeU32(mbs,36,3u);
+                    writeU32(mbs,40+0*88,ciBatchID); writeU32(mbs,40+1*88,ciUniID);
+                    writeU32(mbs,40+2*88,mbA); writeU32(mbs,40+2*88+24,4096u); writeU32(mbs,40+2*88+72,0x15u);
+                    // sub[1]: batch, uni (empty sync)
+                    U32 o1=16+s0B;
+                    writeU32(mbs,o1,4u); writeU32(mbs,o1+8,c1S); writeU32(mbs,o1+12,c1E); writeU32(mbs,o1+16,2u); writeU32(mbs,o1+20,2u);
+                    writeU32(mbs,o1+24+0*88,ciBatchID); writeU32(mbs,o1+24+1*88,ciUniID);
+                    // sub[2]: batch, uni, mbA, mbB
+                    U32 o2=o1+s1B;
+                    writeU32(mbs,o2,5u); writeU32(mbs,o2+8,c2S); writeU32(mbs,o2+12,c2E); writeU32(mbs,o2+16,4u); writeU32(mbs,o2+20,4u);
+                    writeU32(mbs,o2+24+0*88,ciBatchID); writeU32(mbs,o2+24+1*88,ciUniID);
+                    writeU32(mbs,o2+24+2*88,mbA); writeU32(mbs,o2+24+2*88+24,4096u); writeU32(mbs,o2+24+2*88+72,0x14u);
+                    writeU32(mbs,o2+24+3*88,mbB); writeU32(mbs,o2+24+3*88+24,4096u); writeU32(mbs,o2+24+3*88+72,0x15u);
+                    BlitPlan mbPlan={};
+                    assert(planBlitsEx(mbs,totB,mbc,mbcp,
+                                       [&](U32 id){ return pool->metaOf(id); },
+                                       [&](U32 id, U32 &len){ return pool->driverBytesOf(id,len); },
+                                       mbPlan));
+                    assert(!mbPlan.isNoOp && mbPlan.count==2u &&
+                           mbPlan.ops[0].dst.id==mbA && mbPlan.ops[0].fill==0x11223344u &&
+                           mbPlan.ops[1].src.id==mbA && mbPlan.ops[1].dst.id==mbB && mbPlan.ops[1].length==64u);
+                    // Negative control: corrupt sub[2] token -> planBlitsEx refuses & resets count to 0!
+                    writeU32(mbc,c2S,0x99999u);
+                    assert(!planBlitsEx(mbs,totB,mbc,mbcp,
+                                        [&](U32 id){ return pool->metaOf(id); },
+                                        [&](U32 id, U32 &len){ return pool->driverBytesOf(id,len); },
+                                        mbPlan) && mbPlan.count==0u);
+
+                    // (b) Empty 0-dispatch compute encoder (mediaanalysisd R#3: totalRes=2, groupCount=2, 56B)
+                    auto *w49c=new ComputePlan();
+                    const U32 ecSegID=addList(4096), ecCmdID=addList(4096);
+                    auto *ecs=pool->lists[ecSegID-1].buf.data(), *ecc=pool->lists[ecCmdID-1].buf.data();
+                    const U32 ecSubB=24+2*88;
+                    writeU32(ecs,0,2u); writeU32(ecs,8,1u); writeU32(ecs,12,0x80000000u|(16u+ecSubB));
+                    writeU32(ecs,16,3u); writeU32(ecs,24,0u); writeU32(ecs,28,56u); writeU32(ecs,32,2u); writeU32(ecs,36,2u);
+                    writeU32(ecs,40+0*88,ciBatchID); writeU32(ecs,40+1*88,ciUniID);
+                    writeU32(ecc,0,0x40000u); writeU32(ecc,4,28u); writeU32(ecc,24,1u); // flag bit 0 allowed
+                    writeU32(ecc,28,0x40001u); writeU32(ecc,32,28u); writeU32(ecc,40,0u);
+                    Submission ecSub={0,1,ecCmdID,ecSegID,81,82};
+                    assert(planCompute(ecSub,*pool,*w49c,0u) && w49c->valid && w49c->isNoOp && w49c->totalWalkers==0u);
+                    assert(!planCompute(ecSub,*pool,*w49c,1u)); // walkerIndex 1 out of range on empty compute
+                    // Extended 44-byte 0x40001 end token also accepted cleanly!
+                    writeU32(ecc,32,44u); writeU32(ecs,28,72u);
+                    assert(planCompute(ecSub,*pool,*w49c,0u) && w49c->valid && w49c->isNoOp);
+
+                    // (c) Multi-subsegment compute (mediaanalysisd R#4: nSub=3: 2x 0x40000 + trailing 0x10000 sync)
+                    // sub[0] runs at batchBaseBytes=0 (gx=4, gy=16), sub[1] runs at explicit batchBaseBytes=256 (gx=12, gy=6)
+                    // with extended 44B 0x40001 and flag bit 0!
+                    const U32 mcBatchID=addBuf(4096,true,false,false,0,0,0,0,0);
+                    auto *mcB=pool->buffers[mcBatchID-1].map.buf.data()+Page;
+                    std::memcpy(mcB,ciBatch,160u); // sub[0] walker at offset 0
+                    std::memcpy(mcB+256u,ciBatch,160u); // sub[1] walker at explicit batchBaseBytes=256!
+                    writeU32(mcB,256u+24u+28u,12u); // sub[1] gx=12
+                    writeU32(mcB,256u+24u+40u,6u);  // sub[1] gy=6
+                    const U32 mcSegID=addList(4096), mcCmdID=addList(4096);
+                    auto *mcs=pool->lists[mcSegID-1].buf.data(), *mcc=pool->lists[mcCmdID-1].buf.data();
+                    U32 mccp=0;
+                    auto mctok=[&](std::initializer_list<U32> ws2) { for (U32 v : ws2) { writeU32(mcc,mccp,v); mccp+=4; } };
+                    const U32 mc0S=mccp;
+                    mctok({0x40000u,28u, 0,0,0,0,0});
+                    mctok({0x40002u,36u, 0, 2*8, 3*8, 4*8, 0,0,0});
+                    mctok({0x40004u,56u, 0,0, 1u, 0,0,0, 7*8, 0,0, (4u<<16)|6u, 0,0});
+                    mctok({0x40001u,28u, 0, 40u, 1u, 0,0});
+                    const U32 mc0E=mccp, mc1S=mccp;
+                    mctok({0x40000u,28u, 0, 0, 256u, 0, 1u}); // explicit batchBaseBytes=256 + flag bit 0!
+                    mctok({0x40002u,36u, 0, 2*8, 3*8, 4*8, 0,0,0});
+                    mctok({0x40004u,56u, 0,0, 1u, 0,0,0, 7*8, 0,0, (4u<<16)|6u, 0,0});
+                    mctok({0x40001u,44u, 0, 40u, 1u, 0,0, 0,0,0,0}); // extended 44B 0x40001!
+                    const U32 mc1E=mccp, mc2S=mccp;
+                    mctok({0x10000u,28u, 0,0,0,0,0});
+                    mctok({0x10001u,40u, 0, 56u, 1u, 0,0,0,0,0});
+                    const U32 mc2E=mccp;
+                    const U32 mcS0=24+8*88, mcS1=24+8*88, mcS2=24+2*88;
+                    const U32 mcTot=16+mcS0+mcS1+mcS2;
+                    writeU32(mcs,0,2u); writeU32(mcs,8,3u); writeU32(mcs,12,0x80000000u|mcTot);
+                    const U32 mcSlots[8]={mcBatchID,ciUniID,ciDynID,ciSurfID,ciInstID,mcBatchID,ciUniID,ciTexID};
+                    const U32 mcAcc[8]  ={0x26,0x6,0x6,0x6,0x6,0x6,0x6,0x7};
+                    auto writeMcSub=[&](U32 off, U32 sseq, U32 cs, U32 ce) {
+                        writeU32(mcs,off,sseq); writeU32(mcs,off+8,cs); writeU32(mcs,off+12,ce);
+                        writeU32(mcs,off+16,8u); writeU32(mcs,off+20,8u);
+                        for (U32 k=0;k<8u;++k) { writeU32(mcs,off+24+k*88,mcSlots[k]); writeU32(mcs,off+24+k*88+72,mcAcc[k]); }
+                    };
+                    writeMcSub(16u,3u,mc0S,mc0E);
+                    writeMcSub(16u+mcS0,4u,mc1S,mc1E);
+                    writeU32(mcs,16u+mcS0+mcS1,5u); writeU32(mcs,16u+mcS0+mcS1+8,mc2S); writeU32(mcs,16u+mcS0+mcS1+12,mc2E);
+                    writeU32(mcs,16u+mcS0+mcS1+16,2u); writeU32(mcs,16u+mcS0+mcS1+20,2u);
+                    writeU32(mcs,16u+mcS0+mcS1+24,mcBatchID); writeU32(mcs,16u+mcS0+mcS1+24+88,ciUniID);
+                    Submission mcSub={0,1,mcCmdID,mcSegID,83,84};
+                    assert(planCompute(mcSub,*pool,*w49c,0u) && w49c->valid && !w49c->isNoOp &&
+                           w49c->totalWalkers==2u && w49c->groupCountX==4u && w49c->groupCountY==16u);
+                    assert(planCompute(mcSub,*pool,*w49c,1u) && w49c->valid && !w49c->isNoOp &&
+                           w49c->totalWalkers==2u && w49c->groupCountX==12u && w49c->groupCountY==6u);
+                    assert(!planCompute(mcSub,*pool,*w49c,2u));
+                    // Negative control: non-empty 0x10000 blit BEFORE a 0x40000 compute sub-segment must refuse (no reordering)!
+                    const U32 ordSegID=addList(4096), ordCmdID=addList(4096);
+                    auto *os=pool->lists[ordSegID-1].buf.data(), *oc=pool->lists[ordCmdID-1].buf.data();
+                    U32 ocp=0;
+                    auto octok=[&](std::initializer_list<U32> ws2) { for (U32 v : ws2) { writeU32(oc,ocp,v); ocp+=4; } };
+                    const U32 o0S=ocp;
+                    octok({0x40000u,28u, 0,0,0,0,0}); octok({0x40001u,28u, 0,0,0,0,0});
+                    const U32 o0E=ocp, o1S=ocp;
+                    octok({0x10000u,28u, 0,0,0,0,0});
+                    octok({0x30002u,48u, 0, 2*8, 0x55667788u, 16384u, 0u, 4u, 0,0, 16u, 1u});
+                    octok({0x10001u,40u, 0, 56u, 1u, 0,0,0,0,0});
+                    const U32 o1E=ocp, o2S=ocp;
+                    octok({0x40000u,28u, 0,0,0,0,0}); octok({0x40001u,28u, 0,0,0,0,0});
+                    const U32 o2E=ocp;
+                    const U32 os0B=24+2*88, os1B=24+3*88, os2B=24+2*88;
+                    writeU32(os,0,2u); writeU32(os,8,3u); writeU32(os,12,0x80000000u|(16u+os0B+os1B+os2B));
+                    writeU32(os,16,3u); writeU32(os,24,o0S); writeU32(os,28,o0E); writeU32(os,32,2u); writeU32(os,36,2u);
+                    writeU32(os,40,mcBatchID); writeU32(os,40+88,ciUniID);
+                    U32 oo1=16+os0B;
+                    writeU32(os,oo1,4u); writeU32(os,oo1+8,o1S); writeU32(os,oo1+12,o1E); writeU32(os,oo1+16,3u); writeU32(os,oo1+20,3u);
+                    writeU32(os,oo1+24,mcBatchID); writeU32(os,oo1+24+88,ciUniID);
+                    writeU32(os,oo1+24+176,mbA); writeU32(os,oo1+24+176+24,4096u); writeU32(os,oo1+24+176+72,0x15u);
+                    U32 oo2=oo1+os1B;
+                    writeU32(os,oo2,5u); writeU32(os,oo2+8,o2S); writeU32(os,oo2+12,o2E); writeU32(os,oo2+16,2u); writeU32(os,oo2+20,2u);
+                    writeU32(os,oo2+24,mcBatchID); writeU32(os,oo2+24+88,ciUniID);
+                    Submission ordSub={0,1,ordCmdID,ordSegID,85,86};
+                    assert(!planCompute(ordSub,*pool,*w49c,0u) && w49c->rejectReason==1u && w49c->rejectDetail==0x31002u);
+                    delete w49c;
+
+                    // (d) Render: explicit 0x10000+16 batchBaseBytes skipping a dead gap + MI_SEMAPHORE_WAIT (0x1C w/ token bits) +
+                    //     MI_MATH (0x1A) + dirty high-16 count in 0x10009 + non-zero rejectReason (27/28/31)!
+                    const U32 gapBatchID=addBuf(4096,true,false,false,0,0,0,0,0);
+                    auto *gb=pool->buffers[gapBatchID-1].map.buf.data()+Page;
+                    // Fill dead gap [0..511] with 0xDEADBEEF so ignoring batchBaseBytes=512 would crash/fail!
+                    for (U32 off=0;off<512u;off+=4u) writeU32(gb,off,0xDEADBEEFu);
+                    U32 gbo=512u;
+                    auto gemit=[&](std::initializer_list<U32> ws2) { for (U32 v : ws2) { writeU32(gb,gbo,v); gbo+=4; } };
+                    // MI_SEMAPHORE_WAIT (miOp=0x1C, token=0x0A in bits 9:5 -> 0x140, len=2 -> 4 dwords total!)
+                    gemit({(0x1Cu<<23)|(0x0Au<<5)|2u, 0xDEADBEEFu, 0x10000000u, 0u});
+                    // MI_MATH (miOp=0x1A, len=1 -> 3 dwords total!)
+                    gemit({(0x1Au<<23)|1u, 0xDEADBEEFu, 0xDEADBEEFu});
+                    gemit({0x78260000u, 0x200u});
+                    gemit({0x782a0000u, 0x300u});
+                    gemit({0x781f0004u, (1u<<22), 0u, 0u, 0u, 0u});
+                    gemit({0x78100007u, 0x00u, 0u, 0u, 0u, 0u, 0u, 1u, 0u});
+                    gemit({0x7820000au, 0x40u, 0u, 0u, 0u, 0u, 1u, (4u<<16), 0u, 0u, 0u, 0u});
+                    gemit({0x784b0000u, 4u});
+                    gemit({0x7b000008u, 0u, 3u, 0u, 1u, 0u, 0u, 0u, 0u, 0u});
+                    gemit({0x05000000u});
+                    const U32 gbLenDw=(gbo-512u)/4u;
+                    const U32 gSegID=addList(4096), gCmdID=addList(4096);
+                    auto *gs=pool->lists[gSegID-1].buf.data(), *gc=pool->lists[gCmdID-1].buf.data();
+                    const U32 gRes[7]={gapBatchID,wConstID,rInstID,rDynID,rSurfID,rRtID,rTexID};
+                    const U32 gSubB=24+7*88;
+                    writeU32(gs,0,2u); writeU32(gs,8,1u); writeU32(gs,12,0x80000000u|(16u+gSubB));
+                    writeU32(gs,16,3u); writeU32(gs,24,0u); writeU32(gs,32,7u); writeU32(gs,36,7u);
+                    for (U32 k=0;k<7u;++k) {
+                        writeU32(gs,40+k*88,gRes[k]);
+                        writeU32(gs,40+k*88+24,pool->buffers[gRes[k]-1].length);
+                        writeU32(gs,40+k*88+72,(k==5) ? 0x03u : 0x01u);
+                    }
+                    U32 gcp=0;
+                    auto gtok=[&](std::initializer_list<U32> ws2) { for (U32 v : ws2) { writeU32(gc,gcp,v); gcp+=4; } };
+                    gtok({0x10000u,28u, 0,0,512u,0,1u}); // explicit batchBaseBytes=512 + flag bit 0!
+                    gtok({0x10003u,32u, 0, 2*8, 3*8, 4*8, 0, 0});
+                    gtok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0,0,0});
+                    // 0x10009 with dirty upper 16 bits in count (0x4c000001)
+                    gtok({0x10009u,48u, 0, 0, 0x4c000001u, 0,0,0, 6*8, 0x30040u, 0,0});
+                    gtok({0x10001u,40u, gbLenDw, gbLenDw, 1,0,0,0,0,0});
+                    writeU32(gs,28,gcp);
+                    Submission gSub={0,1,gCmdID,gSegID,87,88};
+                    assert(planRender(gSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u &&
+                           rplan->draws[0].psTexID==rTexID && rplan->draws[0].psTexBti==2u);
+                    // Negative controls: rejectReason must be non-zero (never rr=0/0)!
+                    writeU32(gc,16,4080u); // batchBaseBytes + batchLenDw*4 > 4096 -> rejectReason=27!
+                    assert(!planRender(gSub,*pool,*rplan) && rplan->rejectReason==27u);
+                    writeU32(gc,16,0u); // lands on 0xDEADBEEF (type=6) -> rejectReason=28!
+                    assert(!planRender(gSub,*pool,*rplan) && rplan->rejectReason==28u);
+                }
             }
         }
         delete rplan;

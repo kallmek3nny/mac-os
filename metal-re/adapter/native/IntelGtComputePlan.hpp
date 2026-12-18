@@ -70,6 +70,7 @@ struct ComputePlan {
     U32  totalWalkers;
     bool hasPostBlit;
     BlitPlan postBlit;
+    bool isNoOp;
     bool valid;
 };
 
@@ -115,6 +116,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     out.totalWalkers = 0u;
     out.hasPostBlit = false;
     out.postBlit = {};
+    out.isNoOp = false;
     auto cfail = [&](U32 reason, U32 detail = 0u) -> bool {
         out.rejectReason = reason;
         out.rejectDetail = detail;
@@ -124,7 +126,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
         return cfail(1u, s.count);
     const auto *listReg = pool.list(s.segments);
     const auto *cmdReg  = pool.list(s.commands);
-    if (!listReg || !cmdReg || listReg->bytes < 40 || cmdReg->bytes < 92) return cfail(1u, 1u);
+    if (!listReg || !cmdReg || listReg->bytes < 40 || cmdReg->bytes < 56) return cfail(1u, 1u);
     U32 segOff = 0u;
     if (listReg->bytes >= 64u && readWord(listReg->cpu + 12) == 0x40000001u) segOff = 24u;
     const unsigned char *header = listReg->cpu + segOff;
@@ -134,133 +136,223 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     const U32 nSub = readWord(header + 8);
     const U32 outerFlags = readWord(header + 12);
     const U32 totalSegBytes = outerFlags & 0x0FFFFFFFu;
-    const U32 cmdStart = readWord(header + 24), cmdEnd = readWord(header + 28);
-    const U32 totalRes = readWord(header + 32), groupCount = readWord(header + 36);
-    const U32 sub0Bytes = 24u + groupCount * 88u;
-    if (seq < 2 || readWord(header + 4) || (nSub != 1u && nSub != 2u) ||
-        !(outerFlags >> 31) || totalSegBytes < 40u || totalSegBytes > segBytes ||
-        readWord(header + 16) != seq + 1u || readWord(header + 20) ||
-        cmdStart > cmdEnd || cmdEnd > cmdReg->bytes || (cmdStart % 4) || (cmdEnd % 4) ||
-        !groupCount || groupCount > MaxResources || totalRes < 4u ||
-        totalRes < groupCount || totalRes > groupCount * 6u || 16u + sub0Bytes > totalSegBytes)
-        return cfail(1u, (totalRes << 16) | (groupCount & 0xFFFFu));
-    if (nSub == 1u && 16u + sub0Bytes != totalSegBytes) return cfail(1u, 3u);
-    // If CoreImage / WindowServer appends a trailing 0x10000 sub-segment (sub[1]: empty 68B sync,
-    // 184B 0x30001 3D surface copy, 176B clear, or 0x30002/0x30003 blit), validate it strictly!
-    if (nSub == 2u) {
-        const U32 sub1Off = 16u + sub0Bytes;
-        if (sub1Off + 24u > totalSegBytes) return cfail(1u, 0x20001u);
-        const unsigned char *s1 = header + sub1Off;
-        const U32 s1Start = readWord(s1 + 8), s1End = readWord(s1 + 12);
-        const U32 s1Total = readWord(s1 + 16), s1Grp = readWord(s1 + 20);
-        if (readWord(s1) != seq + 2u || readWord(s1 + 4) || !s1Grp || s1Total < s1Grp || s1Total > s1Grp * 6u ||
-            sub1Off + 24u + s1Grp * 88u != totalSegBytes ||
-            s1Start > s1End || s1End > cmdReg->bytes || (s1Start % 4) || (s1End % 4))
-            return cfail(1u, 0x20002u);
-        const U32 s1Len = s1End - s1Start;
-        const unsigned char *c1 = cmdReg->cpu + s1Start;
-        if (s1Len == 68u) {
-            if (readWord(c1) != 0x10000u || readWord(c1 + 4) != 28u ||
-                readWord(c1 + 28) != 0x10001u || readWord(c1 + 32) != 40u)
-                return cfail(1u, 0x20003u);
-        } else if (s1Len >= 68u && readWord(c1) == 0x10000u) {
-            U32 bStep = 0u;
-            if (!planBlitsSubSegment(s1 + 24u, s1Grp, s1Total, c1, s1Len,
-                                     [&](U32 id) { return pool.metaOf(id); },
-                                     [&](U32 id, U32 &len) { return pool.driverBytesOf(id, len); },
-                                     out.postBlit, &bStep)) {
-                const U32 tok3 = (s1Len >= 64u) ? (readWord(c1 + 60) & 0xFFu) : 0u;
-                return cfail(1u, 0x200000u | ((bStep & 0xFFu) << 12) | (tok3 << 8) | (s1Len & 0xFFu));
+    if (seq < 2 || readWord(header + 4) || !nSub || nSub > 16u ||
+        !(outerFlags >> 31) || totalSegBytes < 40u || totalSegBytes > segBytes)
+        return cfail(1u, nSub);
+
+    // Pass 1: Validate all sub-segments (1..16): 0x40000 compute encoders (active or empty 56B no-op)
+    // plus optional trailing 0x10000 sync/blit sub-segments, collecting up to 32 total walkers.
+    struct WalkerRec {
+        U32 subOff;
+        U32 batchStartDw;
+        U32 iddOff;
+        U32 walkerOff;
+        U32 prevWalkerDwInSub;
+        unsigned short walkerIdxInSub;
+        unsigned short walkersInSub;
+    };
+    WalkerRec walkers[32] = {};
+    U32 walkerCount = 0u;
+    U32 curSubOff = 16u;
+    U32 prevBatchID = 0u, prevBatchCursorDw = 0u;
+    bool sawComputeSub = false, sawNonEmptyPostBlit = false;
+
+    for (U32 sub = 0u; sub < nSub; ++sub) {
+        if (curSubOff + 24u > totalSegBytes) return cfail(1u, 0x20001u);
+        const unsigned char *sHdr = header + curSubOff;
+        const U32 subSeq = readWord(sHdr + 0u), subPad = readWord(sHdr + 4u);
+        const U32 cmdStart = readWord(sHdr + 8u), cmdEnd = readWord(sHdr + 12u);
+        const U32 totalRes = readWord(sHdr + 16u), groupCount = readWord(sHdr + 20u);
+        const U32 subBytes = 24u + groupCount * 88u;
+        const bool seqOk = (sub == 0u) ? (subSeq == seq + 1u) : (subSeq > seq);
+        if (!seqOk || subPad || !groupCount || groupCount > MaxResources ||
+            totalRes < groupCount || totalRes > groupCount * 6u ||
+            curSubOff + subBytes > totalSegBytes ||
+            cmdStart > cmdEnd || cmdEnd > cmdReg->bytes || (cmdStart % 4) || (cmdEnd % 4))
+            return cfail(1u, (sub == 0u) ? ((totalRes << 16) | (groupCount & 0xFFFFu)) : 0x20002u);
+
+        const U32 cmdLen = cmdEnd - cmdStart;
+        const unsigned char *cmd = cmdReg->cpu + cmdStart;
+        const unsigned char *entries = sHdr + 24u;
+        if (cmdLen < 4u) return cfail(2u, cmdLen);
+        const U32 firstTok = readWord(cmd);
+
+        if (firstTok == 0x40000u) {
+            if (sawNonEmptyPostBlit) return cfail(1u, 0x31000u | sub);
+            if (cmdLen < 56u || readWord(cmd + 4u) != 28u) return cfail(2u, cmdLen);
+            if (readWord(cmd + 8u)) return cfail(2u, 0x40008u);
+            const U32 batchRef = readWord(cmd + 12u);
+            if (batchRef && !validResRef(entries, groupCount, batchRef)) return cfail(2u, 0x4000cu);
+            const U32 batchBaseBytes = readWord(cmd + 16u);
+            if (batchBaseBytes & 3u) return cfail(2u, 0x40010u);
+            if (readWord(cmd + 24u) & ~1u) return cfail(2u, 0x40018u);
+
+            U32 dynRef = ~0u, instRef = ~0u, surfRef = ~0u, batchEndDw = 0u;
+            bool sawEnd = false;
+            for (U32 pos = 28u; pos + 8u <= cmdLen; ) {
+                const U32 tok = readWord(cmd + pos), sz = readWord(cmd + pos + 4u);
+                if (sz < 12u || pos + sz > cmdLen || (sz % 4)) return cfail(2u, sz);
+                if (tok == 0x40002u && sz == 36u) {
+                    dynRef  = readWord(cmd + pos + 12u);
+                    surfRef = readWord(cmd + pos + 16u);
+                    instRef = readWord(cmd + pos + 20u);
+                } else if (tok == 0x40004u && sz >= 56u) {
+                    const U32 cnt = readWord(cmd + pos + 16u) & 0xFFFFu;
+                    const U32 stride = (cnt && 24u + cnt * 32u == sz) ? 32u :
+                                       ((cnt && 32u + cnt * 24u == sz) ? 24u : 0u);
+                    if (!cnt || !stride) return cfail(2u, 0x40004u | (cnt << 16));
+                    for (U32 k = 0u; k < cnt; ++k) {
+                        const U32 eOff = pos + 32u + k * stride;
+                        if (eOff + 16u > pos + sz) return cfail(2u, 0x40005u);
+                        if (!validResRef(entries, groupCount, readWord(cmd + eOff))) return cfail(2u, 0x40006u);
+                    }
+                } else if (tok == 0x40001u && sz >= 28u && sz <= 128u) {
+                    if (pos + sz != cmdLen) return cfail(2u, tok);
+                    batchEndDw = readWord(cmd + pos + 12u);
+                    sawEnd = true;
+                } else {
+                    return cfail(2u, (tok & 0xFFFFu) | ((sz & 0xFFFFu) << 16));
+                }
+                pos += sz;
             }
-            out.hasPostBlit = (!out.postBlit.isNoOp && out.postBlit.count > 0u);
+            if (!sawEnd) return cfail(3u, 0u);
+            sawComputeSub = true;
+            // Empty 0-dispatch compute encoder (0x40000(28) + 0x40001(28..128) with no 0x40002):
+            // valid no-op (e.g. mediaanalysisd R#3 totalRes=2/groupCount=2).
+            if (dynRef == ~0u && instRef == ~0u) {
+                curSubOff += subBytes;
+                continue;
+            }
+            if (totalRes < 4u || cmdLen < 92u)
+                return cfail(1u, (totalRes << 16) | (groupCount & 0xFFFFu));
+            if (!validResRef(entries, groupCount, dynRef) || !validResRef(entries, groupCount, instRef) ||
+                (surfRef != ~0u && !validResRef(entries, groupCount, surfRef)) || !batchEndDw)
+                return cfail(3u, 1u | ((dynRef != ~0u) ? 2u : 0u) | ((instRef != ~0u) ? 4u : 0u));
+
+            const U32 batchID = resRefID(entries, batchRef);
+            U32 batchStartDw = 0u;
+            if (batchBaseBytes) batchStartDw = batchBaseBytes / 4u;
+            else if (batchID == prevBatchID) batchStartDw = prevBatchCursorDw;
+            U32 batchBytes = 0u;
+            const unsigned char *batchRaw = pool.driverBytesOf(batchID, batchBytes);
+            if (!batchRaw || U64(batchStartDw + batchEndDw) * 4u > batchBytes)
+                return cfail(3u, 0x10000u | (batchEndDw & 0xFFFFu));
+            const unsigned char *batch = batchRaw + U64(batchStartDw) * 4u;
+
+            U32 curIddOff = 0u, subFirstWalker = walkerCount, subWalkers = 0u, prevWalkerDwInSub = 0u;
+            bool hasIdd = false;
+            for (U32 off = 0u; off + 16u <= batchEndDw * 4u; off += 4u) {
+                const U32 w = readWord(batch + off);
+                if ((w & 0xFFFF0000u) == 0x70020000u) {
+                    curIddOff = readWord(batch + off + 12u);
+                    hasIdd = true;
+                } else if (w == 0x7105000du && off + 60u <= batchEndDw * 4u) {
+                    if (hasIdd) {
+                        if (walkerCount < 32u) {
+                            walkers[walkerCount] = {curSubOff, batchStartDw, curIddOff, off,
+                                                    prevWalkerDwInSub, static_cast<unsigned short>(subWalkers), 0u};
+                        }
+                        prevWalkerDwInSub = off / 4u;
+                        ++subWalkers;
+                        ++walkerCount;
+                    }
+                }
+            }
+            if (!hasIdd || !subWalkers) return cfail(3u, (subWalkers << 16) | (hasIdd ? 1u : 0u));
+            for (U32 wi = subFirstWalker; wi < walkerCount && wi < 32u; ++wi)
+                walkers[wi].walkersInSub = static_cast<unsigned short>(subWalkers);
+            prevBatchID = batchID;
+            prevBatchCursorDw = batchStartDw + batchEndDw;
+        } else if (firstTok == 0x10000u && sub > 0u) {
+            if (cmdLen == 68u) {
+                if (readWord(cmd + 4u) != 28u || readWord(cmd + 28u) != 0x10001u || readWord(cmd + 32u) != 40u)
+                    return cfail(1u, 0x20003u);
+            } else if (cmdLen >= 68u) {
+                U32 bStep = 0u;
+                if (!planBlitsSubSegment(entries, groupCount, totalRes, cmd, cmdLen,
+                                         [&](U32 id) { return pool.metaOf(id); },
+                                         [&](U32 id, U32 &len) { return pool.driverBytesOf(id, len); },
+                                         out.postBlit, &bStep, out.hasPostBlit)) {
+                    const U32 tok3 = (cmdLen >= 64u) ? (readWord(cmd + 60u) & 0xFFu) : 0u;
+                    return cfail(1u, 0x200000u | ((bStep & 0xFFu) << 12) | (tok3 << 8) | (cmdLen & 0xFFu));
+                }
+                if (!out.postBlit.isNoOp && out.postBlit.count > 0u) {
+                    out.hasPostBlit = true;
+                    sawNonEmptyPostBlit = true;
+                }
+            } else {
+                return cfail(1u, 0x20003u);
+            }
         } else {
-            const U32 tok1 = (s1Len >= 4u) ? readWord(c1) : 0u;
-            return cfail(1u, 0x30000u | ((tok1 >> 8) & 0xFF00u) | (s1Len & 0xFFu));
+            if (sub == 0u) return cfail(2u, firstTok);
+            return cfail(1u, 0x30000u | ((firstTok >> 8) & 0xFF00u) | (cmdLen & 0xFFu));
         }
+        curSubOff += subBytes;
     }
 
-    const U32 end = cmdEnd - cmdStart;
-    if (end < 92u) return cfail(2u, end);
-    const unsigned char *cmd = cmdReg->cpu + cmdStart;
-    const unsigned char *entries = header + 40u;
-    if (readWord(cmd) != 0x40000u || readWord(cmd + 4) != 28u) return cfail(2u, readWord(cmd));
-    for (U32 i = 8; i < 28; i += 4) if (readWord(cmd + i)) return cfail(2u, 0x40000u | i);
+    if (curSubOff != totalSegBytes || !sawComputeSub) return cfail(1u, 3u);
+    if (!walkerCount) {
+        if (walkerIndex != 0u) return cfail(3u, 0u);
+        out.totalWalkers = 0u;
+        out.isNoOp = true;
+        out.valid = true;
+        return true;
+    }
+    if (walkerCount > 32u || walkerIndex >= walkerCount)
+        return cfail(3u, (walkerCount << 16) | 1u);
 
-    U32 dynRef = ~0u, instRef = ~0u, surfRef = ~0u, batchEndDw = 0u;
-    bool sawEnd = false;
+    // Pass 2: Decode the selected walkerIndex from its owning sub-segment.
+    const WalkerRec &wRec = walkers[walkerIndex];
+    const unsigned char *subHdr = header + wRec.subOff;
+    const U32 cmdStart = readWord(subHdr + 8u), cmdEnd = readWord(subHdr + 12u);
+    const U32 groupCount = readWord(subHdr + 20u);
+    const U32 end = cmdEnd - cmdStart;
+    const unsigned char *cmd = cmdReg->cpu + cmdStart;
+    const unsigned char *entries = subHdr + 24u;
+    const U32 batchRef = readWord(cmd + 12u);
+
+    U32 dynRef = ~0u, instRef = ~0u, surfRef = ~0u;
     struct TexBindTok { U32 batchDw, ref, baseOff, surfOff; };
     TexBindTok texToks[32] = {};
     U32 texTokCount = 0u;
     for (U32 pos = 28u; pos + 8u <= end; ) {
-        const U32 tok = readWord(cmd + pos), sz = readWord(cmd + pos + 4);
-        if (sz < 12u || pos + sz > end || (sz % 4)) return cfail(2u, sz);
+        const U32 tok = readWord(cmd + pos), sz = readWord(cmd + pos + 4u);
         if (tok == 0x40002u && sz == 36u) {
-            dynRef  = readWord(cmd + pos + 12);
-            surfRef = readWord(cmd + pos + 16);
-            instRef = readWord(cmd + pos + 20);
+            dynRef  = readWord(cmd + pos + 12u);
+            surfRef = readWord(cmd + pos + 16u);
+            instRef = readWord(cmd + pos + 20u);
         } else if (tok == 0x40004u && sz >= 56u) {
-            // Bytes +18..+19 are uninitialized padding in 25G342; count is 16-bit at +16.
-            // Entry 0..cnt-1 use a 32-byte stride (total 24 + cnt*32: 56B for 1, 88B for 2).
-            const U32 tokBatchDw = readWord(cmd + pos + 8);
-            const U32 cnt = readWord(cmd + pos + 16) & 0xFFFFu;
-            const U32 stride = (cnt && 24u + cnt * 32u == sz) ? 32u :
-                               ((cnt && 32u + cnt * 24u == sz) ? 24u : 0u);
-            if (!cnt || !stride) return cfail(2u, 0x40004u | (cnt << 16));
+            const U32 tokBatchDw = readWord(cmd + pos + 8u);
+            const U32 cnt = readWord(cmd + pos + 16u) & 0xFFFFu;
+            const U32 stride = (cnt && 24u + cnt * 32u == sz) ? 32u : 24u;
             for (U32 k = 0u; k < cnt; ++k) {
                 const U32 eOff = pos + 32u + k * stride;
-                if (eOff + 16u > pos + sz) return cfail(2u, 0x40005u);
                 const U32 ref     = readWord(cmd + eOff);
                 const U32 tokOff  = readWord(cmd + eOff + 4u);
                 const U32 btiVal  = readWord(cmd + eOff + 12u) >> 16;
-                if (!validResRef(entries, groupCount, ref)) return cfail(2u, 0x40006u);
                 if (texTokCount < 32u) texToks[texTokCount++] = {tokBatchDw, ref, tokOff, btiVal};
             }
-        } else if (tok == 0x40001u && sz == 28u) {
-            if (pos + sz != end) return cfail(2u, tok);
-            batchEndDw = readWord(cmd + pos + 12);
-            sawEnd = true;
-        } else {
-            return cfail(2u, (tok & 0xFFFFu) | ((sz & 0xFFFFu) << 16));
         }
         pos += sz;
     }
-    if (!sawEnd || dynRef == ~0u || instRef == ~0u ||
-        !validResRef(entries, groupCount, dynRef) || !validResRef(entries, groupCount, instRef) ||
-        (surfRef != ~0u && !validResRef(entries, groupCount, surfRef)) || !batchEndDw)
-        return cfail(3u, (sawEnd?1u:0u)|((dynRef!=~0u)?2u:0u)|((instRef!=~0u)?4u:0u));
 
     auto refID  = [&](U32 ref) -> U32 { return resRefID(entries, ref); };
     auto refAcc = [&](U32 ref) -> U32 { return resRefFlags(entries, ref); };
 
     U32 batchBytes = 0, dynBytes = 0, instBytes = 0, surfBytes = 0;
-    const unsigned char *batch = pool.driverBytesOf(refID(0u), batchBytes);
-    const unsigned char *dyn   = pool.driverBytesOf(refID(dynRef), dynBytes);
-    const unsigned char *inst  = pool.driverBytesOf(refID(instRef), instBytes);
-    const unsigned char *surf  = (surfRef != ~0u) ? pool.driverBytesOf(refID(surfRef), surfBytes) : nullptr;
-    if (!batch || !dyn || !inst || U64(batchEndDw + 1) * 4 > batchBytes) return false;
+    const unsigned char *batchRaw = pool.driverBytesOf(refID(batchRef), batchBytes);
+    const unsigned char *dyn      = pool.driverBytesOf(refID(dynRef), dynBytes);
+    const unsigned char *inst     = pool.driverBytesOf(refID(instRef), instBytes);
+    const unsigned char *surf     = (surfRef != ~0u) ? pool.driverBytesOf(refID(surfRef), surfBytes) : nullptr;
+    if (!batchRaw || !dyn || !inst) return cfail(3u, 0x20000u);
+    const unsigned char *batch = batchRaw + U64(wRec.batchStartDw) * 4u;
 
-    // Locate all (MEDIA_INTERFACE_DESCRIPTOR_LOAD, GPGPU_WALKER) pairs (1..16 dispatches per compute encoder).
-    struct WalkerRec { U32 iddOff, walkerOff; };
-    WalkerRec walkers[16] = {};
-    U32 curIddOff = 0, walkerCount = 0;
-    bool hasIdd = false;
-    for (U32 off = 0; off + 16 <= batchEndDw * 4; off += 4) {
-        const U32 w = readWord(batch + off);
-        if ((w & 0xFFFF0000u) == 0x70020000u) {
-            curIddOff = readWord(batch + off + 12);
-            hasIdd = true;
-        } else if (w == 0x7105000du && off + 60 <= batchEndDw * 4) {
-            if (hasIdd && walkerCount < 16u)
-                walkers[walkerCount] = {curIddOff, off};
-            ++walkerCount;
-        }
-    }
-    if (!hasIdd || !walkerCount || walkerCount > 16u || walkerIndex >= walkerCount)
-        return cfail(3u, (walkerCount << 16) | (hasIdd ? 1u : 0u));
-    const U32 iddOff = walkers[walkerIndex].iddOff;
-    const U32 walkerOff = walkers[walkerIndex].walkerOff;
-    const U32 prevWalkerDw = (walkerIndex > 0u) ? (walkers[walkerIndex - 1u].walkerOff / 4u) : 0u;
+    const U32 iddOff = wRec.iddOff;
+    const U32 walkerOff = wRec.walkerOff;
+    const U32 prevWalkerDw = wRec.prevWalkerDwInSub;
     const U32 walkerDw = walkerOff / 4u;
+    const U32 subWalkerIdx = wRec.walkerIdxInSub;
+    const U32 subWalkerCount = wRec.walkersInSub;
     if (iddOff + 32 > dynBytes) return cfail(3u, (walkerCount << 16) | 2u);
     out.totalWalkers = walkerCount;
 
@@ -296,7 +388,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
 
     // Extract Gen11 EU kernel binary from inst[ksp..] up through its EOT instruction
     // (advancing 8 bytes for compacted instructions, 16 bytes for uncompressed).
-    if (ksp >= instBytes || (ksp & 15u)) return false;
+    if (ksp >= instBytes || (ksp & 15u)) return cfail(5u, 0x10000u | (ksp & 0xFFFFu));
     U32 klen = 0;
     bool foundEot = false;
     while (ksp + klen + 8 <= instBytes && klen < ComputePlan::MaxKernelBytes) {
@@ -321,7 +413,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     U32 cRegs = crossThreadRegs ? crossThreadRegs : (curbeReadRegs ? curbeReadRegs : 3u);
     if (cRegs > ComputePlan::MaxCurbeDwords / 8u) cRegs = ComputePlan::MaxCurbeDwords / 8u;
     if (cRegs * 32u > ilen) cRegs = ilen / 32u;
-    if (!cRegs) return false;
+    if (!cRegs) return cfail(5u, 0x20000u | (ilen & 0xFFFFu));
     out.curbeDwords = cRegs * 8u;
     for (U32 i = 0; i < out.curbeDwords; ++i) out.curbe[i] = readWord(dyn + iaddr + i * 4u);
     out.hasLocalPayload = false;
@@ -378,7 +470,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
             const U32 lanes = resGroupLaneCount(entries, g);
             for (U32 lane = 0; lane < lanes; ++lane) {
                 const U32 ref = (g << 3) | lane;
-                if (ref == 0u || ref == dynRef || ref == instRef || (surfRef != ~0u && ref == surfRef)) continue;
+                if (ref == batchRef || ref == dynRef || ref == instRef || (surfRef != ~0u && ref == surfRef)) continue;
                 const U32 rid = refID(ref);
                 const U64 baseVA = pool.vaOf(rid);
                 const bool isUniform = (ref == 8u);
@@ -424,7 +516,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
             const U32 dw = texToks[ti].batchDw;
             if (dw <= walkerDw) {
                 if (!hasPrior || dw > latestDw) { latestDw = dw; hasPrior = true; }
-                if (walkerIndex == 0u || dw > prevWalkerDw) hasWindow = true;
+                if (subWalkerIdx == 0u || dw > prevWalkerDw) hasWindow = true;
             }
         }
         U32 usedBtiMask = 0u;
@@ -447,9 +539,9 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
         };
         for (U32 ti = 0u; ti < texTokCount; ++ti) {
             const U32 dw = texToks[ti].batchDw;
-            if (walkerCount > 1u && hasPrior) {
+            if (subWalkerCount > 1u && hasPrior) {
                 if (hasWindow) {
-                    if (dw > walkerDw || (walkerIndex > 0u && dw <= prevWalkerDw)) continue;
+                    if (dw > walkerDw || (subWalkerIdx > 0u && dw <= prevWalkerDw)) continue;
                 } else if (dw != latestDw) {
                     continue;
                 }
@@ -468,7 +560,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
             // DriverStorage buffer with !tm.transferable, strictly excluding state heaps 0/8/dyn/inst/surf!).
             const bool canDecodeFromSsh = tid && !tm.isIOSurface && !tm.width && !tm.height &&
                 (tm.transferable ||
-                 (ref != 0u && ref != 8u && ref != dynRef && ref != instRef && (surfRef == ~0u || ref != surfRef)));
+                 (ref != batchRef && ref != 8u && ref != dynRef && ref != instRef && (surfRef == ~0u || ref != surfRef)));
             if (canDecodeFromSsh && !tm.transferable) {
                 U32 rawLen = 0u;
                 if (pool.driverBytesOf(tid, rawLen) && rawLen > 0u) {

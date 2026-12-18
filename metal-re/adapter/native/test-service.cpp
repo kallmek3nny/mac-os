@@ -1112,6 +1112,21 @@ void testService(IntelGtNativeTest &test) {
                 assert(capS8.groupCountX==4u && capS8.groupCountY==4u && capS8.threadsPerGroup==4u &&
                        (capS8.flags & IGGT_FULL_COMPUTE_RAW_INDIRECT)!=0u &&
                        (capS8.flags & (IGGT_FULL_COMPUTE_SIMD16 | IGGT_FULL_COMPUTE_SIMD32))==0u);
+
+                // Wave 49: Empty 0-dispatch compute plan (isNoOp=true) succeeds cleanly without touching RCS0,
+                // and executes optional trailing postBlit!
+                const U64 passesBefore=test.properties["NativeComputePasses"];
+                ComputePlan &np=*test.computePlan;
+                std::memset(&np,0,sizeof(np));
+                np.valid=true; np.isNoOp=true;
+                assert(test.executeCompute(pool,true));
+                assert(test.properties["NativeComputePasses"]==passesBefore);
+                np.hasPostBlit=true; np.postBlit.count=1u; np.postBlit.isNoOp=false;
+                Transfer &pbOp=np.postBlit.ops[0];
+                pbOp={}; pbOp.dst={a64Id,0u}; pbOp.fill=0xCAFEBABEu; pbOp.length=pbOp.rowBytes=pbOp.dstPitch=64u; pbOp.rows=1u;
+                assert(test.executeCompute(pool,true));
+                U32 filledWord=0u;
+                assert(pool.readData(a64Id,0u,&filledWord,4u) && filledWord==0xCAFEBABEu);
             }
             delete mrp;
             for (U32 rid : {vb0Id,vb1Id,ibId,hdCompTexId}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }
