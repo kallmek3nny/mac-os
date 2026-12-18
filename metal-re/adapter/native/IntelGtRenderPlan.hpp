@@ -1812,6 +1812,35 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                             }
                         }
                     }
+                    // Capture standalone SAMPLER_STATE[1..3] overrides (e.g. multiple constexpr samplers
+                    // sampling a single texture/atlas via send.smpl sampIdx 1..3) so Stage 4 programs them!
+                    if (dr.psTexID && dyn && psSamplerOff != ~0u) {
+                        for (U32 et = dr.psExtraTexCount; et < 3u; ++et) {
+                            const U32 sOff = psSamplerOff + (1u + et) * 16u;
+                            if (sOff + 16u > dynBytes) break;
+                            const U32 sm0 = readWord(dyn + sOff + 0u);
+                            const U32 sm1 = readWord(dyn + sOff + 4u);
+                            const U32 sm2 = readWord(dyn + sOff + 8u);
+                            const U32 sm3 = readWord(dyn + sOff + 12u);
+                            if ((sm0 & (1u << 31)) != 0u || (!sm0 && !sm1 && !sm2 && !sm3)) continue;
+                            const U32 mag = (sm0 >> 17) & 7u;
+                            const U32 min = (sm0 >> 14) & 7u;
+                            const U32 tcx = (sm3 >> 6) & 7u;
+                            const U32 tcy = (sm3 >> 3) & 7u;
+                            const U32 sFilt = (mag == 0u) ? 0u : 1u;
+                            const U32 minFilt = (min == 0u) ? 0u : 1u;
+                            const U32 sAddr = (tcx == 0u || tcx == 1u || tcx == 2u || tcx == 4u) ? tcx : 2u;
+                            const U32 sAddrV = (tcy == 0u || tcy == 1u || tcy == 2u || tcy == 4u) ? tcy : sAddr;
+                            U32 sFlags = 0x100u; // IGGT_SAMPLER_FLAG_OVERRIDE
+                            if ((sm3 & (1u << 10)) != 0u) sFlags |= 0x01u;
+                            if (minFilt != sFilt) sFlags |= 0x02u | (minFilt ? 0x04u : 0u);
+                            if (sAddrV != sAddr) sFlags |= 0x08u | (sAddrV << 4u);
+                            auto &ex = dr.psExtraTex[et];
+                            ex.samplerFilter   = sFilt;
+                            ex.samplerAddrMode = sAddr;
+                            ex.samplerFlags    = sFlags;
+                        }
+                    }
                     ++out.drawCount;
                 } else {
                     return fail(12u, (vsEn?1u:0u) | (psSimd8?2u:0u) | (psSimd16?4u:0u) |

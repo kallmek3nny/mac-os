@@ -1193,9 +1193,9 @@ static void testGen11Translate() {
             assert(w57Out.find("cmp (4|M4) (ne)f0.1 null:ud")!=std::string::npos);
             assert(w57Out.find("shl (4|M0) r122.0<1>:ud r20.1<8;4,2>:ud 29:uw")!=std::string::npos);
             assert(w57Out.find("mul (4|M0) r122.0<1>:ud r42.0<8;4,2>:uw r44.1<8;4,2>:uw")!=std::string::npos);
-            // Negative controls: removed Gen11 pln/line, unsupported dp4 (1|M0), & unhandled 64-bit ordered cmp (lt) must fail closed!
+            // Negative controls: unsupported dp4 (1|M0), misaligned pln (src0.sub=1), & unhandled 64-bit ordered cmp (lt) must fail closed!
             assert(!translateGen11ToGen12Asm("L0:\ndp4 (1|M0) r20.0<1>:f r22.0<0;1,0>:f r24.0<0;1,0>:f\n(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n",curbe,16,1,1,w57Out,false,nullptr,nullptr,8u,true));
-            assert(!translateGen11ToGen12Asm("L0:\npln (8|M0) r20.0<1>:f r22.0<0;1,0>:f r24.0<8;8,1>:f\n(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n",curbe,16,1,1,w57Out,false,nullptr,nullptr,8u,true));
+            assert(!translateGen11ToGen12Asm("L0:\npln (8|M0) r20.0<1>:f r22.1<0;1,0>:f r24.0<8;8,1>:f\n(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n",curbe,16,1,1,w57Out,false,nullptr,nullptr,8u,true));
             assert(!translateGen11ToGen12Asm("L0:\n(W) cmp (1|M0) (lt)f0.0 null:uq r4.0<0;1,0>:uq 0:uq\n(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n",curbe,16,1,1,w57Out,false,nullptr,nullptr,8u,true));
 
             // Wave 60: 64-bit immediate mov, 64-bit subtraction (add rD:uq rA:uq -rB:uq via subb {AccWrEn}),
@@ -1222,6 +1222,30 @@ static void testGen11Translate() {
             assert(w60Out.find("subb (4|M4) r19.0<2>:ud r13.0<8;4,2>:ud r21.0<8;4,2>:ud {AccWrEn}")!=std::string::npos);
             assert(w60Out.find("add.sat (4|M4) r30.4<1>:f")!=std::string::npos);
             assert(w60Out.find("mov (1|M0) r122.3<1>:f r28.3<0;1,0>:f")!=std::string::npos);
+
+            // Wave 67: Gen11 line / line.sat, pln / pln.sat (SIMD8 & SIMD16), and 64-bit predicated sel (:uq)!
+            const char *w67Snip =
+                "L0:\n"
+                "line (8|M0) r20.0<1>:f r22.0<0;4,1>:f r24.0<8;8,1>:f\n"
+                "line.sat (4|M0) r21.0<1>:f r22.4<4;4,1>:f -r24.0<4;4,1>:f\n"
+                "pln (8|M0) r30.0<1>:f r22.0<0;1,0>:f r2.0<8;8,1>:f\n"
+                "pln.sat (16|M0) r32.0<1>:f r22.4<0;1,0>:f r2.0<8;8,1>:f\n"
+                "(f0.0) sel (1|M0) r40.0<1>:uq r42.0<0;1,0>:uq 0x0000000100000002:uq\n"
+                "(f0.1) sel (8|M0) r44.0<1>:uq r46.0<4;4,1>:uq r48.0<4;4,1>:uq\n"
+                "(W) send (16|M0) null r127:f 0x27 0x02000010 {EOT}\n";
+            std::string w67Out;
+            assert(translateGen11ToGen12Asm(w67Snip,curbe,16,1,1,w67Out,true,nullptr,nullptr,16u,true));
+            assert(w67Out.find("line")==std::string::npos && w67Out.find("pln")==std::string::npos &&
+                   w67Out.find(":uq")==std::string::npos);
+            assert(w67Out.find("mad (8|M0) r20.0<1>:f r22.3<0;0>:f r24.0<8;1>:f r22.0<0>:f")!=std::string::npos);
+            assert(w67Out.find("mad.sat (4|M0) r21.0<1>:f r22.7<0;0>:f -r24.0<4;1>:f r22.4<0>:f")!=std::string::npos);
+            assert(w67Out.find("mad (8|M0) r122.0<1>:f r22.3<0;0>:f r2.0<8;1>:f r22.0<0>:f")!=std::string::npos);
+            assert(w67Out.find("mad.sat (8|M8) r33.0<1>:f r122.0<8;1>:f r5.0<8;1>:f r22.5<0>:f")!=std::string::npos);
+            assert(w67Out.find("(f0.0) sel (1|M0) r40.0<1>:ud r42.0<0;1,0>:ud 2:ud")!=std::string::npos &&
+                   w67Out.find("(f0.0) sel (1|M0) r40.1<1>:ud r42.1<0;1,0>:ud 1:ud")!=std::string::npos);
+            assert(w67Out.find("(f0.1) sel (4|M4) r45.1<2>:ud r47.1<8;4,2>:ud r49.1<8;4,2>:ud")!=std::string::npos);
+            // Negative control: unpredicated sel (lt) on :uq must still fail closed!
+            assert(!translateGen11ToGen12Asm("L0:\nsel (8|M0) (lt)f0.0 r44.0<1>:uq r46.0<4;4,1>:uq r48.0<4;4,1>:uq\n(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n",curbe,16,1,1,w67Out,false,nullptr,nullptr,8u,true));
         }
     }
 
@@ -3072,6 +3096,41 @@ int main() {
                                w66c->hasPreBlit && w66c->preBlit.count==1u && w66c->preBlit.ops[0].dst.id==mSrcID &&
                                w66c->hasPostBlit && w66c->postBlit.count==1u && w66c->postBlit.ops[0].dst.id==mDstID);
                         delete w66c;
+
+                        // Wave 67: Standalone SAMPLER_STATE[1] override (1 texture + 2 constexpr samplers)!
+                        auto *rDynPtr=pool->buffers[rDynID-1].map.buf.data()+Page;
+                        // SAMPLER_STATE[0] @rDyn+0x400: NEAREST + CLAMP(2), SAMPLER_STATE[1] @rDyn+0x410: LINEAR + WRAP(0) + NON_NORM
+                        writeU32(rDynPtr,0x400u+0u,(2u<<27)|(0u<<17)|(0u<<14));
+                        writeU32(rDynPtr,0x400u+12u,(2u<<6)|(2u<<3));
+                        writeU32(rDynPtr,0x410u+0u,(2u<<27)|(1u<<17)|(1u<<14));
+                        writeU32(rDynPtr,0x410u+12u,(1u<<10)|(0u<<6)|(0u<<3));
+                        b58=512u;
+                        b58emit({0x782a0000u, 0x300u});
+                        b58emit({0x782f0000u, 0x400u}); // 3DSTATE_SAMPLER_STATE_POINTERS_PS -> 0x400
+                        b58emit({0x781f0004u, (1u<<22), 0,0,0,0});
+                        b58emit({0x78100007u, 0x00u, 0,0,0,0, 0,1u,0});
+                        b58emit({0x7820000au, 0x40u, 0,0,0,0, 1u,(4u<<16), 0,0,0,0});
+                        b58emit({0x784b0000u, 4u});
+                        b58emit({0x7b000008u, 0u, 3u, 0u, 1u, 0u, 0u, 0,0,0});
+                        b58emit({0x05000000u});
+                        const U32 b67Len=(b58-512u)/4u;
+                        writeU32(gs,40+5*88,ciTexID);
+                        writeU32(gs,40+5*88+24,pool->buffers[ciTexID-1].length);
+                        writeU32(gs,40+6*88,rTexID);
+                        writeU32(gs,40+6*88+24,pool->buffers[rTexID-1].length);
+                        gcp=0;
+                        gtok({0x10000u,28u, 0,0,512u,0,0});
+                        gtok({0x10003u,32u, 0, 2*8, 3*8, 4*8, 0, 0});
+                        gtok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0x500u, 0u, 0});
+                        gtok({0x10009u,48u, 0, 0, 1u, 0,0,0, 6*8, 0x500u, 0u, 0});
+                        gtok({0x10001u,40u, b67Len, b67Len, 1,0,0,0,0,0});
+                        writeU32(gs,28,gcp);
+                        assert(planRender(gSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u &&
+                               rplan->draws[0].psTexID==rTexID && rplan->draws[0].psExtraTexCount==0u &&
+                               rplan->draws[0].samplerFilter==0u && rplan->draws[0].samplerAddrMode==2u &&
+                               (rplan->draws[0].psExtraTex[0].samplerFlags & 0x101u)==0x101u &&
+                               rplan->draws[0].psExtraTex[0].samplerFilter==1u &&
+                               rplan->draws[0].psExtraTex[0].samplerAddrMode==0u);
                     }
                 }
             }

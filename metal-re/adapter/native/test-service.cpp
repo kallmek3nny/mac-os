@@ -1494,6 +1494,31 @@ void testService(IntelGtNativeTest &test) {
                     assert(test.executeCompute(pool,true,true));
                     U32 cPost=0u;
                     assert(pool.readData(vb1Id,0u,&cPost,4u) && cPost==0x55667788u);
+
+                    // Wave 67: executeRender forwarding standalone SAMPLER_STATE[1] override (psExtraTexCount==0)!
+                    std::memset(rp53,0,sizeof(*rp53));
+                    rp53->valid=true; rp53->drawCount=1u;
+                    auto &d67=rp53->draws[0];
+                    d67.targetID=rtId; d67.targetWidth=64; d67.targetHeight=32; d67.targetPitch=256;
+                    d67.targetBpp=4; d67.targetGenFormat=GenFmtBGRA8Unorm;
+                    d67.passStart=true; d67.doClear=true;
+                    d67.topology=4u; d67.vertexCount=3u; d67.instanceCount=1u;
+                    d67.sbeAttrs=1u; d67.vsConstGrfs=2u; d67.psConstGrfs=0u;
+                    d67.psTexID=tex0Id; d67.psTexWidth=32; d67.psTexHeight=32; d67.psTexPitch=128;
+                    d67.psTexBpp=4; d67.psTexGenFormat=GenFmtBGRA8Unorm; d67.psTexBti=1u;
+                    d67.psExtraTexCount=0u;
+                    d67.psExtraTex[0].samplerFilter=IGGT_FILTER_LINEAR;
+                    d67.psExtraTex[0].samplerAddrMode=IGGT_ADDR_WRAP;
+                    d67.psExtraTex[0].samplerFlags=IGGT_SAMPLER_FLAG_OVERRIDE | IGGT_SAMPLER_FLAG_NON_NORM;
+                    d67.vsBytes=16u; d67.psBytes=16u; d67.vs[0]=0x53; d67.ps[0]=0x54;
+                    *test.renderPlan=*rp53;
+                    test.gt->lastRenderReq=captured;
+                    assert(test.executeRender(pool));
+                    test.gt->lastRenderReq=nullptr;
+                    assert(captured->draws[0].extraTex[0].enabled==0u &&
+                           captured->draws[0].extraTex[0].samplerFilter==IGGT_FILTER_LINEAR &&
+                           captured->draws[0].extraTex[0].samplerAddrMode==IGGT_ADDR_WRAP &&
+                           captured->draws[0].extraTex[0].samplerFlags==(IGGT_SAMPLER_FLAG_OVERRIDE | IGGT_SAMPLER_FLAG_NON_NORM));
                 }
                 delete rp53;
                 for (U32 rid : {f32RtId,f32TyId,bigTexId,heapTexBuf}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }

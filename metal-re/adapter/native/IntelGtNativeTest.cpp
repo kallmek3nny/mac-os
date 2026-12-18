@@ -2696,6 +2696,15 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 dex.samplerAddrMode=ex.samplerAddrMode;
                 dex.samplerFlags=ex.samplerFlags;
             }
+            for (U32 et=src.psExtraTexCount;et<3u;++et) {
+                const auto &ex=src.psExtraTex[et];
+                if ((ex.samplerFlags & IGGT_SAMPLER_FLAG_OVERRIDE)!=0u) {
+                    auto &dex=dst.extraTex[et];
+                    dex.samplerFilter=ex.samplerFilter;
+                    dex.samplerAddrMode=ex.samplerAddrMode;
+                    dex.samplerFlags=ex.samplerFlags;
+                }
+            }
             if (!ok) break;
             vertCursor+=emittedVerts;
         }
