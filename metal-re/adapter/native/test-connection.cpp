@@ -2750,6 +2750,55 @@ int main() {
                            rplan->draws[0].srcColorFactor==3u && rplan->draws[0].dstColorFactor==19u &&
                            rplan->draws[0].srcAlphaFactor==3u && rplan->draws[0].dstAlphaFactor==19u &&
                            rplan->draws[0].colorBlendOp==1u);
+
+                    // Wave 62: (a) MTLHeap-backed TileY texture in 3D render (0x10009, DriverStorage !transferable,
+                    // SSH DW8 offset + resOff), (b) state heap refusal negative control, and (c) MTLTextureView format override!
+                    const U32 rHeapID=addBuf(65536,true,false,false,0,0,0,0,0); // DriverStorage MTLHeap!
+                    // SSH @rSurf+0x500: SURFTYPE_2D | BGRA8sRGB | TileY | 32x32 | pitch=128 | DW8=0x1000
+                    writeU32(rSurf,0x500u+0u,(1u<<29)|(GenFmtBGRA8sRGB<<18)|(1u<<16)|(1u<<14)|(3u<<12));
+                    writeU32(rSurf,0x500u+8u,(31u<<16)|31u);
+                    writeU32(rSurf,0x500u+12u,127u);
+                    writeU32(rSurf,0x500u+32u,0x1000u);
+                    writeU32(rSurf,0x300u+2u*4u,0x500u); // BTI 2 -> rSurf+0x500
+                    // Put rHeapID into slot 6 of gs (replacing rTexID), bind via 0x10009 with resOff=0x2000 -> toff=0x3000!
+                    writeU32(gs,40+6*88,rHeapID);
+                    writeU32(gs,40+6*88+24,65536u);
+                    b58=512u;
+                    b58emit({0x782a0000u, 0x300u});
+                    b58emit({0x781f0004u, (1u<<22), 0,0,0,0});
+                    b58emit({0x78100007u, 0x00u, 0,0,0,0, 0,1u,0});
+                    b58emit({0x7820000au, 0x40u, 0,0,0,0, 1u,(4u<<16), 0,0,0,0});
+                    b58emit({0x784b0000u, 4u});
+                    b58emit({0x7b000008u, 0u, 3u, 0u, 1u, 0u, 0u, 0,0,0});
+                    b58emit({0x05000000u});
+                    const U32 b62Len=(b58-512u)/4u;
+                    gcp=0;
+                    gtok({0x10000u,28u, 0,0,512u,0,0});
+                    gtok({0x10003u,32u, 0, 2*8, 3*8, 4*8, 0, 0});
+                    gtok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0,0,0});
+                    gtok({0x10009u,48u, 0, 0, 1u, 0,0,0, 6*8, 0x500u, 0x2000u, 0});
+                    gtok({0x10001u,40u, b62Len, b62Len, 1,0,0,0,0,0});
+                    writeU32(gs,28,gcp);
+                    assert(planRender(gSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u &&
+                           rplan->draws[0].psTexID==rHeapID && rplan->draws[0].psTexIsHeapBacking &&
+                           rplan->draws[0].psTexIsTileY && rplan->draws[0].psTexOffset==0x3000u &&
+                           rplan->draws[0].psTexWidth==32u && rplan->draws[0].psTexHeight==32u &&
+                           rplan->draws[0].psTexGenFormat==GenFmtBGRA8sRGB);
+                    // Negative control: binding state heap (rInstID = slot 2) via 0x10009 must NOT treat it as MTLHeap!
+                    writeU32(gc,28u+32u+48u+32u,2*8);
+                    assert(planRender(gSub,*pool,*rplan) && rplan->draws[0].psTexID==0u);
+                    // (c) Texture view format override: mismatched-bpp SSH (BGRA8sRGB on 1-bpp R8Unorm) stays R8Unorm,
+                    // while same-bpp view (BGRA8sRGB on 4-bpp ciTexID BGRA8Unorm) overrides to GenFmtBGRA8sRGB!
+                    writeU32(gs,40+6*88,rTexID);
+                    writeU32(gs,40+6*88+24,pool->buffers[rTexID-1].length);
+                    writeU32(gc,28u+32u+48u+32u,6*8);
+                    writeU32(gc,28u+32u+48u+40u,0u);
+                    assert(planRender(gSub,*pool,*rplan) && rplan->draws[0].psTexID==rTexID &&
+                           !rplan->draws[0].psTexIsHeapBacking && rplan->draws[0].psTexGenFormat==GenFmtR8Unorm);
+                    writeU32(gs,40+6*88,ciTexID);
+                    writeU32(gs,40+6*88+24,pool->buffers[ciTexID-1].length);
+                    assert(planRender(gSub,*pool,*rplan) && rplan->draws[0].psTexID==ciTexID &&
+                           !rplan->draws[0].psTexIsHeapBacking && rplan->draws[0].psTexGenFormat==GenFmtBGRA8sRGB);
                 }
             }
         }

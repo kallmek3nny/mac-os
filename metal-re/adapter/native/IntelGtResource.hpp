@@ -490,10 +490,10 @@ template<class Mapping> struct Storage {
     }
     bool readDownsampledRows(U32 id, U64 baseOff, U32 srcPitch, U32 srcW, U32 srcH, U32 ds, U32 tbpp,
                              void *dst, U32 dstPitch, U32 dstW, U32 dstH,
-                             unsigned char *rowScratch, U32 scratchCap) const {
+                             unsigned char *rowScratch, U32 scratchCap, bool allowRaw=false) const {
         if (!id || id>bufferCount || !dst || !ds || !tbpp || !srcW || !srcH || !dstW || !dstH) return false;
         const auto &b=buffers[id-1];
-        if (!b.transferable || !b.map.region.cpu || b.isTileY) return false;
+        if ((!b.transferable && !(allowRaw && b.isDriverBuffer)) || !b.map.region.cpu || b.isTileY) return false;
         const U32 srcRowBytes=srcW*tbpp;
         const U64 needed=U64(srcH-1u)*srcPitch+srcRowBytes;
         if (baseOff>b.length || needed>b.length-baseOff) return false;
@@ -568,12 +568,12 @@ template<class Mapping> struct Storage {
     }
     bool readTileYDownsampled(U32 id, U64 baseOff, U32 tyPitch, U32 srcW, U32 srcH, U32 ds, U32 tbpp,
                               void *dst, U32 dstPitch, U32 dstW, U32 dstH,
-                              unsigned char *scratch, U32 scratchCap) const {
+                              unsigned char *scratch, U32 scratchCap, bool allowRaw=false) const {
         if (!id || id>bufferCount || !dst || !ds || !tbpp || tbpp>16u || (16u%tbpp)!=0u ||
             !srcW || !srcH || !dstW || !dstH || !tyPitch || (tyPitch & 127u) ||
             U64(srcW)*tbpp>tyPitch || U64(dstW)*tbpp>dstPitch) return false;
         const auto &b=buffers[id-1];
-        if (!b.transferable || !b.map.region.cpu) return false;
+        if ((!b.transferable && !(allowRaw && b.isDriverBuffer)) || !b.map.region.cpu) return false;
         const U32 alignedH=(srcH+31u)&~31u;
         const U64 needed=U64(alignedH)*tyPitch;
         if (baseOff>b.length || needed>b.length-baseOff) return false;

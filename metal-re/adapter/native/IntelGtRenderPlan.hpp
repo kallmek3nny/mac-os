@@ -90,9 +90,11 @@ struct RenderDrawPlan {
         U32 id, offset, width, height, pitch, bpp, genFormat, bti;
         bool isTileY;
         U32 samplerFilter, samplerAddrMode, samplerFlags;
+        bool isHeapBacking = false;
     };
     U32 psTexID, psTexOffset, psTexWidth, psTexHeight, psTexPitch, psTexBpp, psTexGenFormat, psTexBti;
     bool psTexIsTileY;
+    bool psTexIsHeapBacking;
     U32 samplerFilter, samplerAddrMode, samplerFlags;
     U32 psExtraTexCount;
     ExtraTex psExtraTex[3];
@@ -1548,33 +1550,59 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                                 if (pass == 0 && bti != 0x01u && bti != 0x02u && bti != 0x11u && bti != 0x12u) continue;
                                 const U32 tid = slotID(tb.slot);
                                 const ResourceMeta tm = pool.metaOf(tid);
-                                if (!tid || !tm.transferable) continue;
+                                if (!tid) continue;
                                 U32 tw = 0, th = 0, tpitch = 0, tbpp = 0, tfmt = 0, toff = 0;
-                                bool tTileY = false;
-                                if (tm.width && tm.height) {
+                                bool tTileY = false, tHeapBacking = false;
+                                if (tm.transferable && tm.width && tm.height) {
                                     if (tm.width > maxTexW || tm.height > maxTexH ||
                                         !isRenderSurfaceFormatSupported(tm.genFormat, tm.bpp))
                                         continue;
                                     tw = tm.width; th = tm.height; tpitch = tm.pitch;
                                     tbpp = tm.bpp; tfmt = tm.genFormat; tTileY = tm.isTileY;
-                                } else if (tb.surfOff + 64u <= surfBytes) {
-                                    // Buffer-backed linear texture ([MTLBuffer newTextureWithDescriptor:offset:bytesPerRow:])
+                                    // Honor [MTLTexture newTextureViewWithPixelFormat:] same-bpp view format from SSH DW0!
+                                    if (tb.surfOff + 64u <= surfBytes) {
+                                        const U32 vdw0 = readWord(surf + tb.surfOff + 0u);
+                                        const U32 vFmt = (vdw0 >> 18) & 0x1FFu;
+                                        if ((vdw0 >> 29) == 1u && formatBpp(vFmt) == tm.bpp &&
+                                            isRenderSurfaceFormatSupported(vFmt, tm.bpp))
+                                            tfmt = vFmt;
+                                    }
+                                } else if (tb.surfOff + 64u <= surfBytes && !tm.isIOSurface) {
+                                    // Buffer-backed linear texture ([MTLBuffer newTextureWithDescriptor:...]) OR
+                                    // MTLHeap-backed Linear/TileY texture ([MTLHeap newTextureWithDescriptor:...],
+                                    // DriverStorage buffer with !tm.transferable, strictly excluding state heaps!).
+                                    U32 backingLen = tm.transferable ? tm.length : 0u;
+                                    if (!tm.transferable) {
+                                        const bool isState = (tid == batchID || tid == instID || tid == dynID ||
+                                                              tid == surfID || (groupCount > 1u && tid == slotID(8u)));
+                                        if (isState || !pool.driverBytesOf(tid, backingLen) || !backingLen) continue;
+                                        tHeapBacking = true;
+                                    }
                                     const U32 dw0 = readWord(surf + tb.surfOff + 0u);
+                                    const U32 st = dw0 >> 29;
                                     const U32 dw2 = readWord(surf + tb.surfOff + 8u);
                                     const U32 dw3 = readWord(surf + tb.surfOff + 12u);
+                                    const U32 ssOffLo = readWord(surf + tb.surfOff + 32u);
+                                    const U32 ssOffHi = readWord(surf + tb.surfOff + 36u);
                                     const U32 sFmt = (dw0 >> 18) & 0x1FFu;
                                     const U32 sTile = (dw0 >> 12) & 3u;
                                     const U32 sW = (dw2 & 0x3FFFu) + 1u;
-                                    const U32 sH = ((dw2 >> 16) & 0x3FFFu) + 1u;
-                                    const U32 sPitch = (dw3 & 0x3FFFFu) + 1u;
+                                    const U32 sH = (st == 0u) ? 1u : (((dw2 >> 16) & 0x3FFFu) + 1u);
+                                    const U32 sPitch = (st == 0u) ? (sW * formatBpp(sFmt)) : ((dw3 & 0x3FFFFu) + 1u);
                                     const U32 sBpp = formatBpp(sFmt);
-                                    if (sTile != 0u || !sBpp || !isRenderSurfaceFormatSupported(sFmt, sBpp) ||
-                                        sW > maxTexW || sH > maxTexH || sPitch < sW * sBpp ||
-                                        sPitch > MaxTexturePitch || tb.resOff >= tm.length ||
-                                        U64(sH - 1u) * sPitch + U64(sW) * sBpp > tm.length - tb.resOff)
+                                    const bool isTy = (sTile == 3u && st == 1u);
+                                    const U64 fullOff = U64(tb.resOff) + U64(ssOffLo);
+                                    const U64 needed = isTy
+                                        ? (U64((sH + 31u) & ~31u) * sPitch)
+                                        : (U64(sH - 1u) * sPitch + U64(sW) * sBpp);
+                                    if ((st != 1u && st != 0u) || (sTile != 0u && !isTy) || ssOffHi != 0u ||
+                                        fullOff > 0xFFFFFFFFull || !sBpp || !isRenderSurfaceFormatSupported(sFmt, sBpp) ||
+                                        sW > maxTexW || sH > maxTexH || (isTy && (sPitch & 127u) != 0u) ||
+                                        sPitch < U64(sW) * sBpp || sPitch > MaxTexturePitch ||
+                                        fullOff > backingLen || needed > backingLen - fullOff)
                                         continue;
                                     tw = sW; th = sH; tpitch = sPitch;
-                                    tbpp = sBpp; tfmt = sFmt; toff = tb.resOff; tTileY = false;
+                                    tbpp = sBpp; tfmt = sFmt; toff = U32(fullOff); tTileY = isTy;
                                 } else {
                                     continue;
                                 }
@@ -1603,32 +1631,34 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                                 }
                                 usedTexBtiMask |= (1u << bti);
                                 if (totalTexFound == 0u) {
-                                    dr.psTexID         = tid;
-                                    dr.psTexOffset     = toff;
-                                    dr.psTexWidth      = tw;
-                                    dr.psTexHeight     = th;
-                                    dr.psTexPitch      = tpitch;
-                                    dr.psTexBpp        = tbpp;
-                                    dr.psTexGenFormat  = tfmt;
-                                    dr.psTexBti        = bti;
-                                    dr.psTexIsTileY    = tTileY;
-                                    dr.samplerFilter   = sFilt;
-                                    dr.samplerAddrMode = sAddr;
-                                    dr.samplerFlags    = sFlags;
+                                    dr.psTexID             = tid;
+                                    dr.psTexOffset         = toff;
+                                    dr.psTexWidth          = tw;
+                                    dr.psTexHeight         = th;
+                                    dr.psTexPitch          = tpitch;
+                                    dr.psTexBpp            = tbpp;
+                                    dr.psTexGenFormat      = tfmt;
+                                    dr.psTexBti            = bti;
+                                    dr.psTexIsTileY        = tTileY;
+                                    dr.psTexIsHeapBacking  = tHeapBacking;
+                                    dr.samplerFilter       = sFilt;
+                                    dr.samplerAddrMode     = sAddr;
+                                    dr.samplerFlags        = sFlags;
                                 } else {
                                     auto &ex = dr.psExtraTex[dr.psExtraTexCount++];
-                                    ex.id              = tid;
-                                    ex.offset          = toff;
-                                    ex.width           = tw;
-                                    ex.height          = th;
-                                    ex.pitch           = tpitch;
-                                    ex.bpp             = tbpp;
-                                    ex.genFormat       = tfmt;
-                                    ex.bti             = bti;
-                                    ex.isTileY         = tTileY;
-                                    ex.samplerFilter   = sFilt;
-                                    ex.samplerAddrMode = sAddr;
-                                    ex.samplerFlags    = sFlags;
+                                    ex.id                  = tid;
+                                    ex.offset              = toff;
+                                    ex.width               = tw;
+                                    ex.height              = th;
+                                    ex.pitch               = tpitch;
+                                    ex.bpp                 = tbpp;
+                                    ex.genFormat           = tfmt;
+                                    ex.bti                 = bti;
+                                    ex.isTileY             = tTileY;
+                                    ex.isHeapBacking       = tHeapBacking;
+                                    ex.samplerFilter       = sFilt;
+                                    ex.samplerAddrMode     = sAddr;
+                                    ex.samplerFlags        = sFlags;
                                 }
                                 ++totalTexFound;
                             }

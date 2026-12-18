@@ -2576,6 +2576,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 }
             }
             auto stageTex=[&](U32 tid, U32 toff, U32 tw, U32 th, U32 tpitch, U32 tbppIn, U32 tfmt, bool tTileY,
+                              bool tHeapBacking,
                               U32 &outOff, U32 &outW, U32 &outH, U32 &outPitch, U32 &outFmt) -> bool {
                 const U32 tbpp=tbppIn ? tbppIn : 4u;
                 const U32 stage4Fmt=(tfmt==GenFmtRGBA32Float && tbpp==16u) ? IGGT_SURF_FMT_RGBA32_FLOAT : tfmt;
@@ -2587,7 +2588,8 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                         return true;
                     }
                 }
-                const U32 txLen=pool.sizeOf(tid);
+                U32 txLen=pool.sizeOf(tid);
+                if (!txLen && tHeapBacking) pool.driverBytesOf(tid,txLen);
                 const U64 srcNeeded=tTileY
                     ? U64((th+31u)&~31u)*tpitch
                     : (U64(th-1u)*tpitch+U64(tw)*tbpp);
@@ -2612,18 +2614,18 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 if (tTileY) {
                     if (ds==1u) {
                         if (!pool.readTileYToLinear(tid,toff,tpitch,dstTex,alignedPitch,dstW,dstH,tbpp,
-                                                    externalScratch,ExternalScratchBytes)) return false;
+                                                    externalScratch,ExternalScratchBytes,tHeapBacking)) return false;
                     } else {
                         if (!pool.readTileYDownsampled(tid,toff,tpitch,tw,th,ds,tbpp,
                                                        dstTex,alignedPitch,dstW,dstH,
-                                                       externalScratch,ExternalScratchBytes)) return false;
+                                                       externalScratch,ExternalScratchBytes,tHeapBacking)) return false;
                     }
                 } else if (ds==1u) {
-                    if (!pool.readRows(tid,toff,tpitch,dstTex,alignedPitch,dstW*tbpp,dstH)) return false;
+                    if (!pool.readRows(tid,toff,tpitch,dstTex,alignedPitch,dstW*tbpp,dstH,tHeapBacking)) return false;
                 } else {
                     if (!pool.readDownsampledRows(tid,toff,tpitch,tw,th,ds,tbpp,
                                                   dstTex,alignedPitch,dstW,dstH,
-                                                  externalScratch,ExternalScratchBytes)) return false;
+                                                  externalScratch,ExternalScratchBytes,tHeapBacking)) return false;
                 }
                 outOff=texCursor; outW=dstW; outH=dstH; outPitch=alignedPitch; outFmt=stage4Fmt;
                 if (stagedTexCnt<32u)
@@ -2633,7 +2635,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             };
             if (src.psTexID) {
                 if (!stageTex(src.psTexID,src.psTexOffset,src.psTexWidth,src.psTexHeight,src.psTexPitch,
-                              src.psTexBpp,src.psTexGenFormat,src.psTexIsTileY,
+                              src.psTexBpp,src.psTexGenFormat,src.psTexIsTileY,src.psTexIsHeapBacking,
                               dst.texOffset,dst.texWidth,dst.texHeight,dst.texPitchBytes,dst.texFormat)) {
                     rfail(14u,(src.psTexWidth<<16)|src.psTexHeight); ok=false; break;
                 }
@@ -2645,7 +2647,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             for (U32 et=0;et<src.psExtraTexCount && et<3u;++et) {
                 const auto &ex=src.psExtraTex[et];
                 auto &dex=dst.extraTex[et];
-                if (!stageTex(ex.id,ex.offset,ex.width,ex.height,ex.pitch,ex.bpp,ex.genFormat,ex.isTileY,
+                if (!stageTex(ex.id,ex.offset,ex.width,ex.height,ex.pitch,ex.bpp,ex.genFormat,ex.isTileY,ex.isHeapBacking,
                               dex.texOffset,dex.texWidth,dex.texHeight,dex.texPitchBytes,dex.texFormat)) {
                     rfail(14u,(ex.width<<16)|ex.height); ok=false; break;
                 }

@@ -1313,8 +1313,29 @@ void testService(IntelGtNativeTest &test) {
                 assert((captured->flags & IGGT_RENDER_FLAG_DEPTH_ENABLE)!=0u &&
                        (captured->flags & IGGT_FULL_FLAG_TEX_EXTENDED)==0u &&
                        captured->draws[0].texWidth==512u && captured->draws[0].texHeight==512u);
+
+                // Wave 62: executeRender staging a DriverStorage MTLHeap-backed TileY texture (psTexIsHeapBacking=true)!
+                const U32 heapTexBuf=allocBuf(BufferShape,DriverStorage,32768u,0,0,0,0,0,0);
+                std::memset(rp53,0,sizeof(*rp53));
+                rp53->valid=true; rp53->drawCount=1u;
+                auto &d62=rp53->draws[0];
+                d62.targetID=rtId; d62.targetWidth=64; d62.targetHeight=32; d62.targetPitch=256;
+                d62.targetBpp=4; d62.targetGenFormat=GenFmtBGRA8Unorm;
+                d62.passStart=true; d62.doClear=true;
+                d62.topology=4u; d62.vertexCount=3u; d62.instanceCount=1u;
+                d62.sbeAttrs=1u; d62.vsConstGrfs=2u; d62.psConstGrfs=0u;
+                d62.psTexID=heapTexBuf; d62.psTexOffset=4096u; d62.psTexWidth=32; d62.psTexHeight=32;
+                d62.psTexPitch=128; d62.psTexBpp=4; d62.psTexGenFormat=GenFmtBGRA8sRGB; d62.psTexBti=1u;
+                d62.psTexIsTileY=true; d62.psTexIsHeapBacking=true;
+                d62.vsBytes=16u; d62.psBytes=16u; d62.vs[0]=0x53; d62.ps[0]=0x54;
+                *test.renderPlan=*rp53;
+                test.gt->lastRenderReq=captured;
+                assert(test.executeRender(pool));
+                test.gt->lastRenderReq=nullptr;
+                assert(captured->draws[0].texWidth==32u && captured->draws[0].texHeight==32u &&
+                       captured->draws[0].texFormat==GenFmtBGRA8sRGB);
                 delete rp53;
-                for (U32 rid : {f32RtId,f32TyId,bigTexId}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }
+                for (U32 rid : {f32RtId,f32TyId,bigTexId,heapTexBuf}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }
             }
             delete mrp;
             for (U32 rid : {vb0Id,vb1Id,ibId,hdCompTexId}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }
