@@ -2301,6 +2301,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ampere_zcull_mme610 20 checks, 0 failures
     "test_nv_ampere_zcull_mme610": 20,
+    # Ampere 0xC797 constant buffer selector/inline upload/stage binding, window origin/offset &
+    # surface clip, per-MRT color compression mask, color clamp & 49-bit 3D trap handler.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ampere_constbuf_window610 20 checks, 0 failures
+    "test_nv_ampere_constbuf_window610": 20,
+    # GA107 RC error count + multi-element 8200 B RC_GET_ERROR_V2 (off-stack workspace), watchdog
+    # & recovery/TDR GPU reset controls, and NV0041 system-memory IOMMU GPU VAS map/unmap.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_rc_watchdog_iommu610 20 checks, 0 failures
+    "test_nv_ga107_rc_watchdog_iommu610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

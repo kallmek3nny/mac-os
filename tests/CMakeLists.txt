@@ -932,3 +932,7 @@ add_kext_test(test_nv_ga107_surface_mem_ctrl610 test_nv_ga107_surface_mem_ctrl61
 # GA107 GSP firmware/heap telemetry + event notifier subscription and Ampere 0xC797 ZCULL + MME atomic reductions.
 add_kext_test(test_nv_ga107_gsp_event_heap610 test_nv_ga107_gsp_event_heap610.cpp)
 add_kext_test(test_nv_ampere_zcull_mme610 test_nv_ampere_zcull_mme610.cpp)
+
+# Ampere 0xC797 constant-buffer inline upload/window/clip/compression/trap and GA107 RC error/watchdog/TDR + NV0041 IOMMU map/unmap.
+add_kext_test(test_nv_ampere_constbuf_window610 test_nv_ampere_constbuf_window610.cpp)
+add_kext_test(test_nv_ga107_rc_watchdog_iommu610 test_nv_ga107_rc_watchdog_iommu610.cpp)
