@@ -1738,6 +1738,25 @@ int main() {
                 writeU32(ciDyn,0x2100u,savedCurbe0);
                 writeU32(ciDyn,0x2104u,savedCurbe1);
 
+                // Wave 69: 3D compute dispatch (gz=4), IDD DW6 SLM (16KB=5) + BarrierEnable (bit 21),
+                // and GPGPU_WALKER RightExecutionMask / BottomExecutionMask + negative control (slmSizeEnc=8)!
+                const U32 origDw6=readWord(ciDyn+0x20c0u+24u);
+                const U32 origGz=readWord(ciBatch+24u+48u);
+                const U32 origRM=readWord(ciBatch+24u+52u), origBM=readWord(ciBatch+24u+56u);
+                writeU32(ciDyn,0x20c0u+24u,(1u<<21)|(5u<<16)|4u);
+                writeU32(ciBatch,24u+48u,4u);
+                writeU32(ciBatch,24u+52u,0x0000003Fu); // partial SIMD8/16 right mask
+                writeU32(ciBatch,24u+56u,0x0000FFFFu);
+                assert(planCompute(tSub,*pool,*cplan) && cplan->valid && cplan->useRawIndirect &&
+                       cplan->groupCountZ==4u && cplan->slmSizeEnc==5u && cplan->barrierEnable &&
+                       cplan->rightExecMask==0x3Fu && cplan->bottomExecMask==0xFFFFu);
+                writeU32(ciDyn,0x20c0u+24u,(8u<<16)|4u); // invalid slmSizeEnc=8 must fail closed!
+                assert(!planCompute(tSub,*pool,*cplan) && cplan->rejectReason==4u);
+                writeU32(ciDyn,0x20c0u+24u,origDw6);
+                writeU32(ciBatch,24u+48u,origGz);
+                writeU32(ciBatch,24u+52u,origRM);
+                writeU32(ciBatch,24u+56u,origBM);
+
                 writeU32(ciDyn,0x20c0+16u,origBt);
                 writeU32(ciBatch,24+16u,origW4);
                 writeU32(ciBatch,24+40u,origGy);

@@ -820,7 +820,8 @@ IOReturn IntelGtBringup::runFullCompute(const IgGtFullComputeRequest &request,
 
     const UInt32 completedIndex=fRcsRenderPasses+1u;
     if (passed) {
-        response.groupsExecuted=request.groupCountX*request.groupCountY;
+        const UInt32 gz=request.groupCountZ ? request.groupCountZ : 1u;
+        response.groupsExecuted=request.groupCountX*request.groupCountY*gz;
         response.passIndex=completedIndex;
         response.fenceValue=fRcsSequence;
     }

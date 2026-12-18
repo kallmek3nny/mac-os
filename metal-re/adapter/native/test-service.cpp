@@ -275,7 +275,7 @@ struct IntelGtBringup : IOService {
                 std::memcpy(&lastComputeTexInWord,arena+IGGT_FULL_TEX_OFFSET+req.texInOffset,4u);
             U32 outSentinel=0xCAFEBABEu;
             std::memcpy(arena+IGGT_FULL_DATA_OFFSET,&outSentinel,4u);
-            resp.groupsExecuted=req.groupCountX*req.groupCountY;
+            resp.groupsExecuted=req.groupCountX*req.groupCountY*(req.groupCountZ ? req.groupCountZ : 1u);
             resp.passIndex=resp.fenceValue=calls;
             return kIOReturnSuccess;
         }
@@ -1519,6 +1519,29 @@ void testService(IntelGtNativeTest &test) {
                            captured->draws[0].extraTex[0].samplerFilter==IGGT_FILTER_LINEAR &&
                            captured->draws[0].extraTex[0].samplerAddrMode==IGGT_ADDR_WRAP &&
                            captured->draws[0].extraTex[0].samplerFlags==(IGGT_SAMPLER_FLAG_OVERRIDE | IGGT_SAMPLER_FLAG_NON_NORM));
+
+                    // Wave 69: executeCompute forwarding 3D groupCountZ=3, SLM=4 (8KB), BarrierEnable=1 & tail masks!
+                    ComputePlan cp69={};
+                    cp69.valid=true; cp69.kernelBytes=16u; cp69.kernel[0]=0x69;
+                    cp69.groupCountX=2u; cp69.groupCountY=2u; cp69.groupCountZ=3u;
+                    cp69.threadsPerGroup=4u; cp69.simdWidth=16u; cp69.simd16=true;
+                    cp69.useRawIndirect=true; cp69.indirectBytes=64u; cp69.iddCurbeReadRegs=2u; cp69.iddCrossThreadRegs=2u;
+                    cp69.slmSizeEnc=4u; cp69.barrierEnable=true;
+                    cp69.rightExecMask=0x00FFu; cp69.bottomExecMask=0xFFFFu;
+                    cp69.bindingCount=1u;
+                    cp69.bindings[0]={vb0Id,0u,64u,true,false,0u,false};
+                    cp69.arenaUsed=64u;
+                    IgGtTranslateJob c69J={};
+                    c69J.stage=IGGT_TRANS_STAGE_COMPUTE; c69J.gen11Bytes=16u; c69J.gen11[0]=0x69;
+                    c69J.threadsPerGroup=4u; c69J.groupCountY=2u; c69J.simd16=1u; c69J.reserved[1]=1u;
+                    seedCache(c69J,0u);
+                    IgGtFullComputeRequest cReq69={};
+                    test.gt->lastComputeReq=&cReq69;
+                    *test.computePlan=cp69;
+                    assert(test.executeCompute(pool));
+                    test.gt->lastComputeReq=nullptr;
+                    assert(cReq69.groupCountZ==3u && cReq69.slmSizeEnc==4u && cReq69.barrierEnable==1u &&
+                           cReq69.rightExecMask==0x00FFu && cReq69.bottomExecMask==0xFFFFu);
                 }
                 delete rp53;
                 for (U32 rid : {f32RtId,f32TyId,bigTexId,heapTexBuf}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }

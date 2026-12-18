@@ -316,6 +316,12 @@ struct IgGtFullComputeRequest {
     unsigned int texIn2PitchBytes;
     unsigned int texIn2Format;
     unsigned int texIn2Bti;
+    /* Optional 3D dispatch, threadgroup SLM / barrier (IDD DW6), and tail execution masks (Wave 69): */
+    unsigned int groupCountZ;    /* 0 defaults to 1; else 1..256 */
+    unsigned int slmSizeEnc;     /* IDD DW6[20:16] SharedLocalMemorySize (0=0KB, 1=1KB..7=64KB) */
+    unsigned int barrierEnable;  /* IDD DW6[21] BarrierEnable (0 or 1) */
+    unsigned int rightExecMask;  /* 0 defaults to full SIMD mask; else GPGPU_WALKER DW13 */
+    unsigned int bottomExecMask; /* 0 defaults to 0xFFFFFFFF; else GPGPU_WALKER DW14 */
 };
 
 struct IgGtFullComputeResponse {

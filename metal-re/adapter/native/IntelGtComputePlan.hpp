@@ -56,7 +56,10 @@ struct ComputePlan {
     ComputeTexBinding texIn;
     ComputeTexBinding texIn2;
     U32 arenaUsed;
-    U32 groupCountX, groupCountY, threadsPerGroup;
+    U32 groupCountX, groupCountY, groupCountZ, threadsPerGroup;
+    U32 slmSizeEnc;
+    bool barrierEnable;
+    U32 rightExecMask, bottomExecMask;
     U32 simdWidth;
     bool simd16;
     bool simd32;
@@ -106,6 +109,11 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     out.texIn = {};
     out.texIn2 = {};
     out.arenaUsed = 0;
+    out.groupCountZ = 1u;
+    out.slmSizeEnc = 0u;
+    out.barrierEnable = false;
+    out.rightExecMask = 0u;
+    out.bottomExecMask = 0u;
     out.simdWidth = 8u;
     out.simd16 = false;
     out.simd32 = false;
@@ -387,6 +395,9 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     const U32 btOff = btRaw & ~0x1Fu;
     const U32 btCount = btRaw & 0x1Fu;
     const U32 curbeReadRegs = readWord(dyn + iddOff + 20) >> 16; // ConstantURBEntryReadLength (in GRFs)
+    const U32 iddDw6 = readWord(dyn + iddOff + 24);
+    const U32 slmSizeEnc = (iddDw6 >> 16) & 0x1Fu;
+    const bool barrierEnable = ((iddDw6 >> 21) & 1u) != 0u;
     const U32 crossThreadRegs = readWord(dyn + iddOff + 28) & 0x1Fu;
     const U32 ilen = readWord(batch + walkerOff + 8);
     const U32 iaddr = readWord(batch + walkerOff + 12);
@@ -396,8 +407,15 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     const U32 gx = readWord(batch + walkerOff + 28);
     const U32 gy = readWord(batch + walkerOff + 40);
     const U32 gz = readWord(batch + walkerOff + 48);
-    if (simdMode > 2u || !gx || gx > 4096u || !gy || gy > 2048u || gz != 1u ||
-        !tpg || tpg > 64u || iaddr + ilen > dynBytes || ilen < 32u) return cfail(4u, (tpg << 16) | (gz << 8) | simdMode);
+    const U32 rawRightMask = readWord(batch + walkerOff + 52);
+    const U32 rawBottomMask = readWord(batch + walkerOff + 56);
+    if (simdMode > 2u || slmSizeEnc > 7u || !gx || gx > 4096u || !gy || gy > 2048u ||
+        !gz || gz > 256u || U64(gx) * gy * gz > 4194304ull ||
+        !tpg || tpg > 64u || iaddr + ilen > dynBytes || ilen < 32u)
+        return cfail(4u, (slmSizeEnc << 24) | ((tpg & 0xFFu) << 16) | ((gz & 0xFFu) << 8) | simdMode);
+    const U32 simdFullMask = (simdMode == 2u) ? 0xFFFFFFFFu : ((simdMode == 1u) ? 0xFFFFu : 0xFFu);
+    const U32 rightExecMask = rawRightMask ? (rawRightMask & simdFullMask) : 0u;
+    const U32 bottomExecMask = rawBottomMask;
 
     // Extract Gen11 EU kernel binary from inst[ksp..] up through its EOT instruction
     // (advancing 8 bytes for compacted instructions, 16 bytes for uncompressed).
@@ -551,7 +569,9 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     // and sampled CGImage 2D input texture BTI 5, or standalone MSL texture(0) at BTI 0/1
     // when useRawIndirect uses A64 stateless pointers for buffers rather than BTI 0/1!).
     const U32 fullCrossRegs = crossThreadRegs ? crossThreadRegs : (curbeReadRegs ? curbeReadRegs : 3u);
-    bool useRawIndir = (simdMode > 0u) || (tpg > 1u && gy > 1u) || (fullCrossRegs > ComputePlan::MaxCurbeDwords / 8u);
+    bool useRawIndir = (simdMode > 0u) || (tpg > 1u && gy > 1u) || (gz > 1u) ||
+                       (slmSizeEnc > 0u) || barrierEnable || (rightExecMask != 0u && rightExecMask != simdFullMask) ||
+                       (fullCrossRegs > ComputePlan::MaxCurbeDwords / 8u);
     if (texTokCount && surf && (btOff != 0u || btCount != 0u)) {
         // Scope 0x40004 texture binds to this walker: prefer tokens emitted in (prevWalkerDw .. walkerDw]
         // when multi-walker; otherwise inherit the latest 0x40004 group at or before walkerDw.
@@ -811,7 +831,12 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     if (!out.bindingCount && !out.texOut.resID) return cfail(9u, texTokCount);
     out.groupCountX = gx;
     out.groupCountY = gy;
+    out.groupCountZ = gz;
     out.threadsPerGroup = tpg;
+    out.slmSizeEnc = slmSizeEnc;
+    out.barrierEnable = barrierEnable;
+    out.rightExecMask = rightExecMask;
+    out.bottomExecMask = bottomExecMask;
     out.simdWidth = 8u << simdMode;
     out.simd16 = (simdMode == 1u);
     out.simd32 = (simdMode == 2u);

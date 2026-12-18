@@ -726,6 +726,35 @@ int main(int argc, char **argv) {
               s56[0x140u / 4u + 2u] == 0x180u && (s56[0x180u / 4u] >> 29) == 1u &&
               ((s56[0x180u / 4u] >> 18) & 0x1FFu) == 0x000u,
               "3-texture compute binds texIn2 RGBA32_FLOAT (HW 0x000) at surf+0x180 via BTI 2");
+
+        // Wave 69: 3D dispatch (groupCountZ), threadgroup SLM + BarrierEnable (IDD DW6), & GPGPU_WALKER tail masks!
+        IgGtFullComputeRequest c69 = c56;
+        c69.flags = IGGT_FULL_FLAG_FLUSH_CODE | IGGT_FULL_COMPUTE_SIMD16 | IGGT_FULL_COMPUTE_RAW_INDIRECT;
+        c69.threadsPerGroup = 8u;
+        c69.groupCountX = 4u; c69.groupCountY = 3u; c69.groupCountZ = 5u;
+        c69.slmSizeEnc = 5u; // 16 KiB SLM
+        c69.barrierEnable = 1u;
+        c69.rightExecMask = 0x0FFFu;
+        c69.bottomExecMask = 0x0000FFFFu;
+        IGU32 c69Words = 0u;
+        check(igGtRcsFullWriteComputeImage(base.data(), IG_GTHR_BASE_BYTES, arena.data(), IGGT_FULL_ARENA_BYTES,
+                                           &c69, 0x52435369u, &c69Words),
+              "Wave 69 3D+SLM+Barrier+tailMask compute validates & composes");
+        const IGU32 *b69 = arena.data() + IGGT_FULL_BATCH_OFFSET / 4u;
+        bool sawW69Walker = false;
+        for (IGU32 i = 0u; i + 14u < c69Words; ++i) {
+            if (b69[i] == 0x7105000Du && b69[i + 12u] == 5u &&
+                b69[i + 13u] == 0x0FFFu && b69[i + 14u] == 0x0000FFFFu)
+                sawW69Walker = true;
+        }
+        check(d56[6] == (8u | (5u << 16) | (1u << 21)) && sawW69Walker,
+              "IDD DW6 encodes tpg=8 | SLM=5(16KB) | BarrierEnable=1 and GPGPU_WALKER emits gz=5 + right/bottom masks");
+        c69.slmSizeEnc = 8u;
+        check(!igGtRcsFullValidateComputeRequest(&c69, codeHeap), "Reject out-of-range slmSizeEnc > 7");
+        c69.slmSizeEnc = 5u; c69.rightExecMask = 0x10000u; // bit 16 exceeds SIMD16!
+        check(!igGtRcsFullValidateComputeRequest(&c69, codeHeap), "Reject rightExecMask bits above SIMD16 width");
+        c69.rightExecMask = 0x0FFFu; c69.groupCountZ = 257u;
+        check(!igGtRcsFullValidateComputeRequest(&c69, codeHeap), "Reject groupCountZ > 256");
     }
 
     if (argc >= 3) {

@@ -1564,11 +1564,15 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
     const U32 simd = plan.simdWidth ? plan.simdWidth : (plan.simd32 ? 32u : (plan.simd16 ? 16u : 8u));
     if (simd!=8u && simd!=16u && simd!=32u) return cfail(2u,simd);
     if (simd==8u && plan.groupCountY>1u && plan.threadsPerGroup>1u && !plan.useRawIndirect) return cfail(3u,plan.threadsPerGroup);
-    const bool fold1d=(!plan.useRawIndirect && simd==8u && plan.groupCountY==1u && plan.threadsPerGroup>1u);
+    const U32 dispatchZ=plan.groupCountZ ? plan.groupCountZ : 1u;
+    const bool fold1d=(!plan.useRawIndirect && simd==8u && plan.groupCountY==1u && dispatchZ==1u &&
+                       !plan.slmSizeEnc && !plan.barrierEnable && plan.threadsPerGroup>1u);
     const U32 dispatchY=fold1d ? plan.threadsPerGroup : plan.groupCountY;
     const U32 dispatchTpg=fold1d ? 1u : plan.threadsPerGroup;
     if (!plan.groupCountX || plan.groupCountX>4096u || !dispatchY || dispatchY>2048u ||
-        !dispatchTpg || dispatchTpg>64u) return cfail(4u,(dispatchTpg<<16)|dispatchY);
+        !dispatchZ || dispatchZ>256u || U64(plan.groupCountX)*dispatchY*dispatchZ>4194304ull ||
+        !dispatchTpg || dispatchTpg>64u || plan.slmSizeEnc>7u)
+        return cfail(4u,(dispatchTpg<<16)|dispatchY);
 
     bzero(scratchJob,sizeof(IgGtTranslateJob));
     scratchJob->stage=IGGT_TRANS_STAGE_COMPUTE;
@@ -1687,7 +1691,12 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
         req.outBufBytes=req.inBufBytes;
         req.groupCountX=plan.groupCountX;
         req.groupCountY=dispatchY;
+        req.groupCountZ=dispatchZ;
         req.threadsPerGroup=dispatchTpg;
+        req.slmSizeEnc=plan.slmSizeEnc;
+        req.barrierEnable=plan.barrierEnable ? 1u : 0u;
+        req.rightExecMask=plan.rightExecMask;
+        req.bottomExecMask=plan.bottomExecMask;
         req.flags=IGGT_FULL_FLAG_FLUSH_CODE |
                   ((simd==16u) ? IGGT_FULL_COMPUTE_SIMD16 : 0u) |
                   ((simd==32u) ? IGGT_FULL_COMPUTE_SIMD32 : 0u) |
@@ -1786,7 +1795,7 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
         }
         IgGtFullComputeResponse resp={};
         ok=(ok && gt->runFullCompute(req,resp,slot)==kIOReturnSuccess &&
-            resp.groupsExecuted==req.groupCountX*req.groupCountY && resp.passIndex && resp.fenceValue);
+            resp.groupsExecuted==req.groupCountX*req.groupCountY*dispatchZ && resp.passIndex && resp.fenceValue);
         if (ok) {
             const auto *data=base+IGGT_FULL_DATA_OFFSET;
             for (U32 b=0;b<plan.bindingCount;++b) {

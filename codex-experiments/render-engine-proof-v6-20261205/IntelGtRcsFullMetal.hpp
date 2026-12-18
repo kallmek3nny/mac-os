@@ -1065,9 +1065,16 @@ static inline bool igGtRcsFullValidateComputeRequest(const IgGtFullComputeReques
     if ((req->outBufOffset & 63u) != 0u || req->outBufBytes < 4u || (req->outBufBytes & 3u) != 0u ||
         req->outBufOffset > IGGT_FULL_DATA_BYTES || req->outBufBytes > IGGT_FULL_DATA_BYTES - req->outBufOffset)
         return false;
+    const IGU32 groupZ = req->groupCountZ ? req->groupCountZ : 1u;
+    const IGU32 simdMask = (req->flags & IGGT_FULL_COMPUTE_SIMD32) ? 0xFFFFFFFFu
+                         : ((req->flags & IGGT_FULL_COMPUTE_SIMD16) ? 0xFFFFu : 0xFFu);
     if (req->groupCountX == 0u || req->groupCountX > 4096u ||
         req->groupCountY == 0u || req->groupCountY > 2048u ||
-        req->threadsPerGroup == 0u || req->threadsPerGroup > 64u)
+        groupZ > 256u ||
+        static_cast<IGU64>(req->groupCountX) * req->groupCountY * groupZ > 4194304ull ||
+        req->threadsPerGroup == 0u || req->threadsPerGroup > 64u ||
+        req->slmSizeEnc > 7u || req->barrierEnable > 1u ||
+        (req->rightExecMask != 0u && (req->rightExecMask & ~simdMask) != 0u))
         return false;
     const bool texTileY = (req->flags & IGGT_FULL_COMPUTE_TEX_TILEY) != 0u;
     const bool texExt = (req->flags & IGGT_FULL_COMPUTE_TEX_EXTENDED) != 0u;
@@ -1260,12 +1267,15 @@ static inline bool igGtRcsFullWriteComputeImage(IGU32 *basePool, IGU32 baseBytes
     const IGU32 iddCurbeLen = rawIndirect ? req->curbeReadRegs : 2u;
     const IGU32 iddCrossLen = rawIndirect ? req->crossThreadRegs : 2u;
     const IGU32 walkerIndirectBytes = rawIndirect ? req->indirectDataBytes : 64u;
+    const IGU32 iddDw6 = req->threadsPerGroup |
+                         ((req->slmSizeEnc & 7u) << 16) |
+                         (req->barrierEnable ? (1u << 21) : 0u);
     const IGU32 idd[8] = {
         req->csCodeOffset, 0u, 0x00180000u,
         hasComputeSampler ? (0x40u | (1u << 2)) : 0u,
         0x140u | btiCount,       // BTI pointer 0x140, count 2 or 8
         iddCurbeLen << 16,       // ConstantURBEntryReadLength (in GRFs), offset = 0
-        req->threadsPerGroup,    // NumberOfThreadsInGPGPUThreadGroup
+        iddDw6,                  // NumberOfThreadsInGPGPUThreadGroup | SLMSize | BarrierEnable
         iddCrossLen,             // CrossThreadConstantDataReadLength (in GRFs)
     };
     igGtRcsTriangleCopyRecord(arenaBytesPtr + IGGT_FULL_DYN_OFFSET, 0u, idd);
@@ -1274,6 +1284,9 @@ static inline bool igGtRcsFullWriteComputeImage(IGU32 *basePool, IGU32 baseBytes
     const bool simd32 = (req->flags & IGGT_FULL_COMPUTE_SIMD32) != 0u;
     const IGU32 simdMode = simd32 ? 2u : (simd16 ? 1u : 0u);
     const IGU32 execMask = simd32 ? 0xFFFFFFFFu : (simd16 ? 0xFFFFu : 0xFFu);
+    const IGU32 groupZ = req->groupCountZ ? req->groupCountZ : 1u;
+    const IGU32 rightMask = req->rightExecMask ? (req->rightExecMask & execMask) : execMask;
+    const IGU32 bottomMask = req->bottomExecMask ? req->bottomExecMask : 0xFFFFFFFFu;
     IGU32 *batchDst = arenaDw(IGGT_FULL_BATCH_OFFSET);
     IgGtRcs3dRenderBatchWriter w = {batchDst, IG_GTFM_BATCH_MAX_DWORDS, 0u, false};
     const IGU32 pc = IG_GTR3D_PIPE_CONTROL_HEADER_I915_0x7A000004;
@@ -1321,9 +1334,9 @@ static inline bool igGtRcsFullWriteComputeImage(IGU32 *basePool, IGU32 baseBytes
         (simdMode << 30) | (req->threadsPerGroup - 1u),
         0u, 0u, req->groupCountX,                              // X start, rsvd, dim
         0u, 0u, req->groupCountY,                              // Y start, rsvd, dim
-        0u, 1u,                                                // Z start, dim
-        execMask,                                              // RightExecutionMask
-        0xFFFFFFFFu,                                           // BottomExecutionMask
+        0u, groupZ,                                            // Z start, dim
+        rightMask,                                             // RightExecutionMask
+        bottomMask,                                            // BottomExecutionMask
         // Flush HDC + DC + CS_STALL + write flush checkpoint + MI_BATCH_BUFFER_END
         pc | hdc, (1u << 28) | (1u << 30) | stall | (1u << 14) | (1u << 7) | dcFlush,
         IG_GTRT_FENCE_VA + IG_GTRT_FLUSH_MARKER, 0u, sequence, 0u,
