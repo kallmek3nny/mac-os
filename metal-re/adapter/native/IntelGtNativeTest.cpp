@@ -1600,10 +1600,10 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
             if (bi.isDriverUniform) {
                 U32 dLen=0;
                 const auto *src=pool.driverBytesOf(bi.resID,dLen);
-                if (!src || bi.copyBytes>dLen) { ok=false; break; }
-                bcopy(src,data+bi.arenaOffset,bi.copyBytes);
+                if (!src || bi.baseOffset>dLen || bi.copyBytes>dLen-bi.baseOffset) { ok=false; break; }
+                bcopy(src+bi.baseOffset,data+bi.arenaOffset,bi.copyBytes);
             } else {
-                if (!pool.readData(bi.resID,0u,data+bi.arenaOffset,bi.copyBytes)) { ok=false; break; }
+                if (!pool.readData(bi.resID,bi.baseOffset,data+bi.arenaOffset,bi.copyBytes,bi.isHeapBacking)) { ok=false; break; }
             }
             if (bi.arenaOffset+bi.copyBytes>maxDataEnd) maxDataEnd=bi.arenaOffset+bi.copyBytes;
         }
@@ -1788,7 +1788,7 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
             for (U32 b=0;b<plan.bindingCount;++b) {
                 const auto &bi=plan.bindings[b];
                 if (bi.writable && !bi.isDriverUniform) {
-                    if (!pool.writeData(bi.resID,0u,data+bi.arenaOffset,bi.copyBytes)) { ok=false; break; }
+                    if (!pool.writeData(bi.resID,bi.baseOffset,data+bi.arenaOffset,bi.copyBytes,bi.isHeapBacking)) { ok=false; break; }
                 }
             }
             auto writebackCompTex=[&](const ComputeTexBinding &tb, U32 srcOff, U32 srcPitch) -> bool {
@@ -1952,7 +1952,12 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         }
         const U32 idxSz=(s.ibFormat==2u) ? 4u : 2u;
         const U32 restartVal=(idxSz==4u) ? 0xFFFFFFFFu : 0xFFFFu;
+        U32 ibDrvLen=0u;
         const auto *ibBase=pool.bytesOf(s.ibID);
+        if (!ibBase && !pool.sizeOf(s.ibID)) {
+            ibBase=pool.driverBytesOf(s.ibID,ibDrvLen);
+            if (ibBase && (s.ibOffset>ibDrvLen || s.ibBytes>ibDrvLen-s.ibOffset)) return false;
+        }
         const unsigned char *ibPtr=ibBase ? (ibBase+s.ibOffset) : nullptr;
         if (!ibPtr && !pool.sizeOf(s.ibID)) return false;
         U32 runLen=0u;
@@ -1963,11 +1968,11 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             if (idxSz==2u) {
                 unsigned short v16=0u;
                 if (ibPtr) bcopy(ibPtr+byteOff,&v16,2);
-                else if (!pool.readData(s.ibID,U64(s.ibOffset)+byteOff,&v16,2)) return false;
+                else if (!pool.readData(s.ibID,U64(s.ibOffset)+byteOff,&v16,2,true)) return false;
                 rawIdx=v16;
             } else {
                 if (ibPtr) bcopy(ibPtr+byteOff,&rawIdx,4);
-                else if (!pool.readData(s.ibID,U64(s.ibOffset)+byteOff,&rawIdx,4)) return false;
+                else if (!pool.readData(s.ibID,U64(s.ibOffset)+byteOff,&rawIdx,4,true)) return false;
             }
             if (rawIdx==restartVal) { hasRestart=true; runLen=0u; }
             else { ++runLen; if (runLen>=3u) ++stripTris; }
@@ -2062,7 +2067,9 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             vsBufVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+vsBufCursor;
             vsBufCursor=(vsBufCursor+unpackedBytes+63u)&~63u;
         } else if (src.vsBufID && src.vsBufBytes) {
-            if (!pool.sizeOf(src.vsBufID) ||
+            U32 vsBufLen=pool.sizeOf(src.vsBufID);
+            if (!vsBufLen) pool.driverBytesOf(src.vsBufID,vsBufLen);
+            if (!vsBufLen ||
                 !allocA64Arena(src.vsBufID,src.vsBufOffset,src.vsBufBytes,vsBufCursor,vsBufArenaOffs[d]))
                 return rfail(4u,src.vsBufBytes);
             vsBufVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+vsBufArenaOffs[d];
@@ -2281,7 +2288,12 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             const unsigned char *ibPtr=nullptr;
             const U32 restartVal=(src.ibFormat==2u) ? 0xFFFFFFFFu : 0xFFFFu;
             if (src.isIndexed) {
+                U32 ibDrvLen=0u;
                 const auto *ibBase=pool.bytesOf(src.ibID);
+                if (!ibBase && !pool.sizeOf(src.ibID)) {
+                    ibBase=pool.driverBytesOf(src.ibID,ibDrvLen);
+                    if (ibBase && (src.ibOffset>ibDrvLen || src.ibBytes>ibDrvLen-src.ibOffset)) { ok=false; break; }
+                }
                 if (ibBase) {
                     ibPtr=ibBase+src.ibOffset;
                 } else if (!pool.sizeOf(src.ibID)) {
@@ -2296,11 +2308,11 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 if (idxSz==2u) {
                     unsigned short v16=0;
                     if (ibPtr) bcopy(ibPtr+byteOff,&v16,2);
-                    else if (!pool.readData(src.ibID,U64(src.ibOffset)+byteOff,&v16,2)) return false;
+                    else if (!pool.readData(src.ibID,U64(src.ibOffset)+byteOff,&v16,2,true)) return false;
                     outRaw=v16;
                 } else {
                     if (ibPtr) bcopy(ibPtr+byteOff,&outRaw,4);
-                    else if (!pool.readData(src.ibID,U64(src.ibOffset)+byteOff,&outRaw,4)) return false;
+                    else if (!pool.readData(src.ibID,U64(src.ibOffset)+byteOff,&outRaw,4,true)) return false;
                 }
                 return true;
             };
@@ -2331,7 +2343,14 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                     activeVbs[0]={src.hwVbID,src.hwVbOffset,src.hwVbBytes,src.hwVbStride};
                 }
                 for (U32 vbi=0u;vbi<activeVbCount;++vbi) {
+                    U32 vbDrvLen=0u;
                     const auto *vbBase=pool.bytesOf(activeVbs[vbi].id);
+                    if (!vbBase && !pool.sizeOf(activeVbs[vbi].id)) {
+                        vbBase=pool.driverBytesOf(activeVbs[vbi].id,vbDrvLen);
+                        if (vbBase && (activeVbs[vbi].offset>vbDrvLen || activeVbs[vbi].bytes>vbDrvLen-activeVbs[vbi].offset)) {
+                            ok=false; break;
+                        }
+                    }
                     if (!vbBase && !pool.sizeOf(activeVbs[vbi].id)) { ok=false; break; }
                     vbPtrs[vbi]=vbBase ? (vbBase+activeVbs[vbi].offset) : nullptr;
                 }
@@ -2437,18 +2456,6 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 }
             }
             if (!ok || outV!=emittedVerts) { ok=false; break; }
-            if (src.isHwVertexFetch) {
-                if (useA64) {
-                    const U32 endOff=vsBufArenaOffs[d]+emittedVerts*64u;
-                    if (endOff>maxVsBufEnd) maxVsBufEnd=endOff;
-                }
-            } else if (src.vsBufID && src.vsBufBytes) {
-                if (!dataAlreadyCopied(vsBufArenaOffs[d],src.vsBufBytes) &&
-                    !pool.readData(src.vsBufID,src.vsBufOffset,
-                                   base+IGGT_FULL_DATA_OFFSET+vsBufArenaOffs[d],src.vsBufBytes)) { ok=false; break; }
-                const U32 endOff=vsBufArenaOffs[d]+src.vsBufBytes;
-                if (endOff>maxVsBufEnd) maxVsBufEnd=endOff;
-            }
             auto copyA64Buf=[&](U32 bid, U32 boff, U32 arenaOff, U32 blen) -> bool {
                 if (dataAlreadyCopied(arenaOff,blen)) return true;
                 U32 dLen=0;
@@ -2460,6 +2467,16 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 }
                 return pool.readData(bid,boff,base+IGGT_FULL_DATA_OFFSET+arenaOff,blen);
             };
+            if (src.isHwVertexFetch) {
+                if (useA64) {
+                    const U32 endOff=vsBufArenaOffs[d]+emittedVerts*64u;
+                    if (endOff>maxVsBufEnd) maxVsBufEnd=endOff;
+                }
+            } else if (src.vsBufID && src.vsBufBytes) {
+                if (!copyA64Buf(src.vsBufID,src.vsBufOffset,vsBufArenaOffs[d],src.vsBufBytes)) { ok=false; break; }
+                const U32 endOff=vsBufArenaOffs[d]+src.vsBufBytes;
+                if (endOff>maxVsBufEnd) maxVsBufEnd=endOff;
+            }
             for (U32 ai=0;ai<src.vsA64Count && ai<RenderDrawPlan::MaxA64Bufs;++ai) {
                 if (!copyA64Buf(src.vsA64BufID[ai],src.vsA64BufOff[ai],vsA64ArenaOffs[d][ai],src.vsA64BufBytes[ai])) {
                     ok=false; break;

@@ -1670,6 +1670,30 @@ int main() {
                 writeU32(ts,28,28u+36u+56u+28u);
                 assert(planCompute(tSub,*pool,*cplan) && cplan->valid && cplan->useRawIndirect &&
                        cplan->texOut.resID==tOutID && cplan->texOut.bti==1u && cplan->texIn.resID==0u);
+
+                // Wave 65: MTLHeap DriverStorage buffer bound via CURBE VA (writable + non-zero offset)!
+                const U32 cHeapBufID=addBuf(65536u,true,false,false,0,0,0,0,0);
+                writeU32(ts,40+8*88,cHeapBufID); writeU32(ts,40+8*88+24,65536u); writeU32(ts,40+8*88+72,0x05u);
+                const U64 heapVa=pool->vaOf(cHeapBufID)+4096u;
+                const U32 savedCurbe0=readWord(ciDyn+0x2100u), savedCurbe1=readWord(ciDyn+0x2104u);
+                writeU32(ciDyn,0x2100u,U32(heapVa & 0xFFFFFFFFu));
+                writeU32(ciDyn,0x2104u,U32(heapVa >> 32));
+                assert(planCompute(tSub,*pool,*cplan) && cplan->valid && cplan->bindingCount>=1u);
+                bool foundHeapBind=false;
+                for (U32 bi=0u;bi<cplan->bindingCount;++bi) {
+                    if (cplan->bindings[bi].resID==cHeapBufID && cplan->bindings[bi].isHeapBacking &&
+                        cplan->bindings[bi].writable && !cplan->bindings[bi].isDriverUniform)
+                        foundHeapBind=true;
+                }
+                assert(foundHeapBind);
+                // Negative control: CURBE VA pointing into state heap (ciInstID) MUST refuse (rejectReason==6)!
+                const U64 badInstVa=pool->vaOf(ciInstID)+64u;
+                writeU32(ciDyn,0x2100u,U32(badInstVa & 0xFFFFFFFFu));
+                writeU32(ciDyn,0x2104u,U32(badInstVa >> 32));
+                assert(!planCompute(tSub,*pool,*cplan) && cplan->rejectReason==6u);
+                writeU32(ciDyn,0x2100u,savedCurbe0);
+                writeU32(ciDyn,0x2104u,savedCurbe1);
+
                 writeU32(ciDyn,0x20c0+16u,origBt);
                 writeU32(ciBatch,24+16u,origW4);
                 writeU32(ciBatch,24+40u,origGy);
@@ -2927,6 +2951,35 @@ int main() {
                     assert(planRender(gSub,*pool,*rplan) && rplan->valid &&
                            rplan->targetID==ciTexID && !rplan->targetIsHeapBacking &&
                            rplan->genFormat==GenFmtBGRA8sRGB);
+
+                    // Wave 65: MTLHeap DriverStorage vertex buffer (0x10005) + index buffer (0x10007) in 3D render!
+                    writeU32(gs,40+6*88,rHeapID);
+                    writeU32(gs,40+6*88+24,65536u);
+                    b58=512u;
+                    b58emit({0x782a0000u, 0x300u});
+                    b58emit({0x781f0004u, (1u<<22), 0,0,0,0});
+                    b58emit({0x78100007u, 0x00u, 0,0,0,0, 0,1u,0});
+                    b58emit({0x7820000au, 0x40u, 0,0,0,0, 1u,(4u<<16), 0,0,0,0});
+                    // 3DSTATE_VERTEX_BUFFERS (vbIdx=0, stride=16) + 3DSTATE_VERTEX_ELEMENTS (RGBA32Float @0) + 3DSTATE_INDEX_BUFFER (UINT16)
+                    b58emit({0x78080003u, (0u<<26)|16u, 0, 0, 0});
+                    b58emit({0x78090001u, (0u<<26)|(1u<<25)|(GenFmtRGBA32Float<<16)|0u, (1u<<28)|(1u<<24)|(1u<<20)|(1u<<16)});
+                    b58emit({0x780a0003u, (1u<<8), 0, 0, 256u});
+                    b58emit({0x784b0000u, 4u});
+                    b58emit({0x7b000008u, 0x100u, 3u, 0u, 1u, 0u, 0u, 0,0,0});
+                    b58emit({0x05000000u});
+                    const U32 b65Len=(b58-512u)/4u;
+                    gcp=0;
+                    gtok({0x10000u,28u, 0,0,512u,0,0});
+                    gtok({0x10003u,32u, 0, 2*8, 3*8, 4*8, 0, 0});
+                    gtok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0x500u, 0u, 0});
+                    gtok({0x10005u,28u, 29u, 1u, 6*8, 0x100u, 0x400u}); // MTLHeap VB @0x100!
+                    gtok({0x10007u,24u, 37u, 6*8, 0x600u, 0x500u});     // MTLHeap IB @0x500!
+                    gtok({0x10001u,40u, b65Len, b65Len, 1,0,0,0,0,0});
+                    writeU32(gs,28,gcp);
+                    assert(planRender(gSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u &&
+                           rplan->draws[0].isHwVertexFetch && rplan->draws[0].hwVbID==rHeapID &&
+                           rplan->draws[0].hwVbOffset==0x100u && rplan->draws[0].isIndexed &&
+                           rplan->draws[0].ibID==rHeapID && rplan->draws[0].ibOffset==0x500u);
                 }
             }
         }

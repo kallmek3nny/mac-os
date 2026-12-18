@@ -12,6 +12,8 @@ struct ComputeBinding {
     U32 copyBytes;
     bool writable;
     bool isDriverUniform;
+    U32 baseOffset = 0u;
+    bool isHeapBacking = false;
 };
 
 struct ComputeTexBinding {
@@ -446,25 +448,35 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     }
 
     // Helper: add or look up a bound resource in our Stage 4 PPGTT Data Arena (0x03400000+).
-    auto mapBinding = [&](U32 resID, U32 resLen, bool writable, bool isUniform, U32 &outOff) -> bool {
+    auto mapBinding = [&](U32 resID, U32 baseOff, U32 copyLen, bool writable, bool isUniform,
+                          bool isHeap, U32 &outOff) -> bool {
         for (U32 k = 0; k < out.bindingCount; ++k) {
-            if (out.bindings[k].resID == resID) {
-                outOff = out.bindings[k].arenaOffset;
-                return true;
+            auto &b = out.bindings[k];
+            if (b.resID == resID) {
+                if (baseOff >= b.baseOffset && baseOff - b.baseOffset <= b.copyBytes &&
+                    copyLen <= b.copyBytes - (baseOff - b.baseOffset)) {
+                    if (writable && !b.isDriverUniform) b.writable = true;
+                    outOff = b.arenaOffset + (baseOff - b.baseOffset);
+                    return true;
+                }
+                return false;
             }
         }
         if (out.bindingCount >= ComputePlan::MaxBindings) return false;
-        const U32 copyLen = isUniform ? (resLen < ComputePlan::UniformCopyCap ? resLen : ComputePlan::UniformCopyCap) : resLen;
-        const U32 aligned = (copyLen + 63u) & ~63u;
+        const U32 capped = isUniform ? (copyLen < ComputePlan::UniformCopyCap ? copyLen : ComputePlan::UniformCopyCap) : copyLen;
+        const U32 aligned = (capped + 63u) & ~63u;
         if (!aligned || aligned > ComputePlan::ArenaDataBytes - out.arenaUsed) return false;
         outOff = out.arenaUsed;
-        out.bindings[out.bindingCount++] = {resID, outOff, copyLen, writable, isUniform};
+        out.bindings[out.bindingCount++] = {resID, outOff, capped, writable, isUniform, baseOff, isHeap};
         out.arenaUsed += aligned;
         return true;
     };
 
+    const U32 batchID0 = refID(batchRef), dynID0 = refID(dynRef), instID0 = refID(instRef);
+    const U32 surfID0  = (surfRef != ~0u) ? refID(surfRef) : 0u;
+    const U32 unifID0  = (groupCount > 1u && validResRef(entries, groupCount, 8u)) ? refID(8u) : 0u;
     // Rebase every 64-bit buffer VA in CURBE inside [ScratchVA + Page, ScratchVA + PoolBytes)
-    // against slot[1] (setBytes uniform staging buffer) and user buffers slot[7..count-1].
+    // against slot[1] (setBytes uniform staging buffer), user buffers, and MTLHeap DriverStorage buffers!
     // Note: ScratchVA + 1 (0x100000001) can appear as adjacent (y=1, z=1) threadgroup dims!
     auto rebaseOneVa = [&](U64 va, U64 &outNewVa) -> bool {
         if (va < ScratchVA + Page || va >= ScratchVA + PoolBytes) {
@@ -477,22 +489,45 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                 const U32 ref = (g << 3) | lane;
                 if (ref == batchRef || ref == dynRef || ref == instRef || (surfRef != ~0u && ref == surfRef)) continue;
                 const U32 rid = refID(ref);
+                if (!rid || rid == batchID0 || rid == dynID0 || rid == instID0 || (surfID0 && rid == surfID0)) continue;
                 const U64 baseVA = pool.vaOf(rid);
                 const bool isUniform = (ref == 8u);
+                bool isHeap = false;
                 U32 rlen = 0;
                 if (isUniform) {
                     if (!pool.driverBytesOf(rid, rlen)) continue;
                 } else {
                     rlen = pool.sizeOf(rid);
+                    if (!rlen && rid != unifID0 && pool.driverBytesOf(rid, rlen) && rlen)
+                        isHeap = true;
                     if (!rlen) continue;
                 }
                 if (!baseVA || va < baseVA || va >= baseVA + rlen) continue;
                 const U64 delta = va - baseVA;
                 if (isUniform && delta >= ComputePlan::UniformCopyCap) return false;
+                U32 baseOff = 0u, mapLen = rlen;
+                if (isHeap && rlen > 512u * 1024u) {
+                    // Check if an existing window already covers delta; otherwise open a 4 KiB-aligned 512 KiB window.
+                    bool foundExisting = false;
+                    for (U32 k = 0; k < out.bindingCount; ++k) {
+                        const auto &b = out.bindings[k];
+                        if (b.resID == rid && delta >= b.baseOffset && delta < U64(b.baseOffset) + b.copyBytes) {
+                            baseOff = b.baseOffset;
+                            mapLen = b.copyBytes;
+                            foundExisting = true;
+                            break;
+                        }
+                    }
+                    if (!foundExisting) {
+                        baseOff = U32(delta & ~4095ull);
+                        mapLen = rlen - baseOff;
+                        if (mapLen > 512u * 1024u) mapLen = 512u * 1024u;
+                    }
+                }
                 U32 arenaOff = 0;
                 const bool writable = !isUniform && ((refAcc(ref) & 1u) != 0u);
-                if (!mapBinding(rid, rlen, writable, isUniform, arenaOff)) return false;
-                outNewVa = U64(ComputePlan::ArenaDataVA) + arenaOff + delta;
+                if (!mapBinding(rid, baseOff, mapLen, writable, isUniform, isHeap, arenaOff)) return false;
+                outNewVa = U64(ComputePlan::ArenaDataVA) + arenaOff + (delta - baseOff);
                 return true;
             }
         }

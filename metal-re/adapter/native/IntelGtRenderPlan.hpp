@@ -1431,6 +1431,14 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                                        dr.psA64BufID, dr.psA64BufOff, dr.psA64BufBytes, dr.psA64ConstQ, dr.psA64Count))
                         return fail(30u, (dr.vsA64Count << 16) | dr.psA64Count);
 
+                    auto bufSizeAllowHeap = [&](U32 bid) -> U32 {
+                        if (!bid) return 0u;
+                        U32 sz = pool.sizeOf(bid);
+                        if (sz) return sz;
+                        if (bid == batchID || bid == instID || bid == dynID || bid == surfID) return 0u;
+                        pool.driverBytesOf(bid, sz);
+                        return sz;
+                    };
                     if (curVeCount >= 1u && curVeCount <= RenderDrawPlan::MaxHwElems) {
                         bool exactPerVb = true;
                         U32 uniqueVbis[RenderDrawPlan::MaxHwElems] = {};
@@ -1450,7 +1458,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                                 if (uniqueVbis[u] == evbi) { slotIdx = u; break; }
                             if (slotIdx == uniqueVbCnt) {
                                 const U32 bid = curVbPatchSlot[evbi];
-                                const U32 bsz = pool.sizeOf(bid);
+                                const U32 bsz = bufSizeAllowHeap(bid);
                                 const U32 boff = curVbPatchOff[evbi];
                                 if (!bid || !bsz || boff >= bsz) { exactPerVb = false; break; }
                                 uniqueVbis[uniqueVbCnt] = evbi;
@@ -1483,7 +1491,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                                     const bool isClearBuf = (vp.len >= vp.off && ((vp.len - vp.off) == 96u || (vp.len - vp.off) == 192u));
                                     if (vp.batchDw <= drawDw && !isClearBuf) {
                                         const U32 bid = slotID(vp.slot);
-                                        const U32 bsz = pool.sizeOf(bid);
+                                        const U32 bsz = bufSizeAllowHeap(bid);
                                         if (bid && bsz && vp.off < bsz) {
                                             dr.isHwVertexFetch = true;
                                             dr.hwVbCount       = 1u;
@@ -1552,7 +1560,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                             const auto &ip = ibPatches[ii - 1];
                             if (ip.batchDw <= drawDw) {
                                 const U32 ibid = slotID(ip.slot);
-                                const U32 ibsz = pool.sizeOf(ibid);
+                                const U32 ibsz = bufSizeAllowHeap(ibid);
                                 if (ibid && ibsz && ip.off < ibsz) {
                                     dr.isIndexed = true;
                                     dr.ibID      = ibid;
@@ -1575,7 +1583,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                             if (findBti(surf, surfBytes, vsBtOff, b.surfOff, bti)) {
                                 if (pass == 0 && bti != 1u && bti != 0x10u) continue;
                                 const U32 bid = slotID(b.slot);
-                                const U32 bsz = pool.sizeOf(bid);
+                                const U32 bsz = bufSizeAllowHeap(bid);
                                 if (bid && bsz && b.resOff < bsz) {
                                     dr.vsBufID     = bid;
                                     dr.vsBufOffset = b.resOff;

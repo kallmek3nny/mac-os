@@ -1399,6 +1399,69 @@ void testService(IntelGtNativeTest &test) {
                     assert(pool.readData(heapTexBuf,0u,&wA,4u,true) && wA==0xCC996633u);
                     assert(pool.readData(heapTexBuf,16384u,&wB,4u,true) && wB==0xCC996633u);
                 }
+
+                // Wave 65: (a) executeRender unpacking HW vertex buffer + index buffer directly from MTLHeap DriverStorage
+                // and (b) executeCompute uploading + writing back a writable MTLHeap DriverStorage buffer at baseOffset=4096!
+                {
+                    const float hVerts[12]={ 1.0f,2.0f,3.0f,1.0f,  4.0f,5.0f,6.0f,1.0f,  7.0f,8.0f,9.0f,1.0f };
+                    const unsigned short hIdx[3]={ 2u, 0u, 1u };
+                    assert(pool.writeData(heapTexBuf,0x100u,hVerts,sizeof(hVerts),true));
+                    assert(pool.writeData(heapTexBuf,0x200u,hIdx,sizeof(hIdx),true));
+                    std::memset(rp53,0,sizeof(*rp53));
+                    rp53->valid=true; rp53->drawCount=1u;
+                    auto &d65=rp53->draws[0];
+                    d65.targetID=rtId; d65.targetWidth=64; d65.targetHeight=32; d65.targetPitch=256;
+                    d65.targetBpp=4; d65.targetGenFormat=GenFmtBGRA8Unorm;
+                    d65.passStart=true; d65.doClear=true;
+                    d65.topology=4u; d65.vertexCount=3u; d65.instanceCount=1u;
+                    d65.isHwVertexFetch=true; d65.hwVbCount=1u;
+                    d65.hwVbs[0]={heapTexBuf,0x100u,sizeof(hVerts),16u};
+                    d65.hwVbID=heapTexBuf; d65.hwVbOffset=0x100u; d65.hwVbBytes=sizeof(hVerts); d65.hwVbStride=16u;
+                    d65.hwElemCount=1u; d65.hwElems[0]={GenFmtRGBA32Float,0u,0u,false,0u,false,0u,0u};
+                    d65.hwElemMask=4u;
+                    d65.sbeAttrs=1u; d65.vsConstGrfs=0u; d65.psConstGrfs=0u; // vsConstGrfs=0 forces useA64=true!
+                    d65.isIndexed=true; d65.ibID=heapTexBuf; d65.ibOffset=0x200u; d65.ibBytes=sizeof(hIdx); d65.ibFormat=1u;
+                    d65.vsBytes=16u; d65.psBytes=16u; d65.vs[0]=0x65; d65.ps[0]=0x66;
+                    IgGtTranslateJob v65J={}, p65J={};
+                    v65J.stage=IGGT_TRANS_STAGE_VS; v65J.gen11Bytes=16u; v65J.constGrfs=0u; v65J.sbeAttrs=1u;
+                    v65J.vsBufBaseVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+0x100000u;
+                    v65J.reserved[0]=1u; v65J.reserved[1]=1u; v65J.reserved[2]=4u;
+                    v65J.gen11[0]=0x65;
+                    p65J.stage=IGGT_TRANS_STAGE_PS; p65J.gen11Bytes=16u; p65J.constGrfs=0u; p65J.sbeAttrs=1u; p65J.curbeDwords=2u;
+                    p65J.gen11[0]=0x66;
+                    seedCache(v65J,0u); seedCache(p65J,0u);
+                    *test.renderPlan=*rp53;
+                    test.gt->lastRenderReq=captured;
+                    assert(test.executeRender(pool));
+                    test.gt->lastRenderReq=nullptr;
+                    assert(captured->drawCount==1u && captured->draws[0].vertexCount==3u);
+                    // Verify vertex 0 came from hIdx[0]=2 -> hVerts[8..11] = (7,8,9,1)!
+                    auto f32u65=[](float f){ U32 b=0; std::memcpy(&b,&f,4); return b; };
+                    assert(test.gt->lastRenderA64Verts[0]==f32u65(7.0f) &&
+                           test.gt->lastRenderA64Verts[1]==f32u65(8.0f) &&
+                           test.gt->lastRenderA64Verts[16]==f32u65(1.0f));
+
+                    // (b) executeCompute with writable MTLHeap DriverStorage buffer @baseOffset=4096!
+                    U32 initW=0x13572468u;
+                    assert(pool.writeData(heapTexBuf,4096u,&initW,4u,true));
+                    ComputePlan cp65={};
+                    cp65.valid=true; cp65.kernelBytes=16u; cp65.kernel[0]=0x67;
+                    cp65.groupCountX=1u; cp65.groupCountY=1u; cp65.threadsPerGroup=1u; cp65.simdWidth=8u;
+                    cp65.bindingCount=1u;
+                    cp65.bindings[0]={heapTexBuf,0u,256u,true,false,4096u,true};
+                    cp65.arenaUsed=256u;
+                    IgGtTranslateJob c65J={};
+                    c65J.stage=IGGT_TRANS_STAGE_COMPUTE; c65J.gen11Bytes=16u; c65J.gen11[0]=0x67;
+                    c65J.threadsPerGroup=1u; c65J.groupCountY=1u;
+                    seedCache(c65J,0u);
+                    IgGtFullComputeRequest cReq65={};
+                    test.gt->lastComputeReq=&cReq65;
+                    *test.computePlan=cp65;
+                    assert(test.executeCompute(pool));
+                    test.gt->lastComputeReq=nullptr;
+                    U32 postW=0u;
+                    assert(pool.readData(heapTexBuf,4096u,&postW,4u,true) && postW==0xCAFEBABEu);
+                }
                 delete rp53;
                 for (U32 rid : {f32RtId,f32TyId,bigTexId,heapTexBuf}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }
             }
