@@ -736,7 +736,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
             const U32 rtID = slotID(rslot);
             if (!rtID || rtID == slotID(batchRef))
                 return fail(10u, 0x10000u | (rtID & 0xFFFFu));
-            if ((slotAcc(rslot) & 0xFFFFu) != 0x03u)
+            if ((slotAcc(rslot) & 0x03u) != 0x03u)
                 return fail(10u, 0x20000u | (slotAcc(rslot) & 0xFFFFu));
             const ResourceMeta m = pool.metaOf(rtID);
             if (!m.transferable || !m.width || !m.height)
@@ -1535,8 +1535,8 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                         for (U32 ci = psConstBindCount; ci > 0; --ci) tryBindPsBuf(psConstBinds[ci - 1], priorityOnly);
                         for (U32 bi = vsBufBindCount; bi > 0; --bi) tryBindPsBuf(vsBufBinds[bi - 1], priorityOnly);
                     }
-                    const U32 maxTexW = subHasDepth ? 1024u : MaxTextureDim;
-                    const U32 maxTexH = subHasDepth ? 1024u : MaxTextureDim;
+                    const U32 maxTexW = MaxTextureDim;
+                    const U32 maxTexH = MaxTextureDim;
                     U32 usedTexBtiMask = 0u;
                     U32 totalTexFound = 0u;
                     for (int pass = 0; pass < 2 && totalTexFound < 4u; ++pass) {

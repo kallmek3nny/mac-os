@@ -2163,8 +2163,13 @@ int main() {
                 }
                 assert(sawBti2 && sawBti17);
                 writeU32(rs,0x200+0x11u*4u,0x380u);
-                // Wave 26: Upper-16-bit flags on RT slotAcc (0x00010003) still validate as RT write (0x03)!
+                // Wave 26+61: Upper-16-bit & read-reuse flags on RT slotAcc (0x00010003, 0x23, 0x13, 0x27)
+                // validate as RT write ((acc & 0x03) == 0x03), while read-only (0x00010001, 0x14) still rejects!
                 writeU32(ps2,40+5u*88+72,0x00010003u);
+                assert(planRender(pSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u);
+                writeU32(ps2,40+5u*88+72,0x00000023u); // RT write + sampled read reuse!
+                assert(planRender(pSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u);
+                writeU32(ps2,40+5u*88+72,0x00000027u); // RT write + compute read/write reuse!
                 assert(planRender(pSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u);
                 // Read-only RT slotAcc (0x00010001) must still reject with reason=10!
                 writeU32(ps2,40+5u*88+72,0x00010001u);

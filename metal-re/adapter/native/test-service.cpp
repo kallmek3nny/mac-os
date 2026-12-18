@@ -1291,8 +1291,30 @@ void testService(IntelGtNativeTest &test) {
                        captured->drawCount==2u && captured->loadAction==IGGT_LOAD_ACTION_LOAD &&
                        test.renderPlan->execVsBufOffs[0]==0x100000u &&
                        test.renderPlan->execVsBufOffs[64]==0x100000u);
+                // Wave 61: Depth-enabled 3D render pass sampling a 2048x2048 texture downsamples automatically
+                // into the 3.5 MiB non-extended texture pool (ds=4 -> 512x512, <= 3.5 MiB)!
+                const U32 bigTexId=allocBuf(ColorShape,DriverStorage,2048u*2048u*4u,2048,2048,8192,4,GenFmtBGRA8Unorm,0u);
+                std::memset(rp53,0,sizeof(*rp53));
+                rp53->valid=true; rp53->drawCount=1u;
+                auto &d61=rp53->draws[0];
+                d61.targetID=rtId; d61.targetWidth=64; d61.targetHeight=32; d61.targetPitch=256;
+                d61.targetBpp=4; d61.targetGenFormat=GenFmtBGRA8Unorm;
+                d61.passStart=true; d61.doClear=true; d61.hasDepth=true;
+                d61.depthTestEnable=true; d61.depthWriteEnable=true; d61.depthCompareOp=2u;
+                d61.topology=4u; d61.vertexCount=3u; d61.instanceCount=1u;
+                d61.sbeAttrs=1u; d61.vsConstGrfs=2u; d61.psConstGrfs=0u;
+                d61.psTexID=bigTexId; d61.psTexWidth=2048; d61.psTexHeight=2048; d61.psTexPitch=8192;
+                d61.psTexBpp=4; d61.psTexGenFormat=GenFmtBGRA8Unorm; d61.psTexBti=1u;
+                d61.vsBytes=16u; d61.psBytes=16u; d61.vs[0]=0x53; d61.ps[0]=0x54;
+                *test.renderPlan=*rp53;
+                test.gt->lastRenderReq=captured;
+                assert(test.executeRender(pool));
+                test.gt->lastRenderReq=nullptr;
+                assert((captured->flags & IGGT_RENDER_FLAG_DEPTH_ENABLE)!=0u &&
+                       (captured->flags & IGGT_FULL_FLAG_TEX_EXTENDED)==0u &&
+                       captured->draws[0].texWidth==512u && captured->draws[0].texHeight==512u);
                 delete rp53;
-                for (U32 rid : {f32RtId,f32TyId}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }
+                for (U32 rid : {f32RtId,f32TyId,bigTexId}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }
             }
             delete mrp;
             for (U32 rid : {vb0Id,vb1Id,ibId,hdCompTexId}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }

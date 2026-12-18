@@ -2599,7 +2599,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 while (((tw+ds-1u)/ds)>maxDimW || ((th+ds-1u)/ds)>maxDimH ||
                        (((((tw+ds-1u)/ds)*tbpp+63u)&~63u)>16384u) ||
                        (U64(((((tw+ds-1u)/ds)*tbpp+63u)&~63u))*((th+ds-1u)/ds)>texRem)) {
-                    if (ds>=8u) break;
+                    if (ds>=16u) break;
                     ds*=2u;
                 }
                 const U32 dstW=(tw+ds-1u)/ds;
