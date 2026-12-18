@@ -996,8 +996,8 @@ static void testGen11Translate() {
         assert(qoOut.find("shl (4|M0) r26.0<2>:ud r24.0<8;4,2>:ud 4:uw")!=std::string::npos);
         assert(qoOut.find("add (4|M0) r28.0<2>:ud r4.0<0;1,0>:ud r26.0<8;4,2>:ud")!=std::string::npos);
         assert(qoOut.find("add (1|M0) r30.0<1>:ud r4.0<0;1,0>:ud r22.0<0;1,0>:ud")!=std::string::npos);
-        // Negative control: shl :uq by >16 must refuse cleanly!
-        assert(!translateGen11RenderShaderAsm("L0:\nshl (8|M0) r26.0<1>:uq r24.0<4;4,1>:uq 24:uw\nsendc (8|M0) null:ud r124 0x25 0x08031000 {EOT}\n",false,lrOpts,qoOut));
+        // Negative control: out-of-range shl :uq by >=64 must refuse cleanly!
+        assert(!translateGen11RenderShaderAsm("L0:\nshl (8|M0) r26.0<1>:uq r24.0<4;4,1>:uq 64:uw\nsendc (8|M0) null:ud r124 0x25 0x08031000 {EOT}\n",false,lrOpts,qoOut));
 
         // Wave 19: mad.sat/csel.sat Gen12 ternary normalization, SIMD16 Render math.fdiv/pow multi-GRF scratch
         // (never clobbering live r99!), Compute SIMD16 vector :uq mov/add (<8;4,2>:ud 4-lane chunks, zero <4;4,1>:ud!),
@@ -1266,6 +1266,35 @@ static void testGen11Translate() {
                    w68Out.find("cmp (4|M4) (gt)f0.1 null:d r21.1<8;4,2>:d r25.1<8;4,2>:d")!=std::string::npos);
             assert(w68Out.find("(W) xor (1|M0) r122.0<1>:ud r4.0<0;1,0>:ud 0x2:ud")!=std::string::npos &&
                    w68Out.find("(W) xor (1|M0) r122.1<1>:ud r4.1<0;1,0>:ud 0x1:ud")!=std::string::npos);
+
+            // Wave 71: Full 64-bit shl/shr/asr (0..63 with preserveHi carry + >=32 cross-word shifts)
+            // + (2|M0) 32x32 integer mul lowering!
+            const char *w71Snip =
+                "L0:\n"
+                "(W) shl (1|M0) r10.0<1>:uq r10.0<0;1,0>:uq 5:uw\n"
+                "(W) shl (8|M0) r12.0<1>:uq r12.0<4;4,1>:uq 36:uw\n"
+                "(W) shr (8|M0) r16.0<1>:uq r16.0<4;4,1>:uq 40:uw\n"
+                "(W) asr (1|M0) r18.0<1>:q r18.0<0;1,0>:q 3:uw\n"
+                "(W) asr (8|M0) r20.0<1>:q r20.0<4;4,1>:q 35:uw\n"
+                "(W) mul (2|M0) r26.0<1>:ud r28.0<2;2,1>:ud r30.0<2;2,1>:ud\n"
+                "(W) send (8|M0) null r127:f 0x27 0x02000010 {EOT}\n";
+            std::string w71Out;
+            assert(translateGen11ToGen12Asm(w71Snip,curbe,16,1,1,w71Out,false,nullptr,nullptr,8u,true));
+            assert(w71Out.find(":uq")==std::string::npos && w71Out.find(":q")==std::string::npos);
+            // shl 5 on r10 carries lo>>27 into hi BEFORE shifting lo!
+            assert(w71Out.find("shr (1|M0) r122.0<1>:ud r10.0<0;1,0>:ud 27:uw")!=std::string::npos &&
+                   w71Out.find("shl (1|M0) r10.1<1>:ud r10.1<0;1,0>:ud 5:uw")!=std::string::npos &&
+                   w71Out.find("or (1|M0) r10.1<1>:ud r10.1<0;1,0>:ud r122.0<0;1,0>:ud")!=std::string::npos);
+            // shl 36 shifts lo into hi<<4 and zeroes lo; shr 40 shifts hi>>8 into lo and zeroes hi!
+            assert(w71Out.find("shl (4|M4) r13.1<2>:ud r13.0<8;4,2>:ud 4:uw")!=std::string::npos &&
+                   w71Out.find("shr (4|M4) r17.0<2>:ud r17.1<8;4,2>:ud 8:uw")!=std::string::npos);
+            // asr 3 and asr 35 use signed :d shift + sign-extension (asr 31:uw)!
+            assert(w71Out.find("asr (1|M0) r18.1<1>:d r18.1<0;1,0>:d 3:uw")!=std::string::npos &&
+                   w71Out.find("asr (4|M4) r21.0<2>:d r21.1<8;4,2>:d 3:uw")!=std::string::npos &&
+                   w71Out.find("asr (4|M4) r21.1<2>:d r21.1<8;4,2>:d 31:uw")!=std::string::npos);
+            // (2|M0) 32x32 mul lowers to (2|M0) 16-bit partial products!
+            assert(w71Out.find("mul (2|M0) r122.0<1>:ud r28.0<4;2,2>:uw r30.1<4;2,2>:uw")!=std::string::npos &&
+                   w71Out.find("add (2|M0) r26.0<1>:ud r123.0<2;2,1>:ud r122.0<2;2,1>:ud")!=std::string::npos);
         }
     }
 
