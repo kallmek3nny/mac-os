@@ -936,3 +936,7 @@ add_kext_test(test_nv_ampere_zcull_mme610 test_nv_ampere_zcull_mme610.cpp)
 # Ampere 0xC797 constant-buffer inline upload/window/clip/compression/trap and GA107 RC error/watchdog/TDR + NV0041 IOMMU map/unmap.
 add_kext_test(test_nv_ampere_constbuf_window610 test_nv_ampere_constbuf_window610.cpp)
 add_kext_test(test_nv_ga107_rc_watchdog_iommu610 test_nv_ga107_rc_watchdog_iommu610.cpp)
+
+# GA107 NV90F1 sparse VASpace/heap + NVC36F fault buffer/WST notifier and Ampere 0xC797 instanced/MSAA/conditional rendering.
+add_kext_test(test_nv_ga107_vaspace_fault610 test_nv_ga107_vaspace_fault610.cpp)
+add_kext_test(test_nv_ampere_instanced_msaa_cond610 test_nv_ampere_instanced_msaa_cond610.cpp)

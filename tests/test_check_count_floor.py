@@ -2311,6 +2311,16 @@ MEASURED = {
     # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_rc_watchdog_iommu610 20 checks, 0 failures
     "test_nv_ga107_rc_watchdog_iommu610": 20,
+    # GA107 NV90F1 sparse VA page-table reserve/release + VAS heap telemetry and NVC36F per-channel
+    # BAR2 fault replay method buffer & WST notifier slot configuration (protecting RC slot 0).
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_vaspace_fault610 20 checks, 0 failures
+    "test_nv_ga107_vaspace_fault610": 20,
+    # Ampere 0xC797 predicated/conditional rendering, per-stream instancing & baseVertex/baseInstance,
+    # compact instanced VA/IB draws, programmable MSAA sample locations & shader exception control.
+    # Measured 2026-12-17 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ampere_instanced_msaa_cond610 20 checks, 0 failures
+    "test_nv_ampere_instanced_msaa_cond610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on
