@@ -79,6 +79,19 @@ struct ComputePlan {
     BlitPlan postBlit;
     bool isNoOp;
     bool valid;
+    // Heap-resident parser scratch (keeps kernel stack frames well below 2 KiB):
+    struct WalkerRec {
+        U32 subOff;
+        U32 batchStartDw;
+        U32 iddOff;
+        U32 walkerOff;
+        U32 prevWalkerDwInSub;
+        unsigned short walkerIdxInSub;
+        unsigned short walkersInSub;
+    };
+    struct TexBindTok { U32 batchDw, ref, baseOff, surfOff; };
+    WalkerRec  parseWalkers[32];
+    TexBindTok parseTexToks[32];
 };
 
 inline bool isComputeTexFormatSupported(U32 genFormat, U32 bpp) {
@@ -155,17 +168,9 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
         return cfail(1u, nSub);
 
     // Pass 1: Validate all sub-segments (1..16): 0x40000 compute encoders (active or empty 56B no-op)
-    // plus optional trailing 0x10000 sync/blit sub-segments, collecting up to 32 total walkers.
-    struct WalkerRec {
-        U32 subOff;
-        U32 batchStartDw;
-        U32 iddOff;
-        U32 walkerOff;
-        U32 prevWalkerDwInSub;
-        unsigned short walkerIdxInSub;
-        unsigned short walkersInSub;
-    };
-    WalkerRec walkers[32] = {};
+    // plus optional leading/trailing 0x10000 sync/blit sub-segments, collecting up to 32 total walkers.
+    auto *walkers = out.parseWalkers;
+    __builtin_memset(walkers, 0, sizeof(out.parseWalkers));
     U32 walkerCount = 0u;
     U32 curSubOff = 16u;
     U32 prevBatchID = 0u, prevBatchCursorDw = 0u;
@@ -323,7 +328,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
         return cfail(3u, (walkerCount << 16) | 1u);
 
     // Pass 2: Decode the selected walkerIndex from its owning sub-segment.
-    const WalkerRec &wRec = walkers[walkerIndex];
+    const ComputePlan::WalkerRec &wRec = walkers[walkerIndex];
     const unsigned char *subHdr = header + wRec.subOff;
     const U32 cmdStart = readWord(subHdr + 8u), cmdEnd = readWord(subHdr + 12u);
     const U32 groupCount = readWord(subHdr + 20u);
@@ -333,8 +338,8 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     const U32 batchRef = readWord(cmd + 12u);
 
     U32 dynRef = ~0u, instRef = ~0u, surfRef = ~0u;
-    struct TexBindTok { U32 batchDw, ref, baseOff, surfOff; };
-    TexBindTok texToks[32] = {};
+    auto *texToks = out.parseTexToks;
+    __builtin_memset(texToks, 0, sizeof(out.parseTexToks));
     U32 texTokCount = 0u;
     for (U32 pos = 28u; pos + 8u <= end; ) {
         const U32 tok = readWord(cmd + pos), sz = readWord(cmd + pos + 4u);
