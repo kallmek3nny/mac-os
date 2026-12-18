@@ -2396,6 +2396,16 @@ MEASURED = {
     # Measured 2026-12-18 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ampere_3d_shader_cache_mme610 20 checks, 0 failures
     "test_nv_ampere_3d_shader_cache_mme610": 20,
+    # Ampere 0xC56F host MEM_OP_A..D SYS_MEMBAR/L2/MMU-TLB invalidation, 64-bit cross-queue
+    # timeline semaphores (ACQ_STRICT_GEQ/RELEASE+TS/atomic REDUCTION), WFI, TSG YIELD & IRQ.
+    # Measured 2026-12-18 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ampere_host_sync_memop610 20 checks, 0 failures
+    "test_nv_ampere_host_sync_memop610": 20,
+    # GA107 PCIe identity & BAR0..7 map cross-check, AER/replay/LCRC PEX counters (get/clear/freeze),
+    # and per-lane (0..15) PCIe error diagnostics via NV2080 BUS RM_CONTROL.
+    # Measured 2026-12-18 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_bus_pci_pex_diag610 20 checks, 0 failures
+    "test_nv_ga107_bus_pci_pex_diag610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

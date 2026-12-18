@@ -20,8 +20,8 @@ Current payload fingerprints (earlier fingerprints below are superseded):
 
 | File | Bytes | MD5 |
 |---|---:|---|
-| `kext-src.tar` | 4249600 | `0cd2993b473dd48d5ed85b22df05d7c4` |
-| `step7-payload.iso` | 4327424 | `f5f5d5b9eaa5212b5c569d3afcbd0a29` |
+| `kext-src.tar` | 4280320 | `10b102a06beb712161809f92ca26f5e5` |
+| `step7-payload.iso` | 4358144 | `9fdc8a35de90b1cd5e115e5c78ebb83c` |
 
 The rebuilt VM is `F:\nv3050-build-vm\macos-build.vmx`. Key-based SSH uses
 `C:\Users\Kentl\.ssh\macos-gt-build`, localhost port 2222, user `kenny`.
