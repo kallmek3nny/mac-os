@@ -1898,9 +1898,19 @@ int main() {
             assert(rplan->draws[0].isHwVertexFetch && rplan->draws[0].instanceCount==4u && rplan->draws[0].startInstance==1u);
             assert(!rplan->draws[0].hwElems[0].perInstance &&
                    rplan->draws[0].hwElems[1].perInstance && rplan->draws[0].hwElems[1].stepRate==2u);
-            // Enable SGVS InstanceIDEnable (bit 31) -> must reject instanced HW vertex fetch!
-            writeU32(mb,(9u+5u+3u+1u)*4u,1u<<31);
-            assert(!planRender(mSub,*pool,*rplan));
+            // Wave 50: SGVS InstanceIDEnable + VertexIDEnable + SGVS_2 BaseInstance auto-append synthetic elem 2!
+            writeU32(mb,(9u+5u+3u+1u)*4u,(1u<<31)|(1u<<29)|(2u<<16)|(1u<<15)|(0u<<13)|2u); // elem 2: X=VID, Y=IID!
+            assert(planRender(mSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u &&
+                   rplan->draws[0].isHwVertexFetch && rplan->draws[0].hwElemCount==3u &&
+                   rplan->draws[0].hwElems[2].isSynthetic && rplan->draws[0].hwElems[2].synthGrfs==2u &&
+                   rplan->draws[0].hwElemMask==0x223u &&
+                   rplan->draws[0].sgvsVertEn && rplan->draws[0].sgvsVertElem==2u && rplan->draws[0].sgvsVertComp==0u &&
+                   rplan->draws[0].sgvsInstEn && rplan->draws[0].sgvsInstElem==2u && rplan->draws[0].sgvsInstComp==1u);
+            // Negative control: SGVS element index >= MaxHwElems (4) must refuse with rejectReason=31!
+            writeU32(mb,(9u+5u+3u+1u)*4u,(1u<<31)|(4u<<16));
+            assert(!planRender(mSub,*pool,*rplan) && rplan->rejectReason==31u);
+            // Also verify 3DSTATE_VF_SGVS_2 (BaseVertex + BaseInstance) + explicit synthetic VERTEX_ELEMENT!
+            writeU32(mb,(9u+5u+3u+1u)*4u,0u); // reset SGVS before Wave 22 test
             // Wave 22: SIMD16-only 3DSTATE_PS (DW6=2, StartGRF0=7) + 3DSTATE_PS_EXTRA PixelShaderKillsPixel (bit 25)!
             mbo=0u;
             memit({0x78080007u, (0u<<26)|12u, 0,0,4096u, (1u<<26)|8u, 0,0,4096u});
@@ -2449,6 +2459,40 @@ int main() {
                     assert(!planRender(gSub,*pool,*rplan) && rplan->rejectReason==27u);
                     writeU32(gc,16,0u); // lands on 0xDEADBEEF (type=6) -> rejectReason=28!
                     assert(!planRender(gSub,*pool,*rplan) && rplan->rejectReason==28u);
+
+                    // Wave 50: Explicit synthetic 3DSTATE_VERTEX_ELEMENTS (STORE_0/STORE_1_FP) + 3DSTATE_VF_SGVS +
+                    // 3DSTATE_VF_SGVS_2 (BaseVertex + BaseInstance) on instanced HW vertex fetch!
+                    U32 sgbo=512u;
+                    auto sgemit=[&](std::initializer_list<U32> ws2) { for (U32 v : ws2) { writeU32(gb,sgbo,v); sgbo+=4; } };
+                    sgemit({0x78080003u, (0u<<26)|12u, 0,0,4096u}); // VB0 stride=12 (at dw 0)
+                    // Element 0 = VB0 float3 (STORE_SRC x3 + STORE_1_FP), Element 1 = synthetic (STORE_0, STORE_0, STORE_1_INT, NOSTORE)
+                    sgemit({0x78090003u, (0u<<26)|(1u<<25)|(0x040u<<16)|0u, 0x11130000u,
+                                         (0u<<26)|(1u<<25)|(0x000u<<16)|0u, 0x22400000u});
+                    sgemit({0x784a0000u, (1u<<31)|(1u<<29)|(1u<<16)|(1u<<15)|(0u<<13)|1u}); // SGVS: elem 1 X=VID, Y=IID
+                    sgemit({0x78560000u, (1u<<31)|(2u<<29)|(1u<<16)|(1u<<15)|(3u<<13)|1u}); // SGVS_2: elem 1 Z=BaseV, W=BaseInst
+                    sgemit({0x781f0004u, (1u<<22), 0,0,0,0});
+                    sgemit({0x78100007u, 0x00u, 0,0,0,0, 0,1u,0});
+                    sgemit({0x7820000au, 0x40u, 0,0,0,0, 1u,(4u<<16), 0,0,0,0});
+                    sgemit({0x784b0000u, 4u});
+                    sgemit({0x7b000008u, 0u, 3u, 0u, 5u, 7u, 11u, 0,0,0}); // 3v x 5 inst, startInst=7, baseV=11
+                    sgemit({0x05000000u});
+                    const U32 sgbLen=(sgbo-512u)/4u;
+                    gcp=0;
+                    gtok({0x10000u,28u, 0,0,512u,0,0});
+                    gtok({0x10003u,32u, 0, 2*8, 3*8, 4*8, 0, 0});
+                    gtok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0,0,0});
+                    gtok({0x10005u,28u, 0, 1u, 6*8, 0u, 4096u});
+                    gtok({0x10001u,40u, sgbLen, sgbLen, 1,0,0,0,0,0});
+                    writeU32(gs,28,gcp);
+                    assert(planRender(gSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u);
+                    const auto &sgdr=rplan->draws[0];
+                    assert(sgdr.isHwVertexFetch && sgdr.hwVbCount==1u && sgdr.hwElemCount==2u &&
+                           !sgdr.hwElems[0].isSynthetic && sgdr.hwElems[1].isSynthetic &&
+                           sgdr.hwElems[1].synthGrfs==4u && sgdr.hwElemMask==0x43u &&
+                           sgdr.sgvsVertEn && sgdr.sgvsInstEn && sgdr.sgvsBaseVertEn && sgdr.sgvsBaseInstEn &&
+                           sgdr.sgvsBaseVertElem==1u && sgdr.sgvsBaseVertComp==2u &&
+                           sgdr.sgvsBaseInstElem==1u && sgdr.sgvsBaseInstComp==3u &&
+                           sgdr.startInstance==7u && sgdr.baseVertex==11);
                 }
             }
         }

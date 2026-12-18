@@ -16,6 +16,9 @@ struct HwVertexElem {
     U32 vbSlot = 0u;
     bool perInstance = false;
     U32 stepRate = 0u;
+    bool isSynthetic = false;
+    U32 compCtrl = 0u;
+    U32 synthGrfs = 0u;
 };
 
 struct HwVertexBuf {
@@ -76,6 +79,11 @@ struct RenderDrawPlan {
     HwVertexBuf hwVbs[MaxHwElems];
     U32 hwElemCount, hwElemMask;
     HwVertexElem hwElems[MaxHwElems];
+    bool sgvsVertEn, sgvsInstEn, sgvsBaseVertEn, sgvsBaseInstEn;
+    U32 sgvsVertElem, sgvsVertComp;
+    U32 sgvsInstElem, sgvsInstComp;
+    U32 sgvsBaseVertElem, sgvsBaseVertComp;
+    U32 sgvsBaseInstElem, sgvsBaseInstComp;
     bool isIndexed;
     U32 ibID, ibOffset, ibBytes, ibFormat;
     struct ExtraTex {
@@ -419,7 +427,11 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
     HwVertexElem curVe[RenderDrawPlan::MaxHwElems] = {};
     bool curVfInstEn[RenderDrawPlan::MaxHwElems] = {};
     U32  curVfStepRate[RenderDrawPlan::MaxHwElems] = {};
-    bool curSgvsInstId = false;
+    bool curSgvsVertEn = false, curSgvsInstEn = false, curSgvsBaseVertEn = false, curSgvsBaseInstEn = false;
+    U32  curSgvsVertElem = 0u, curSgvsVertComp = 0u;
+    U32  curSgvsInstElem = 0u, curSgvsInstComp = 0u;
+    U32  curSgvsBaseVertElem = 0u, curSgvsBaseVertComp = 0u;
+    U32  curSgvsBaseInstElem = 0u, curSgvsBaseInstComp = 0u;
     bool pendingClear = false;
     U32 pendingClearRtID = 0u, pendingClearBgra = 0u, pendingClearDepthBits = 0x3f800000u;
     ResourceMeta pendingClearMeta = {};
@@ -744,14 +756,27 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
             } else if ((hdr & 0xFFFF0000u) == 0x78090000u && dwords >= 3u) {
                 curVeCount = 0u;
                 curVeVbIdx = 0u;
+                bool hasFirstRealVb = false;
                 for (U32 ei = 0; 1u + ei * 2u + 1u < dwords && curVeCount < RenderDrawPlan::MaxHwElems; ++ei) {
                     const U32 ve0 = readWord(batch + o + (1u + ei * 2u) * 4u);
+                    const U32 ve1 = readWord(batch + o + (1u + ei * 2u + 1u) * 4u);
                     if (ve0 & (1u << 25)) {
                         const U32 evbi = (ve0 >> 26) & 0x1Fu;
-                        if (curVeCount == 0u) curVeVbIdx = evbi;
+                        const U32 c0 = (ve1 >> 28) & 7u, c1 = (ve1 >> 24) & 7u;
+                        const U32 c2 = (ve1 >> 20) & 7u, c3 = (ve1 >> 16) & 7u;
+                        const bool isSynth = (ve1 != 0u) && (c0 != 1u && c1 != 1u && c2 != 1u && c3 != 1u);
+                        U32 sGrfs = 0u;
+                        if (isSynth) {
+                            if (c3 != 0u) sGrfs = 4u;
+                            else if (c2 != 0u) sGrfs = 3u;
+                            else if (c1 != 0u) sGrfs = 2u;
+                            else if (c0 != 0u) sGrfs = 1u;
+                        }
+                        if (!isSynth && !hasFirstRealVb) { curVeVbIdx = evbi; hasFirstRealVb = true; }
                         curVeVbIdxs[curVeCount] = evbi;
                         curVe[curVeCount] = {(ve0 >> 16) & 0x1FFu, ve0 & 0xFFFu, 0u,
-                                             curVfInstEn[curVeCount], curVfStepRate[curVeCount]};
+                                             curVfInstEn[curVeCount], curVfStepRate[curVeCount],
+                                             isSynth, (ve1 >> 16) & 0x7FFFu, sGrfs};
                         ++curVeCount;
                     }
                 }
@@ -768,7 +793,21 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     }
                 }
             } else if (hdr == 0x784a0000u && dwords >= 2u) {
-                curSgvsInstId = ((readWord(batch + o + 4) >> 31) & 1u) != 0u;
+                const U32 dw1 = readWord(batch + o + 4);
+                curSgvsInstEn   = ((dw1 >> 31) & 1u) != 0u;
+                curSgvsInstComp = (dw1 >> 29) & 3u;
+                curSgvsInstElem = (dw1 >> 16) & 0x3Fu;
+                curSgvsVertEn   = ((dw1 >> 15) & 1u) != 0u;
+                curSgvsVertComp = (dw1 >> 13) & 3u;
+                curSgvsVertElem = dw1 & 0x3Fu;
+            } else if (hdr == 0x78560000u && dwords >= 2u) {
+                const U32 dw1 = readWord(batch + o + 4);
+                curSgvsBaseVertEn   = ((dw1 >> 31) & 1u) != 0u;
+                curSgvsBaseVertComp = (dw1 >> 29) & 3u;
+                curSgvsBaseVertElem = (dw1 >> 16) & 0x3Fu;
+                curSgvsBaseInstEn   = ((dw1 >> 15) & 1u) != 0u;
+                curSgvsBaseInstComp = (dw1 >> 13) & 3u;
+                curSgvsBaseInstElem = dw1 & 0x3Fu;
             } else if (hdr == 0x78040001u && dwords >= 3u) {
                 curClearDepthBits = readWord(batch + o + 4);
             } else if (hdr == 0x784e0002u && dwords >= 4u) {
@@ -1179,6 +1218,10 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                         HwVertexBuf tmpVbs[RenderDrawPlan::MaxHwElems] = {};
                         HwVertexElem tmpElems[RenderDrawPlan::MaxHwElems] = {};
                         for (U32 ei = 0u; ei < curVeCount; ++ei) {
+                            if (curVe[ei].isSynthetic) {
+                                tmpElems[ei] = curVe[ei];
+                                continue;
+                            }
                             const U32 evbi = curVeVbIdxs[ei];
                             const U32 estr = curVbStrides[evbi];
                             if (!curVbHasPatch[evbi] || !estr || estr > 256u) { exactPerVb = false; break; }
@@ -1194,7 +1237,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                                 tmpVbs[uniqueVbCnt++] = {bid, boff, bsz - boff, estr};
                             }
                             tmpElems[ei] = {curVe[ei].format, curVe[ei].offset, slotIdx,
-                                            curVfInstEn[ei], curVfStepRate[ei]};
+                                            curVfInstEn[ei], curVfStepRate[ei], false, curVe[ei].compCtrl, 0u};
                         }
                         if (exactPerVb && uniqueVbCnt >= 1u) {
                             dr.isHwVertexFetch = true;
@@ -1205,17 +1248,16 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                             dr.hwVbBytes       = tmpVbs[0].bytes;
                             dr.hwVbStride      = tmpVbs[0].stride;
                             dr.hwElemCount     = curVeCount;
-                            U32 emask = 0u;
-                            for (U32 ei = 0; ei < curVeCount; ++ei)
-                                emask |= (hwElemGrfCount(tmpElems[ei].format) & 0xFu) << (ei * 4u);
-                            dr.hwElemMask      = emask;
                             __builtin_memcpy(dr.hwElems, tmpElems, curVeCount * sizeof(HwVertexElem));
                         } else {
-                            bool allSameVb = true;
-                            for (U32 ei = 1u; ei < curVeCount; ++ei)
+                            bool allSameVb = true, hasRealVb = false;
+                            for (U32 ei = 0u; ei < curVeCount; ++ei) {
+                                if (curVe[ei].isSynthetic) continue;
+                                hasRealVb = true;
                                 if (curVeVbIdxs[ei] != curVeVbIdx) allSameVb = false;
+                            }
                             const U32 activeStride = curVbStrides[curVeVbIdx] ? curVbStrides[curVeVbIdx] : curVbStride;
-                            if (allSameVb && activeStride >= 1u && activeStride <= 256u) {
+                            if (hasRealVb && allSameVb && activeStride >= 1u && activeStride <= 256u) {
                                 for (U32 vi = hwVbPatchCount; vi > 0; --vi) {
                                     const auto &vp = hwVbPatches[vi - 1];
                                     const bool isClearBuf = (vp.len >= vp.off && ((vp.len - vp.off) == 96u || (vp.len - vp.off) == 192u));
@@ -1231,10 +1273,6 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                                             dr.hwVbBytes       = bsz - vp.off;
                                             dr.hwVbStride      = activeStride;
                                             dr.hwElemCount     = curVeCount;
-                                            U32 emask = 0u;
-                                            for (U32 ei = 0; ei < curVeCount; ++ei)
-                                                emask |= (hwElemGrfCount(curVe[ei].format) & 0xFu) << (ei * 4u);
-                                            dr.hwElemMask      = emask;
                                             __builtin_memcpy(dr.hwElems, curVe, curVeCount * sizeof(HwVertexElem));
                                             break;
                                         }
@@ -1242,9 +1280,45 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                                 }
                             }
                         }
+                        if (dr.isHwVertexFetch) {
+                            auto bindSgvsSlot = [&](bool en, U32 elem, U32 comp) -> bool {
+                                if (!en) return true;
+                                if (elem >= RenderDrawPlan::MaxHwElems) return false;
+                                while (dr.hwElemCount <= elem) {
+                                    dr.hwElems[dr.hwElemCount] = {GenFmtRGBA32Uint, 0u, 0u, false, 0u, true, 0u, 1u};
+                                    ++dr.hwElemCount;
+                                }
+                                if (dr.hwElems[elem].isSynthetic && comp + 1u > dr.hwElems[elem].synthGrfs)
+                                    dr.hwElems[elem].synthGrfs = comp + 1u;
+                                return true;
+                            };
+                            if (!bindSgvsSlot(curSgvsVertEn, curSgvsVertElem, curSgvsVertComp) ||
+                                !bindSgvsSlot(curSgvsInstEn, curSgvsInstElem, curSgvsInstComp) ||
+                                !bindSgvsSlot(curSgvsBaseVertEn, curSgvsBaseVertElem, curSgvsBaseVertComp) ||
+                                !bindSgvsSlot(curSgvsBaseInstEn, curSgvsBaseInstElem, curSgvsBaseInstComp))
+                                return fail(31u, (curSgvsInstElem << 16) | (curSgvsVertElem & 0xFFFFu));
+                            dr.sgvsVertEn       = curSgvsVertEn;
+                            dr.sgvsVertElem     = curSgvsVertElem;
+                            dr.sgvsVertComp     = curSgvsVertComp;
+                            dr.sgvsInstEn       = curSgvsInstEn;
+                            dr.sgvsInstElem     = curSgvsInstElem;
+                            dr.sgvsInstComp     = curSgvsInstComp;
+                            dr.sgvsBaseVertEn   = curSgvsBaseVertEn;
+                            dr.sgvsBaseVertElem = curSgvsBaseVertElem;
+                            dr.sgvsBaseVertComp = curSgvsBaseVertComp;
+                            dr.sgvsBaseInstEn   = curSgvsBaseInstEn;
+                            dr.sgvsBaseInstElem = curSgvsBaseInstElem;
+                            dr.sgvsBaseInstComp = curSgvsBaseInstComp;
+                            U32 emask = 0u;
+                            for (U32 ei = 0u; ei < dr.hwElemCount; ++ei) {
+                                const U32 g = dr.hwElems[ei].isSynthetic
+                                    ? (dr.hwElems[ei].synthGrfs ? dr.hwElems[ei].synthGrfs : 4u)
+                                    : hwElemGrfCount(dr.hwElems[ei].format);
+                                emask |= (g & 0xFu) << (ei * 4u);
+                            }
+                            dr.hwElemMask = emask;
+                        }
                     }
-                    if (dr.isHwVertexFetch && iCount != 1u && curSgvsInstId)
-                        return fail(31u, (iCount << 16) | (curVeCount & 0xFFFFu));
                     if (iCount > 1u) {
                         if (topo != 1u && topo != 2u && topo != 4u && topo != 5u) return fail(32u, topo);
                         const U64 perInst = (topo == 5u) ? ((vCount >= 3u) ? U64(vCount - 2u) * 3u : 0ull) : U64(vCount);

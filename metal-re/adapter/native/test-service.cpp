@@ -930,6 +930,31 @@ void testService(IntelGtNativeTest &test) {
                 assert(a64v[0*16+0]==f32u(1.0f) && a64v[0*16+4]==f32u(0.3f) && a64v[0*16+5]==f32u(0.4f));
                 assert(a64v[3*16+0]==f32u(1.0f) && a64v[3*16+4]==f32u(0.3f) && a64v[3*16+5]==f32u(0.4f));
                 assert(a64v[7*16+0]==f32u(4.0f) && a64v[7*16+4]==f32u(0.5f) && a64v[7*16+5]==f32u(0.6f));
+
+                // Wave 50: Instanced HW vertex fetch + synthetic element + SGVS (VID/IID) + SGVS_2 (BaseV/BaseInst)
+                // verified end-to-end in BOTH useA64 (3 elems, e2=synthetic) and !useA64 (e0=float4, e1=synthetic)!
+                idr.baseVertex=0;
+                idr.startInstance=7u;
+                idr.hwElemCount=3u; idr.hwElemMask=0x423u;
+                idr.hwElems[2]={GenFmtRGBA32Uint,0u,0u,false,0u,true,0x2243u,4u};
+                idr.sgvsVertEn=true;     idr.sgvsVertElem=2u;     idr.sgvsVertComp=0u;
+                idr.sgvsInstEn=true;     idr.sgvsInstElem=2u;     idr.sgvsInstComp=1u;
+                idr.sgvsBaseInstEn=true; idr.sgvsBaseInstElem=2u; idr.sgvsBaseInstComp=2u;
+                // Note: comp3 left to synthetic compCtrl=3 (STORE_1_FP -> 0x3f800000)!
+                IgGtTranslateJob sgVsJ={};
+                sgVsJ.stage=IGGT_TRANS_STAGE_VS; sgVsJ.gen11Bytes=16u; sgVsJ.constGrfs=2u; sgVsJ.sbeAttrs=2u;
+                sgVsJ.vsBufBaseVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+0x100000u;
+                sgVsJ.reserved[0]=1u; sgVsJ.reserved[1]=3u; sgVsJ.reserved[2]=0x423u;
+                std::memcpy(sgVsJ.gen11,idr.vs,16u);
+                seedCache(sgVsJ,0u);
+                *test.renderPlan=*irp;
+                test.gt->lastRenderReq=captured;
+                assert(test.executeRender(pool));
+                test.gt->lastRenderReq=nullptr;
+                // outV=0 (inst=0, idx=0): e2 = {VID=0, IID=0, BaseInst=7, 1.0f}
+                assert(a64v[0*16+8]==0u && a64v[0*16+9]==0u && a64v[0*16+10]==7u && a64v[0*16+11]==0x3f800000u);
+                // outV=7 (inst=2, idx=1): e2 = {VID=1, IID=2, BaseInst=7, 1.0f}
+                assert(a64v[7*16+8]==1u && a64v[7*16+9]==2u && a64v[7*16+10]==7u && a64v[7*16+11]==0x3f800000u);
                 delete irp;
             }
             // Wave 15: verify 1920x1080 compute automatically enables IGGT_FULL_COMPUTE_TEX_EXTENDED + gy=1080!

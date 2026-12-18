@@ -2256,6 +2256,17 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 if (!ok) break;
             }
             auto unpackElemFromVb=[&](U32 idx, U32 inst, const HwVertexElem &el, U32 outBits[4]) -> bool {
+                if (el.isSynthetic) {
+                    for (U32 k=0u;k<4u;++k) {
+                        const U32 cc=(el.compCtrl >> ((3u - k) * 4u)) & 7u;
+                        if (cc==3u) outBits[k]=0x3f800000u;
+                        else if (cc==4u) outBits[k]=1u;
+                        else if (cc==5u) outBits[k]=idx;
+                        else if (cc==6u) outBits[k]=inst;
+                        else outBits[k]=0u;
+                    }
+                    return true;
+                }
                 const U32 vs=(el.vbSlot<activeVbCount) ? el.vbSlot : 0u;
                 const auto &vb=activeVbs[vs];
                 const U32 fetchIdx=el.perInstance
@@ -2274,6 +2285,16 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 }
                 return unpackHwElement(vtx,vb.stride,el,outBits);
             };
+            auto applySgvs=[&](U32 *elemsFlat, U32 maxElems, U32 idx, U32 inst) {
+                if (src.sgvsVertEn && src.sgvsVertElem<maxElems)
+                    elemsFlat[src.sgvsVertElem*4u + (src.sgvsVertComp & 3u)]=idx;
+                if (src.sgvsInstEn && src.sgvsInstElem<maxElems)
+                    elemsFlat[src.sgvsInstElem*4u + (src.sgvsInstComp & 3u)]=inst;
+                if (src.sgvsBaseVertEn && src.sgvsBaseVertElem<maxElems)
+                    elemsFlat[src.sgvsBaseVertElem*4u + (src.sgvsBaseVertComp & 3u)]=static_cast<U32>(src.baseVertex);
+                if (src.sgvsBaseInstEn && src.sgvsBaseInstElem<maxElems)
+                    elemsFlat[src.sgvsBaseInstElem*4u + (src.sgvsBaseInstComp & 3u)]=src.startInstance;
+            };
             auto emitOneVertex=[&](U32 outV, U32 idx, U32 inst) -> bool {
                 if (!src.isHwVertexFetch) {
                     bzero(verts+(vertCursor+outV)*8u,32);
@@ -2283,11 +2304,11 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                     return true;
                 }
                 if (!useA64) {
-                    U32 e0[4], e1[4]={};
-                    if (!unpackElemFromVb(idx,inst,src.hwElems[0],e0) ||
-                        (src.hwElemCount>=2u && !unpackElemFromVb(idx,inst,src.hwElems[1],e1))) return false;
-                    bcopy(e0,verts+(vertCursor+outV)*8u,16);
-                    bcopy(e1,verts+(vertCursor+outV)*8u+4u,16);
+                    U32 packed[8]={};
+                    if (!unpackElemFromVb(idx,inst,src.hwElems[0],packed) ||
+                        (src.hwElemCount>=2u && !unpackElemFromVb(idx,inst,src.hwElems[1],packed+4u))) return false;
+                    applySgvs(packed,2u,idx,inst);
+                    bcopy(packed,verts+(vertCursor+outV)*8u,32);
                     return true;
                 }
                 bzero(verts+(vertCursor+outV)*8u,32);
@@ -2299,6 +2320,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                     if (!unpackElemFromVb(idx,inst,src.hwElems[ei],el)) return false;
                     bcopy(el,rec+ei*4u,16);
                 }
+                applySgvs(rec,RenderDrawPlan::MaxHwElems,idx,inst);
                 return true;
             };
 

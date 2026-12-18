@@ -59,6 +59,7 @@ private:
     IOLock *fLock = nullptr;
     uint32_t fLastUnsupportedAttr = 0u;
     uint32_t fSeenMask = 0u;
+    uint32_t fSeen711CapMask = 0u;
     IOService *findBootFramebuffer();
 public:
     bool start(IOService *provider) override;
@@ -274,6 +275,10 @@ IOReturn IntelGtAGDCControl::vendor_doDeviceAttribute(uint32_t attribute,
         memcpy(&port, reinterpret_cast<const uint8_t *>(inBuf) + 0x00u, 4);
         memcpy(&capType, reinterpret_cast<const uint8_t *>(inBuf) + 0x04u, 4);
         memcpy(&reqCount, reinterpret_cast<const uint8_t *>(inBuf) + 0x08u, 4);
+        if (capType < 32u && (fSeen711CapMask & (1u << capType)) == 0u) {
+            fSeen711CapMask |= (1u << capType);
+            setProperty("IntelGtAGDC711CapMask", fSeen711CapMask, 32);
+        }
         if (!reqCount || reqCount > 8u) return kIOReturnBadArgument;
         auto *b = reinterpret_cast<uint8_t *>(outBuf);
         bzero(b, 0x196cu);
@@ -304,6 +309,7 @@ IOReturn IntelGtAGDCControl::vendor_doDeviceAttribute(uint32_t attribute,
             *outLen = 0x196cu;
             return kIOReturnSuccess;
         }
+        setProperty("IntelGtAGDCLast711UnsupportedCap", capType, 32);
         return kIOReturnUnsupported;
     }
 
