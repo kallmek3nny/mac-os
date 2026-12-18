@@ -1854,6 +1854,48 @@ int main() {
                    ub[0]==f32b(-1.0f) && ub[1]==f32b(1.0f));
             assert(hwElemGrfCount(GenFmtR8Snorm)==1u && unpackHwElement(ev,32,{GenFmtR8Snorm,16u},ub) && ub[0]==f32b(-1.0f));
 
+            // Wave 59: Integer 8/16/32-bit, R16Unorm/Snorm, RG8Snorm & RGB10A2/BGR10A2 vertex formats!
+            {
+                unsigned char iv[32]={};
+                const int i32s[4]={-7, 42, -99, 1000};
+                std::memcpy(iv,i32s,16u);
+                assert(hwElemGrfCount(GenFmtRGBA32Sint)==4u && unpackHwElement(iv,32,{GenFmtRGBA32Sint,0u},ub) &&
+                       int(ub[0])==-7 && ub[1]==42u && int(ub[2])==-99 && ub[3]==1000u);
+                assert(hwElemGrfCount(0x041u)==3u && unpackHwElement(iv,32,{0x041u,0u},ub) &&
+                       int(ub[0])==-7 && ub[1]==42u && int(ub[2])==-99 && ub[3]==1u);
+                assert(hwElemGrfCount(GenFmtRG32Sint)==2u && unpackHwElement(iv,32,{GenFmtRG32Sint,0u},ub) &&
+                       int(ub[0])==-7 && ub[1]==42u && ub[3]==1u);
+                assert(hwElemGrfCount(GenFmtR32Uint)==1u && unpackHwElement(iv,32,{GenFmtR32Uint,4u},ub) &&
+                       ub[0]==42u && ub[3]==1u);
+                const short s16s[4]={-300, 500, -1, 32767};
+                std::memcpy(iv+16u,s16s,8u);
+                assert(hwElemGrfCount(GenFmtRGBA16Sint)==4u && unpackHwElement(iv,32,{GenFmtRGBA16Sint,16u},ub) &&
+                       int(ub[0])==-300 && ub[1]==500u && int(ub[2])==-1 && ub[3]==32767u);
+                assert(hwElemGrfCount(GenFmtRGBA16Uint)==4u && unpackHwElement(iv,32,{GenFmtRGBA16Uint,16u},ub) &&
+                       ub[0]==65236u && ub[1]==500u && ub[2]==65535u && ub[3]==32767u);
+                assert(hwElemGrfCount(GenFmtRG16Sint)==2u && unpackHwElement(iv,32,{GenFmtRG16Sint,16u},ub) &&
+                       int(ub[0])==-300 && ub[1]==500u && ub[3]==1u);
+                assert(hwElemGrfCount(GenFmtR16Unorm)==1u && unpackHwElement(iv,32,{GenFmtR16Unorm,20u},ub) &&
+                       ub[0]==f32b(1.0f));
+                assert(hwElemGrfCount(GenFmtR16Snorm)==1u && unpackHwElement(iv,32,{GenFmtR16Snorm,22u},ub) &&
+                       ub[0]==f32b(1.0f));
+                iv[24]=static_cast<unsigned char>(-5); iv[25]=200u; iv[26]=0u; iv[27]=127u;
+                assert(hwElemGrfCount(GenFmtRGBA8Sint)==4u && unpackHwElement(iv,32,{GenFmtRGBA8Sint,24u},ub) &&
+                       int(ub[0])==-5 && int(ub[1])==-56 && ub[2]==0u && ub[3]==127u);
+                assert(hwElemGrfCount(GenFmtRGBA8Uint)==4u && unpackHwElement(iv,32,{GenFmtRGBA8Uint,24u},ub) &&
+                       ub[0]==251u && ub[1]==200u && ub[2]==0u && ub[3]==127u);
+                assert(hwElemGrfCount(GenFmtRG8Uint)==2u && unpackHwElement(iv,32,{GenFmtRG8Uint,24u},ub) &&
+                       ub[0]==251u && ub[1]==200u && ub[3]==1u);
+                assert(hwElemGrfCount(GenFmtR8Sint)==1u && unpackHwElement(iv,32,{GenFmtR8Sint,24u},ub) &&
+                       int(ub[0])==-5 && ub[3]==1u);
+                const U32 pk10=(3u<<30)|(0u<<20)|(1023u<<10)|1023u; // R=1, G=1, B=0, A=1
+                std::memcpy(iv+28u,&pk10,4u);
+                assert(hwElemGrfCount(GenFmtRGB10A2Unorm)==4u && unpackHwElement(iv,32,{GenFmtRGB10A2Unorm,28u},ub) &&
+                       ub[0]==f32b(1.0f) && ub[1]==f32b(1.0f) && ub[2]==f32b(0.0f) && ub[3]==f32b(1.0f));
+                assert(hwElemGrfCount(GenFmtBGR10A2Unorm)==4u && unpackHwElement(iv,32,{GenFmtBGR10A2Unorm,28u},ub) &&
+                       ub[0]==f32b(0.0f) && ub[1]==f32b(1.0f) && ub[2]==f32b(1.0f) && ub[3]==f32b(1.0f));
+            }
+
             // 8 A64 pointers in VS push constants succeed; 9th matched pointer refuses cleanly with rejectReason=30!
             for (U32 q=0;q<8u;++q) { writeU32(wConst,q*8u,U32(wA64Va+q*16u)); writeU32(wConst,q*8u+4u,U32(wA64Va>>32)); }
             assert(planRender(wSub,*pool,*rplan) && rplan->draws[0].vsA64Count==8u);

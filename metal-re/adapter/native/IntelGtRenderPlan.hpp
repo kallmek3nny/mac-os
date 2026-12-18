@@ -175,12 +175,18 @@ inline bool isRenderSurfaceFormatSupported(U32 genFormat, U32 bpp) {
 }
 
 inline U32 hwElemGrfCount(U32 fmt) {
-    if (fmt == 0x040u) return 3u;
-    if (fmt == 0x085u || fmt == GenFmtRG16Unorm || fmt == GenFmtRG16Snorm ||
-        fmt == GenFmtRG16Float || fmt == GenFmtRG8Unorm)
+    if (fmt == 0x040u || fmt == 0x041u || fmt == 0x042u) return 3u;
+    if (fmt == 0x085u || fmt == GenFmtRG32Sint ||
+        fmt == GenFmtRG16Unorm || fmt == GenFmtRG16Snorm ||
+        fmt == GenFmtRG16Sint || fmt == GenFmtRG16Uint ||
+        fmt == GenFmtRG16Float || fmt == GenFmtRG8Unorm ||
+        fmt == GenFmtRG8Sint || fmt == GenFmtRG8Uint || fmt == GenFmtRG8Snorm)
         return 2u;
-    if (fmt == GenFmtR32Float || fmt == GenFmtR16Float ||
-        fmt == GenFmtR8Unorm || fmt == GenFmtR8Snorm)
+    if (fmt == GenFmtR32Float || fmt == GenFmtR32Sint || fmt == GenFmtR32Uint ||
+        fmt == GenFmtR16Float || fmt == GenFmtR16Unorm || fmt == GenFmtR16Snorm ||
+        fmt == GenFmtR16Uint || fmt == GenFmtR16Sint ||
+        fmt == GenFmtR8Unorm || fmt == GenFmtR8Snorm ||
+        fmt == GenFmtR8Sint || fmt == GenFmtR8Uint)
         return 1u;
     return 4u;
 }
@@ -203,18 +209,20 @@ inline float snorm16ToFloat(short v) {
 
 inline bool unpackHwElement(const unsigned char *vtx, U32 stride, const HwVertexElem &el, U32 outBits[4]) {
     outBits[0] = 0u; outBits[1] = 0u; outBits[2] = 0u; outBits[3] = 0x3f800000u;
-    if (el.format == 0x000u) {
+    if (el.format == 0x000u || el.format == GenFmtRGBA32Sint || el.format == GenFmtRGBA32Uint) {
         if (el.offset + 16u > stride) return false;
         __builtin_memcpy(outBits, vtx + el.offset, 16u);
         return true;
     }
-    if (el.format == 0x040u) {
+    if (el.format == 0x040u || el.format == 0x041u || el.format == 0x042u) {
         if (el.offset + 12u > stride) return false;
+        if (el.format != 0x040u) outBits[3] = 1u;
         __builtin_memcpy(outBits, vtx + el.offset, 12u);
         return true;
     }
-    if (el.format == 0x085u) {
+    if (el.format == 0x085u || el.format == GenFmtRG32Sint) {
         if (el.offset + 8u > stride) return false;
+        if (el.format != 0x085u) outBits[3] = 1u;
         __builtin_memcpy(outBits, vtx + el.offset, 8u);
         return true;
     }
@@ -236,6 +244,19 @@ inline bool unpackHwElement(const unsigned char *vtx, U32 stride, const HwVertex
         }
         return true;
     }
+    if (el.format == GenFmtRGBA16Sint || el.format == GenFmtRGBA16Uint) {
+        if (el.offset + 8u > stride) return false;
+        for (U32 k = 0; k < 4u; ++k) {
+            if (el.format == GenFmtRGBA16Sint) {
+                short s16 = 0; __builtin_memcpy(&s16, vtx + el.offset + k * 2u, 2u);
+                outBits[k] = static_cast<U32>(static_cast<int>(s16));
+            } else {
+                unsigned short u16 = 0; __builtin_memcpy(&u16, vtx + el.offset + k * 2u, 2u);
+                outBits[k] = static_cast<U32>(u16);
+            }
+        }
+        return true;
+    }
     if (el.format == 0x084u || el.format == 0x087u) {
         // R16G16B16A16_FLOAT (4 halfs -> 4 binary32 floats)
         if (el.offset + 8u > stride) return false;
@@ -244,6 +265,17 @@ inline bool unpackHwElement(const unsigned char *vtx, U32 stride, const HwVertex
             __builtin_memcpy(&h, vtx + el.offset + k * 2u, 2u);
             outBits[k] = fp16ToF32Bits(h);
         }
+        return true;
+    }
+    if (el.format == GenFmtRGB10A2Unorm || el.format == GenFmtBGR10A2Unorm) {
+        if (el.offset + 4u > stride) return false;
+        const U32 w = readWord(vtx + el.offset);
+        const U32 c0 = w & 0x3FFu, c1 = (w >> 10) & 0x3FFu, c2 = (w >> 20) & 0x3FFu, c3 = (w >> 30) & 3u;
+        const bool bgr = (el.format == GenFmtBGR10A2Unorm);
+        outBits[0] = f32BitsOf(float(bgr ? c2 : c0) * (1.0f / 1023.0f));
+        outBits[1] = f32BitsOf(float(c1) * (1.0f / 1023.0f));
+        outBits[2] = f32BitsOf(float(bgr ? c0 : c2) * (1.0f / 1023.0f));
+        outBits[3] = f32BitsOf(float(c3) * (1.0f / 3.0f));
         return true;
     }
     if (el.format == 0x0c7u || el.format == 0x0c0u) {
@@ -265,6 +297,15 @@ inline bool unpackHwElement(const unsigned char *vtx, U32 stride, const HwVertex
             outBits[k] = f32BitsOf(snorm8ToFloat(static_cast<signed char>(vtx[el.offset + k])));
         return true;
     }
+    if (el.format == GenFmtRGBA8Sint || el.format == GenFmtRGBA8Uint) {
+        if (el.offset + 4u > stride) return false;
+        for (U32 k = 0; k < 4u; ++k) {
+            outBits[k] = (el.format == GenFmtRGBA8Sint)
+                ? static_cast<U32>(static_cast<int>(static_cast<signed char>(vtx[el.offset + k])))
+                : static_cast<U32>(vtx[el.offset + k]);
+        }
+        return true;
+    }
     if (el.format == GenFmtRG16Unorm) {
         if (el.offset + 4u > stride) return false;
         for (U32 k = 0; k < 2u; ++k) {
@@ -283,6 +324,20 @@ inline bool unpackHwElement(const unsigned char *vtx, U32 stride, const HwVertex
         }
         return true;
     }
+    if (el.format == GenFmtRG16Sint || el.format == GenFmtRG16Uint) {
+        if (el.offset + 4u > stride) return false;
+        outBits[3] = 1u;
+        for (U32 k = 0; k < 2u; ++k) {
+            if (el.format == GenFmtRG16Sint) {
+                short s16 = 0; __builtin_memcpy(&s16, vtx + el.offset + k * 2u, 2u);
+                outBits[k] = static_cast<U32>(static_cast<int>(s16));
+            } else {
+                unsigned short u16 = 0; __builtin_memcpy(&u16, vtx + el.offset + k * 2u, 2u);
+                outBits[k] = static_cast<U32>(u16);
+            }
+        }
+        return true;
+    }
     if (el.format == GenFmtRG16Float) {
         if (el.offset + 4u > stride) return false;
         for (U32 k = 0; k < 2u; ++k) {
@@ -292,8 +347,9 @@ inline bool unpackHwElement(const unsigned char *vtx, U32 stride, const HwVertex
         }
         return true;
     }
-    if (el.format == GenFmtR32Float) {
+    if (el.format == GenFmtR32Float || el.format == GenFmtR32Sint || el.format == GenFmtR32Uint) {
         if (el.offset + 4u > stride) return false;
+        if (el.format != GenFmtR32Float) outBits[3] = 1u;
         __builtin_memcpy(&outBits[0], vtx + el.offset, 4u);
         return true;
     }
@@ -304,11 +360,51 @@ inline bool unpackHwElement(const unsigned char *vtx, U32 stride, const HwVertex
         outBits[0] = fp16ToF32Bits(h);
         return true;
     }
+    if (el.format == GenFmtR16Unorm) {
+        if (el.offset + 2u > stride) return false;
+        unsigned short u16 = 0; __builtin_memcpy(&u16, vtx + el.offset, 2u);
+        outBits[0] = f32BitsOf(float(u16) * (1.0f / 65535.0f));
+        return true;
+    }
+    if (el.format == GenFmtR16Snorm) {
+        if (el.offset + 2u > stride) return false;
+        short s16 = 0; __builtin_memcpy(&s16, vtx + el.offset, 2u);
+        outBits[0] = f32BitsOf(snorm16ToFloat(s16));
+        return true;
+    }
+    if (el.format == GenFmtR16Sint || el.format == GenFmtR16Uint) {
+        if (el.offset + 2u > stride) return false;
+        outBits[3] = 1u;
+        if (el.format == GenFmtR16Sint) {
+            short s16 = 0; __builtin_memcpy(&s16, vtx + el.offset, 2u);
+            outBits[0] = static_cast<U32>(static_cast<int>(s16));
+        } else {
+            unsigned short u16 = 0; __builtin_memcpy(&u16, vtx + el.offset, 2u);
+            outBits[0] = static_cast<U32>(u16);
+        }
+        return true;
+    }
     if (el.format == 0x106u) {
         // R8G8_UNORM
         if (el.offset + 2u > stride) return false;
         for (U32 k = 0; k < 2u; ++k)
             outBits[k] = f32BitsOf(float(vtx[el.offset + k]) * (1.0f / 255.0f));
+        return true;
+    }
+    if (el.format == GenFmtRG8Snorm) {
+        if (el.offset + 2u > stride) return false;
+        for (U32 k = 0; k < 2u; ++k)
+            outBits[k] = f32BitsOf(snorm8ToFloat(static_cast<signed char>(vtx[el.offset + k])));
+        return true;
+    }
+    if (el.format == GenFmtRG8Sint || el.format == GenFmtRG8Uint) {
+        if (el.offset + 2u > stride) return false;
+        outBits[3] = 1u;
+        for (U32 k = 0; k < 2u; ++k) {
+            outBits[k] = (el.format == GenFmtRG8Sint)
+                ? static_cast<U32>(static_cast<int>(static_cast<signed char>(vtx[el.offset + k])))
+                : static_cast<U32>(vtx[el.offset + k]);
+        }
         return true;
     }
     if (el.format == 0x140u) {
@@ -320,6 +416,14 @@ inline bool unpackHwElement(const unsigned char *vtx, U32 stride, const HwVertex
     if (el.format == GenFmtR8Snorm) {
         if (el.offset + 1u > stride) return false;
         outBits[0] = f32BitsOf(snorm8ToFloat(static_cast<signed char>(vtx[el.offset])));
+        return true;
+    }
+    if (el.format == GenFmtR8Sint || el.format == GenFmtR8Uint) {
+        if (el.offset + 1u > stride) return false;
+        outBits[3] = 1u;
+        outBits[0] = (el.format == GenFmtR8Sint)
+            ? static_cast<U32>(static_cast<int>(static_cast<signed char>(vtx[el.offset])))
+            : static_cast<U32>(vtx[el.offset]);
         return true;
     }
     return false;
