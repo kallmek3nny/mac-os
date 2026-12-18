@@ -20,6 +20,7 @@ struct ComputeTexBinding {
     U32 bti;
     bool isTileY;
     bool writable;
+    U32 baseOffset = 0u;
 };
 
 struct ComputePlan {
@@ -450,20 +451,50 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                 }
             }
             const U32 tid = refID(texToks[ti].ref);
-            const ResourceMeta tm = pool.metaOf(tid);
+            ResourceMeta tm = pool.metaOf(tid);
+            const U32 targetSsOff = texToks[ti].surfOff << 4u;
+            U32 baseOff = 0u;
+            // Wave 41: Support buffer-backed 2D/1D textures ([MTLBuffer newTextureWithDescriptor:offset:bytesPerRow:])!
+            // pool.metaOf(tid) sees the underlying MTLBuffer (width==height==bpp==genFormat==0);
+            // decode exact linear texture geometry and byte offset from SSH RENDER_SURFACE_STATE (DW0/DW2/DW3/DW8).
+            if (tid && tm.transferable && !tm.isIOSurface && !tm.isTileY && !tm.width && !tm.height &&
+                (targetSsOff & 63u) == 0u && targetSsOff + 64u <= surfBytes) {
+                const U32 dw0 = readWord(surf + targetSsOff + 0u);
+                const U32 st = dw0 >> 29;
+                const U32 tileMode = (dw0 >> 12) & 3u;
+                const U32 ssFmt = (dw0 >> 18) & 0x1FFu;
+                const U32 ssBpp = formatBpp(ssFmt);
+                const U32 dw2 = readWord(surf + targetSsOff + 8u);
+                const U32 dw3 = readWord(surf + targetSsOff + 12u);
+                const U32 ssOffLo = readWord(surf + targetSsOff + 32u);
+                const U32 ssOffHi = readWord(surf + targetSsOff + 36u);
+                const U32 ssW = (dw2 & 0x3FFFu) + 1u;
+                const U32 ssH = (st == 0u) ? 1u : (((dw2 >> 16) & 0x3FFFu) + 1u);
+                const U32 ssPitch = (st == 0u) ? (ssW * ssBpp) : ((dw3 & 0x3FFFFu) + 1u);
+                if ((st == 1u || st == 0u) && tileMode == 0u && ssOffHi == 0u &&
+                    ssW >= 1u && ssW <= 1920u && ssH >= 1u && ssH <= 1080u &&
+                    isComputeTexFormatSupported(ssFmt, ssBpp) &&
+                    U64(ssW) * ssBpp <= ssPitch && ssPitch <= MaxTexturePitch &&
+                    U64(ssOffLo) + U64(ssH - 1u) * ssPitch + U64(ssW) * ssBpp <= tm.length) {
+                    tm.width = ssW; tm.height = ssH; tm.pitch = ssPitch;
+                    tm.bpp = ssBpp; tm.genFormat = ssFmt; tm.isTileY = false;
+                    baseOff = ssOffLo;
+                }
+            }
             if (!tid || !tm.transferable ||
                 !tm.width || !tm.height || tm.width > 1920u || tm.height > 1080u ||
                 !isComputeTexFormatSupported(tm.genFormat, tm.bpp) ||
-                U64(tm.width) * tm.bpp > tm.pitch)
-                return cfail(7u, 0x10000u | ((tm.genFormat & 0x1FFu) << 7) | (tm.bpp & 0x7Fu));
+                U64(tm.width) * tm.bpp > tm.pitch) {
+                U32 d0 = ((targetSsOff & 63u) == 0u && targetSsOff + 64u <= surfBytes) ? readWord(surf + targetSsOff) : 0u;
+                return cfail(7u, 0x10000u | (((d0 >> 29) & 0x7u) << 16) | ((tm.genFormat & 0x1FFu) << 7) | (tm.bpp & 0x7Fu));
+            }
             if (tm.isTileY) {
-                if ((tm.pitch & 127u) || U64((tm.height + 31u) & ~31u) * tm.pitch > tm.length) return cfail(7u, 0x20001u);
+                if (baseOff != 0u || (tm.pitch & 127u) || U64((tm.height + 31u) & ~31u) * tm.pitch > tm.length) return cfail(7u, 0x20001u);
             } else {
-                if (U64(tm.height) * tm.pitch > tm.length) return cfail(7u, 0x20002u);
+                if (U64(baseOff) + U64(tm.height - 1u) * tm.pitch + U64(tm.width) * tm.bpp > tm.length) return cfail(7u, 0x20002u);
             }
             U32 bti = 0u, effFmt = tm.genFormat;
             const U32 maxBti = (btCount && btCount < 8u) ? btCount : 8u;
-            const U32 targetSsOff = texToks[ti].surfOff << 4u;
             bool btiOk = false;
             // Step 1 (Wave 40, binary-verified from 0x40004 eOff+12 >> 16):
             // high16 encodes ssOff >> 4 (0 -> 0x00, 4 -> 0x40, 8 -> 0x80). Match exact BTI pointer first!
@@ -473,8 +504,9 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                 const U32 ssOff = readWord(surf + btOff + cand * 4u);
                 if (ssOff != targetSsOff || (ssOff & 63u) || ssOff + 64u > surfBytes) continue;
                 const U32 dw0 = readWord(surf + ssOff + 0u);
+                const U32 st = dw0 >> 29;
                 const U32 ssFmt = (dw0 >> 18) & 0x1FFu;
-                if ((dw0 >> 29) == 1u && isComputeTexFormatSupported(ssFmt, tm.bpp)) {
+                if ((st == 1u || st == 0u) && isComputeTexFormatSupported(ssFmt, tm.bpp)) {
                     bti = cand;
                     effFmt = ssFmt;
                     btiOk = true;
@@ -489,7 +521,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                 if ((ssOff & 63u) == 0u && ssOff + 64u <= surfBytes) {
                     const U32 dw0 = readWord(surf + ssOff + 0u);
                     const U32 ssFmt = (dw0 >> 18) & 0x1FFu;
-                    if ((dw0 >> 29) == 1u && isComputeTexFormatSupported(ssFmt, tm.bpp)) effFmt = ssFmt;
+                    if (((dw0 >> 29) == 1u || (dw0 >> 29) == 0u) && isComputeTexFormatSupported(ssFmt, tm.bpp)) effFmt = ssFmt;
                     bti = texToks[ti].surfOff;
                     btiOk = true;
                 }
@@ -522,11 +554,11 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                 out.lastTexHint = ((texToks[ti].surfOff & 0xFFu) << 16) | ((bti & 0xFFu) << 8) | (pureWrite ? 1u : 0u);
             }
             if (pureWrite && !out.texOut.resID) {
-                out.texOut = {tid, tm.width, tm.height, tm.pitch, tm.bpp, effFmt, bti, tm.isTileY, true};
+                out.texOut = {tid, tm.width, tm.height, tm.pitch, tm.bpp, effFmt, bti, tm.isTileY, true, baseOff};
             } else if (!out.texIn.resID && (!out.texOut.resID || bti != out.texOut.bti)) {
-                out.texIn = {tid, tm.width, tm.height, tm.pitch, tm.bpp, effFmt, bti, tm.isTileY, anyWrite};
+                out.texIn = {tid, tm.width, tm.height, tm.pitch, tm.bpp, effFmt, bti, tm.isTileY, anyWrite, baseOff};
             } else if (!out.texIn2.resID && (!out.texOut.resID || bti != out.texOut.bti) && bti != out.texIn.bti) {
-                out.texIn2 = {tid, tm.width, tm.height, tm.pitch, tm.bpp, effFmt, bti, tm.isTileY, anyWrite};
+                out.texIn2 = {tid, tm.width, tm.height, tm.pitch, tm.bpp, effFmt, bti, tm.isTileY, anyWrite, baseOff};
             }
         }
         // If all bound textures carried 0x20 (e.g. multi-walker read+write reuse 0x27), promote the

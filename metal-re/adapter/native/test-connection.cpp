@@ -1366,6 +1366,19 @@ int main() {
                        cplan->texOut.resID==tOutID && cplan->texOut.bti==2u && cplan->texOut.genFormat==GenFmtBGRA8Unorm &&
                        cplan->texIn.resID==tIn1ID  && cplan->texIn.bti==0u &&
                        cplan->texIn2.resID==tIn2ID && cplan->texIn2.bti==1u);
+
+                // Wave 41: Buffer-backed 2D texture in 0x40004 (MTLBuffer with width=height=bpp=genFormat=0,
+                // geometry + baseOffset=256 + pitch=320 decoded from SSH RENDER_SURFACE_STATE DW0/DW2/DW3/DW8)!
+                const U32 tBufTexID=addBuf(65536,false,true,false,0,0,0,0,0);
+                writeU32(tSurf,0x00u+12u,320u-1u); // DW3 pitch=320
+                writeU32(tSurf,0x00u+32u,256u);    // DW8 baseOffset=256
+                writeU32(ts,40+7*88,tBufTexID);
+                writeU32(ts,40+7*88+24,65536u);
+                assert(planCompute(tSub,*pool,*cplan) && cplan->valid && cplan->useRawIndirect &&
+                       cplan->texIn.resID==tBufTexID && cplan->texIn.bti==0u &&
+                       cplan->texIn.width==64u && cplan->texIn.height==64u &&
+                       cplan->texIn.pitch==320u && cplan->texIn.bpp==4u &&
+                       cplan->texIn.baseOffset==256u && !cplan->texIn.isTileY);
                 writeU32(ciDyn,0x20c0+16u,origBt);
                 writeU32(ciBatch,24+16u,origW4);
                 writeU32(ciBatch,24+40u,origGy);

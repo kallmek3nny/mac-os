@@ -1617,9 +1617,9 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
             if (useTexTileY)
                 return pool.readData(tb.resID,0u,base+compTexBaseOff+dstOff,U32(totalB));
             if (tb.isTileY)
-                return pool.readTileYToLinear(tb.resID,0u,tb.pitch,base+compTexBaseOff+dstOff,dstPitch,
+                return pool.readTileYToLinear(tb.resID,tb.baseOffset,tb.pitch,base+compTexBaseOff+dstOff,dstPitch,
                                               tb.width,tb.height,tb.bpp,externalScratch,ExternalScratchBytes);
-            return pool.readRows(tb.resID,0u,tb.pitch,base+compTexBaseOff+dstOff,dstPitch,tb.width*tb.bpp,tb.height);
+            return pool.readRows(tb.resID,tb.baseOffset,tb.pitch,base+compTexBaseOff+dstOff,dstPitch,tb.width*tb.bpp,tb.height);
         };
         if (hasTexOut) {
             texOutPitch=estOutP;
@@ -1716,9 +1716,9 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
                     return pool.writeData(tb.resID,0u,base+compTexBaseOff+srcOff,srcPitch*outRows);
                 }
                 if (tb.isTileY)
-                    return pool.writeLinearToTileY(tb.resID,0u,tb.pitch,base+compTexBaseOff+srcOff,srcPitch,
+                    return pool.writeLinearToTileY(tb.resID,tb.baseOffset,tb.pitch,base+compTexBaseOff+srcOff,srcPitch,
                                                    tb.width,tb.height,tb.bpp,externalScratch,ExternalScratchBytes);
-                return pool.writeRows(tb.resID,0u,tb.pitch,base+compTexBaseOff+srcOff,srcPitch,tb.width*tb.bpp,tb.height);
+                return pool.writeRows(tb.resID,tb.baseOffset,tb.pitch,base+compTexBaseOff+srcOff,srcPitch,tb.width*tb.bpp,tb.height);
             };
             if (ok && hasTexOut && plan.texOut.writable) ok=writebackCompTex(plan.texOut,0u,texOutPitch);
             if (ok && hasTexIn && plan.texIn.writable) ok=writebackCompTex(plan.texIn,texInOff,texInPitch);
