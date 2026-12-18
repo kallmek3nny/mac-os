@@ -3247,6 +3247,40 @@ int main() {
                                rplan->draws[0].sbePointSpriteMask==2u && rplan->draws[0].sbeConstInterpMask==1u &&
                                rplan->draws[0].psKillsPixel && rplan->draws[0].psHasUav &&
                                rplan->draws[0].psComputedDepthMode==3u);
+
+                        // Wave 73: Negative-origin & Y-flipped (m11 > 0) SF_CLIP_VIEWPORT preserved via vpRawMatrix!
+                        auto writeF32=[&](unsigned char *buf, U32 off, float val) {
+                            U32 b=0; std::memcpy(&b,&val,4); writeU32(buf,off,b);
+                        };
+                        writeF32(rDynPtr,0x480u+0u, 80.0f);  // m00 = +80 (w=160 > 128!)
+                        writeF32(rDynPtr,0x480u+4u, 64.0f);  // m11 = +64 (positive = Y-flipped!)
+                        writeF32(rDynPtr,0x480u+8u, -1.0f);  // m22 = -1.0 (Reverse-Z preserved too!)
+                        writeF32(rDynPtr,0x480u+12u, 60.0f); // m30 = 60 -> originX = -20!
+                        writeF32(rDynPtr,0x480u+16u, 54.0f); // m31 = 54 -> originY = -10!
+                        writeF32(rDynPtr,0x480u+20u, 1.0f);  // m32 = +1.0
+                        b58=512u;
+                        b58emit({0x782a0000u, 0x300u});
+                        b58emit({0x78210000u, 0x480u}); // 3DSTATE_VIEWPORT_STATE_POINTERS_SF_CLIP -> 0x480
+                        b58emit({0x781f0004u, (1u<<22), 0, 0, 0, 0});
+                        b58emit({0x78100007u, 0x00u, 0,0,0,0, 0,1u,0});
+                        b58emit({0x7820000au, 0x40u, 0,0,0,0, 1u,(4u<<16), 0,0,0,0});
+                        b58emit({0x784b0000u, 4u});
+                        b58emit({0x7b000008u, 0u, 3u, 0u, 1u, 0u, 0u, 0,0,0});
+                        b58emit({0x05000000u});
+                        const U32 b73Len=(b58-512u)/4u;
+                        gcp=0;
+                        gtok({0x10000u,28u, 0,0,512u,0,0});
+                        gtok({0x10003u,32u, 0, 2*8, 3*8, 4*8, 0, 0});
+                        gtok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0x500u, 0u, 0});
+                        gtok({0x10001u,40u, b73Len, b73Len, 1,0,0,0,0,0});
+                        writeU32(gs,28,gcp);
+                        assert(planRender(gSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u &&
+                               rplan->draws[0].customViewport && rplan->draws[0].vpRawMatrix &&
+                               rplan->draws[0].vpScaleXBits==readWord(rDynPtr+0x480u+0u) &&
+                               rplan->draws[0].vpScaleYBits==readWord(rDynPtr+0x480u+4u) &&
+                               rplan->draws[0].vpTransXBits==readWord(rDynPtr+0x480u+12u) &&
+                               rplan->draws[0].vpTransYBits==readWord(rDynPtr+0x480u+16u) &&
+                               rplan->draws[0].vpScaleZBits==0xBF800000u && rplan->draws[0].vpTransZBits==0x3F800000u);
                     }
                 }
             }

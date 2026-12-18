@@ -1567,6 +1567,19 @@ void testService(IntelGtNativeTest &test) {
                            captured->draws[0].sbePointSpriteMask==2u && captured->draws[0].sbeConstInterpMask==1u &&
                            (captured->draws[0].drawFlags & IGGT_FULL_DRAW_PS_HAS_UAV)!=0u &&
                            captured->draws[0].psComputedDepthMode==1u);
+
+                    // Wave 73: executeRender forwarding vpRawMatrix -> IGGT_FULL_DRAW_RAW_VIEWPORT!
+                    d70.customViewport=true; d70.vpRawMatrix=true;
+                    d70.vpScaleXBits=0x42A00000u; d70.vpScaleYBits=0x42800000u;
+                    d70.vpTransXBits=0x42700000u; d70.vpTransYBits=0x42580000u;
+                    d70.vpMinDepthBits=0u; d70.vpMaxDepthBits=0x3F800000u;
+                    *test.renderPlan=*rp53;
+                    test.gt->lastRenderReq=captured;
+                    assert(test.executeRender(pool));
+                    test.gt->lastRenderReq=nullptr;
+                    assert((captured->draws[0].drawFlags & IGGT_FULL_DRAW_RAW_VIEWPORT)!=0u &&
+                           captured->draws[0].vpScaleXBits==0x42A00000u && captured->draws[0].vpScaleYBits==0x42800000u &&
+                           captured->draws[0].vpTransXBits==0x42700000u && captured->draws[0].vpTransYBits==0x42580000u);
                 }
                 delete rp53;
                 for (U32 rid : {f32RtId,f32TyId,bigTexId,heapTexBuf}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }

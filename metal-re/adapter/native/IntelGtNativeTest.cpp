@@ -2580,6 +2580,10 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             dst.vpMaxDepthBits=src.vpMaxDepthBits;
             dst.vpScaleZBits=src.vpScaleZBits;
             dst.vpTransZBits=src.vpTransZBits;
+            dst.vpScaleXBits=src.vpScaleXBits;
+            dst.vpScaleYBits=src.vpScaleYBits;
+            dst.vpTransXBits=src.vpTransXBits;
+            dst.vpTransYBits=src.vpTransYBits;
             dst.scissorEnable=src.scissorEnable ? 1u : 0u;
             dst.scissorMinX=src.scissorMinX;
             dst.scissorMinY=src.scissorMinY;
@@ -2589,7 +2593,8 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                           ((psReplyFlags[d] & IGGT_TRANS_REPLY_FLAG_RT_READ) ? IGGT_FULL_DRAW_RT_READ : 0u) |
                           (src.psSimd16 ? IGGT_FULL_DRAW_PS_SIMD16 : 0u) |
                           (src.psKillsPixel ? IGGT_FULL_DRAW_PS_KILLS : 0u) |
-                          (src.psHasUav ? IGGT_FULL_DRAW_PS_HAS_UAV : 0u);
+                          (src.psHasUav ? IGGT_FULL_DRAW_PS_HAS_UAV : 0u) |
+                          ((src.customViewport && src.vpRawMatrix) ? IGGT_FULL_DRAW_RAW_VIEWPORT : 0u);
             dst.sbePointSpriteMask=src.sbePointSpriteMask;
             dst.sbeConstInterpMask=src.sbeConstInterpMask;
             dst.psComputedDepthMode=(src.hasDepth ? (src.psComputedDepthMode & 3u) : 0u);

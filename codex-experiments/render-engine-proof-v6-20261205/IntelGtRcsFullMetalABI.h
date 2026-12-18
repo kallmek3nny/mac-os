@@ -81,6 +81,7 @@
 #define IGGT_FULL_DRAW_PS_SIMD16         0x00000080u /* Custom PS is SIMD16-only (3DSTATE_PS DW6 bit 1, StartGRF0 = 7) */
 #define IGGT_FULL_DRAW_PS_KILLS          0x00000100u /* PS uses discard_fragment() (3DSTATE_PS_EXTRA DW1 bit 25 PixelShaderKillsPixel) */
 #define IGGT_FULL_DRAW_PS_HAS_UAV        0x00000200u /* PS writes storage buffer/UAV (3DSTATE_PS_EXTRA DW1 bit 12 PixelShaderHasUAV) */
+#define IGGT_FULL_DRAW_RAW_VIEWPORT      0x00000400u /* Use raw binary32 vpScaleX/Y/TransX/Y (negative/oversize/Y-flipped/subpixel viewports) */
 
 /* Compute dispatch flags (strictly disjoint from IGGT_RENDER_FLAG_* and IGGT_FULL_FLAG_*) */
 #define IGGT_FULL_COMPUTE_SIMD16         0x00000100u
@@ -246,6 +247,11 @@ struct IgGtFullDrawCmd {
     unsigned int sbePointSpriteMask;  /* 3DSTATE_SBE DW2 PointSpriteTextureCoordinateEnable ([[point_coord]]) */
     unsigned int sbeConstInterpMask;  /* 3DSTATE_SBE DW3 ConstantInterpolationEnable ([[flat]]) */
     unsigned int psComputedDepthMode; /* 3DSTATE_PS_EXTRA DW1[27:26]: 0=OFF, 1=ON, 2=ON_GE, 3=ON_LE ([[depth(...)]]) */
+    /* Optional raw binary32 SF_CLIP_VIEWPORT XY scale/translate (Wave 73, used when IGGT_FULL_DRAW_RAW_VIEWPORT): */
+    unsigned int vpScaleXBits;
+    unsigned int vpScaleYBits;
+    unsigned int vpTransXBits;
+    unsigned int vpTransYBits;
 };
 
 struct IgGtFullRenderRequest {

@@ -244,7 +244,8 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
                                    IGGT_FULL_DRAW_VS_EXTRA_UNIFORMS | IGGT_FULL_DRAW_PS_PUSH_CONSTANTS |
                                    IGGT_FULL_DRAW_PS_EXTRA_CONSTANTS | IGGT_FULL_DRAW_USE_TEX |
                                    IGGT_FULL_DRAW_RT_READ | IGGT_FULL_DRAW_PS_SIMD16 |
-                                   IGGT_FULL_DRAW_PS_KILLS | IGGT_FULL_DRAW_PS_HAS_UAV;
+                                   IGGT_FULL_DRAW_PS_KILLS | IGGT_FULL_DRAW_PS_HAS_UAV |
+                                   IGGT_FULL_DRAW_RAW_VIEWPORT;
     for (IGU32 d = 0u; d < req->drawCount; ++d) {
         const IgGtFullDrawCmd &cmd = req->draws[d];
         if ((cmd.drawFlags & ~allowedDrawFlags) != 0u) return false;
@@ -278,15 +279,26 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
         if ((cmd.drawFlags & IGGT_FULL_DRAW_PS_PUSH_CONSTANTS) == 0u && cmd.psConstGrfs != 0u) return false;
         if (cmd.vsConstGrfs > 2u && (cmd.drawFlags & IGGT_FULL_DRAW_CUSTOM_VS) == 0u) return false;
         if (cmd.customViewport > 1u) return false;
+        const bool rawVp = (cmd.drawFlags & IGGT_FULL_DRAW_RAW_VIEWPORT) != 0u;
+        if (rawVp && !cmd.customViewport) return false;
         if (cmd.customViewport) {
-            if (cmd.vpWidth == 0u || cmd.vpHeight == 0u ||
-                cmd.vpOriginX >= req->width || cmd.vpWidth > req->width - cmd.vpOriginX ||
-                cmd.vpOriginY >= req->height || cmd.vpHeight > req->height - cmd.vpOriginY ||
-                !igGtRcsF32BitsInRange(cmd.vpMinDepthBits, false, 0) ||
+            if (!igGtRcsF32BitsInRange(cmd.vpMinDepthBits, false, 0) ||
                 !igGtRcsF32BitsInRange(cmd.vpMaxDepthBits, false, 0) ||
                 !igGtRcsF32BitsFinite(cmd.vpScaleZBits) ||
                 !igGtRcsF32BitsFinite(cmd.vpTransZBits))
                 return false;
+            if (rawVp) {
+                if (!igGtRcsF32BitsFinite(cmd.vpScaleXBits) ||
+                    !igGtRcsF32BitsFinite(cmd.vpScaleYBits) ||
+                    !igGtRcsF32BitsFinite(cmd.vpTransXBits) ||
+                    !igGtRcsF32BitsFinite(cmd.vpTransYBits))
+                    return false;
+            } else {
+                if (cmd.vpWidth == 0u || cmd.vpHeight == 0u ||
+                    cmd.vpOriginX >= req->width || cmd.vpWidth > req->width - cmd.vpOriginX ||
+                    cmd.vpOriginY >= req->height || cmd.vpHeight > req->height - cmd.vpOriginY)
+                    return false;
+            }
         }
         if (cmd.scissorEnable > 1u) return false;
         if (cmd.scissorEnable) {
@@ -553,17 +565,18 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
                 igGtRcsTriangleCopyRecord(uniPtr, uBase + IG_GTFM_PS_UNI_OFF + 128u, cmd.psParamsExtBits);
         }
 
-        const IGU32 vpOx = cmd.customViewport ? cmd.vpOriginX : 0u;
-        const IGU32 vpOy = cmd.customViewport ? cmd.vpOriginY : 0u;
-        const IGU32 vpW = cmd.customViewport ? cmd.vpWidth : req->width;
-        const IGU32 vpH = cmd.customViewport ? cmd.vpHeight : req->height;
+        const bool rawVp = cmd.customViewport && ((cmd.drawFlags & IGGT_FULL_DRAW_RAW_VIEWPORT) != 0u);
+        const IGU32 vpOx = (cmd.customViewport && !rawVp) ? cmd.vpOriginX : 0u;
+        const IGU32 vpOy = (cmd.customViewport && !rawVp) ? cmd.vpOriginY : 0u;
+        const IGU32 vpW = (cmd.customViewport && !rawVp) ? cmd.vpWidth : req->width;
+        const IGU32 vpH = (cmd.customViewport && !rawVp) ? cmd.vpHeight : req->height;
         const bool hasCustomZ = cmd.customViewport && (cmd.vpScaleZBits != 0u || cmd.vpTransZBits != 0u);
         const IGU32 sfClipVp[16] = {
-            igGtRcsSmallU32ToF32Bits(vpW, true, false),
-            igGtRcsSmallU32ToF32Bits(vpH, true, true),
+            rawVp ? cmd.vpScaleXBits : igGtRcsSmallU32ToF32Bits(vpW, true, false),
+            rawVp ? cmd.vpScaleYBits : igGtRcsSmallU32ToF32Bits(vpH, true, true),
             hasCustomZ ? cmd.vpScaleZBits : 0x3F800000u,
-            igGtRcsViewportTranslateBits(vpOx, vpW),
-            igGtRcsViewportTranslateBits(vpOy, vpH),
+            rawVp ? cmd.vpTransXBits : igGtRcsViewportTranslateBits(vpOx, vpW),
+            rawVp ? cmd.vpTransYBits : igGtRcsViewportTranslateBits(vpOy, vpH),
             hasCustomZ ? cmd.vpTransZBits : 0u,
             0u, 0u, 0xBF800000u, 0x3F800000u, 0xBF800000u, 0x3F800000u,
             igGtRcsSmallU32ToF32Bits(vpOx, false, false),

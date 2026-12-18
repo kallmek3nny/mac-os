@@ -790,6 +790,28 @@ int main(int argc, char **argv) {
         w70Req.draws[0].psComputedDepthMode = 4u;
         check(!igGtRcsFullValidateRenderRequest(&w70Req, codeHeap),
               "Reject psComputedDepthMode > 3");
+
+        // Wave 73: IGGT_FULL_DRAW_RAW_VIEWPORT exact binary32 negative/oversize/Y-flipped SF_CLIP_VIEWPORT!
+        w70Req.draws[0].psComputedDepthMode = 0u;
+        w70Req.draws[0].customViewport = 1u;
+        w70Req.draws[0].drawFlags |= IGGT_FULL_DRAW_RAW_VIEWPORT;
+        w70Req.draws[0].vpScaleXBits = 0x44000000u; // +512.0f (width=1024 > 960!)
+        w70Req.draws[0].vpScaleYBits = 0x43960000u; // +300.0f (positive m11 = Y-flipped!)
+        w70Req.draws[0].vpTransXBits = 0x43F60000u; // +492.0f (originX = -20!)
+        w70Req.draws[0].vpTransYBits = 0x43910000u; // +290.0f (originY = -10!)
+        IGU32 w73Words = 0u;
+        check(igGtRcsFullWriteRenderImage(base.data(), IG_GTHR_BASE_BYTES, arena.data(), IGGT_FULL_ARENA_BYTES,
+                                          &w70Req, nullptr, 0x52435373u, 0xD0000020u, &w73Words),
+              "Wave 73 RAW_VIEWPORT (negative origin + oversize + Y-flipped) validates & composes");
+        const IGU32 *vp73 = arena.data() + (IGGT_FULL_DYN_OFFSET + IG_GTHR_SFCLIP_BASE_OFFSET) / 4u;
+        check(vp73[0] == 0x44000000u && vp73[1] == 0x43960000u &&
+              vp73[3] == 0x43F60000u && vp73[4] == 0x43910000u,
+              "RAW_VIEWPORT emits exact binary32 m00/m11/m30/m31 into SF_CLIP_VIEWPORT");
+        w70Req.draws[0].vpScaleXBits = 0x7FC00000u; // NaN
+        check(!igGtRcsFullValidateRenderRequest(&w70Req, codeHeap), "Reject NaN RAW_VIEWPORT vpScaleXBits");
+        w70Req.draws[0].vpScaleXBits = 0x44000000u;
+        w70Req.draws[0].customViewport = 0u;
+        check(!igGtRcsFullValidateRenderRequest(&w70Req, codeHeap), "Reject RAW_VIEWPORT without customViewport");
     }
 
     if (argc >= 3) {

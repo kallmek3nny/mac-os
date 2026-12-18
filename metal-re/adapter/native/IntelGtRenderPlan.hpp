@@ -55,9 +55,11 @@ struct RenderDrawPlan {
     U32 colorBlendOp, alphaBlendOp, colorWriteDisableMask;
     U32 blendConstRgbaBits[4];
     bool customViewport;
+    bool vpRawMatrix;
     U32 vpOriginX, vpOriginY, vpWidth, vpHeight;
     U32 vpMinDepthBits, vpMaxDepthBits;
     U32 vpScaleZBits, vpTransZBits;
+    U32 vpScaleXBits, vpScaleYBits, vpTransXBits, vpTransYBits;
     bool scissorEnable;
     U32 scissorMinX, scissorMinY, scissorMaxX, scissorMaxY;
     U32 sbeAttrs;
@@ -1397,13 +1399,10 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                         const float m30 = readFloat(dyn + sfClipVpOff + 12u);
                         const float m31 = readFloat(dyn + sfClipVpOff + 16u);
                         const float m32 = readFloat(dyn + sfClipVpOff + 20u);
-                        const float ah  = m11 < 0.0f ? -m11 : m11;
-                        if (isFiniteFloat(m00) && isFiniteFloat(ah) && isFiniteFloat(m30) && isFiniteFloat(m31) &&
-                            m00 > 0.0f && ah > 0.0f) {
-                            const int ox = static_cast<int>(m30 - m00 + 0.5f);
-                            const int oy = static_cast<int>(m31 - ah  + 0.5f);
-                            const int vw = static_cast<int>(2.0f * m00 + 0.5f);
-                            const int vh = static_cast<int>(2.0f * ah  + 0.5f);
+                        const float am00 = m00 < 0.0f ? -m00 : m00;
+                        const float ah   = m11 < 0.0f ? -m11 : m11;
+                        if (isFiniteFloat(m00) && isFiniteFloat(m11) && isFiniteFloat(m30) && isFiniteFloat(m31) &&
+                            am00 > 0.0f && ah > 0.0f) {
                             U32 minZ = 0u, maxZ = 0x3f800000u;
                             if (ccVpOff != ~0u && ccVpOff + 8u <= dynBytes) {
                                 const float z0 = readFloat(dyn + ccVpOff + 0u);
@@ -1416,9 +1415,23 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                             }
                             const U32 szBits = isFiniteFloat(m22) ? readWord(dyn + sfClipVpOff + 8u) : 0x3f800000u;
                             const U32 tzBits = isFiniteFloat(m32) ? readWord(dyn + sfClipVpOff + 20u) : 0u;
-                            if (ox >= 0 && oy >= 0 && vw > 0 && vh > 0 &&
-                                U32(ox) < rtMeta.width && U32(vw) <= rtMeta.width - U32(ox) &&
-                                U32(oy) < rtMeta.height && U32(vh) <= rtMeta.height - U32(oy)) {
+                            const float fOx = m30 - m00, fOy = m31 - ah;
+                            const float fVw = 2.0f * m00, fVh = 2.0f * ah;
+                            const int ox = static_cast<int>(fOx + (fOx >= 0.0f ? 0.5f : -0.5f));
+                            const int oy = static_cast<int>(fOy + (fOy >= 0.0f ? 0.5f : -0.5f));
+                            const int vw = static_cast<int>(fVw + (fVw >= 0.0f ? 0.5f : -0.5f));
+                            const int vh = static_cast<int>(fVh + (fVh >= 0.0f ? 0.5f : -0.5f));
+                            auto nearEq = [](float a, float b) -> bool {
+                                const float d = a - b;
+                                return (d < 0.0f ? -d : d) < 1e-3f;
+                            };
+                            const bool exactIntTopDown =
+                                (m00 > 0.0f && m11 < 0.0f && ox >= 0 && oy >= 0 && vw > 0 && vh > 0 &&
+                                 U32(ox) < rtMeta.width && U32(vw) <= rtMeta.width - U32(ox) &&
+                                 U32(oy) < rtMeta.height && U32(vh) <= rtMeta.height - U32(oy) &&
+                                 nearEq(fOx, float(ox)) && nearEq(fOy, float(oy)) &&
+                                 nearEq(fVw, float(vw)) && nearEq(fVh, float(vh)));
+                            if (exactIntTopDown) {
                                 if (U32(ox) != 0u || U32(oy) != 0u ||
                                     U32(vw) != rtMeta.width || U32(vh) != rtMeta.height ||
                                     minZ != 0u || maxZ != 0x3f800000u ||
@@ -1433,6 +1446,19 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                                     dr.vpScaleZBits   = szBits;
                                     dr.vpTransZBits   = tzBits;
                                 }
+                            } else {
+                                // Negative-origin, oversize, Y-flipped (m11>0), or subpixel fractional viewport:
+                                // preserve exact binary32 SF_CLIP_VIEWPORT matrix verbatim!
+                                dr.customViewport = true;
+                                dr.vpRawMatrix    = true;
+                                dr.vpScaleXBits   = readWord(dyn + sfClipVpOff + 0u);
+                                dr.vpScaleYBits   = readWord(dyn + sfClipVpOff + 4u);
+                                dr.vpTransXBits   = readWord(dyn + sfClipVpOff + 12u);
+                                dr.vpTransYBits   = readWord(dyn + sfClipVpOff + 16u);
+                                dr.vpMinDepthBits = minZ;
+                                dr.vpMaxDepthBits = maxZ;
+                                dr.vpScaleZBits   = szBits;
+                                dr.vpTransZBits   = tzBits;
                             }
                         }
                     }
