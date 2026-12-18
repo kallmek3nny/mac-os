@@ -755,12 +755,12 @@ template<class Mapping> struct Storage {
     }
     bool writeTileYRect(U32 id, U64 baseOff, U32 tyPitch, U32 dstByteX, U32 dstY,
                         const void *src, U32 srcPitch, U32 rowBytes, U32 rows,
-                        unsigned char *scratch, U32 scratchCap) const {
+                        unsigned char *scratch, U32 scratchCap, bool allowRaw=false) const {
         if (!rowBytes || !rows) return true;
         if (!id || id>bufferCount || !src || !tyPitch || (tyPitch & 127u) || (baseOff & 4095u) ||
             srcPitch<rowBytes || dstByteX>tyPitch || rowBytes>tyPitch-dstByteX) return false;
         const auto &b=buffers[id-1];
-        if (!b.transferable || !b.map.region.cpu) return false;
+        if ((!b.transferable && !(allowRaw && b.isDriverBuffer)) || !b.map.region.cpu) return false;
         const U32 endY=dstY+rows;
         if (endY<dstY) return false;
         const U32 alignedEndY=(endY+31u)&~31u;

@@ -1334,6 +1334,38 @@ void testService(IntelGtNativeTest &test) {
                 test.gt->lastRenderReq=nullptr;
                 assert(captured->draws[0].texWidth==32u && captured->draws[0].texHeight==32u &&
                        captured->draws[0].texFormat==GenFmtBGRA8sRGB);
+
+                // Wave 63: executeRender targeting an MTLHeap-backed TileY RT at non-zero offset (8192):
+                // both clearOnly AND 1-draw LOAD+writeback leave offset 0 untouched and populate offset 8192!
+                std::memset(rp53,0,sizeof(*rp53));
+                rp53->valid=true; rp53->clearOnly=true; rp53->doClear=true;
+                rp53->targetID=heapTexBuf; rp53->targetOffset=8192u;
+                rp53->width=32; rp53->height=32; rp53->pitch=128; rp53->bpp=4;
+                rp53->genFormat=GenFmtBGRA8Unorm; rp53->targetIsTileY=true; rp53->targetIsHeapBacking=true;
+                rp53->clearBgra=0xFF112233u;
+                rp53->clearRgbaBits[0]=0x3E4CCCCDu; rp53->clearRgbaBits[3]=0x3F800000u;
+                *test.renderPlan=*rp53;
+                assert(test.executeRender(pool));
+                U32 wZero=0xDEADBEEFu, wHeap=0u;
+                assert(pool.readData(heapTexBuf,0u,&wZero,4u,true) && wZero==0u);
+                assert(pool.readData(heapTexBuf,8192u,&wHeap,4u,true) && wHeap!=0u);
+                // Now 1-draw LOAD+writeback into the same MTLHeap RT at offset 8192
+                std::memset(rp53,0,sizeof(*rp53));
+                rp53->valid=true; rp53->drawCount=1u;
+                auto &d63=rp53->draws[0];
+                d63.targetID=heapTexBuf; d63.targetOffset=8192u;
+                d63.targetWidth=32; d63.targetHeight=32; d63.targetPitch=128;
+                d63.targetBpp=4; d63.targetGenFormat=GenFmtBGRA8sRGB;
+                d63.targetIsTileY=true; d63.targetIsHeapBacking=true;
+                d63.passStart=true; d63.doClear=false;
+                d63.topology=4u; d63.vertexCount=3u; d63.instanceCount=1u;
+                d63.sbeAttrs=1u; d63.vsConstGrfs=2u; d63.psConstGrfs=0u;
+                d63.vsBytes=16u; d63.psBytes=16u; d63.vs[0]=0x53; d63.ps[0]=0x59;
+                *test.renderPlan=*rp53;
+                test.gt->lastRenderReq=captured;
+                assert(test.executeRender(pool));
+                test.gt->lastRenderReq=nullptr;
+                assert(captured->colorFormat==GenFmtBGRA8sRGB && captured->loadAction==IGGT_LOAD_ACTION_LOAD);
                 delete rp53;
                 for (U32 rid : {f32RtId,f32TyId,bigTexId,heapTexBuf}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }
             }

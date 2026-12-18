@@ -1901,16 +1901,19 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 }
                 for (U32 off=0u;off<plan.pitch;off+=16u) bcopy(ow,externalScratch+off,16u);
                 for (U32 y=0;y<alignedH && cok;++y)
-                    cok=pool.writeData(plan.targetID,U64(y)*plan.pitch,externalScratch,plan.pitch);
+                    cok=pool.writeData(plan.targetID,U64(plan.targetOffset)+U64(y)*plan.pitch,
+                                       externalScratch,plan.pitch,plan.targetIsHeapBacking);
             } else {
                 for (U32 y=0;y<plan.height && cok;++y)
-                    cok=pool.writeTileYRect(plan.targetID,0u,plan.pitch,0u,y,
+                    cok=pool.writeTileYRect(plan.targetID,plan.targetOffset,plan.pitch,0u,y,
                                             externalScratch,rowBytes,rowBytes,1u,
-                                            externalScratch+rowBytes,ExternalScratchBytes-rowBytes);
+                                            externalScratch+rowBytes,ExternalScratchBytes-rowBytes,
+                                            plan.targetIsHeapBacking);
             }
         } else {
             for (U32 y=0;y<plan.height && cok;++y)
-                cok=pool.writeData(plan.targetID,U64(y)*plan.pitch,externalScratch,rowBytes);
+                cok=pool.writeData(plan.targetID,U64(plan.targetOffset)+U64(y)*plan.pitch,
+                                   externalScratch,rowBytes,plan.targetIsHeapBacking);
         }
         if (!cok) return rfail(16u,plan.targetID);
         return true;
@@ -2151,7 +2154,9 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         const U32 pEnd=(groupEnd-pStart>IGGT_FULL_MAX_DRAWS) ? (pStart+IGGT_FULL_MAX_DRAWS) : groupEnd;
         const bool isLastChunk=(pEnd==groupEnd);
         const auto &first=plan.draws[pStart];
-        if (!pool.sizeOf(first.targetID)) { ok=false; break; }
+        U32 rtBackingLen=pool.sizeOf(first.targetID);
+        if (!rtBackingLen && first.targetIsHeapBacking) pool.driverBytesOf(first.targetID,rtBackingLen);
+        if (!rtBackingLen) { ok=false; break; }
 
         bzero(renderReq,sizeof(IgGtFullRenderRequest));
         const bool passDepth=groupPassDepth;
@@ -2208,14 +2213,14 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                          IGGT_FULL_FLAG_READBACK_COLOR | IGGT_FULL_FLAG_FLUSH_CODE;
         if (!isCont && !first.doClear) {
             if (first.targetIsTileY) {
-                if (!pool.readTileYToLinear(first.targetID,0u,first.targetPitch,
+                if (!pool.readTileYToLinear(first.targetID,first.targetOffset,first.targetPitch,
                                             base+IGGT_FULL_COLOR_OFFSET,IGGT_FULL_PITCH_BYTES,
                                             first.targetWidth,first.targetHeight,rtBpp,
-                                            externalScratch,ExternalScratchBytes)) { rfail(11u,first.targetID); ok=false; break; }
+                                            externalScratch,ExternalScratchBytes,first.targetIsHeapBacking)) { rfail(11u,first.targetID); ok=false; break; }
             } else {
-                if (!pool.readRows(first.targetID,0u,first.targetPitch,
+                if (!pool.readRows(first.targetID,first.targetOffset,first.targetPitch,
                                    base+IGGT_FULL_COLOR_OFFSET,IGGT_FULL_PITCH_BYTES,
-                                   first.targetWidth*rtBpp,first.targetHeight)) { rfail(11u,first.targetID); ok=false; break; }
+                                   first.targetWidth*rtBpp,first.targetHeight,first.targetIsHeapBacking)) { rfail(11u,first.targetID); ok=false; break; }
             }
         }
         U32 codeCursor=IGGT_FULL_CUSTOM_CODE_MIN;
@@ -2684,14 +2689,14 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             } else {
                 if (isLastChunk) {
                     if (first.targetIsTileY) {
-                        ok=pool.writeLinearToTileY(first.targetID,0u,first.targetPitch,
+                        ok=pool.writeLinearToTileY(first.targetID,first.targetOffset,first.targetPitch,
                                                    base+IGGT_FULL_COLOR_OFFSET,IGGT_FULL_PITCH_BYTES,
                                                    first.targetWidth,first.targetHeight,rtBpp,
-                                                   externalScratch,ExternalScratchBytes);
+                                                   externalScratch,ExternalScratchBytes,first.targetIsHeapBacking);
                     } else {
-                        ok=pool.writeRows(first.targetID,0u,first.targetPitch,
+                        ok=pool.writeRows(first.targetID,first.targetOffset,first.targetPitch,
                                           base+IGGT_FULL_COLOR_OFFSET,IGGT_FULL_PITCH_BYTES,
-                                          first.targetWidth*rtBpp,first.targetHeight);
+                                          first.targetWidth*rtBpp,first.targetHeight,first.targetIsHeapBacking);
                     }
                     if (!ok) rfail(16u,first.targetID);
                 }

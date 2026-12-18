@@ -28,7 +28,9 @@ struct HwVertexBuf {
 struct RenderDrawPlan {
     enum : U32 { MaxShaderBytes = 8 * 1024, MaxHwElems = 4, MaxA64Bufs = 8, MaxPsBufs = 4 };
     U32 targetID, targetWidth, targetHeight, targetPitch, targetBpp, targetGenFormat;
+    U32 targetOffset;
     bool targetIsTileY;
+    bool targetIsHeapBacking;
     bool passStart;
     bool doClear;
     bool hasClearRgba;
@@ -103,12 +105,14 @@ struct RenderDrawPlan {
 struct RenderPlan {
     enum : U32 { MaxDraws = 256 };
     struct StatePatch { U32 batchDw, instID, dynID, surfID; };
-    struct RtPatch    { U32 batchDw, rtSlot; };
+    struct RtPatch    { U32 batchDw, rtSlot, surfOff, resOff; };
     struct SurfBind   { U32 batchDw, slot, surfOff, resOff; };
     struct BufPatch   { U32 batchDw, slot, off, len, entryIdx; };
     U32 targetID;
+    U32 targetOffset;
     U32 width, height, pitch, bpp, genFormat;
     bool targetIsTileY;
+    bool targetIsHeapBacking;
     bool doClear;
     bool clearOnly;
     bool isNoOp;
@@ -461,8 +465,10 @@ template<class Mapping>
 bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &out) {
     out.valid = false;
     out.targetID = 0;
+    out.targetOffset = 0;
     out.bpp = 0;
     out.targetIsTileY = false;
+    out.targetIsHeapBacking = false;
     out.doClear = false;
     out.clearOnly = false;
     out.isNoOp = false;
@@ -499,8 +505,9 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
     // Persistent state carried across consecutive sub-segments (e.g. QuartzCore/WindowServer multi-pass).
     U32 curInstID = 0u, curDynID = 0u, curSurfID = 0u;
     U32 batchCursorDw = 0u, prevBatchID = 0u;
-    U32 prevDrawRtID = 0u;
-    U32 prevSubRtID = 0u;
+    U32 prevDrawRtID = 0u, prevDrawRtOff = 0u;
+    U32 prevSubRtID = 0u, prevSubRtOff = 0u;
+    bool prevSubRtHeap = false;
     ResourceMeta prevSubRtMeta = {};
     U32 vsKsp = 0, psKsp = 0, topo = 0, vsBtOff = 0, psBtOff = 0;
     U32 sfClipVpOff = ~0u, ccVpOff = ~0u, scissorOff = ~0u, blendStateOff = ~0u, ccStateOff = ~0u, psSamplerOff = ~0u;
@@ -539,7 +546,8 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
     U32  curSgvsBaseVertElem = 0u, curSgvsBaseVertComp = 0u;
     U32  curSgvsBaseInstElem = 0u, curSgvsBaseInstComp = 0u;
     bool pendingClear = false;
-    U32 pendingClearRtID = 0u, pendingClearBgra = 0u, pendingClearDepthBits = 0x3f800000u;
+    U32 pendingClearRtID = 0u, pendingClearRtOff = 0u, pendingClearBgra = 0u, pendingClearDepthBits = 0x3f800000u;
+    bool pendingClearRtHeap = false;
     ResourceMeta pendingClearMeta = {};
     U32 pendingClearRgbaBits[4] = {};
     U32 curSubOff = 16u;
@@ -609,10 +617,12 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
             } else if (tok == 0x10004u && sz >= 48u) {
                 const U32 rtCount = readWord(cmd + pos + 16) & 0xFFFFu;
                 const U32 rtRef   = readWord(cmd + pos + 32);
+                const U32 rtSurf  = readWord(cmd + pos + 36);
+                const U32 rtOff   = readWord(cmd + pos + 40);
                 if (!rtCount || rtCount > 4u || 24u + rtCount * 24u != sz ||
                     !validRef(rtRef) || rtRef == 0u) return fail(3u, 0x0004u | (rtCount << 16));
                 if (rtPatchCount < 128u)
-                    rtPatches[rtPatchCount++] = {batchDw, rtRef};
+                    rtPatches[rtPatchCount++] = {batchDw, rtRef, rtSurf, rtOff};
             } else if (tok == 0x10005u && sz >= 28u) {
                 const U32 vbCnt = readWord(cmd + pos + 12) & 0xFFFFu;
                 if (!vbCnt || 16u + vbCnt * 12u != sz) return fail(23u, (vbCnt << 16) | (sz & 0xFFFFu));
@@ -725,22 +735,88 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
         const unsigned char *batch = batchBase + U64(batchCursorDw) * 4u;
         const U32 limit = batchLenDw * 4u;
 
-        auto resolveRt = [&](U32 drawDw, U32 &outRtID, ResourceMeta &outMeta) -> bool {
+        auto resolveRt = [&](U32 drawDw, U32 &outRtID, ResourceMeta &outMeta,
+                             U32 &outBaseOff, bool &outIsHeap) -> bool {
+            outBaseOff = 0u;
+            outIsHeap = false;
             if (!rtPatchCount) {
                 if (!prevSubRtID) return fail(10u, 0x10000u);
                 outRtID = prevSubRtID;
                 outMeta = prevSubRtMeta;
+                outBaseOff = prevSubRtOff;
+                outIsHeap = prevSubRtHeap;
                 return true;
             }
-            U32 rslot = rtPatches[0].rtSlot;
+            const RenderPlan::RtPatch *rp = &rtPatches[0];
             for (U32 i = 0; i < rtPatchCount; ++i)
-                if (rtPatches[i].batchDw <= drawDw) rslot = rtPatches[i].rtSlot;
+                if (rtPatches[i].batchDw <= drawDw) rp = &rtPatches[i];
+            const U32 rslot = rp->rtSlot;
             const U32 rtID = slotID(rslot);
             if (!rtID || rtID == slotID(batchRef))
                 return fail(10u, 0x10000u | (rtID & 0xFFFFu));
             if ((slotAcc(rslot) & 0x03u) != 0x03u)
                 return fail(10u, 0x20000u | (slotAcc(rslot) & 0xFFFFu));
-            const ResourceMeta m = pool.metaOf(rtID);
+            // Resolve active surf heap at drawDw for optional MTLTextureView / MTLHeap RT0 SSH decoding.
+            U32 rtSurfID = curSurfID, rtInstID = curInstID, rtDynID = curDynID;
+            for (U32 sp = 0; sp < statePatchCount; ++sp) {
+                if (statePatches[sp].batchDw <= drawDw) {
+                    rtInstID = statePatches[sp].instID;
+                    rtDynID  = statePatches[sp].dynID;
+                    rtSurfID = statePatches[sp].surfID;
+                }
+            }
+            U32 rtSurfBytes = 0u;
+            const unsigned char *rtSurf = rtSurfID ? pool.driverBytesOf(rtSurfID, rtSurfBytes) : nullptr;
+            U32 rtSsOff = ~0u;
+            if (rtSurf) {
+                if (rp->surfOff && (rp->surfOff & 63u) == 0u && rp->surfOff + 64u <= rtSurfBytes)
+                    rtSsOff = rp->surfOff;
+                else if (psBtOff + 4u <= rtSurfBytes) {
+                    const U32 candSs = readWord(rtSurf + psBtOff);
+                    if ((candSs & 63u) == 0u && candSs + 64u <= rtSurfBytes) rtSsOff = candSs;
+                }
+            }
+            ResourceMeta m = pool.metaOf(rtID);
+            U32 baseOff = 0u;
+            bool isHeap = false;
+            if (m.transferable && m.width && m.height) {
+                if (rtSurf && rtSsOff != ~0u) {
+                    const U32 vdw0 = readWord(rtSurf + rtSsOff + 0u);
+                    const U32 vFmt = (vdw0 >> 18) & 0x1FFu;
+                    if ((vdw0 >> 29) == 1u && formatBpp(vFmt) == m.bpp &&
+                        isRenderSurfaceFormatSupported(vFmt, m.bpp))
+                        m.genFormat = vFmt;
+                }
+            } else if (!m.transferable && !m.isIOSurface && rtSurf && rtSsOff != ~0u) {
+                const bool isState = (rtID == batchID || rtID == rtInstID || rtID == rtDynID ||
+                                      rtID == rtSurfID || (groupCount > 1u && rtID == slotID(8u)));
+                U32 backingLen = 0u;
+                if (!isState && pool.driverBytesOf(rtID, backingLen) && backingLen > 0u) {
+                    const U32 dw0 = readWord(rtSurf + rtSsOff + 0u);
+                    const U32 st = dw0 >> 29;
+                    const U32 sFmt = (dw0 >> 18) & 0x1FFu;
+                    const U32 sTile = (dw0 >> 12) & 3u;
+                    const U32 dw2 = readWord(rtSurf + rtSsOff + 8u);
+                    const U32 dw3 = readWord(rtSurf + rtSsOff + 12u);
+                    const U32 ssOffLo = readWord(rtSurf + rtSsOff + 32u);
+                    const U32 ssOffHi = readWord(rtSurf + rtSsOff + 36u);
+                    const U32 sW = (dw2 & 0x3FFFu) + 1u;
+                    const U32 sH = ((dw2 >> 16) & 0x3FFFu) + 1u;
+                    const U32 sPitch = (dw3 & 0x3FFFFu) + 1u;
+                    const U32 sBpp = formatBpp(sFmt);
+                    const bool isTy = (sTile == 3u);
+                    const U64 fullOff = U64(rp->resOff) + U64(ssOffLo);
+                    if (st == 1u && (sTile == 0u || isTy) && ssOffHi == 0u && fullOff <= 0xFFFFFFFFull &&
+                        sBpp && isRenderSurfaceFormatSupported(sFmt, sBpp) &&
+                        sW <= 1920u && sH <= 1080u && U64(sW) * sBpp <= 7680u &&
+                        sPitch >= U64(sW) * sBpp && sPitch <= MaxTexturePitch &&
+                        (!isTy || (sPitch & 127u) == 0u)) {
+                        m = {backingLen, sW, sH, sPitch, sBpp, sFmt, true, false, isTy};
+                        baseOff = U32(fullOff);
+                        isHeap = true;
+                    }
+                }
+            }
             if (!m.transferable || !m.width || !m.height)
                 return fail(10u, 0x30000u | ((m.transferable ? 1u : 0u) << 8) | (m.bpp & 0xFFu));
             if (m.width > 1920u || m.height > 1080u || !isRenderSurfaceFormatSupported(m.genFormat, m.bpp) ||
@@ -749,14 +825,20 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
             if (m.length != slotSz(rslot))
                 return fail(10u, 0x50000u | ((m.width & 0xFFu) << 8) | (m.bpp & 0xFFu));
             if (m.isTileY) {
-                if ((m.pitch & 127u) || U64((m.height + 31u) & ~31u) * m.pitch > m.length) return fail(10u, 0x60001u);
+                if ((m.pitch & 127u) || baseOff > m.length || U64((m.height + 31u) & ~31u) * m.pitch > m.length - baseOff)
+                    return fail(10u, 0x60001u);
             } else {
-                if (U64(m.height) * m.pitch > m.length) return fail(10u, 0x60002u);
+                if (baseOff > m.length || U64(m.height) * m.pitch > m.length - baseOff)
+                    return fail(10u, 0x60002u);
             }
             outRtID = rtID;
             outMeta = m;
+            outBaseOff = baseOff;
+            outIsHeap = isHeap;
             prevSubRtID = rtID;
             prevSubRtMeta = m;
+            prevSubRtOff = baseOff;
+            prevSubRtHeap = isHeap;
             return true;
         };
 
@@ -989,9 +1071,10 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                 if ((flags != 0u && flags != 0x100u) || !iCount || iCount > 16384u || !vCount)
                     return fail(9u, (flags << 16) | (iCount & 0xFFFFu));
 
-                U32 rtID = 0u;
+                U32 rtID = 0u, rtBaseOff = 0u;
+                bool rtIsHeap = false;
                 ResourceMeta rtMeta = {};
-                if (!resolveRt(drawDw, rtID, rtMeta)) return false;
+                if (!resolveRt(drawDw, rtID, rtMeta, rtBaseOff, rtIsHeap)) return false;
 
                 if (!vsEn && flags == 0u && topo == 0x0fu && vCount == 3u) {
                     const float w = float(rtMeta.width), h = float(rtMeta.height);
@@ -1011,6 +1094,8 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                                 if (posOk && isFiniteFloat(r) && isFiniteFloat(g) && isFiniteFloat(bl) && isFiniteFloat(a)) {
                                     pendingClear = true;
                                     pendingClearRtID = rtID;
+                                    pendingClearRtOff = rtBaseOff;
+                                    pendingClearRtHeap = rtIsHeap;
                                     pendingClearMeta = rtMeta;
                                     // Stage 4 GPU clear always expects linear BGRA8 (or exact linear f32 RGBA) and lets
                                     // Tiger Lake's RT hardware perform RGBA swizzle / sRGB encoding / FP16 conversion.
@@ -1107,6 +1192,8 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                             }
                             pendingClear = true;
                             pendingClearRtID = rtID;
+                            pendingClearRtOff = rtBaseOff;
+                            pendingClearRtHeap = rtIsHeap;
                             pendingClearMeta = rtMeta;
                             pendingClearBgra = packClearPixel(r, g, bl, a, GenFmtBGRA8Unorm);
                             pendingClearRgbaBits[0] = rBits; pendingClearRgbaBits[1] = gBits;
@@ -1162,16 +1249,18 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                         }
                         return fail(15u, psKsp ? psKsp : vsKsp);
                     }
-                    dr.targetID        = rtID;
-                    dr.targetWidth     = rtMeta.width;
-                    dr.targetHeight    = rtMeta.height;
-                    dr.targetPitch     = rtMeta.pitch;
-                    dr.targetBpp       = rtMeta.bpp;
-                    dr.targetGenFormat = rtMeta.genFormat;
-                    dr.targetIsTileY   = rtMeta.isTileY;
-                    dr.passStart       = (out.drawCount == 0u) || (rtID != prevDrawRtID) ||
-                                         (pendingClear && pendingClearRtID == rtID);
-                    if (pendingClear && pendingClearRtID == rtID) {
+                    dr.targetID            = rtID;
+                    dr.targetOffset        = rtBaseOff;
+                    dr.targetWidth         = rtMeta.width;
+                    dr.targetHeight        = rtMeta.height;
+                    dr.targetPitch         = rtMeta.pitch;
+                    dr.targetBpp           = rtMeta.bpp;
+                    dr.targetGenFormat     = rtMeta.genFormat;
+                    dr.targetIsTileY       = rtMeta.isTileY;
+                    dr.targetIsHeapBacking = rtIsHeap;
+                    dr.passStart           = (out.drawCount == 0u) || (rtID != prevDrawRtID) || (rtBaseOff != prevDrawRtOff) ||
+                                             (pendingClear && pendingClearRtID == rtID && pendingClearRtOff == rtBaseOff);
+                    if (pendingClear && pendingClearRtID == rtID && pendingClearRtOff == rtBaseOff) {
                         dr.doClear        = true;
                         dr.hasClearRgba   = true;
                         dr.clearBgra      = pendingClearBgra;
@@ -1190,6 +1279,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     dr.depthSlopeBiasBits = curDepthSlopeBits;
                     dr.depthBiasClampBits = curDepthBiasClampBits;
                     prevDrawRtID = rtID;
+                    prevDrawRtOff = rtBaseOff;
 
                     dr.topology       = topo;
                     dr.vertexStart    = vStart;
@@ -1686,18 +1776,20 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
     if (curSubOff != totalSegBytes) return fail(17u, 0x10000u | out.drawCount);
     if (!out.drawCount) {
         if (pendingClear && pendingClearRtID && pendingClearMeta.width && pendingClearMeta.height) {
-            out.targetID      = pendingClearRtID;
-            out.width         = pendingClearMeta.width;
-            out.height        = pendingClearMeta.height;
-            out.pitch         = pendingClearMeta.pitch;
-            out.bpp           = pendingClearMeta.bpp;
-            out.genFormat     = pendingClearMeta.genFormat;
-            out.targetIsTileY = pendingClearMeta.isTileY;
-            out.doClear       = true;
-            out.clearOnly     = true;
-            out.clearBgra     = pendingClearBgra;
+            out.targetID            = pendingClearRtID;
+            out.targetOffset        = pendingClearRtOff;
+            out.width               = pendingClearMeta.width;
+            out.height              = pendingClearMeta.height;
+            out.pitch               = pendingClearMeta.pitch;
+            out.bpp                 = pendingClearMeta.bpp;
+            out.genFormat           = pendingClearMeta.genFormat;
+            out.targetIsTileY       = pendingClearMeta.isTileY;
+            out.targetIsHeapBacking = pendingClearRtHeap;
+            out.doClear             = true;
+            out.clearOnly           = true;
+            out.clearBgra           = pendingClearBgra;
             __builtin_memcpy(out.clearRgbaBits, pendingClearRgbaBits, 16u);
-            out.valid         = true;
+            out.valid               = true;
             return true;
         }
         // Valid 0-draw render pass (e.g. CCS/HiZ resolve-only, depth-only clear, or empty-scissored draws).
@@ -1705,16 +1797,18 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
         out.valid  = true;
         return true;
     }
-    out.targetID      = out.draws[0].targetID;
-    out.width         = out.draws[0].targetWidth;
-    out.height        = out.draws[0].targetHeight;
-    out.pitch         = out.draws[0].targetPitch;
-    out.bpp           = out.draws[0].targetBpp;
-    out.genFormat     = out.draws[0].targetGenFormat;
-    out.targetIsTileY = out.draws[0].targetIsTileY;
-    out.doClear       = out.draws[0].doClear;
-    out.clearBgra     = out.draws[0].clearBgra;
-    out.valid         = true;
+    out.targetID            = out.draws[0].targetID;
+    out.targetOffset        = out.draws[0].targetOffset;
+    out.width               = out.draws[0].targetWidth;
+    out.height              = out.draws[0].targetHeight;
+    out.pitch               = out.draws[0].targetPitch;
+    out.bpp                 = out.draws[0].targetBpp;
+    out.genFormat           = out.draws[0].targetGenFormat;
+    out.targetIsTileY       = out.draws[0].targetIsTileY;
+    out.targetIsHeapBacking = out.draws[0].targetIsHeapBacking;
+    out.doClear             = out.draws[0].doClear;
+    out.clearBgra           = out.draws[0].clearBgra;
+    out.valid               = true;
     return true;
 }
 } // namespace IntelGtConnection

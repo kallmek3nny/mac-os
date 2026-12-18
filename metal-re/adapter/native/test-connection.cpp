@@ -2799,6 +2799,33 @@ int main() {
                     writeU32(gs,40+6*88+24,pool->buffers[ciTexID-1].length);
                     assert(planRender(gSub,*pool,*rplan) && rplan->draws[0].psTexID==ciTexID &&
                            !rplan->draws[0].psTexIsHeapBacking && rplan->draws[0].psTexGenFormat==GenFmtBGRA8sRGB);
+
+                    // Wave 63: (a) MTLHeap-backed TileY render target in 0x10004 (rtSurfOff=0x500, rtResOff=0x4000, DW8=0x1000 -> 0x5000),
+                    // (b) state heap refusal negative control on RT0, and (c) MTLTextureView RT format override!
+                    writeU32(gs,40+5*88,rHeapID);
+                    writeU32(gs,40+5*88+24,65536u);
+                    writeU32(gs,40+5*88+72,0x03u);
+                    gcp=0;
+                    gtok({0x10000u,28u, 0,0,512u,0,0});
+                    gtok({0x10003u,32u, 0, 2*8, 3*8, 4*8, 0, 0});
+                    gtok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0x500u, 0x4000u, 0});
+                    gtok({0x10001u,40u, b62Len, b62Len, 1,0,0,0,0,0});
+                    writeU32(gs,28,gcp);
+                    assert(planRender(gSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u &&
+                           rplan->targetID==rHeapID && rplan->targetIsHeapBacking && rplan->targetIsTileY &&
+                           rplan->targetOffset==0x5000u && rplan->width==32u && rplan->height==32u &&
+                           rplan->genFormat==GenFmtBGRA8sRGB);
+                    // Negative control: state heap (rInstID) as RT0 must refuse cleanly with rejectReason=10!
+                    writeU32(gs,40+5*88,rInstID);
+                    writeU32(gs,40+5*88+24,4096u);
+                    assert(!planRender(gSub,*pool,*rplan) && rplan->rejectReason==10u);
+                    // (c) MTLTextureView RT format override: ciTexID (BGRA8Unorm) rendered via SSH DW0=BGRA8sRGB!
+                    writeU32(gs,40+5*88,ciTexID);
+                    writeU32(gs,40+5*88+24,pool->buffers[ciTexID-1].length);
+                    writeU32(gc,28u+32u+40u,0u); // rtResOff=0
+                    assert(planRender(gSub,*pool,*rplan) && rplan->valid &&
+                           rplan->targetID==ciTexID && !rplan->targetIsHeapBacking &&
+                           rplan->genFormat==GenFmtBGRA8sRGB);
                 }
             }
         }
