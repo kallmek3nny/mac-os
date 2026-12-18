@@ -547,7 +547,7 @@ template<class Mapping> struct Storage {
             const U64 bandBase=baseOff+U64(tyBand)*tilesPerRow*4096u;
             for (U32 txStart=0;txStart<usedTiles;txStart+=maxTiles) {
                 const U32 cnt=(usedTiles-txStart<maxTiles) ? (usedTiles-txStart) : maxTiles;
-                if (!readData(id,bandBase+U64(txStart)*4096u,scratch,cnt*4096u)) return false;
+                if (!readData(id,bandBase+U64(txStart)*4096u,scratch,cnt*4096u,allowRaw)) return false;
                 for (U32 y=yStart;y<yEnd;++y) {
                     const U32 inTileRow=y&31u;
                     unsigned char *dstRow=out+U64(y)*dstPitch;
@@ -677,7 +677,7 @@ template<class Mapping> struct Storage {
                         }
                     }
                 }
-                if (!writeData(id,bandBase+U64(txStart)*4096u,scratch,cnt*4096u)) return false;
+                if (!writeData(id,bandBase+U64(txStart)*4096u,scratch,cnt*4096u,allowRaw)) return false;
             }
         }
         return true;

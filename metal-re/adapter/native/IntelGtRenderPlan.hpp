@@ -453,7 +453,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
         if (readWord(subHdr + 4)) return fail(2u, 0x20000u | (readWord(subHdr + 4) & 0xFFFFu));
         if (cmdStart > cmdEnd || cmdEnd > cmdReg->bytes || (cmdStart % 4) || (cmdEnd % 4))
             return fail(2u, 0x30000u | (cmdEnd & 0xFFFFu));
-        if (!groupCount || groupCount > MaxResources || (sub == 0u && totalRes < 7u) || totalRes < 2u)
+        if (!groupCount || groupCount > MaxResources || (sub == 0u && totalRes < 5u) || totalRes < 2u)
             return fail(2u, 0x40000u | (totalRes & 0xFFFFu));
         if (totalRes < groupCount || totalRes > groupCount * 6u)
             return fail(2u, 0x50000u | ((totalRes & 0xFFu) << 8) | (groupCount & 0xFFu));
@@ -576,8 +576,19 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
             } else if (tok == 0x10018u && sz == 20u) {
                 const U32 dRef = readWord(cmd + pos + 12);
                 if (!validRef(dRef)) return fail(3u, 0x1018u);
-            } else if (tok == 0x1001eu && sz == 48u) {
-                // QuartzCore multi-pass barrier / synchronization hint token.
+            } else if (tok == 0x10014u && sz >= 16u && sz <= 48u) {
+                const U32 rRef = readWord(cmd + pos + 12);
+                if (!validRef(rRef)) return fail(3u, 0x1014u);
+            } else if ((tok == 0x10011u || tok == 0x10012u) && sz >= 20u && sz <= 64u) {
+                // GatherPoolAlloc / BindingTablePoolAlloc hints (no-op on Stage 4).
+            } else if (tok == 0x10017u && sz >= 16u && sz <= 48u) {
+                // SkipDrawIfDepthResourceCleared hint (Stage 4 renders cleanly).
+            } else if ((tok == 0x1001eu || tok == 0x1001fu) && sz >= 16u && sz <= 64u) {
+                // QuartzCore / Metal multi-pass barrier / synchronization hint tokens.
+            } else if (tok == 0x10020u && sz >= 48u) {
+                // ConditionalResolveHiZMulti (48 + count*4 bytes; HiZ resolve is a no-op on Stage 4 linear depth).
+                const U32 hizCnt = readWord(cmd + pos + 8);
+                if (48u + hizCnt * 4u != sz) return fail(3u, 0x1020u);
             } else if (tok == 0x10001u && sz >= 40u && sz <= 128u) {
                 if (pos + sz != end) return fail(3u, tok);
                 batchLenDw = readWord(cmd + pos + 12);

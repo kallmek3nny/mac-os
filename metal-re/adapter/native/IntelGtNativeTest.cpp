@@ -1883,14 +1883,23 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         }
         bool cok=true;
         if (plan.targetIsTileY) {
-            // Write each row through 4 KiB TileY RMW (works uniformly for 1/2/4/8 bpp & RGBA16F!).
+            // Any 16-byte-periodic pattern (1/2/4/8/16 bpp) is invariant under Intel TileY
+            // oword swizzling — fill one full pitch row with the repeated 16-byte oword and
+            // stream sequentially across alignedH rows!
             const U32 alignedH=(plan.height+31u)&~31u;
-            if (bpp<=4u && plan.pitch<=ExternalScratchBytes && (plan.pitch%4u)==0u) {
-                // Uniform 32-bit pattern is invariant under TileY swizzle — fast sequential write!
-                for (U32 off=rowBytes;off<plan.pitch;off+=4u) {
-                    const U32 n=(plan.pitch-off>=4u) ? 4u : (plan.pitch-off);
-                    bcopy(externalScratch,externalScratch+off,n);
+            if ((bpp==1u || bpp==2u || bpp==4u || bpp==8u || bpp==16u) &&
+                plan.pitch<=ExternalScratchBytes && (plan.pitch%16u)==0u) {
+                unsigned char ow[16]={};
+                if (bpp==16u) {
+                    bcopy(externalScratch,ow,16u);
+                } else if (bpp==8u) {
+                    bcopy(externalScratch,ow,8u);
+                    bcopy(externalScratch,ow+8u,8u);
+                } else {
+                    const U32 unit=(rowBytes>=4u) ? 4u : bpp;
+                    for (U32 k=0u;k<16u;k+=unit) bcopy(externalScratch,ow+k,unit);
                 }
+                for (U32 off=0u;off<plan.pitch;off+=16u) bcopy(ow,externalScratch+off,16u);
                 for (U32 y=0;y<alignedH && cok;++y)
                     cok=pool.writeData(plan.targetID,U64(y)*plan.pitch,externalScratch,plan.pitch);
             } else {

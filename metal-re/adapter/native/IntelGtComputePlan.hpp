@@ -206,6 +206,11 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                         if (eOff + 16u > pos + sz) return cfail(2u, 0x40005u);
                         if (!validResRef(entries, groupCount, readWord(cmd + eOff))) return cfail(2u, 0x40006u);
                     }
+                } else if (tok == 0x40003u && sz >= 16u && sz <= 48u) {
+                    if (!validResRef(entries, groupCount, readWord(cmd + pos + 12u)))
+                        return cfail(2u, 0x40003u);
+                } else if (tok == 0x40008u && sz >= 12u && sz <= 48u) {
+                    // Compute barrier / synchronization hint token (no-op on Stage 4).
                 } else if (tok == 0x40001u && sz >= 28u && sz <= 128u) {
                     if (pos + sz != cmdLen) return cfail(2u, tok);
                     batchEndDw = readWord(cmd + pos + 12u);

@@ -1240,8 +1240,28 @@ void testService(IntelGtNativeTest &test) {
                 assert(captured->colorFormat==IGGT_SURF_FMT_RGBA32_FLOAT &&
                        (captured->flags & IGGT_FULL_FLAG_CLEAR_F32)!=0u &&
                        captured->draws[0].texFormat==IGGT_SURF_FMT_RGBA32_FLOAT);
+                // Wave 54: Fast 16-byte-periodic TileY clearOnly for 16-bpp RGBA32Float (verify via readTileYToLinear)!
+                const U32 f32TyId=allocBuf(0x10000101u,DriverStorage,32u*512u,32,32,512,16,GenFmtRGBA32Float,3u);
+                std::memset(rp53,0,sizeof(*rp53));
+                rp53->valid=true; rp53->clearOnly=true; rp53->doClear=true; rp53->targetIsTileY=true;
+                rp53->targetID=f32TyId; rp53->width=32; rp53->height=32; rp53->pitch=512;
+                rp53->bpp=16; rp53->genFormat=GenFmtRGBA32Float;
+                rp53->clearRgbaBits[0]=0x3f800000u; rp53->clearRgbaBits[1]=0x40000000u;
+                rp53->clearRgbaBits[2]=0x40400000u; rp53->clearRgbaBits[3]=0x40800000u;
+                *test.renderPlan=*rp53;
+                assert(test.executeRender(pool));
+                std::vector<unsigned char> linOut(32u*512u,0);
+                assert(pool.readTileYToLinear(f32TyId,0u,512u,linOut.data(),512u,32u,32u,16u,nullptr,0u));
+                for (U32 y : {0u, 19u, 31u}) {
+                    for (U32 x : {0u, 17u, 31u}) {
+                        U32 px[4]={};
+                        std::memcpy(px,linOut.data()+y*512u+x*16u,16u);
+                        assert(px[0]==0x3f800000u && px[1]==0x40000000u &&
+                               px[2]==0x40400000u && px[3]==0x40800000u);
+                    }
+                }
                 delete rp53;
-                { U64 id64=f32RtId; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }
+                for (U32 rid : {f32RtId,f32TyId}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }
             }
             delete mrp;
             for (U32 rid : {vb0Id,vb1Id,ibId,hdCompTexId}) { U64 id64=rid; assert(!method(shared,1,nullptr,0,nullptr,0,&id64)); }

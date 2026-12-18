@@ -2561,6 +2561,48 @@ int main() {
                            sgdr.sgvsBaseVertElem==1u && sgdr.sgvsBaseVertComp==2u &&
                            sgdr.sgvsBaseInstElem==1u && sgdr.sgvsBaseInstComp==3u &&
                            sgdr.startInstance==7u && sgdr.baseVertex==11);
+
+                    // Wave 54: Binary-verified render hint tokens (0x10011, 0x10012, 0x10014, 0x10017, 0x1001f, 0x10020)
+                    // + minimal 5-resource render pass + compute hint tokens (0x40003, 0x40008) & negative controls!
+                    gcp=0;
+                    gtok({0x10000u,28u, 0,0,512u,0,0});
+                    gtok({0x10011u,20u, 0, 0, 0});
+                    gtok({0x10012u,20u, 0, 0, 0});
+                    gtok({0x10003u,32u, 0, 2*8, 3*8, 4*8, 0, 0});
+                    gtok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0,0,0});
+                    gtok({0x10014u,16u, 0, 5*8});
+                    gtok({0x10017u,16u, 0, 0});
+                    gtok({0x1001fu,24u, 0, 5*8, 0, 0});
+                    // 0x10020 ConditionalResolveHiZMulti: count=2 -> 48 + 2*4 = 56 bytes!
+                    gtok({0x10020u,56u, 2u, 0,0,0,0,0,0,0,0,0, 0x1111u, 0x2222u});
+                    gtok({0x10005u,28u, 0, 1u, 6*8, 0u, 4096u});
+                    gtok({0x10001u,40u, sgbLen, sgbLen, 1,0,0,0,0,0});
+                    writeU32(gs,28,gcp);
+                    assert(planRender(gSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u);
+                    // Negative control: 0x10020 with mismatched count (3 != (56-48)/4) must refuse with 0x1020!
+                    const U32 hizOff=28u+20u+20u+32u+48u+16u+16u+24u;
+                    writeU32(gc,hizOff+8u,3u);
+                    assert(!planRender(gSub,*pool,*rplan) && rplan->rejectReason==3u && rplan->rejectDetail==0x1020u);
+
+                    // Compute 0x40003 + 0x40008 hint tokens (and negative control invalid ref in 0x40003)!
+                    auto *w54c=new ComputePlan();
+                    const U32 hSegID=addList(4096), hCmdID=addList(4096);
+                    auto *hs=pool->lists[hSegID-1].buf.data(), *hc=pool->lists[hCmdID-1].buf.data();
+                    U32 hcp=0;
+                    auto htok=[&](std::initializer_list<U32> ws2) { for (U32 v : ws2) { writeU32(hc,hcp,v); hcp+=4; } };
+                    htok({0x40000u,28u, 0,0,0,0,0});
+                    htok({0x40003u,16u, 0, 1*8});
+                    htok({0x40008u,16u, 0, 0});
+                    htok({0x40001u,28u, 0,0,0,0,0});
+                    const U32 hSubB=24+2*88;
+                    writeU32(hs,0,2u); writeU32(hs,8,1u); writeU32(hs,12,0x80000000u|(16u+hSubB));
+                    writeU32(hs,16,3u); writeU32(hs,24,0u); writeU32(hs,28,hcp); writeU32(hs,32,2u); writeU32(hs,36,2u);
+                    writeU32(hs,40,ciBatchID); writeU32(hs,40+88,ciUniID);
+                    Submission hSub={0,1,hCmdID,hSegID,91,92};
+                    assert(planCompute(hSub,*pool,*w54c,0u) && w54c->valid && w54c->isNoOp);
+                    writeU32(hc,28u+12u,99u*8u); // invalid resource ref in 0x40003 -> must refuse!
+                    assert(!planCompute(hSub,*pool,*w54c,0u) && w54c->rejectReason==2u && w54c->rejectDetail==0x40003u);
+                    delete w54c;
                 }
             }
         }
