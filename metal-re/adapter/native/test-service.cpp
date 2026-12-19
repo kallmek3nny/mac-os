@@ -205,18 +205,30 @@ struct IOBufferMemoryDescriptor : IOMemoryDescriptor {
 };
 struct IOSurface : OSObject {
     U32 width, height, pitch, bpp, alloc;
+    U32 planeCount=1;
+    struct Plane { U32 w, h, p, b, off, sz; };
+    Plane planes[4]={};
     task_t ownerTask;
     IOBufferMemoryDescriptor *md;
     IOSurface(U32 w,U32 h,U32 p,U32 b,U32 a,task_t t)
         : width(w),height(h),pitch(p),bpp(b),alloc(a),ownerTask(t),
-          md(new IOBufferMemoryDescriptor((a+Page-1)&~U32(Page-1))) {}
+          md(new IOBufferMemoryDescriptor((a+Page-1)&~U32(Page-1))) {
+        planes[0]={w,h,p,b,0,a};
+    }
     ~IOSurface() override { md->release(); }
     size_t getWidth() const { return width; }
     size_t getHeight() const { return height; }
     size_t getBytesPerRow() const { return pitch; }
     size_t getBytesPerElement() const { return bpp; }
     size_t getAllocSize() const { return alloc; }
-    U32 getPlaneCount() const { return 1; }
+    U32 getPlaneCount() const { return planeCount; }
+    size_t getPlaneWidth(U32 i) const { return i<planeCount ? planes[i].w : 0; }
+    size_t getPlaneHeight(U32 i) const { return i<planeCount ? planes[i].h : 0; }
+    size_t getPlaneBytesPerRow(U32 i) const { return i<planeCount ? planes[i].p : 0; }
+    size_t getPlaneBytesPerElement(U32 i) const { return i<planeCount ? planes[i].b : 0; }
+    size_t getPlaneBase(U32) const { return 0; }
+    size_t getPlaneOffset(U32 i) const { return i<planeCount ? planes[i].off : 0; }
+    size_t getPlaneSize(U32 i) const { return i<planeCount ? planes[i].sz : 0; }
     IOMemoryDescriptor *getMemoryDescriptor() const { return md; }
 };
 struct IOSurfaceRoot : IOService {

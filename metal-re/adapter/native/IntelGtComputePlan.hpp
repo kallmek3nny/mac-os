@@ -164,7 +164,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     const U32 outerFlags = readWord(header + 12);
     const U32 totalSegBytes = outerFlags & 0x0FFFFFFFu;
     const U32 outerHi = outerFlags >> 28;
-    if (seq < 2 || readWord(header + 4) || !nSub || nSub > 16u ||
+    if (seq < 2 || readWord(header + 4) || !nSub || nSub > 128u ||
         (outerHi != 8u && outerHi != 0u) || totalSegBytes < 40u || totalSegBytes > segBytes)
         return cfail(1u, nSub);
 

@@ -85,7 +85,18 @@ bool translateOne(const IgGtTranslateJob &job, IgGtTranslateReply &reply) {
         } else {
             opts.psBuf0Va        = (job.curbeDwords >= 1u) ? job.curbe[0] : 0u;
             opts.psBuf1Va        = (job.curbeDwords >= 2u) ? job.curbe[1] : 0u;
-            if (job.curbeDwords >= 8u) {
+            if (job.curbeDwords >= 16u) {
+                opts.psBuf2Va  = job.curbe[2];
+                opts.psBuf3Va  = job.curbe[3];
+                opts.psBuf0Bti = job.curbe[8] ? job.curbe[8] : 0x10u;
+                opts.psBuf1Bti = job.curbe[9] ? job.curbe[9] : 0x11u;
+                opts.psBuf2Bti = job.curbe[10];
+                opts.psBuf3Bti = job.curbe[11];
+                for (U32 ei = 0u; ei < 4u; ++ei) {
+                    opts.psBufExtraVa[ei]  = job.curbe[4u + ei];
+                    opts.psBufExtraBti[ei] = job.curbe[12u + ei];
+                }
+            } else if (job.curbeDwords >= 8u) {
                 opts.psBuf2Va  = job.curbe[2];
                 opts.psBuf3Va  = job.curbe[3];
                 opts.psBuf0Bti = job.curbe[4] ? job.curbe[4] : 0x10u;
@@ -113,16 +124,19 @@ bool translateOne(const IgGtTranslateJob &job, IgGtTranslateReply &reply) {
                     (job.curbeDwords >= 8u) ? job.curbe[2] : 0u, (job.curbeDwords >= 8u) ? job.curbe[6] : 0u,
                     job.curbeDwords, err.c_str());
         } else {
-            const U32 b0 = (job.curbeDwords >= 8u) ? (job.curbe[4] ? job.curbe[4] : 0x10u) : ((job.curbeDwords >= 3u && job.curbe[2]) ? job.curbe[2] : 0x10u);
-            const U32 b1 = (job.curbeDwords >= 8u) ? (job.curbe[5] ? job.curbe[5] : 0x11u) : ((job.curbeDwords >= 4u && job.curbe[3]) ? job.curbe[3] : 0x11u);
-            const U32 b2 = (job.curbeDwords >= 8u) ? job.curbe[6] : 0u;
-            const U32 b3 = (job.curbeDwords >= 8u) ? job.curbe[7] : 0u;
-            fprintf(stderr, "[iggt-shaderd] job %u stage=%u failed (%uB, texBti=%#x, vsBti=%u, psBuf=%#x@%u,%#x@%u,%#x@%u,%#x@%u): %s\n",
+            const U32 bOff = (job.curbeDwords >= 16u) ? 8u : 4u;
+            const U32 b0 = (job.curbeDwords >= 8u) ? (job.curbe[bOff + 0u] ? job.curbe[bOff + 0u] : 0x10u) : ((job.curbeDwords >= 3u && job.curbe[2]) ? job.curbe[2] : 0x10u);
+            const U32 b1 = (job.curbeDwords >= 8u) ? (job.curbe[bOff + 1u] ? job.curbe[bOff + 1u] : 0x11u) : ((job.curbeDwords >= 4u && job.curbe[3]) ? job.curbe[3] : 0x11u);
+            const U32 b2 = (job.curbeDwords >= 8u) ? job.curbe[bOff + 2u] : 0u;
+            const U32 b3 = (job.curbeDwords >= 8u) ? job.curbe[bOff + 3u] : 0u;
+            fprintf(stderr, "[iggt-shaderd] job %u stage=%u failed (%uB, texBti=%#x, vsBti=%u, psBuf=%#x@%u,%#x@%u,%#x@%u,%#x@%u,%#x@%u,%#x@%u): %s\n",
                     job.jobId, job.stage, job.gen11Bytes, job.psTexBti, job.vsBufBti,
                     (job.curbeDwords >= 1u) ? job.curbe[0] : 0u, b0,
                     (job.curbeDwords >= 2u) ? job.curbe[1] : 0u, b1,
                     (job.curbeDwords >= 8u) ? job.curbe[2] : 0u, b2,
                     (job.curbeDwords >= 8u) ? job.curbe[3] : 0u, b3,
+                    (job.curbeDwords >= 16u) ? job.curbe[4] : 0u, (job.curbeDwords >= 16u) ? job.curbe[12] : 0u,
+                    (job.curbeDwords >= 16u) ? job.curbe[5] : 0u, (job.curbeDwords >= 16u) ? job.curbe[13] : 0u,
                     err.c_str());
         }
         {

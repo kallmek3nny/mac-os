@@ -3414,6 +3414,17 @@ int main() {
                    psr.pitch==7680u && psr.bpp==4u && psr.genFormat==GenFmtBGRA8Unorm);
             writeReqWord(sreq,0x084,0x00030000u|GenFmtBGRA8Unorm);
             assert(!parseIOSurfaceResource(sreq,sizeof(sreq),psr));
+            // Wave 87: multi-plane 4K P010 IOSurface plane 1 (args.external = (plane<<32)|surfID, RG16Unorm 1920x1080)!
+            writeReqWord(sreq,0x008,(1080u<<16)|1920u); writeReqWord(sreq,0x020,0x04000101u);
+            writeReqWord(sreq,0x040,0x8u); writeReqWord(sreq,0x044,1u);
+            writeReqWord(sreq,0x070,8000u); writeReqWord(sreq,0x080,(4u<<16)|1u);
+            writeReqWord(sreq,0x084,(3u<<16)|GenFmtRG16Unorm);
+            writeReqWord(sreq,0xe78,8064u); writeReqWord(sreq,0xe80,GenFmtRG16Unorm);
+            assert(parseIOSurfaceResource(sreq,sizeof(sreq),psr) && psr.surfaceID==8u &&
+                   psr.planeIndex==1u && psr.width==1920u && psr.height==1080u && psr.pitch==8000u);
+            // Negative control: plane index >= 4 must fail closed!
+            writeReqWord(sreq,0x044,4u);
+            assert(!parseIOSurfaceResource(sreq,sizeof(sreq),psr));
             // Wave 72: Cube texture (faces=6) and Shared-mode 1-bpp linear R8 texture allocate as transferable!
             unsigned char cubeReq[IntelRequestBytes]={};
             ResourceRequest crr={}; crr.shape=0x04000106u; crr.options=DriverStorage; crr.length=6u*64u*256u;

@@ -174,6 +174,7 @@ struct SurfaceRequest {
     U32 surfaceID;
     U32 width, height, pitch, bpp, genFormat;
     U32 allocBytes;
+    U32 planeIndex;
 };
 
 struct UserPtrRequest {
@@ -202,9 +203,11 @@ inline bool parseIOSurfaceResource(const void *in, U64 bytes, SurfaceRequest &su
     ResourceRequest args={};
     __builtin_memcpy(&args,in,sizeof(args));
     const U32 baseOpt=args.options&~OptionMask;
+    const U32 surfID=U32(args.external & 0xffffffffULL);
+    const U32 planeIdx=U32(args.external >> 32);
     if (args.kind!=IOSurfaceKind || !validResourceShape(args.shape) ||
         (args.shape&0xffffu)!=0x0101u || baseOpt!=DriverStorage ||
-        !args.external || args.external>0xffffffffULL || args.length) return false;
+        !surfID || planeIdx>=4u || args.length) return false;
     const U32 dims=readReqWord(in,0x008);
     const U32 depth=readReqWord(in,0x00c);
     const U32 pitch=readReqWord(in,0x070);
@@ -226,7 +229,7 @@ inline bool parseIOSurfaceResource(const void *in, U64 bytes, SurfaceRequest &su
         pitch<width*bpp || pitch>MaxTexturePitch || !tailPitchOk) return false;
     const U64 total=U64(pitch)*height;
     if (!total || total>PoolBytes) return false;
-    surface={U32(args.external),width,height,pitch,bpp,genFormat,U32(total)};
+    surface={surfID,width,height,pitch,bpp,genFormat,U32(total),planeIdx};
     return true;
 }
 

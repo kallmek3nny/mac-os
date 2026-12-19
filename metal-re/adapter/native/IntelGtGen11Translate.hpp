@@ -2613,6 +2613,8 @@ struct RenderTranslateOptions {
     U32 psBuf3Va = 0;
     U32 psBuf2Bti = 0;
     U32 psBuf3Bti = 0;
+    U32 psBufExtraVa[4] = {};
+    U32 psBufExtraBti[4] = {};
     U32 vsBuf1Va = 0;
     U32 vsBuf2Va = 0;
     U32 vsBuf3Va = 0;
@@ -3049,6 +3051,13 @@ inline bool translateGen11RenderShaderAsm(const std::string &gen11Asm, bool isVe
                     baseVa = opts.psBuf2Va;
                 } else if (opts.psBuf3Va && opts.psBuf3Bti && bti == opts.psBuf3Bti) {
                     baseVa = opts.psBuf3Va;
+                } else {
+                    for (U32 ei = 0u; ei < 4u; ++ei) {
+                        if (opts.psBufExtraVa[ei] && opts.psBufExtraBti[ei] && bti == opts.psBufExtraBti[ei]) {
+                            baseVa = opts.psBufExtraVa[ei];
+                            break;
+                        }
+                    }
                 }
                 if (!baseVa || !scratchA64) return false;
                 const U32 msgType = (descVal >> 14) & 0x1Fu;

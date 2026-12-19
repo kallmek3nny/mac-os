@@ -29,6 +29,13 @@ public:
     size_t getBytesPerElement() const;
     size_t getAllocSize() const;
     uint32_t getPlaneCount() const;
+    size_t getPlaneWidth(uint32_t plane) const;
+    size_t getPlaneHeight(uint32_t plane) const;
+    size_t getPlaneBytesPerRow(uint32_t plane) const;
+    size_t getPlaneBytesPerElement(uint32_t plane) const;
+    size_t getPlaneBase(uint32_t plane) const;
+    size_t getPlaneOffset(uint32_t plane) const;
+    size_t getPlaneSize(uint32_t plane) const;
     IOMemoryDescriptor *getMemoryDescriptor() const;
 };
 class IOSurfaceRoot : public IOService {
@@ -111,6 +118,8 @@ struct Mapping {
     bool ownsDesc;
     bool isReadOnly;
     IOMemoryMap *surfaceUserMap;
+    U64 surfacePlaneOffset;
+    U32 surfacePlaneSize;
 
     static bool mdIsPurged(IOMemoryDescriptor *md) {
         if (!md) return true;
@@ -137,6 +146,8 @@ struct Mapping {
         surfaceDesc=nullptr;
         surfaceDir=0;
         isReadOnly=false;
+        surfacePlaneOffset=0;
+        surfacePlaneSize=0;
         OSSafeReleaseNULL(surface);
         if (mapping) {
             mapping->unmap();
@@ -174,14 +185,34 @@ struct Mapping {
         if (!root) { if (outDiag) *outDiag=2u; return false; }
         surface=root->lookupSurface(req.surfaceID,task);
         if (!surface) { if (outDiag) *outDiag=3u; return false; }
-        const auto w=surface->getWidth(), h=surface->getHeight();
-        const auto pitch=surface->getBytesPerRow(), bpp=surface->getBytesPerElement();
         const auto alloc=surface->getAllocSize();
         const auto planes=surface->getPlaneCount();
+        const bool multiPlane=(planes>1u);
+        if ((multiPlane && req.planeIndex>=planes) || (!multiPlane && req.planeIndex!=0u)) {
+            if (outDiag) *outDiag=4u | ((planes & 0xFFu) << 8) | ((req.planeIndex & 0xFu) << 28);
+            close();
+            return false;
+        }
+        const auto w=multiPlane ? surface->getPlaneWidth(req.planeIndex) : surface->getWidth();
+        const auto h=multiPlane ? surface->getPlaneHeight(req.planeIndex) : surface->getHeight();
+        const auto pitch=multiPlane ? surface->getPlaneBytesPerRow(req.planeIndex) : surface->getBytesPerRow();
+        const auto bpp=multiPlane ? surface->getPlaneBytesPerElement(req.planeIndex) : surface->getBytesPerElement();
+        // Multi-plane IOSurface: getPlaneOffset(p) is plane p's byte offset within md (or getPlaneBase(p)-getPlaneBase(0)
+        // when getPlaneOffset(p)==0 for p>0, e.g. Apple VideoToolbox P010 surfaces where plane 1 sets base=+17MB and offset=0!).
+        const U64 pOffRaw=multiPlane ? U64(surface->getPlaneOffset(req.planeIndex)) : 0ull;
+        const U64 pBase0 =multiPlane ? U64(surface->getPlaneBase(0u)) : 0ull;
+        const U64 pBaseI =multiPlane ? U64(surface->getPlaneBase(req.planeIndex)) : 0ull;
+        const U64 pBaseDelta=(multiPlane && pBaseI>=pBase0) ? (pBaseI-pBase0) : 0ull;
+        const U64 planeOff=multiPlane ? ((pOffRaw!=0ull) ? pOffRaw : pBaseDelta) : 0ull;
+        const U64 planeSz=multiPlane ? U64(surface->getPlaneSize(req.planeIndex)) : U64(alloc);
+        const U64 effectiveSpan=(planeSz>=req.allocBytes && planeOff<=alloc && planeSz<=alloc-planeOff)
+            ? planeSz : U64(req.allocBytes);
         auto *md=surface->getMemoryDescriptor();
+        const U64 mdLen=md ? U64(md->getLength()) : 0ull;
         if (req.width && req.width<=w && req.height && req.height<=h &&
-            pitch==req.pitch && bpp==req.bpp && planes<=1 &&
-            alloc>=req.allocBytes && alloc<=PoolBytes && md && md->getLength()>=alloc) {
+            pitch==req.pitch && bpp==req.bpp &&
+            planeOff<=alloc && effectiveSpan<=alloc-planeOff &&
+            alloc<=PoolBytes && md && mdLen>=alloc) {
             isReadOnly=false;
             surfaceUserMap=md->createMappingInTask(task,0,kIOMapAnywhere,0,alloc);
             if (!surfaceUserMap) {
@@ -201,8 +232,10 @@ struct Mapping {
                         mapping->getAddress() && !(mapping->getAddress()&(Page-1))) {
                         region={meta,mapping->getAddress(),Page};
                         dataPtr=nullptr;
-                        dataUser=surfaceUserMap->getAddress();
-                        actualBytes=U32(alloc);
+                        dataUser=surfaceUserMap->getAddress()+planeOff;
+                        surfacePlaneOffset=planeOff;
+                        surfacePlaneSize=U32(effectiveSpan);
+                        actualBytes=U32(effectiveSpan);
                         return true;
                     }
                 }
@@ -210,8 +243,8 @@ struct Mapping {
             if (outDiag) *outDiag=5u;
         } else if (outDiag) {
             const U32 bits=((w==req.width)?1u:0u) | ((h==req.height)?2u:0u) | ((pitch==req.pitch)?4u:0u) |
-                           ((bpp==req.bpp)?8u:0u) | ((planes<=1)?16u:0u) | ((alloc>=req.allocBytes)?32u:0u) |
-                           ((md && md->getLength()>=alloc)?64u:0u);
+                           ((bpp==req.bpp)?8u:0u) | ((planeOff<=alloc)?16u:0u) | ((effectiveSpan<=alloc-planeOff)?32u:0u) |
+                           ((md && mdLen>=alloc)?64u:0u);
             *outDiag=4u | ((planes & 0xFFu) << 8) | (bits << 16);
         }
         close();
@@ -279,9 +312,12 @@ struct Mapping {
         const U64 needed=U64(rows-1u)*srcPitch+rowBytes;
         IOMemoryDescriptor *md=nullptr;
         bool tempPrepare=false;
+        U64 physOff=baseOff;
         if (surface) {
             md=surface->getMemoryDescriptor();
-            if (!md || baseOff>md->getLength() || needed>md->getLength()-baseOff || mdIsPurged(md)) return false;
+            if (surfacePlaneSize && (baseOff>surfacePlaneSize || needed>surfacePlaneSize-baseOff)) return false;
+            physOff=surfacePlaneOffset+baseOff;
+            if (!md || physOff>md->getLength() || needed>md->getLength()-physOff || mdIsPurged(md)) return false;
             if (md->prepare(kIODirectionOut)!=kIOReturnSuccess) return false;
             tempPrepare=true;
         } else if (surfaceDesc && surfacePrepared) {
@@ -293,10 +329,10 @@ struct Mapping {
         bool ok=true;
         if (rows==1u || (srcPitch==rowBytes && dstPitch==rowBytes)) {
             const U64 total=U64(rowBytes)*rows;
-            ok=(md->readBytes(baseOff,dst,total)==total);
+            ok=(md->readBytes(physOff,dst,total)==total);
         } else {
             for (U32 y=0;y<rows;++y) {
-                if (md->readBytes(baseOff+U64(y)*srcPitch,dst+U64(y)*dstPitch,rowBytes)!=rowBytes) {
+                if (md->readBytes(physOff+U64(y)*srcPitch,dst+U64(y)*dstPitch,rowBytes)!=rowBytes) {
                     ok=false;
                     break;
                 }
@@ -313,9 +349,12 @@ struct Mapping {
         const U64 needed=U64(rows-1u)*dstPitch+rowBytes;
         IOMemoryDescriptor *md=nullptr;
         bool tempPrepare=false;
+        U64 physOff=baseOff;
         if (surface) {
             md=surface->getMemoryDescriptor();
-            if (!md || baseOff>md->getLength() || needed>md->getLength()-baseOff || mdIsPurged(md)) return false;
+            if (surfacePlaneSize && (baseOff>surfacePlaneSize || needed>surfacePlaneSize-baseOff)) return false;
+            physOff=surfacePlaneOffset+baseOff;
+            if (!md || physOff>md->getLength() || needed>md->getLength()-physOff || mdIsPurged(md)) return false;
             if (md->prepare(kIODirectionInOut)!=kIOReturnSuccess) return false;
             tempPrepare=true;
         } else if (surfaceDesc && surfacePrepared) {
@@ -327,10 +366,10 @@ struct Mapping {
         bool ok=true;
         if (rows==1u || (srcPitch==rowBytes && dstPitch==rowBytes)) {
             const U64 total=U64(rowBytes)*rows;
-            ok=(md->writeBytes(baseOff,src,total)==total);
+            ok=(md->writeBytes(physOff,src,total)==total);
         } else {
             for (U32 y=0;y<rows;++y) {
-                if (md->writeBytes(baseOff+U64(y)*dstPitch,src+U64(y)*srcPitch,rowBytes)!=rowBytes) {
+                if (md->writeBytes(physOff+U64(y)*dstPitch,src+U64(y)*srcPitch,rowBytes)!=rowBytes) {
                     ok=false;
                     break;
                 }
@@ -1191,6 +1230,59 @@ bool IntelGtNativeTest::presentDisplayPipeSurface(task_t task, U32 surfaceID, U3
         }
     }
     if (ok) {
+        {
+            const auto *px=reinterpret_cast<const U32 *>(base+IGGT_FULL_COLOR_OFFSET);
+            const U32 rowDw=IGGT_FULL_PITCH_BYTES/4u;
+            const U32 p00=px[16u*rowDw+16u];
+            const U32 pBar=px[12u*rowDw+(w/2u)];
+            const U32 pCtr=px[(h/2u)*rowDw+(w/2u)];
+            const U32 pBot=px[((h>40u)?(h-40u):0u)*rowDw+(w/2u)];
+            U32 diffCnt=0u, nonBlack=0u, minX=w, maxX=0u, minY=h, maxY=0u, maxRgb=0u;
+            U32 sampleNonBlackPix=0u, sampleNonBlackXY=0u;
+            for (U32 sy=0u;sy<h;sy+=4u) {
+                for (U32 sx=0u;sx<w;sx+=4u) {
+                    const U32 c=px[sy*rowDw+sx];
+                    const U32 r=(c>>16)&255u, g=(c>>8)&255u, b=c&255u;
+                    if (r>8u || g>8u || b>8u) {
+                        ++nonBlack;
+                        if (sx<minX) minX=sx;
+                        if (sx>maxX) maxX=sx;
+                        if (sy<minY) minY=sy;
+                        if (sy>maxY) maxY=sy;
+                        const U32 lum=r+g+b;
+                        if (lum>maxRgb) { maxRgb=lum; sampleNonBlackPix=c; sampleNonBlackXY=(sy<<16)|sx; }
+                    }
+                }
+            }
+            char grid[9u*17u+1u]={};
+            U32 gp=0u;
+            static const char kLum[]=" .:-=+*#%@";
+            for (U32 gy=0u;gy<9u;++gy) {
+                const U32 sy=(gy*(h-1u))/8u;
+                for (U32 gx=0u;gx<16u;++gx) {
+                    const U32 sx=(gx*(w-1u))/15u;
+                    const U32 c=px[sy*rowDw+sx];
+                    if (c!=p00) ++diffCnt;
+                    const U32 r=(c>>16)&255u, g=(c>>8)&255u, b=c&255u;
+                    const U32 luma=(r*3u+g*6u+b)/10u;
+                    grid[gp++]=kLum[(luma*9u)/255u];
+                }
+                grid[gp++]='|';
+            }
+            grid[gp]=0;
+            setProperty("NativeDisplayPipeSurfWH",U64(w)|(U64(h)<<16)|(U64(bpp)<<32)|(U64(pitch)<<40),64);
+            setProperty("NativeDisplayPipePix00",p00,32);
+            setProperty("NativeDisplayPipePixBar",pBar,32);
+            setProperty("NativeDisplayPipePixCtr",pCtr,32);
+            setProperty("NativeDisplayPipePixBot",pBot,32);
+            setProperty("NativeDisplayPipePixDiff",diffCnt,32);
+            setProperty("NativeDisplayPipeNonBlack",nonBlack,32);
+            setProperty("NativeDisplayPipeBBox",U64(minX)|(U64(minY)<<16)|(U64(maxX)<<32)|(U64(maxY)<<48),64);
+            setProperty("NativeDisplayPipeMaxPix",U64(sampleNonBlackPix)|(U64(sampleNonBlackXY)<<32),64);
+#ifndef IGGT_NATIVE_HOST_TEST
+            setProperty("NativeDisplayPipeGrid",grid);
+#endif
+        }
         U32 scanW=1920u, scanH=1080u;
         if (gt->scanoutPlaneSize32(&scanW,&scanH)!=kIOReturnSuccess || !scanW || !scanH) {
             scanW=1920u; scanH=1080u;
@@ -2097,7 +2189,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         if (stageLen>IGGT_FULL_DATA_BYTES || vsCursor>IGGT_FULL_DATA_BYTES-stageLen) return false;
         const U32 baseOff=vsCursor;
         vsCursor=(vsCursor+stageLen+63u)&~63u;
-        if (stagedA64Cnt<64u) stagedA64[stagedA64Cnt++]={bid,stageOff,stageLen,baseOff};
+        if (stagedA64Cnt<128u) stagedA64[stagedA64Cnt++]={bid,stageOff,stageLen,baseOff};
         outOff=baseOff+(boff-stageOff);
         return true;
     };
@@ -2116,7 +2208,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             !translateShader(job,renderCodeBuf+localCodeCursor,len,&rf)) return false;
         outOff=localCodeCursor; outLen=len; outFlags=rf;
         localCodeCursor=(localCodeCursor+len+63u)&~63u;
-        if (stagedCodeCnt<128u) {
+        if (stagedCodeCnt<256u) {
             outCodeIdx=stagedCodeCnt;
             stagedCode[stagedCodeCnt++]={hLo,hHi,job.stage,outOff,0u,outLen,outFlags};
         } else {
@@ -2227,10 +2319,18 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         scratchJob->psTexBti=packedTexBti;
         scratchJob->reserved[0]=(src.psA64Count ? 2u : 0u) | (src.psSimd16 ? 4u : 0u);
         scratchJob->reserved[2]=src.psAttrStartGrf;
-        scratchJob->curbeDwords=anyPsBti ? 8u : 2u;
+        bool anyExtraPsBti=false;
+        for (U32 pb=4u;pb<RenderDrawPlan::MaxPsBufs && pb<8u;++pb)
+            if (src.psBufBti[pb] || psBufVa[pb]) anyExtraPsBti=true;
+        scratchJob->curbeDwords=anyExtraPsBti ? 16u : (anyPsBti ? 8u : 2u);
         scratchJob->curbe[0]=psBufVa[0];
         scratchJob->curbe[1]=psBufVa[1];
-        if (anyPsBti) {
+        if (anyExtraPsBti) {
+            for (U32 pb=0u;pb<RenderDrawPlan::MaxPsBufs && pb<8u;++pb) {
+                scratchJob->curbe[pb]=psBufVa[pb];
+                scratchJob->curbe[8u+pb]=src.psBufBti[pb];
+            }
+        } else if (anyPsBti) {
             scratchJob->curbe[2]=psBufVa[2];
             scratchJob->curbe[3]=psBufVa[3];
             scratchJob->curbe[4]=src.psBufBti[0];
@@ -2285,7 +2385,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 for (U32 k=0;k<seenEstCnt;++k)
                     if (seenEst[k].tid==tid && seenEst[k].toff==toff &&
                         seenEst[k].tw==tw && seenEst[k].th==th && seenEst[k].tfmt==tfmt) return;
-                if (seenEstCnt<32u) seenEst[seenEstCnt++]={tid,toff,tw,th,tfmt};
+                if (seenEstCnt<64u) seenEst[seenEstCnt++]={tid,toff,tw,th,tfmt};
                 const U32 tbpp=tbppIn ? tbppIn : 4u;
                 const U32 ap=(tw*tbpp+63u)&~63u;
                 if (tw>IGGT_FULL_MAX_TEX_DIM || th>IGGT_FULL_MAX_TEX_DIM) useExtTex=true;
@@ -2358,7 +2458,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                     len<=cs.len-(arenaOff-cs.arenaOff))
                     return true;
             }
-            if (copiedDataCnt<64u) copiedData[copiedDataCnt++]={arenaOff,len};
+            if (copiedDataCnt<128u) copiedData[copiedDataCnt++]={arenaOff,len};
             return false;
         };
 
@@ -2799,7 +2899,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                                                   externalScratch,ExternalScratchBytes,tHeapBacking)) return false;
                 }
                 outOff=texCursor; outW=dstW; outH=dstH; outPitch=alignedPitch; outFmt=stage4Fmt;
-                if (stagedTexCnt<32u)
+                if (stagedTexCnt<64u)
                     stagedTex[stagedTexCnt++]={tid,toff,tw,th,tpitch,tbpp,tfmt,tTileY,outOff,outW,outH,outPitch};
                 texCursor=(texCursor+U32(texBytes)+63u)&~63u;
                 return true;
@@ -2878,6 +2978,60 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                     if (!ok) rfail(16u,first.targetID);
                 }
                 if (ok) {
+                    if (first.psBytes==272u || (pEnd>pStart && plan.draws[pEnd-1u].psBytes==272u)) {
+                        const U32 idx272=(first.psBytes==272u) ? pStart : (pEnd-1u);
+                        const auto &d272=plan.draws[idx272];
+                        const auto &dr272=renderReq->draws[idx272-pStart];
+                        const auto *cpx=reinterpret_cast<const U32 *>(base+IGGT_FULL_COLOR_OFFSET);
+                        const U32 rdw=IGGT_FULL_PITCH_BYTES/4u;
+                        setProperty("Native272PsConst0",U64(d272.psConstBits[0])|(U64(d272.psConstBits[8])<<32),64);
+                        setProperty("Native272PsInfo",U64(d272.psConstGrfs)|(U64(d272.psAttrStartGrf)<<8)|
+                                    (U64(d272.psTexBti)<<16)|(U64(d272.psExtraTexCount ? d272.psExtraTex[0].bti : 0u)<<24)|
+                                    (U64(d272.psTexWidth)<<32)|(U64(d272.psExtraTexCount ? d272.psExtraTex[0].width : 0u)<<48),64);
+                        setProperty("Native272OutCtr",cpx[(first.targetHeight/2u)*rdw+(first.targetWidth/2u)],32);
+                        setProperty("Native272Out00",cpx[16u*rdw+16u],32);
+                        setProperty("Native272DrawMeta",U64(d272.vsBytes)|(U64(d272.vertexCount)<<16)|
+                                    (U64(d272.topology)<<24)|(U64(d272.isHwVertexFetch?1u:0u)<<28)|
+                                    (U64(d272.customViewport?1u:0u)<<29)|(U64(d272.scissorEnable?1u:0u)<<30)|
+                                    (U64(d272.scissorMaxX)<<32)|(U64(d272.scissorMaxY)<<48),64);
+                        setProperty("Native272SampFlags",U64(dr272.samplerFlags)|(U64(dr272.extraTex[0].samplerFlags)<<16)|
+                                    (U64(dr272.texWidth)<<32)|(U64(dr272.extraTex[0].texWidth)<<48),64);
+                        // Sample SOURCE texture (extraTex[0] = 1920x1080 intermediate RT!) + LUT[0] & LUT[8192] & LUT[16383]!
+                        if (dr272.extraTex[0].enabled && dr272.extraTex[0].texWidth>=32u && dr272.extraTex[0].texHeight>=32u) {
+                            const auto *spx=reinterpret_cast<const U32 *>(base+texArenaOff+dr272.extraTex[0].texOffset);
+                            const U32 srdw=dr272.extraTex[0].texPitchBytes/4u;
+                            U32 sNonBlk=0u;
+                            for (U32 sy=0u;sy<dr272.extraTex[0].texHeight;sy+=8u)
+                                for (U32 sx=0u;sx<dr272.extraTex[0].texWidth;sx+=8u) {
+                                    const U32 sc=spx[sy*srdw+sx];
+                                    if (((sc>>16)&255u)>8u || ((sc>>8)&255u)>8u || (sc&255u)>8u) ++sNonBlk;
+                                }
+                            setProperty("Native272Src00",spx[16u*srdw+16u],32);
+                            setProperty("Native272SrcCtr",spx[(dr272.extraTex[0].texHeight/2u)*srdw+(dr272.extraTex[0].texWidth/2u)],32);
+                            setProperty("Native272SrcNonBlk",sNonBlk,32);
+                        }
+                        if (dr272.texWidth>=16384u && dr272.texHeight>=3u) {
+                            const auto *lut0=reinterpret_cast<const U32 *>(base+texArenaOff+dr272.texOffset);
+                            const U32 lPitchDw=dr272.texPitchBytes/4u;
+                            setProperty("Native272LutS0",U64(lut0[8192u])|(U64(lut0[16383u])<<32),64);
+                            setProperty("Native272LutS1",U64(lut0[lPitchDw+8192u])|(U64(lut0[lPitchDw+16383u])<<32),64);
+                            setProperty("Native272LutS2",U64(lut0[2u*lPitchDw+8192u])|(U64(lut0[2u*lPitchDw+16383u])<<32),64);
+                        }
+                    }
+                    if (first.targetWidth==1920u && first.targetHeight==1080u) {
+                        const auto *cpx=reinterpret_cast<const U32 *>(base+IGGT_FULL_COLOR_OFFSET);
+                        const U32 rdw=IGGT_FULL_PITCH_BYTES/4u;
+                        const U32 p0=cpx[16u*rdw+16u];
+                        U32 dc=0u;
+                        for (U32 gy=0u;gy<9u;++gy)
+                            for (U32 gx=0u;gx<16u;++gx)
+                                if (cpx[((gy*1079u)/8u)*rdw+((gx*1919u)/15u)]!=p0) ++dc;
+                        setProperty("Native1080RtInfo",U64(first.targetGenFormat)|(U64(pEnd-pStart)<<16)|
+                                    (U64(first.doClear ? 1u : 0u)<<24)|(U64(first.targetID)<<32)|(U64(first.psBytes)<<48),64);
+                        setProperty("Native1080RtCtr",cpx[540u*rdw+960u],32);
+                        setProperty("Native1080Rt00",p0,32);
+                        setProperty("Native1080RtDiff",dc,32);
+                    }
                     ++passes;
                     ++render3DPasses;
                     setProperty("NativeLastPass",resp.passIndex,32);

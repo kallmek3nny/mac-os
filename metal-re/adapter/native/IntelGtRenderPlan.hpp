@@ -26,7 +26,7 @@ struct HwVertexBuf {
 };
 
 struct RenderDrawPlan {
-    enum : U32 { MaxShaderBytes = 8 * 1024, MaxHwElems = 8, MaxA64Bufs = 8, MaxPsBufs = 4 };
+    enum : U32 { MaxShaderBytes = 8 * 1024, MaxHwElems = 8, MaxA64Bufs = 8, MaxPsBufs = 8 };
     U32 targetID, targetWidth, targetHeight, targetPitch, targetBpp, targetGenFormat;
     U32 targetOffset;
     bool targetIsTileY;
@@ -111,7 +111,7 @@ struct RenderDrawPlan {
 };
 
 struct RenderPlan {
-    enum : U32 { MaxDraws = 256 };
+    enum : U32 { MaxDraws = 512 };
     struct StatePatch { U32 batchDw, instID, dynID, surfID; };
     struct RtPatch    { U32 batchDw, rtSlot, surfOff, resOff; };
     struct SurfBind   { U32 batchDw, slot, surfOff, resOff; };
@@ -137,14 +137,14 @@ struct RenderPlan {
     struct StagedTex  { U32 tid, toff, tw, th, tpitch, tbpp, tfmt; bool tTileY; U32 outOff, outW, outH, outPitch; };
     struct StagedCode { U64 hLo, hHi; U32 stage, localOff, arenaOff, len, rFlags; };
     struct EstTexKey  { U32 tid, toff, tw, th, tfmt; };
-    StatePatch statePatches[64];
-    RtPatch    rtPatches[128];
+    StatePatch statePatches[128];
+    RtPatch    rtPatches[256];
     SurfBind   vsBufBinds[512];
     SurfBind   psConstBinds[512];
     SurfBind   psTexBinds[512];
-    BufPatch   hwVbPatches[64];
-    BufPatch   ibPatches[64];
-    BufPatch   clearVbs[64];
+    BufPatch   hwVbPatches[128];
+    BufPatch   ibPatches[128];
+    BufPatch   clearVbs[128];
     U32        parseVsConst[64];
     U32        parsePsConst[128];
     U32        parseVbStrides[32];
@@ -168,12 +168,12 @@ struct RenderPlan {
     U32        execVsCodeOffs[MaxDraws], execVsCodeLens[MaxDraws];
     U32        execPsCodeOffs[MaxDraws], execPsCodeLens[MaxDraws];
     U32        execPsReplyFlags[MaxDraws];
-    StagedA64  execStagedA64[64];
-    StagedTex  execStagedTex[32];
-    StagedCode execStagedCode[128];
-    EstTexKey  execEstTex[32];
+    StagedA64  execStagedA64[128];
+    StagedTex  execStagedTex[64];
+    StagedCode execStagedCode[256];
+    EstTexKey  execEstTex[64];
     struct CopiedSpan { U32 arenaOff, len; };
-    CopiedSpan execCopiedData[64];
+    CopiedSpan execCopiedData[128];
     U32        execVsConstRebased[64];
     U32        execPsConstRebased[128];
     unsigned char execVtxLocal[256];
@@ -549,7 +549,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
     const U32 outerFlags = readWord(outer + 12);
     const U32 totalSegBytes = outerFlags & 0x0FFFFFFFu;
     const U32 outerHi = outerFlags >> 28;
-    if (seq < 2 || readWord(outer + 4) || !nSub || nSub > 64u ||
+    if (seq < 2 || readWord(outer + 4) || !nSub || nSub > 256u ||
         (outerHi != 8u && outerHi != 0u) || totalSegBytes < 40u || totalSegBytes > segBytes)
         return fail(1u, 0x3000u | ((seq < 2u) ? 0x100u : 0u) | (readWord(outer + 4) ? 0x200u : 0u) |
                         ((outerHi != 8u && outerHi != 0u) ? 0x400u : 0u) |
@@ -739,7 +739,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                 if (!validRef(instRef) || !validRef(dynRef) || !validRef(surfRef)) return fail(3u, 0x1003u);
                 const U32 iID = slotID(instRef), dID = slotID(dynRef), sID = slotID(surfRef);
                 if (!iID || !sID) return fail(22u, sub);
-                if (statePatchCount < 64u)
+                if (statePatchCount < 128u)
                     statePatches[statePatchCount++] = {batchDw, iID, dID, sID};
                 if (!curInstID) { curInstID = iID; curDynID = dID; curSurfID = sID; }
             } else if (tok == 0x10004u && sz >= 48u) {
@@ -749,7 +749,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                 const U32 rtOff   = readWord(cmd + pos + 40);
                 if (!rtCount || rtCount > 4u || 24u + rtCount * 24u != sz ||
                     !validRef(rtRef) || rtRef == 0u) return fail(3u, 0x0004u | (rtCount << 16));
-                if (rtPatchCount < 128u)
+                if (rtPatchCount < 256u)
                     rtPatches[rtPatchCount++] = {batchDw, rtRef, rtSurf, rtOff};
             } else if (tok == 0x10005u && sz >= 28u) {
                 const U32 vbCnt = readWord(cmd + pos + 12) & 0xFFFFu;
@@ -759,9 +759,9 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     const U32 vbOff = readWord(cmd + pos + 20u + k * 12u);
                     const U32 vbLen = readWord(cmd + pos + 24u + k * 12u);
                     if (!validRef(vbRef)) return fail(3u, 0x1005u);
-                    if (vbLen >= vbOff && ((vbLen - vbOff) == 96u || (vbLen - vbOff) == 192u) && clearVbCount < 64u)
+                    if (vbLen >= vbOff && ((vbLen - vbOff) == 96u || (vbLen - vbOff) == 192u) && clearVbCount < 128u)
                         clearVbs[clearVbCount++] = {batchDw, vbRef, vbOff, vbLen, k};
-                    if (hwVbPatchCount < 64u)
+                    if (hwVbPatchCount < 128u)
                         hwVbPatches[hwVbPatchCount++] = {batchDw, vbRef, vbOff, vbLen, k};
                 }
             } else if (tok == 0x10007u && sz == 24u) {
@@ -769,7 +769,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                 const U32 ibLen = readWord(cmd + pos + 16);
                 const U32 ibOff = readWord(cmd + pos + 20);
                 if (!validRef(ibRef)) return fail(3u, 0x1007u);
-                if (ibPatchCount < 64u)
+                if (ibPatchCount < 128u)
                     ibPatches[ibPatchCount++] = {batchDw, ibRef, ibOff, ibLen, 0u};
             } else if (tok == 0x1000du && sz >= 32u) {
                 const U32 cnt = readWord(cmd + pos + 16) & 0xFFFFu;
@@ -1838,7 +1838,8 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                         if (avail > cap) avail = cap;
                         for (U32 bti = 1u; bti < 32u && psBtOff + bti * 4u + 4u <= surfBytes; ++bti) {
                             if (readWord(surf + psBtOff + bti * 4u) != cb.surfOff) continue;
-                            if (priorityOnly && bti != 0x10u && bti != 0x11u && bti != 2u) continue;
+                            if (priorityOnly && bti != 0x10u && bti != 0x11u && bti != 0x12u && bti != 0x13u &&
+                                bti != 0x14u && bti != 2u) continue;
                             bool exists = false;
                             for (U32 k = 0; k < RenderDrawPlan::MaxPsBufs; ++k)
                                 if (dr.psBufID[k] && dr.psBufBti[k] == bti) { exists = true; break; }
