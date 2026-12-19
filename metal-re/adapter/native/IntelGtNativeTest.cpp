@@ -217,20 +217,36 @@ struct Mapping {
         close();
         return false;
     }
-    bool openUserPtr(task_t task, const UserPtrRequest &req, unsigned char *&dataPtr) {
+    bool openUserPtr(task_t task, const UserPtrRequest &req, unsigned char *&dataPtr, U32 *outDiag=nullptr) {
         dataPtr=nullptr;
-        if (!task || !req.userAddress || !req.allocBytes || buffer || mapping || surface || surfaceDesc) return false;
+        if (outDiag) *outDiag=0u;
+        if (!task || !req.userAddress || !req.allocBytes || buffer || mapping || surface || surfaceDesc) {
+            if (outDiag) *outDiag=0x20000001u;
+            return false;
+        }
         IOOptionBits dir=req.isBuffer ? kIODirectionInOut : kIODirectionOut;
         auto *md=IOMemoryDescriptor::withAddressRange(req.userAddress,req.allocBytes,dir,task);
-        if (!md) return false;
-        if (md->prepare(dir)!=kIOReturnSuccess) {
+        if (!md) {
+            if (outDiag) *outDiag=0x20000002u;
+            return false;
+        }
+        IOReturn pkr=md->prepare(dir);
+        if (pkr!=kIOReturnSuccess) {
             md->release();
-            if (!req.isBuffer) return false;
+            if (!req.isBuffer) {
+                if (outDiag) *outDiag=0x20000003u | ((U32(pkr) & 0xFFFFu) << 8);
+                return false;
+            }
             dir=kIODirectionOut;
             md=IOMemoryDescriptor::withAddressRange(req.userAddress,req.allocBytes,dir,task);
-            if (!md) return false;
-            if (md->prepare(dir)!=kIOReturnSuccess) {
+            if (!md) {
+                if (outDiag) *outDiag=0x20000004u;
+                return false;
+            }
+            pkr=md->prepare(dir);
+            if (pkr!=kIOReturnSuccess) {
                 md->release();
+                if (outDiag) *outDiag=0x20000005u | ((U32(pkr) & 0xFFFFu) << 8);
                 return false;
             }
         }
@@ -252,6 +268,7 @@ struct Mapping {
                 return true;
             }
         }
+        if (outDiag) *outDiag=0x20000006u;
         close();
         return false;
     }
@@ -991,11 +1008,20 @@ IOReturn IOAccelIntelGtUserClient::callShared(U32 selector, const IOExternalMeth
                 res=storage->allocateSurface(args.structureInput,args.structureInputSize,args.structureOutput,
                                              args.structureOutputSize,++service->trace,openSurf);
             } else if (kind==UserPtrBufferKind || kind==UserPtrKind) {
-                auto openUp=[this](Mapping &map, const UserPtrRequest &req, unsigned char *&dp) {
-                    return map.openUserPtr(owner,req,dp);
+                auto openUp=[this,&surfDiag](Mapping &map, const UserPtrRequest &req, unsigned char *&dp) {
+                    return map.openUserPtr(owner,req,dp,&surfDiag);
                 };
                 res=storage->allocateUserPtr(args.structureInput,args.structureInputSize,args.structureOutput,
                                              args.structureOutputSize,++service->trace,openUp);
+                if (res!=Result::Success && !surfDiag) {
+                    U64 ext=0, len=0;
+                    bcopy(static_cast<const unsigned char *>(args.structureInput)+0x40,&ext,8);
+                    bcopy(static_cast<const unsigned char *>(args.structureInput)+0x58,&len,8);
+                    surfDiag=0x10000000u | (readReqWord(args.structureInput,0x070) & 0xFFFFu) |
+                             ((len ? 0u : 1u) << 16) | ((ext ? 0u : 1u) << 17) |
+                             ((readReqWord(args.structureInput,0x00c) & 0xFu) << 20) |
+                             ((res==Result::Unavailable ? 1u : 0u) << 24);
+                }
             } else {
                 res=storage->allocate(args.structureInput,args.structureInputSize,args.structureOutput,
                                       args.structureOutputSize,++service->trace,open);
@@ -2047,15 +2073,25 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 return true;
             }
         }
-        // When staging a non-zero offset inside a <=128 KiB buffer, reserve [0..fullSz) once
-        // so staggered per-draw slices (e.g. RenderBox/QuartzCore uniform/LUT pools) share one arena block!
+        // When staging a non-zero offset inside a <=128 KiB buffer, reserve [0..fullSz) once;
+        // for larger transient uniform/vertex rings (e.g. WindowServer 2 MiB ring), reserve a
+        // 64 KiB aligned window so staggered per-draw slices share ONE arena block!
         U32 stageOff=boff, stageLen=blen;
-        if (boff>0u) {
-            U32 fullSz=pool.sizeOf(bid);
-            if (!fullSz) pool.driverBytesOf(bid,fullSz);
-            if (fullSz>=boff+blen && fullSz<=131072u && vsCursor+fullSz<=IGGT_FULL_DATA_BYTES) {
+        U32 fullSz=pool.sizeOf(bid);
+        if (!fullSz) pool.driverBytesOf(bid,fullSz);
+        if (fullSz>=boff+blen) {
+            if (boff>0u && fullSz<=131072u && vsCursor+fullSz<=IGGT_FULL_DATA_BYTES) {
                 stageOff=0u;
                 stageLen=fullSz;
+            } else if (fullSz>131072u && blen<=65536u) {
+                const U32 wStart=boff & ~65535u;
+                const U32 wEnd=(boff+blen+65535u) & ~65535u;
+                const U32 clampedEnd=(wEnd<=fullSz) ? wEnd : fullSz;
+                if (clampedEnd>=boff+blen && (clampedEnd-wStart)<=131072u &&
+                    vsCursor+(clampedEnd-wStart)<=IGGT_FULL_DATA_BYTES) {
+                    stageOff=wStart;
+                    stageLen=clampedEnd-wStart;
+                }
             }
         }
         if (stageLen>IGGT_FULL_DATA_BYTES || vsCursor>IGGT_FULL_DATA_BYTES-stageLen) return false;
@@ -2203,8 +2239,10 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             scratchJob->curbe[7]=src.psBufBti[3];
         }
         bcopy(src.ps,scratchJob->gen11,src.psBytes);
-        if (!translateDedup(*scratchJob,psCodeIdx[d],psCodeOffs[d],psCodeLens[d],psReplyFlags[d]))
+        if (!translateDedup(*scratchJob,psCodeIdx[d],psCodeOffs[d],psCodeLens[d],psReplyFlags[d])) {
+            if (src.missingTexDiag) setProperty("NativeLastMissingTexDiag",src.missingTexDiag,32);
             return rfail(9u,src.psBytes);
+        }
     }
 
     SInt32 slot=-1;
@@ -2706,7 +2744,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 }
             }
             auto stageTex=[&](U32 tid, U32 toff, U32 tw, U32 th, U32 tpitch, U32 tbppIn, U32 tfmt, bool tTileY,
-                              bool tHeapBacking,
+                              bool tHeapBacking, bool tIs1dArr,
                               U32 &outOff, U32 &outW, U32 &outH, U32 &outPitch, U32 &outFmt) -> bool {
                 const U32 tbpp=tbppIn ? tbppIn : 4u;
                 const U32 stage4Fmt=(tfmt==GenFmtRGBA32Float && tbpp==16u) ? IGGT_SURF_FMT_RGBA32_FLOAT : tfmt;
@@ -2724,21 +2762,24 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                     ? U64((th+31u)&~31u)*tpitch
                     : (U64(th-1u)*tpitch+U64(tw)*tbpp);
                 if (!txLen || toff>=txLen || srcNeeded>txLen-toff) return false;
-                const U32 maxDimW=useExtTex ? IGGT_FULL_MAX_WIDTH : IGGT_FULL_MAX_TEX_DIM;
+                const U32 maxDimW=tIs1dArr ? 16384u : (useExtTex ? IGGT_FULL_MAX_WIDTH : IGGT_FULL_MAX_TEX_DIM);
                 const U32 maxDimH=useExtTex ? IGGT_FULL_MAX_HEIGHT : IGGT_FULL_MAX_TEX_DIM;
+                const U32 maxPitch=tIs1dArr ? 65536u : 16384u;
                 const U32 texRem=(texCursor<=texArenaCap) ? (texArenaCap-texCursor) : 0u;
                 U32 ds=1u;
-                while (((tw+ds-1u)/ds)>maxDimW || ((th+ds-1u)/ds)>maxDimH ||
-                       (((((tw+ds-1u)/ds)*tbpp+63u)&~63u)>16384u) ||
-                       (U64(((((tw+ds-1u)/ds)*tbpp+63u)&~63u))*((th+ds-1u)/ds)>texRem)) {
-                    if (ds>=16u) break;
-                    ds*=2u;
+                if (!tIs1dArr) {
+                    while (((tw+ds-1u)/ds)>maxDimW || ((th+ds-1u)/ds)>maxDimH ||
+                           (((((tw+ds-1u)/ds)*tbpp+63u)&~63u)>maxPitch) ||
+                           (U64(((((tw+ds-1u)/ds)*tbpp+63u)&~63u))*((th+ds-1u)/ds)>texRem)) {
+                        if (ds>=16u) break;
+                        ds*=2u;
+                    }
                 }
                 const U32 dstW=(tw+ds-1u)/ds;
                 const U32 dstH=(th+ds-1u)/ds;
                 const U32 alignedPitch=(dstW*tbpp+63u)&~63u;
                 const U64 texBytes=U64(alignedPitch)*dstH;
-                if (!dstW || !dstH || dstW>maxDimW || dstH>maxDimH || alignedPitch>16384u ||
+                if (!dstW || !dstH || dstW>maxDimW || dstH>maxDimH || alignedPitch>maxPitch ||
                     texCursor>texArenaCap || texBytes>texArenaCap-texCursor) return false;
                 auto *dstTex=base+texArenaOff+texCursor;
                 if (tTileY) {
@@ -2764,8 +2805,9 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 return true;
             };
             if (src.psTexID) {
+                const bool t1d=(src.samplerFlags & IGGT_SAMPLER_FLAG_1D_ARRAY)!=0u;
                 if (!stageTex(src.psTexID,src.psTexOffset,src.psTexWidth,src.psTexHeight,src.psTexPitch,
-                              src.psTexBpp,src.psTexGenFormat,src.psTexIsTileY,src.psTexIsHeapBacking,
+                              src.psTexBpp,src.psTexGenFormat,src.psTexIsTileY,src.psTexIsHeapBacking,t1d,
                               dst.texOffset,dst.texWidth,dst.texHeight,dst.texPitchBytes,dst.texFormat)) {
                     rfail(14u,(src.psTexWidth<<16)|src.psTexHeight); ok=false; break;
                 }
@@ -2777,7 +2819,8 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             for (U32 et=0;et<src.psExtraTexCount && et<3u;++et) {
                 const auto &ex=src.psExtraTex[et];
                 auto &dex=dst.extraTex[et];
-                if (!stageTex(ex.id,ex.offset,ex.width,ex.height,ex.pitch,ex.bpp,ex.genFormat,ex.isTileY,ex.isHeapBacking,
+                const bool ex1d=(ex.samplerFlags & IGGT_SAMPLER_FLAG_1D_ARRAY)!=0u;
+                if (!stageTex(ex.id,ex.offset,ex.width,ex.height,ex.pitch,ex.bpp,ex.genFormat,ex.isTileY,ex.isHeapBacking,ex1d,
                               dex.texOffset,dex.texWidth,dex.texHeight,dex.texPitchBytes,dex.texFormat)) {
                     rfail(14u,(ex.width<<16)|ex.height); ok=false; break;
                 }

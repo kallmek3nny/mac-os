@@ -1285,6 +1285,20 @@ static void testGen11Translate() {
                 writeReqWord(ureq,0xe80,GenFmtBGRA8Unorm);
                 UserPtrRequest up={};
                 assert(parseUserPtrResource(ureq,sizeof(ureq),up) && up.width==1024u && up.height==1024u);
+                // Wave 78+79: sub-tiled CGImage (896x1024 right-edge tile of 1920-wide bitmap:
+                // pitch=7680 > tailPitch=3584, padded args.length > exact neededBytes so wiring strictly
+                // neededBytes = (1024-1)*7680 + 896*4 avoids trailing VM_PROT_NONE guard page!)
+                writeReqWord(ureq,0x008,(1024u<<16)|896u);
+                writeReqWord(ureq,0x070,7680u); writeReqWord(ureq,0xe78,3584u);
+                U64 subLen=1023ULL*7680u+3584u;
+                U64 paddedLen=1024ULL*7680u;
+                std::memcpy(ureq+0x58,&paddedLen,8);
+                assert(parseUserPtrResource(ureq,sizeof(ureq),up) && up.pitch==7680u &&
+                       up.width==896u && up.allocBytes==U32(subLen) && up.gpuBytes==U32(paddedLen));
+                // Negative control: 1 byte shorter than (height-1)*pitch + width*bpp must fail closed!
+                U64 shortLen=subLen-1u;
+                std::memcpy(ureq+0x58,&shortLen,8);
+                assert(!parseUserPtrResource(ureq,sizeof(ureq),up));
             }
 
             // Wave 68: 64-bit ordered compare (lt/le/gt/ge on :q signed & :uq unsigned, scalar + vector, reg + 64-bit imm)

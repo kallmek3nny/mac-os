@@ -727,6 +727,31 @@ int main(int argc, char **argv) {
               ((s56[0x180u / 4u] >> 18) & 0x1FFu) == 0x000u,
               "3-texture compute binds texIn2 RGBA32_FLOAT (HW 0x000) at surf+0x180 via BTI 2");
 
+        // Wave 78: SURFTYPE_1D SurfaceArray=1 (SkyLight/CoreDisplay 256x3 R16_UNORM ColorSync gamma LUT)
+        IgGtFullRenderRequest lutReq = req;
+        lutReq.flags &= ~IGGT_HIGHRES_FLAG_PRESENT_SCANOUT;
+        lutReq.drawCount = 1u;
+        lutReq.draws[0].drawFlags = IGGT_FULL_DRAW_CUSTOM_VS | IGGT_FULL_DRAW_CUSTOM_PS | IGGT_FULL_DRAW_USE_TEX;
+        lutReq.draws[0].extraTex[0].enabled = 1u;
+        lutReq.draws[0].extraTex[0].texOffset = 0x100000u;
+        lutReq.draws[0].extraTex[0].texWidth = 256u;
+        lutReq.draws[0].extraTex[0].texHeight = 3u;
+        lutReq.draws[0].extraTex[0].texPitchBytes = 512u;
+        lutReq.draws[0].extraTex[0].texFormat = IGGT_SURF_FMT_R16_UNORM;
+        lutReq.draws[0].extraTex[0].samplerFilter = IGGT_FILTER_LINEAR;
+        lutReq.draws[0].extraTex[0].samplerAddrMode = IGGT_ADDR_CLAMP;
+        lutReq.draws[0].extraTex[0].samplerFlags = IGGT_SAMPLER_FLAG_1D_ARRAY;
+        IGU32 lutWords = 0u;
+        check(igGtRcsFullWriteRenderImage(base.data(), IG_GTHR_BASE_BYTES, arena.data(), IGGT_FULL_ARENA_BYTES,
+                                          &lutReq, nullptr, 0x52435378u, 0xD0000020u, &lutWords),
+              "Wave 78 IGGT_SAMPLER_FLAG_1D_ARRAY (256x3 R16_UNORM) validates and composes");
+        const IGU32 *sLut = arena.data() + (IGGT_FULL_SURF_OFFSET + 192u) / 4u;
+        check((sLut[0] >> 29) == 0u && ((sLut[0] >> 28) & 1u) == 1u &&
+              ((sLut[0] >> 18) & 0x1FFu) == IGGT_SURF_FMT_R16_UNORM &&
+              (sLut[1] & 0x7FFFu) == 64u && sLut[2] == 255u &&
+              ((sLut[3] >> 21) & 0x7FFu) == 2u,
+              "Wave 78 1D_ARRAY emits SURFTYPE_1D + SurfaceArray=1 + QPitch=64 + Height=0 + Depth=2");
+
         // Wave 69: 3D dispatch (groupCountZ), threadgroup SLM + BarrierEnable (IDD DW6), & GPGPU_WALKER tail masks!
         IgGtFullComputeRequest c69 = c56;
         c69.flags = IGGT_FULL_FLAG_FLUSH_CODE | IGGT_FULL_COMPUTE_SIMD16 | IGGT_FULL_COMPUTE_RAW_INDIRECT;

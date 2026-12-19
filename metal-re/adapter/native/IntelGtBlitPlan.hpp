@@ -959,8 +959,9 @@ bool planBlitsExVa(const void *list, U64 listBytes, const void *commands,
         return true;
     }
     const U32 totalSegBytes=outerFlags & 0x0FFFFFFFu;
+    const U32 outerHi=outerFlags>>28;
     if (segBytes<40 || seq<2 || (seq&1) || readWord(header+4) || !nSub || nSub>32u ||
-        !(outerFlags>>31) || totalSegBytes<40u || totalSegBytes>segBytes) return false;
+        (outerHi!=8u && outerHi!=0u) || totalSegBytes<40u || totalSegBytes>segBytes) return false;
     U32 curSubOff=16u;
     for (U32 sub=0u; sub<nSub; ++sub) {
         if (curSubOff+24u>totalSegBytes) { plan.count=0; plan.isNoOp=false; return false; }

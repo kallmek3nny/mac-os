@@ -46,7 +46,7 @@
 #define IGGT_FULL_SURF_BYTES             0x0020000u
 
 #define IGGT_FULL_MAX_WIDTH              1920u
-#define IGGT_FULL_MAX_HEIGHT             1080u
+#define IGGT_FULL_MAX_HEIGHT             1088u
 #define IGGT_FULL_PITCH_BYTES            7680u /* 1920 * 4 = 60 TileY tiles wide */
 #define IGGT_FULL_MAX_TEX_DIM            1024u
 #define IGGT_FULL_MAX_VERTICES           65528u /* Verts 65528..65535 reserved for clear + present quads */
@@ -109,6 +109,7 @@
 #define IGGT_SAMPLER_ADDR_V_SHIFT        4u
 #define IGGT_SAMPLER_ADDR_V_MASK         0x00000070u
 #define IGGT_SAMPLER_FLAG_OVERRIDE       0x00000100u /* On extraTex[et]: emit SAMPLER_STATE[1+et] even when extraTex[et].enabled==0 */
+#define IGGT_SAMPLER_FLAG_1D_ARRAY       0x00000200u /* Bind texture as SURFTYPE_1D SurfaceArray=1 (Depth=texHeight-1, QPitch=(pitch/bpp)>>2) */
 
 /* Extended Gen12 3D_Color_Buffer_Blend_Factor values (constant blend color, alpha-saturate, dual-source) */
 #define IGGT_BLEND_SRC_ALPHA_SATURATE    6u

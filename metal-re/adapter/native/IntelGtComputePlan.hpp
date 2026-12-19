@@ -163,8 +163,9 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     const U32 nSub = readWord(header + 8);
     const U32 outerFlags = readWord(header + 12);
     const U32 totalSegBytes = outerFlags & 0x0FFFFFFFu;
+    const U32 outerHi = outerFlags >> 28;
     if (seq < 2 || readWord(header + 4) || !nSub || nSub > 16u ||
-        !(outerFlags >> 31) || totalSegBytes < 40u || totalSegBytes > segBytes)
+        (outerHi != 8u && outerHi != 0u) || totalSegBytes < 40u || totalSegBytes > segBytes)
         return cfail(1u, nSub);
 
     // Pass 1: Validate all sub-segments (1..16): 0x40000 compute encoders (active or empty 56B no-op)
@@ -662,7 +663,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                     : (U64(ssH - 1u) * ssPitch + U64(ssW) * ssBpp);
                 diagD0 = dw0; diagW = ssW; diagH = ssH;
                 if ((st == 1u || st == 0u) && (tileMode == 0u || isTy) && ssOffHi == 0u && fullOff <= 0xFFFFFFFFull &&
-                    ssW >= 1u && ssW <= 1920u && ssH >= 1u && ssH <= 1080u &&
+                    ssW >= 1u && ssW <= 1920u && ssH >= 1u && ssH <= 1088u &&
                     isComputeTexFormatSupported(ssFmt, ssBpp) &&
                     (!isTy || (ssPitch & 127u) == 0u) &&
                     U64(ssW) * ssBpp <= ssPitch && ssPitch <= MaxTexturePitch &&
@@ -690,7 +691,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                 }
             }
             if (!tid || !tm.transferable ||
-                !tm.width || !tm.height || tm.width > 1920u || tm.height > 1080u ||
+                !tm.width || !tm.height || tm.width > 1920u || tm.height > 1088u ||
                 !isComputeTexFormatSupported(tm.genFormat, tm.bpp) ||
                 U64(tm.width) * tm.bpp > tm.pitch) {
                 if (!diagD0 && (targetSsOff & 63u) == 0u && targetSsOff + 64u <= surfBytes)

@@ -159,7 +159,7 @@ static inline bool igGtRcsFullAddrModeValid(IGU32 mode) {
 static inline bool igGtRcsFullSamplerFlagsValid(IGU32 flags, bool allowOverride) {
     const IGU32 allowed = IGGT_SAMPLER_FLAG_NON_NORM | IGGT_SAMPLER_FLAG_MIN_SET |
                           IGGT_SAMPLER_FLAG_MIN_LINEAR | IGGT_SAMPLER_FLAG_ADDR_V_SET |
-                          IGGT_SAMPLER_ADDR_V_MASK |
+                          IGGT_SAMPLER_ADDR_V_MASK | IGGT_SAMPLER_FLAG_1D_ARRAY |
                           (allowOverride ? IGGT_SAMPLER_FLAG_OVERRIDE : 0u);
     if ((flags & ~allowed) != 0u) return false;
     if ((flags & IGGT_SAMPLER_FLAG_ADDR_V_SET) != 0u) {
@@ -330,10 +330,13 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
         }
         if (useTex) {
             const IGU32 texBpp = igGtRcsFullSurfaceBpp(cmd.texFormat);
-            if (!texBpp || cmd.texWidth == 0u || cmd.texWidth > maxTexW ||
+            const bool tex1dArr = (cmd.samplerFlags & IGGT_SAMPLER_FLAG_1D_ARRAY) != 0u;
+            const IGU32 limTexW = tex1dArr ? 16384u : maxTexW;
+            const IGU32 limTexP = tex1dArr ? 65536u : 16384u;
+            if (!texBpp || cmd.texWidth == 0u || cmd.texWidth > limTexW ||
                 cmd.texHeight == 0u || cmd.texHeight > maxTexH ||
                 cmd.texPitchBytes < cmd.texWidth * texBpp || (cmd.texPitchBytes & 63u) != 0u ||
-                cmd.texPitchBytes > 16384u || (cmd.texOffset & 63u) != 0u ||
+                cmd.texPitchBytes > limTexP || (cmd.texOffset & 63u) != 0u ||
                 cmd.texOffset > texPoolBytes ||
                 static_cast<IGU64>(cmd.texPitchBytes) * cmd.texHeight > texPoolBytes - cmd.texOffset)
                 return false;
@@ -357,10 +360,13 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
                 !igGtRcsFullAddrModeValid(ex.samplerAddrMode))
                 return false;
             const IGU32 exBpp = igGtRcsFullSurfaceBpp(ex.texFormat);
-            if (!exBpp || ex.texWidth == 0u || ex.texWidth > maxTexW ||
+            const bool ex1dArr = (ex.samplerFlags & IGGT_SAMPLER_FLAG_1D_ARRAY) != 0u;
+            const IGU32 limExW = ex1dArr ? 16384u : maxTexW;
+            const IGU32 limExP = ex1dArr ? 65536u : 16384u;
+            if (!exBpp || ex.texWidth == 0u || ex.texWidth > limExW ||
                 ex.texHeight == 0u || ex.texHeight > maxTexH ||
                 ex.texPitchBytes < ex.texWidth * exBpp || (ex.texPitchBytes & 63u) != 0u ||
-                ex.texPitchBytes > 16384u || (ex.texOffset & 63u) != 0u ||
+                ex.texPitchBytes > limExP || (ex.texOffset & 63u) != 0u ||
                 ex.texOffset > texPoolBytes ||
                 static_cast<IGU64>(ex.texPitchBytes) * ex.texHeight > texPoolBytes - ex.texOffset)
                 return false;
@@ -511,11 +517,16 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
         igGtRcsTriangleCopyRecord(surfPtr, sBase, rtSurface);
         if (useTex) {
             const IGU32 drawTexFmt = igGtRcsFullResolveSurfaceFormat(cmd.texFormat);
+            const bool is1dArr = (cmd.samplerFlags & IGGT_SAMPLER_FLAG_1D_ARRAY) != 0u;
+            const IGU32 drawTexBpp = igGtRcsFullSurfaceBpp(cmd.texFormat);
+            const IGU32 qpitch = (is1dArr && drawTexBpp) ? ((cmd.texPitchBytes / drawTexBpp) >> 2) : 0u;
             const IGU32 texSurf[16] = {
-                (1u << 29) | (drawTexFmt << 18) | (1u << 16) | (1u << 14) | 0x3Fu,
-                (1u << 31) | (IG_GTRT_UC_MOCS << 24),
-                ((cmd.texHeight - 1u) << 16) | (cmd.texWidth - 1u),
-                cmd.texPitchBytes - 1u,
+                is1dArr
+                    ? ((0u << 29) | (1u << 28) | (drawTexFmt << 18) | (1u << 16) | (1u << 14))
+                    : ((1u << 29) | (drawTexFmt << 18) | (1u << 16) | (1u << 14) | 0x3Fu),
+                (1u << 31) | (IG_GTRT_UC_MOCS << 24) | (qpitch & 0x7FFFu),
+                is1dArr ? (cmd.texWidth - 1u) : (((cmd.texHeight - 1u) << 16) | (cmd.texWidth - 1u)),
+                is1dArr ? (((cmd.texHeight - 1u) << 21) | (cmd.texPitchBytes - 1u)) : (cmd.texPitchBytes - 1u),
                 0u, 1u << 8, 0u,
                 (4u << 25) | (5u << 22) | (6u << 19) | (7u << 16),
                 drawTexBaseVa + cmd.texOffset, 0u,
@@ -536,11 +547,16 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
             if (!cmd.extraTex[et].enabled) continue;
             const IgGtFullExtraTex &ex = cmd.extraTex[et];
             const IGU32 exFmt = igGtRcsFullResolveSurfaceFormat(ex.texFormat);
+            const bool is1dArr = (ex.samplerFlags & IGGT_SAMPLER_FLAG_1D_ARRAY) != 0u;
+            const IGU32 exBpp = igGtRcsFullSurfaceBpp(ex.texFormat);
+            const IGU32 qpitch = (is1dArr && exBpp) ? ((ex.texPitchBytes / exBpp) >> 2) : 0u;
             const IGU32 exSurf[16] = {
-                (1u << 29) | (exFmt << 18) | (1u << 16) | (1u << 14) | 0x3Fu,
-                (1u << 31) | (IG_GTRT_UC_MOCS << 24),
-                ((ex.texHeight - 1u) << 16) | (ex.texWidth - 1u),
-                ex.texPitchBytes - 1u,
+                is1dArr
+                    ? ((0u << 29) | (1u << 28) | (exFmt << 18) | (1u << 16) | (1u << 14))
+                    : ((1u << 29) | (exFmt << 18) | (1u << 16) | (1u << 14) | 0x3Fu),
+                (1u << 31) | (IG_GTRT_UC_MOCS << 24) | (qpitch & 0x7FFFu),
+                is1dArr ? (ex.texWidth - 1u) : (((ex.texHeight - 1u) << 16) | (ex.texWidth - 1u)),
+                is1dArr ? (((ex.texHeight - 1u) << 21) | (ex.texPitchBytes - 1u)) : (ex.texPitchBytes - 1u),
                 0u, 1u << 8, 0u,
                 (4u << 25) | (5u << 22) | (6u << 19) | (7u << 16),
                 drawTexBaseVa + ex.texOffset, 0u,

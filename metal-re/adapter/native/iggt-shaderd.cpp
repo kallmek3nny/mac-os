@@ -104,17 +104,27 @@ bool translateOne(const IgGtTranslateJob &job, IgGtTranslateReply &reply) {
         err = "unknown stage";
     }
     if (!ok || out.size() < 16u || out.size() > IGGT_TRANS_MAX_SHADER_BYTES || (out.size() & 15u)) {
-        const U32 b0 = (job.curbeDwords >= 8u) ? (job.curbe[4] ? job.curbe[4] : 0x10u) : ((job.curbeDwords >= 3u && job.curbe[2]) ? job.curbe[2] : 0x10u);
-        const U32 b1 = (job.curbeDwords >= 8u) ? (job.curbe[5] ? job.curbe[5] : 0x11u) : ((job.curbeDwords >= 4u && job.curbe[3]) ? job.curbe[3] : 0x11u);
-        const U32 b2 = (job.curbeDwords >= 8u) ? job.curbe[6] : 0u;
-        const U32 b3 = (job.curbeDwords >= 8u) ? job.curbe[7] : 0u;
-        fprintf(stderr, "[iggt-shaderd] job %u stage=%u failed (%uB, texBti=%#x, vsBti=%u, psBuf=%#x@%u,%#x@%u,%#x@%u,%#x@%u): %s\n",
-                job.jobId, job.stage, job.gen11Bytes, job.psTexBti, job.vsBufBti,
-                (job.curbeDwords >= 1u) ? job.curbe[0] : 0u, b0,
-                (job.curbeDwords >= 2u) ? job.curbe[1] : 0u, b1,
-                (job.curbeDwords >= 8u) ? job.curbe[2] : 0u, b2,
-                (job.curbeDwords >= 8u) ? job.curbe[3] : 0u, b3,
-                err.c_str());
+        if (job.stage == 1u) {
+            fprintf(stderr, "[iggt-shaderd] job %u stage=1 failed (%uB, vsBuf=%#x@%u,%#x@%u,%#x@%u,%#x@%u, cdw=%u): %s\n",
+                    job.jobId, job.gen11Bytes,
+                    job.vsBufBaseVa, job.vsBufBti,
+                    (job.curbeDwords >= 8u) ? job.curbe[0] : 0u, (job.curbeDwords >= 8u) ? job.curbe[4] : 0u,
+                    (job.curbeDwords >= 8u) ? job.curbe[1] : 0u, (job.curbeDwords >= 8u) ? job.curbe[5] : 0u,
+                    (job.curbeDwords >= 8u) ? job.curbe[2] : 0u, (job.curbeDwords >= 8u) ? job.curbe[6] : 0u,
+                    job.curbeDwords, err.c_str());
+        } else {
+            const U32 b0 = (job.curbeDwords >= 8u) ? (job.curbe[4] ? job.curbe[4] : 0x10u) : ((job.curbeDwords >= 3u && job.curbe[2]) ? job.curbe[2] : 0x10u);
+            const U32 b1 = (job.curbeDwords >= 8u) ? (job.curbe[5] ? job.curbe[5] : 0x11u) : ((job.curbeDwords >= 4u && job.curbe[3]) ? job.curbe[3] : 0x11u);
+            const U32 b2 = (job.curbeDwords >= 8u) ? job.curbe[6] : 0u;
+            const U32 b3 = (job.curbeDwords >= 8u) ? job.curbe[7] : 0u;
+            fprintf(stderr, "[iggt-shaderd] job %u stage=%u failed (%uB, texBti=%#x, vsBti=%u, psBuf=%#x@%u,%#x@%u,%#x@%u,%#x@%u): %s\n",
+                    job.jobId, job.stage, job.gen11Bytes, job.psTexBti, job.vsBufBti,
+                    (job.curbeDwords >= 1u) ? job.curbe[0] : 0u, b0,
+                    (job.curbeDwords >= 2u) ? job.curbe[1] : 0u, b1,
+                    (job.curbeDwords >= 8u) ? job.curbe[2] : 0u, b2,
+                    (job.curbeDwords >= 8u) ? job.curbe[3] : 0u, b3,
+                    err.c_str());
+        }
         {
             mkdir("/var/tmp/iggt-fail", 0755);
             char dumpPath[128];
@@ -214,6 +224,10 @@ int main() {
             std::memcpy(&mb->reply, &localReply, sizeof(localReply));
             IgGtTranslatorCompleteReq done = {waitRep.jobId, localReply.status};
             kr = IOConnectCallStructMethod(conn, IGGT_TRANS_SEL_COMPLETE_JOB, &done, sizeof(done), nullptr, nullptr);
+            if (kr == kIOReturnBadArgument) {
+                fprintf(stderr, "[iggt-shaderd] completeJob(%u) stale/aborted by client (continuing without disconnect)\n", waitRep.jobId);
+                continue;
+            }
             if (kr != KERN_SUCCESS) {
                 fprintf(stderr, "[iggt-shaderd] completeJob(%u) failed kr=%#x\n", waitRep.jobId, kr);
                 break;

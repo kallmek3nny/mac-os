@@ -40,7 +40,7 @@ constexpr U32 BufferShape=0x01000101, ColorShape=0x04000101;
 constexpr U32 ApplicationBuffer=0x470, DriverStorage=0x430, CoherentBit=0x0800, UntrackedBit=0x1000, PrivateBit=0x2000;
 constexpr U32 OptionMask=PrivateBit|UntrackedBit|CoherentBit;
 constexpr U32 UserPtrBufferKind=0x80, IOSurfaceKind=0x82, UserPtrKind=0xc0;
-constexpr U32 MaxTextureDim=8192, MaxTexturePitch=65536;
+constexpr U32 MaxTextureDim=16384, MaxTexturePitch=65536;
 
 // Measured 25G342 Intel GEN surface formats emitted in 0x30003 and IOAccelNewResourceArgs.
 constexpr U32 GenFmtRGBA32Float=0x000;
@@ -181,6 +181,7 @@ struct UserPtrRequest {
     U32 width, height, pitch, bpp, genFormat;
     U32 allocBytes;
     bool isBuffer;
+    U32 gpuBytes;
 };
 
 inline bool parseResource(const void *in, U64 bytes, ResourceRequest &args) {
@@ -241,7 +242,7 @@ inline bool parseUserPtrResource(const void *in, U64 bytes, UserPtrRequest &req)
     if (!args.external || !args.length || args.length>PoolBytes) return false;
     if (args.kind==UserPtrBufferKind) {
         if (args.shape!=BufferShape || (baseOpt!=ApplicationBuffer && baseOpt!=DriverStorage)) return false;
-        req={args.external,0,0,0,0,0,U32(args.length),true};
+        req={args.external,0,0,0,0,0,U32(args.length),true,U32(args.length)};
         return true;
     }
     if (args.kind!=UserPtrKind || !validResourceShape(args.shape) ||
@@ -250,15 +251,24 @@ inline bool parseUserPtrResource(const void *in, U64 bytes, UserPtrRequest &req)
     const U32 depth=readReqWord(in,0x00c);
     const U32 pitch=readReqWord(in,0x070);
     const U32 fmtMip=readReqWord(in,0x080);
+    const U32 fmtTile=readReqWord(in,0x084);
     const U32 tailPitch=readReqWord(in,0xe78);
     const U32 tailFmt=readReqWord(in,0xe80);
+    const U32 genFmt=tailFmt ? tailFmt : (fmtTile & 0xFFFFu);
     const U32 width=dims&0xffffu, height=dims>>16;
     const U32 mips=fmtMip&0xffffu, bpp=fmtMip>>16;
+    // QuartzCore/WindowServer sub-tiled CGImage zero-copy textures (k=0xc0, e.g. 896x1024 right-edge
+    // tile of a 1920-wide bitmap) carry parent sysMemRowBytes in pitch (@0x70, e.g. 7680), tile stride
+    // in tailPitch (@0xe78, e.g. 3584 < pitch), and a padded args.length that can reach into a trailing
+    // VM_PROT_NONE guard page! Wire strictly neededBytes = (height-1)*pitch + width*bpp (exact end of tile)
+    // while keeping args.length as gpuBytes for the GPU VA span.
+    const bool tailPitchOk=(tailPitch==0u) || (tailPitch>=width*bpp && tailPitch<=MaxTexturePitch);
+    const U64 neededBytes=U64(height ? (height-1u) : 0u)*pitch + U64(width)*bpp;
     if (!width || width>MaxTextureDim || !height || height>MaxTextureDim || depth!=1 || mips!=1 ||
-        ((args.shape>>24)&0xffu)!=bpp || !supportedLinearFormat(tailFmt,bpp) ||
-        pitch<width*bpp || pitch>MaxTexturePitch || tailPitch<pitch || tailPitch>MaxTexturePitch ||
-        U64(pitch)*height>args.length) return false;
-    req={args.external,width,height,pitch,bpp,tailFmt,U32(args.length),false};
+        ((args.shape>>24)&0xffu)!=bpp || !supportedLinearFormat(genFmt,bpp) ||
+        pitch<width*bpp || pitch>MaxTexturePitch || !tailPitchOk ||
+        !neededBytes || neededBytes>args.length) return false;
+    req={args.external,width,height,pitch,bpp,genFmt,U32(neededBytes),false,U32(args.length)};
     return true;
 }
 
@@ -896,27 +906,35 @@ template<class Mapping> struct Storage {
         const U32 texDepth=readReqWord(in,0x0c);
         const U32 texFaces=args.shape&0xffu;
         if (!isBuf && (baseOpt==DriverStorage || (baseOpt==ApplicationBuffer && bpp==1u)) &&
-            (texFaces==1u || texFaces==6u) && texDepth>=1u && texDepth<=2048u && texMips>=1u) {
+            (texFaces==1u || texFaces==6u) && texDepth<=2048u && texMips>=1u) {
             const U32 w=readReqWord(in,8)&0xffffu, h=readReqWord(in,8)>>16;
             const U32 pitch=readReqWord(in,0x70);
             const U32 tileMode=readReqWord(in,0x84)>>16;
             const U32 tailPitch=readReqWord(in,0xe78);
             const U32 genFmt=readReqWord(in,0xe80);
             if (w && h && w<=MaxTextureDim && h<=MaxTextureDim && supportedLinearFormat(genFmt,bpp)) {
-                if (tileMode==3u) {
+                if (tileMode==3u && texDepth>=1u) {
                     const U32 usePitch=(tailPitch>=w*bpp && !(tailPitch&127u)) ? tailPitch : pitch;
                     if (usePitch>=w*bpp && !(usePitch&127u) && U64((h+31u)&~31u)*usePitch<=args.length) {
                         b.width=w; b.height=h; b.pitch=usePitch; b.bpp=bpp; b.genFormat=genFmt;
                         b.transferable=true;
                         b.isTileY=true;
                     }
-                } else if (tileMode==0u && pitch>=w*bpp && U64(h)*pitch<=args.length) {
-                    b.width=w; b.height=h; b.pitch=pitch; b.bpp=bpp; b.genFormat=genFmt;
-                    b.transferable=true;
-                    b.isTileY=false;
+                } else if (tileMode==0u) {
+                    // Measured 25G342 MTLTextureType1DArray (e.g. SkyLight/CoreDisplay 257x3 / 1025x3 R16Unorm
+                    // or 256x6 R16Float ColorSync gamma LUT): texDepth==0, dims=(arrayLength<<16)|width,
+                    // pitch==arrayLength*alignedSliceBytes (128B aligned per slice; divide evenly by arrayLength!).
+                    const bool is1dArr=(texDepth==0u);
+                    const U32 slicePitch=(is1dArr && h>1u && (pitch % h)==0u && (pitch / h)>=w*bpp) ? (pitch / h) : pitch;
+                    if (slicePitch>=w*bpp && U64(h)*slicePitch<=args.length) {
+                        b.width=w; b.height=h; b.pitch=slicePitch; b.bpp=bpp; b.genFormat=genFmt;
+                        b.transferable=true;
+                        b.isTileY=false;
+                    }
                 }
             }
         }
+        if (!b.transferable && baseOpt==DriverStorage) b.isDriverBuffer=true;
         used+=total;
         const auto response=describeResource(r.user,b.gpuVA,length,trace);
         return reply(response,out,outBytes);
@@ -972,7 +990,8 @@ template<class Mapping> struct Storage {
         UserPtrRequest req={};
         if (!trace || !parseUserPtrResource(in,bytes,req) || !out || outBytes!=sizeof(ResourceReply))
             return Result::Invalid;
-        const U32 gpuSpan=(req.allocBytes+Page-1)&~U32(Page-1);
+        const U32 rawGpuBytes=req.gpuBytes ? req.gpuBytes : req.allocBytes;
+        const U32 gpuSpan=(rawGpuBytes+Page-1)&~U32(Page-1);
         const U32 slot=findBufferSlot();
         if (slot>=MaxResources || Page>TestBudget-used) return Result::Unavailable;
         U64 va=0;
