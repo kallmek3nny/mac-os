@@ -2421,6 +2421,16 @@ MEASURED = {
     # Measured 2026-12-19 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ampere_render_target_zbc610 20 checks, 0 failures
     "test_nv_ampere_render_target_zbc610": 20,
+    # GA107 NV0000 root client GPU enumeration (probed/attached IDs, ID_INFO_V2, init status,
+    # PCIe info, ASCII/binary SHA1/SHA256 UUID) and off-stack 1032 B system features/build v2.
+    # Measured 2026-12-19 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_root_gpu_discovery610 20 checks, 0 failures
+    "test_nv_ga107_root_gpu_discovery610": 20,
+    # Ampere 0xC797 full layered Depth/Stencil Target across all 11 Metal 3 formats, FPU-free
+    # IEEE-754 depth-bounds control, and Reverse-Z ZCULL pipeline/serialization/subregion encoders.
+    # Measured 2026-12-19 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ampere_depth_conservative610 20 checks, 0 failures
+    "test_nv_ampere_depth_conservative610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on

@@ -983,3 +983,7 @@ add_kext_test(test_nv_ga107_sync_health_forensics610 test_nv_ga107_sync_health_f
 # GA107 NV0080 device FB caps/compbit store/BIF reset-ASPM/NVDEC-NVENC caps and Ampere 0xC797 MRT blocklinear/pitch/clear-rect/ROP L2.
 add_kext_test(test_nv_ga107_device_caps_bif610 test_nv_ga107_device_caps_bif610.cpp)
 add_kext_test(test_nv_ampere_render_target_zbc610 test_nv_ampere_render_target_zbc610.cpp)
+
+# GA107 NV0000 root GPU enumeration/PCIe/UUID/system build v2 and Ampere 0xC797 layered ZT/depth-bounds/ZCULL pipeline.
+add_kext_test(test_nv_ga107_root_gpu_discovery610 test_nv_ga107_root_gpu_discovery610.cpp)
+add_kext_test(test_nv_ampere_depth_conservative610 test_nv_ampere_depth_conservative610.cpp)
