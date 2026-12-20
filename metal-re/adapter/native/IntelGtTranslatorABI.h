@@ -14,10 +14,13 @@
 #define IGGT_TRANS_STAGE_VS           1u
 #define IGGT_TRANS_STAGE_PS           2u
 
-#define IGGT_TRANS_MAX_SHADER_BYTES   16384u
+#define IGGT_TRANS_MAX_SHADER_BYTES   655360u
 #define IGGT_TRANS_MAX_CURBE_DWORDS   64u
-#define IGGT_TRANS_MAILBOX_BYTES      65536u
+#define IGGT_TRANS_MAILBOX_BYTES      1572864u
 #define IGGT_TRANS_REPLY_FLAG_RT_READ        0x00000001u /* PS uses hdc.rc RT Read (needs inter-draw RT flush) */
+#define IGGT_TRANS_REPLY_FLAG_PS_FORCE_SIMD8  0x00000002u /* PS hdc.rc write is SIMD8 ((8|M0)); dispatch 8-pixel */
+#define IGGT_TRANS_REPLY_FLAG_PS_FORCE_SIMD16 0x00000004u /* PS hdc.rc write is SIMD16 ((16|M0)); dispatch 16-pixel */
+#define IGGT_TRANS_REPLY_FLAG_PS_SCRATCH      0x00000008u /* PS uses BTI 0xFF A32 scratch space (enable 3DSTATE_PS scratch) */
 #define IGGT_TRANS_REPLY_COMP_TEX_WRITE_SHIFT 8u         /* bits 15:8  = compute shader dc1 typed write/atomic BTI mask (0..7) */
 #define IGGT_TRANS_REPLY_COMP_TEX_READ_SHIFT  16u        /* bits 23:16 = compute shader smpl/dc1 typed read BTI mask (0..7) */
 #define IGGT_TRANS_REPLY_COMP_TEX_MASK_VALID  0x80000000u /* compute shader BTI masks populated from IGA_GEN11 disasm */
@@ -74,6 +77,6 @@ struct IgGtTranslatorMailbox {
 static_assert(sizeof(IgGtTranslatorMapReply) == 16, "map reply");
 static_assert(sizeof(IgGtTranslatorWaitReply) == 4, "wait reply");
 static_assert(sizeof(IgGtTranslatorCompleteReq) == 8, "complete req");
-static_assert(sizeof(IgGtTranslatorMailbox) <= IGGT_TRANS_MAILBOX_BYTES, "mailbox fits 64 KiB");
+static_assert(sizeof(IgGtTranslatorMailbox) <= IGGT_TRANS_MAILBOX_BYTES, "mailbox fits 1536 KiB");
 
 #endif /* IGGT_TRANSLATOR_ABI_H */

@@ -146,8 +146,10 @@ bool executeRender(const RenderPlan &plan, unsigned char *targetPixels,
         }
         RenderTranslateOptions vsOpts={src.vsConstGrfs,src.sbeAttrs,vsBufVa,src.vsBufBti,0u};
         RenderTranslateOptions psOpts={src.psConstGrfs,src.sbeAttrs,0u,0u,src.psTexBti};
-        if (!translateGen11RenderBinaryToGen12(src.vs,src.vsBytes,true,vsOpts,vsBins[d],&err) ||
-            !translateGen11RenderBinaryToGen12(src.ps,src.psBytes,false,psOpts,psBins[d],&err)) {
+        const unsigned char *vsPtr=src.vsBigOff ? (plan.bigShaderPool+(src.vsBigOff-1u)) : src.vs;
+        const unsigned char *psPtr=src.psBigOff ? (plan.bigShaderPool+(src.psBigOff-1u)) : src.ps;
+        if (!translateGen11RenderBinaryToGen12(vsPtr,src.vsBytes,true,vsOpts,vsBins[d],&err) ||
+            !translateGen11RenderBinaryToGen12(psPtr,src.psBytes,false,psOpts,psBins[d],&err)) {
             fprintf(stderr,"Gen11->Gen12 3D translate draw %u failed: %s\n",d,err.c_str());
             return false;
         }

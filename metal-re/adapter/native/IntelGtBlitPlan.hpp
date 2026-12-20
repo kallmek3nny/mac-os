@@ -402,7 +402,9 @@ bool planBlit3dSurfaceCopy(const unsigned char *entries, U32 groupCount, const u
         (!compact && (word(28,0)!=0x10003 || word(28,4)!=32)) ||
         word(firstPairOff,0)!=0x30001 || word(firstPairOff,4)!=56) return bfail(2u);
     if (word(endOffTok,0)!=0x10001 || word(endOffTok,4)!=40) return bfail(13u);
-    if (word(0,8) || word(0,12) || word(0,24)) return bfail(14u);
+    const U32 batchRef=word(0,12);
+    if (word(0,8) || (batchRef && !validResRef(entries,groupCount,batchRef)) || (word(0,24) & ~1u)) return bfail(14u);
+    const U32 batchID=resRefID(entries,batchRef);
     const U32 batchBaseBytes=word(0,16);
     if (batchBaseBytes & 3u) return bfail(14u);
     const U32 drawEndDw=word(endOffTok,8), batchEndDw=word(endOffTok,12);
@@ -419,7 +421,7 @@ bool planBlit3dSurfaceCopy(const unsigned char *entries, U32 groupCount, const u
     const unsigned char *ssh=sshID ? driverOf(sshID,sshBytes) : nullptr;
     auto tryDecodeHeapBuf=[&](U32 id, U32 expectedSz, ResourceMeta &meta, bool &outIsHeap) -> bool {
         if (meta.transferable || meta.isIOSurface) return false;
-        if (id==resRefID(entries,0u) || id==instID || id==dynID || id==sshID) return false;
+        if (id==batchID || id==instID || id==dynID || id==sshID) return false;
         U32 backingLen=0u;
         if (!driverOf(id,backingLen) || !backingLen || backingLen!=expectedSz) return false;
         meta={backingLen,0u,0u,0u,0u,0u,true,false,false};
@@ -428,7 +430,7 @@ bool planBlit3dSurfaceCopy(const unsigned char *entries, U32 groupCount, const u
     };
     auto tryDecodeHeapTex=[&](U32 id, U32 expectedSz, U32 sshOff, ResourceMeta &meta, U32 &outOff, bool &outIsHeap) -> bool {
         if (meta.transferable || meta.isIOSurface || !ssh || U64(sshOff)+64u>sshBytes) return false;
-        if (id==resRefID(entries,0u) || id==instID || id==dynID || id==sshID) return false;
+        if (id==batchID || id==instID || id==dynID || id==sshID) return false;
         U32 backingLen=0u;
         if (!driverOf(id,backingLen) || !backingLen || backingLen!=expectedSz) return false;
         const U32 dw0=readWord(ssh+sshOff+0u), st=dw0>>29;
@@ -452,7 +454,7 @@ bool planBlit3dSurfaceCopy(const unsigned char *entries, U32 groupCount, const u
     // Validate batch buffer (at batchBaseBytes from 0x10000 +16):
     // RECTLIST topology + exact copyCount 3-vertex 3DPRIMITIVE draws.
     U32 batchBytes=0;
-    const unsigned char *batchRaw=driverOf(resRefID(entries,0u),batchBytes);
+    const unsigned char *batchRaw=driverOf(batchID,batchBytes);
     if (!batchRaw || batchBaseBytes>=batchBytes || U64(batchBaseBytes)+U64(batchEndDw+1)*4>batchBytes) return bfail(8u);
     const unsigned char *batch=batchRaw+batchBaseBytes;
     const U32 firstVbBatchDw=word(firstPairOff+56u,8);
@@ -482,6 +484,7 @@ bool planBlit3dSurfaceCopy(const unsigned char *entries, U32 groupCount, const u
         // Binary-verified IGAccelBlitCommandEncoder 0x30001 +54 opType:
         // 1 = copyBufferToTexture, 2 = copyTextureToBuffer, 3 = copyTextureToTexture (4 = generateMipmaps).
         const U32 opType=(word(t30001Off,52)>>16)&0xFFu;
+        if (opType==4u) continue;
         if (opType!=1u && opType!=2u && opType!=3u) return bfail(3u | ((opType & 0xFu) << 4));
         const U32 srcRef=word(t30001Off,32), dstRef=word(t30001Off,36);
         const U32 srcSshOff=word(t30001Off,40), dstSshOff=word(t30001Off,44);
@@ -680,7 +683,7 @@ bool planBlit3dSurfaceCopy(const unsigned char *entries, U32 groupCount, const u
         plan.ops[dstIdx++]=op;
     }
     plan.count=dstIdx;
-    plan.isNoOp=false;
+    plan.isNoOp=(dstIdx==0u);
     return true;
 }
 
@@ -807,6 +810,14 @@ bool planBlitsSubSegment(const unsigned char *entries, U32 groupCount, U32 total
     // (standalone with 0x10003: 100+N*84 bytes OR compact trailing inheriting STATE_BASE_ADDRESS: 68+N*84 bytes).
     if (end==176 && readWord(cmd+28)==0x10005)
         return planRenderClear(entries,groupCount,cmd,end,metaOf,driverOf,plan,append);
+    if ((end==156u && readWord(cmd+28)==0x10003u && readWord(cmd+32)==32u &&
+         readWord(cmd+60)==0x30001u && readWord(cmd+64)==56u && (((readWord(cmd+112)>>16)&0xFFu)==4u) &&
+         readWord(cmd+116)==0x10001u && readWord(cmd+120)==40u) ||
+        (end==124u && readWord(cmd+28)==0x30001u && readWord(cmd+32)==56u && (((readWord(cmd+80)>>16)&0xFFu)==4u) &&
+         readWord(cmd+84)==0x10001u && readWord(cmd+88)==40u)) {
+        if (!append) plan.isNoOp=true;
+        return true;
+    }
     if ((end>=184u && ((end-100u)%84u)==0u && readWord(cmd+28)==0x10003 && readWord(cmd+60)==0x30001) ||
         (end>=152u && ((end-68u)%84u)==0u && readWord(cmd+28)==0x30001))
         return planBlit3dSurfaceCopy(entries,groupCount,cmd,end,metaOf,driverOf,plan,outFailStep,append,
@@ -896,9 +907,14 @@ bool planBlitsSubSegment(const unsigned char *entries, U32 groupCount, U32 total
                 if (op.src.id==op.dst.id &&
                     !(U64(op.dst.offset)+op.length<=op.src.offset || U64(op.src.offset)+op.length<=op.dst.offset))
                     return false;
-            } else if (mode==0x10000u || mode==0x20000u || mode==0x30000u) {
+            } else if (((mode & 0xFFFF0000u) == 0x10000u || (mode & 0xFFFF0000u) == 0x20000u ||
+                        (mode & 0xFFFF0000u) == 0x30000u) &&
+                       ((mode & 0xFFu) == 0u || (mode & 0xFFu) == 3u) &&
+                       (((mode >> 8) & 0xFFu) == 0u || ((mode >> 8) & 0xFFu) == 3u)) {
                 // 2D buffer<->texture and texture<->texture rectangle copy
-                // (Linear IOSurface/buffer textures AND hardware TileY textures!; dword +84 is padding).
+                // (Linear IOSurface/buffer textures AND hardware TileY textures:
+                //  bits[17:16]=dir (1=buf->tex,2=tex->buf,3=tex->tex), bits[15:8]=dstTile, bits[7:0]=srcTile).
+                const U32 dir = mode & 0xFFFF0000u;
                 const U32 genFmt=word(72), bpp=(word(76)>>16)&0xffu;
                 if (!supportedLinearFormat(genFmt,bpp)) return false;
                 const U32 srcOff=word(40), srcW=word(44), srcH=word(48), srcPitch=word(52);
@@ -918,8 +934,8 @@ bool planBlitsSubSegment(const unsigned char *entries, U32 groupCount, U32 total
                     dstPitch<U64(dstW)*bpp || dstPitch>MaxTexturePitch) return false;
                 U32 srcID=0, dstID=0;
                 ResourceMeta srcMeta={}, dstMeta={};
-                if (!resolveResource(word(32),false,true,(mode==0x10000u),srcID,srcMeta,op.srcIsHeapBacking) ||
-                    !resolveResource(word(36),true,true,(mode==0x20000u),dstID,dstMeta,op.dstIsHeapBacking)) return false;
+                if (!resolveResource(word(32),false,true,(dir==0x10000u),srcID,srcMeta,op.srcIsHeapBacking) ||
+                    !resolveResource(word(36),true,true,(dir==0x20000u),dstID,dstMeta,op.dstIsHeapBacking)) return false;
                 if ((srcMeta.isIOSurface || srcMeta.isTileY) &&
                     (srcW!=srcMeta.width || srcH!=srcMeta.height || srcPitch!=srcMeta.pitch || bpp!=srcMeta.bpp))
                     return false;
@@ -984,10 +1000,12 @@ bool planBlitsSubSegment(const unsigned char *entries, U32 groupCount, U32 total
 // Resolve each use against an owned buffer or IOSurface texture. Driver buffers are never written.
 template<class MetaOf, class DriverOf, class VaOf>
 bool planBlitsExVa(const void *list, U64 listBytes, const void *commands,
-                   U64 commandBytes, MetaOf metaOf, DriverOf driverOf, VaOf vaOf, BlitPlan &plan) {
+                   U64 commandBytes, MetaOf metaOf, DriverOf driverOf, VaOf vaOf, BlitPlan &plan,
+                   U32 *outFailStep=nullptr, bool allowAnySeq=false) {
+    if (outFailStep) *outFailStep=0u;
     plan.count=0;
     plan.isNoOp=false;
-    if (!list || !commands || listBytes<16) return false;
+    if (!list || !commands || listBytes<16) { if (outFailStep) *outFailStep=0x201u; return false; }
     const auto *rawList=static_cast<const unsigned char *>(list);
     const auto *rawCmd=static_cast<const unsigned char *>(commands);
     // Skip optional 24-byte 0x40000001 prefix segment (e.g. QuartzCore/WindowServer event/label segment).
@@ -995,36 +1013,40 @@ bool planBlitsExVa(const void *list, U64 listBytes, const void *commands,
     if (listBytes>=40 && readWord(rawList+12)==0x40000001u) segOff=24u;
     const auto *header=rawList+segOff;
     const U64 segBytes=listBytes-segOff;
-    if (segBytes<16) return false;
+    if (segBytes<16) { if (outFailStep) *outFailStep=0x202u; return false; }
     const U32 seq=readWord(header), nSub=readWord(header+8), outerFlags=readWord(header+12);
     // Empty 0-subsegment fence/event-only commit (e.g. WindowServer sync/present/event-only CB).
     if (nSub==0u && !readWord(header+4) &&
-        ((seq>=2 && !(seq&1) && (outerFlags==0x80000010u || outerFlags==0x00000010u || outerFlags==0u)) ||
+        ((seq>=2 && (allowAnySeq || !(seq&1)) && (outerFlags==0x80000010u || outerFlags==0x00000010u || outerFlags==0u)) ||
          (segOff==24u && seq==0u && outerFlags==0u))) {
         plan.isNoOp=true;
         return true;
     }
     const U32 totalSegBytes=outerFlags & 0x0FFFFFFFu;
     const U32 outerHi=outerFlags>>28;
-    if (segBytes<40 || seq<2 || (seq&1) || readWord(header+4) || !nSub || nSub>128u ||
-        (outerHi!=8u && outerHi!=0u) || totalSegBytes<40u || totalSegBytes>segBytes) return false;
+    if (segBytes<40 || seq<2 || (!allowAnySeq && (seq&1)) || readWord(header+4) || !nSub || nSub>128u ||
+        (outerHi!=8u && outerHi!=0u) || totalSegBytes<40u || totalSegBytes>segBytes) {
+        if (outFailStep) *outFailStep=0x203u | ((seq&1u)<<4) | ((totalSegBytes>segBytes ? 1u : 0u)<<5);
+        return false;
+    }
     U32 curSubOff=16u;
     for (U32 sub=0u; sub<nSub; ++sub) {
-        if (curSubOff+24u>totalSegBytes) { plan.count=0; plan.isNoOp=false; return false; }
+        if (curSubOff+24u>totalSegBytes) { if (outFailStep) *outFailStep=0x204u; plan.count=0; plan.isNoOp=false; return false; }
         const unsigned char *sHdr=header+curSubOff;
         const U32 subSeq=readWord(sHdr+0), subPad=readWord(sHdr+4);
         const U32 cmdStart=readWord(sHdr+8), cmdEnd=readWord(sHdr+12);
         const U32 totalRes=readWord(sHdr+16), groupCount=readWord(sHdr+20);
-        const bool seqOk=(sub==0u) ? (subSeq==seq+1u) : (subSeq>seq);
+        const bool seqOk=(sub==0u && !allowAnySeq) ? (subSeq==seq+1u) : (subSeq>seq);
         const U32 subBytes=24u+groupCount*88u;
         if (!seqOk || subPad || !groupCount || groupCount>MaxResources ||
             totalRes<groupCount || totalRes>groupCount*6u ||
             curSubOff+subBytes>totalSegBytes ||
             cmdStart>cmdEnd || cmdEnd>commandBytes || (cmdStart%4) || (cmdEnd%4)) {
+            if (outFailStep) *outFailStep=0x100u | (!seqOk ? 1u : 2u);
             plan.count=0; plan.isNoOp=false; return false;
         }
         if (!planBlitsSubSegment(sHdr+24u,groupCount,totalRes,rawCmd+cmdStart,cmdEnd-cmdStart,
-                                 metaOf,driverOf,vaOf,plan,nullptr,sub>0u)) {
+                                 metaOf,driverOf,vaOf,plan,outFailStep,sub>0u)) {
             plan.count=0; plan.isNoOp=false; return false;
         }
         curSubOff+=subBytes;
@@ -1057,9 +1079,11 @@ template<class SizeOf> bool planBlits(const void *list, U64 listBytes, const voi
 struct Work {
     unsigned char list[BlitPlan::MaxList], commands[BlitPlan::MaxCommands];
     BlitPlan plan;
+    U32 lastFailStep=0u;
     template<class Mapping> bool prepare(const Submission &s, const Storage<Mapping> &pool) {
         plan.count=0;
         plan.isNoOp=false;
+        lastFailStep=0u;
         if (s.count!=1 || !s.scheduled || !s.completed || s.scheduled==s.completed || s.commands==s.segments)
             return false;
         const auto *a=pool.list(s.segments), *b=pool.list(s.commands);
@@ -1072,7 +1096,7 @@ struct Work {
                              [&](U32 id){ return pool.metaOf(id); },
                              [&](U32 id, U32 &len){ return pool.driverBytesOf(id,len); },
                              [&](U32 id){ return pool.vaOf(id); },
-                             plan);
+                             plan,&lastFailStep,true);
     }
     template<class Mapping, class Run> bool run(const Storage<Mapping> &pool, Run transfer) const {
         if (plan.isNoOp && !plan.count) return true;

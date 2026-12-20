@@ -109,7 +109,8 @@ inline bool isGen11Eot(const unsigned char *inst) {
 }
 
 template<class Mapping>
-bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan &out, U32 walkerIndex = 0u) {
+bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan &out, U32 walkerIndex = 0u,
+                 U32 subBegin = 0u, U32 subEnd = ~0u) {
     out.valid = false;
     out.kernelBytes = 0;
     out.curbeDwords = 0;
@@ -190,6 +191,10 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
             curSubOff + subBytes > totalSegBytes ||
             cmdStart > cmdEnd || cmdEnd > cmdReg->bytes || (cmdStart % 4) || (cmdEnd % 4))
             return cfail(1u, (sub == 0u) ? ((totalRes << 16) | (groupCount & 0xFFFFu)) : 0x20002u);
+        if (sub < subBegin || sub >= subEnd) {
+            curSubOff += subBytes;
+            continue;
+        }
 
         const U32 cmdLen = cmdEnd - cmdStart;
         const unsigned char *cmd = cmdReg->cpu + cmdStart;
@@ -273,8 +278,9 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                     hasIdd = true;
                 } else if (w == 0x7105000du && off + 60u <= batchEndDw * 4u) {
                     if (hasIdd) {
+                        const U32 iddIdx = readWord(batch + off + 4u) & 0x3Fu;
                         if (walkerCount < 32u) {
-                            walkers[walkerCount] = {curSubOff, batchStartDw, curIddOff, off,
+                            walkers[walkerCount] = {curSubOff, batchStartDw, curIddOff + iddIdx * 32u, off,
                                                     prevWalkerDwInSub, static_cast<unsigned short>(subWalkers), 0u};
                         }
                         prevWalkerDwInSub = off / 4u;
@@ -358,8 +364,8 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                 const U32 eOff = pos + 32u + k * stride;
                 const U32 ref     = readWord(cmd + eOff);
                 const U32 tokOff  = readWord(cmd + eOff + 4u);
-                const U32 btiVal  = readWord(cmd + eOff + 12u) >> 16;
-                if (texTokCount < 32u) texToks[texTokCount++] = {tokBatchDw, ref, tokOff, btiVal};
+                const U32 rawMeta = readWord(cmd + eOff + 12u);
+                if (texTokCount < 32u) texToks[texTokCount++] = {tokBatchDw, ref, tokOff, rawMeta};
             }
         }
         pos += sz;
@@ -411,7 +417,14 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     const U32 iaddr = readWord(batch + walkerOff + 12);
     const U32 w4 = readWord(batch + walkerOff + 16);
     const U32 simdMode = (w4 >> 30) & 3u; // 0=SIMD8, 1=SIMD16, 2=SIMD32
-    const U32 tpg = (w4 & 0x3Fu) + 1u;
+    const U32 wTw = (w4 & 0x3Fu) + 1u;
+    const U32 wTh = ((w4 >> 8) & 0x3Fu) + 1u;
+    const U32 wTd = ((w4 >> 16) & 0x3Fu) + 1u;
+    const U32 iddThreads = iddDw6 & 0x3FFu;
+    const U32 wThreads = wTw * wTh * wTd;
+    // Apple's Gen11 driver writes (N-1)&0x3F in GPGPU_WALKER DW4[5:0] and full N (e.g. 112=0x70 for
+    // CoreImage SIMD8 ci_asgDownH/ci_asgDownV!) in IDD DW6[9:0] NumberOfThreadsInGPGPUThreadGroup.
+    const U32 tpg = (iddThreads > wThreads && iddThreads <= 128u) ? iddThreads : wThreads;
     const U32 gx = readWord(batch + walkerOff + 28);
     const U32 gy = readWord(batch + walkerOff + 40);
     const U32 gz = readWord(batch + walkerOff + 48);
@@ -419,7 +432,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     const U32 rawBottomMask = readWord(batch + walkerOff + 56);
     if (simdMode > 2u || slmSizeEnc > 7u || !gx || gx > 4096u || !gy || gy > 2048u ||
         !gz || gz > 256u || U64(gx) * gy * gz > 4194304ull ||
-        !tpg || tpg > 64u || iaddr + ilen > dynBytes || ilen < 32u)
+        !tpg || tpg > 128u || iaddr + ilen > dynBytes || ilen < 32u)
         return cfail(4u, (slmSizeEnc << 24) | ((tpg & 0xFFu) << 16) | ((gz & 0xFFu) << 8) | simdMode);
     const U32 simdFullMask = (simdMode == 2u) ? 0xFFFFFFFFu : ((simdMode == 1u) ? 0xFFFFu : 0xFFu);
     const U32 rightExecMask = rawRightMask ? (rawRightMask & simdFullMask) : 0u;
@@ -577,7 +590,10 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     // and sampled CGImage 2D input texture BTI 5, or standalone MSL texture(0) at BTI 0/1
     // when useRawIndirect uses A64 stateless pointers for buffers rather than BTI 0/1!).
     const U32 fullCrossRegs = crossThreadRegs ? crossThreadRegs : (curbeReadRegs ? curbeReadRegs : 3u);
+    const bool hasPerThreadPayload = (tpg > 1u && crossThreadRegs > 0u && curbeReadRegs > 0u &&
+                                      ilen > ((fullCrossRegs * 32u + 63u) & ~63u));
     bool useRawIndir = (simdMode > 0u) || (tpg > 1u && gy > 1u) || (gz > 1u) ||
+                       hasPerThreadPayload || (wTh > 1u) || (wTd > 1u) || (tpg > 64u) ||
                        (slmSizeEnc > 0u) || barrierEnable || (rightExecMask != 0u && rightExecMask != simdFullMask) ||
                        (fullCrossRegs > ComputePlan::MaxCurbeDwords / 8u);
     if (texTokCount && surf && (btOff != 0u || btCount != 0u)) {
@@ -623,7 +639,15 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
             const U32 ref = texToks[ti].ref;
             const U32 tid = refID(ref);
             ResourceMeta tm = pool.metaOf(tid);
-            const U32 targetSsOff = texToks[ti].surfOff << 4u;
+            // Real Apple 25G342 0x40004 eOff+12 encodes ssOff >> 5 in low16 (0x00->0x00, 0x02->0x40, 0x06->0xC0,
+            // 0x08->0x100, 0x1e->0x3C0, 0x20->0x400), while legacy synthetic tests place ssOff >> 4 or direct BTI in high16.
+            const U32 rawLo = texToks[ti].surfOff & 0xFFFFu;
+            const U32 rawHi = texToks[ti].surfOff >> 16u;
+            const U32 appleSsOff = ((rawLo & 1u) == 0u) ? (rawLo << 5u) : ~0u;
+            const U32 legacySsOff = rawHi << 4u;
+            const U32 targetSsOff = (rawLo != 0u && appleSsOff != ~0u && appleSsOff + 64u <= surfBytes)
+                ? appleSsOff
+                : ((rawLo == 0u && rawHi != 0u) ? legacySsOff : appleSsOff);
             const U32 maxBti = (btCount && btCount < 8u) ? btCount : 8u;
             U32 baseOff = texToks[ti].baseOff;
             U32 diagD0 = 0u, diagW = tm.width, diagH = tm.height;
@@ -678,7 +702,8 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                 return false;
             };
             if (canDecodeFromSsh && (tm.transferable || isHeapBacking)) {
-                bool decoded = tryDecodeBufTexAt(targetSsOff);
+                bool decoded = (appleSsOff != ~0u && tryDecodeBufTexAt(appleSsOff)) ||
+                               (legacySsOff != appleSsOff && tryDecodeBufTexAt(legacySsOff));
                 if (!decoded) {
                     for (U32 cand = 0u; cand < maxBti; ++cand) {
                         if ((usedBtiMask & (1u << cand)) || btOff + cand * 4u + 4u > surfBytes) continue;
@@ -719,46 +744,50 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
             // or a non-zero base like 0x40/0x800 on reused command queues) and places texture(0)
             // at BTI[K] — the LAST slot of the contiguous run of entries equal to targetSsOff.
             // Scan the first contiguous run matching targetSsOff and pick the highest unused BTI!
-            if ((targetSsOff & 63u) == 0u && targetSsOff + 64u <= surfBytes) {
-                const U32 dw0 = readWord(surf + targetSsOff + 0u);
+            auto tryStep1Ss = [&](U32 candSsOff) -> bool {
+                if (candSsOff == ~0u || (candSsOff & 63u) != 0u || candSsOff + 64u > surfBytes) return false;
+                const U32 dw0 = readWord(surf + candSsOff + 0u);
                 const U32 st = dw0 >> 29;
                 const U32 ssFmt = (dw0 >> 18) & 0x1FFu;
-                if ((st == 1u || st == 0u) && isComputeTexFormatSupported(ssFmt, tm.bpp)) {
-                    const U32 scanLim = (targetSsOff == 0u) ? maxBti : (btCount ? maxBti : 8u);
-                    bool foundRun = false;
-                    U32 runStart = 0u, runEnd = 0u;
-                    for (U32 c = 0u; c < scanLim; ++c) {
-                        if (btOff + c * 4u + 4u > surfBytes) break;
-                        const U32 ssOff = readWord(surf + btOff + c * 4u);
-                        if (ssOff == targetSsOff) {
-                            if (!foundRun) { runStart = c; foundRun = true; }
-                            runEnd = c;
-                        } else if (foundRun) {
-                            break;
-                        }
-                    }
-                    if (foundRun) {
-                        for (U32 step = 0u; step <= (runEnd - runStart); ++step) {
-                            const U32 cand = runEnd - step;
-                            if (usedBtiMask & (1u << cand)) continue;
-                            bti = cand;
-                            effFmt = ssFmt;
-                            btiOk = true;
-                            break;
-                        }
+                if ((st != 1u && st != 0u) || !isComputeTexFormatSupported(ssFmt, tm.bpp)) return false;
+                const U32 scanLim = (candSsOff == 0u) ? maxBti : (btCount ? maxBti : 8u);
+                bool foundRun = false;
+                U32 runStart = 0u, runEnd = 0u;
+                for (U32 c = 0u; c < scanLim; ++c) {
+                    if (btOff + c * 4u + 4u > surfBytes) break;
+                    const U32 ssOff = readWord(surf + btOff + c * 4u);
+                    if (ssOff == candSsOff) {
+                        if (!foundRun) { runStart = c; foundRun = true; }
+                        runEnd = c;
+                    } else if (foundRun) {
+                        break;
                     }
                 }
+                if (!foundRun) return false;
+                for (U32 step = 0u; step <= (runEnd - runStart); ++step) {
+                    const U32 cand = runEnd - step;
+                    if (usedBtiMask & (1u << cand)) continue;
+                    bti = cand;
+                    effFmt = ssFmt;
+                    return true;
+                }
+                return false;
+            };
+            if (tryStep1Ss(targetSsOff) ||
+                (appleSsOff != targetSsOff && tryStep1Ss(appleSsOff)) ||
+                (legacySsOff != targetSsOff && legacySsOff != appleSsOff && tryStep1Ss(legacySsOff))) {
+                btiOk = true;
             }
             // Step 2: Direct BTI hint (CoreImage BTI 4/5 & synthetic tests).
-            if (!btiOk && texToks[ti].surfOff >= 2u && texToks[ti].surfOff < maxBti &&
-                !(usedBtiMask & (1u << texToks[ti].surfOff)) &&
-                btOff + texToks[ti].surfOff * 4u + 4u <= surfBytes) {
-                const U32 ssOff = readWord(surf + btOff + texToks[ti].surfOff * 4u);
+            if (!btiOk && rawHi >= 2u && rawHi < maxBti &&
+                !(usedBtiMask & (1u << rawHi)) &&
+                btOff + rawHi * 4u + 4u <= surfBytes) {
+                const U32 ssOff = readWord(surf + btOff + rawHi * 4u);
                 if ((ssOff & 63u) == 0u && ssOff + 64u <= surfBytes) {
                     const U32 dw0 = readWord(surf + ssOff + 0u);
                     const U32 ssFmt = (dw0 >> 18) & 0x1FFu;
                     if (((dw0 >> 29) == 1u || (dw0 >> 29) == 0u) && isComputeTexFormatSupported(ssFmt, tm.bpp)) effFmt = ssFmt;
-                    bti = texToks[ti].surfOff;
+                    bti = rawHi;
                     btiOk = true;
                 }
             }

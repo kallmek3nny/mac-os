@@ -22,6 +22,7 @@ static const IGU32 IG_GTRT_BLEND_OFFSET = 192u;
 static const IGU32 IG_GTRT_COLOR_CALC_OFFSET = 256u;
 static const IGU32 IG_GTRT_CPS_OFFSET = 320u;
 static const IGU32 IG_GTRT_UC_MOCS = 3u << 1;
+static const IGU32 IG_GTRT_WB_MOCS = 2u << 1; /* Tiger Lake MOCS[2]: L3 WB + Coherent LLC WB */
 
 enum IgGtRcsTriangleMode {
     IG_GTRT_SETUP_ONLY,

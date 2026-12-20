@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -737,11 +738,21 @@ void testService(IntelGtNativeTest &test) {
             U64 hLo=0, hHi=0;
             hashTranslateJob(j,hLo,hHi);
             auto &e=test.shaderCache->entries[test.shaderCache->nextVictim++ % ShaderCache::Slots];
+            if (test.shaderCache->poolCursor+16u>ShaderCache::PoolBytes) test.shaderCache->poolCursor=0u;
             e.valid=true; e.hashLo=hLo; e.hashHi=hHi; e.stage=j.stage;
             e.gen11Bytes=j.gen11Bytes; e.gen12Bytes=16u; e.replyFlags=rFlags;
-            std::memset(e.gen12,0x11,16u);
+            e.poolOff=test.shaderCache->poolCursor;
+            std::memset(test.shaderCache->pool+e.poolOff,0x11,16u);
+            test.shaderCache->poolCursor+=16u;
         };
-        IgGtTranslateJob vsJ={}, psJ={};
+        auto tmpJobA=std::make_unique<IgGtTranslateJob>();
+        auto tmpJobB=std::make_unique<IgGtTranslateJob>();
+        auto tmpJobC=std::make_unique<IgGtTranslateJob>();
+        auto resetJob=[](std::unique_ptr<IgGtTranslateJob> &p) -> IgGtTranslateJob & {
+            std::memset(p.get(),0,sizeof(IgGtTranslateJob));
+            return *p;
+        };
+        auto &vsJ=resetJob(tmpJobA), &psJ=resetJob(tmpJobB);
         vsJ.stage=IGGT_TRANS_STAGE_VS; vsJ.gen11Bytes=16u; vsJ.constGrfs=6u; vsJ.sbeAttrs=6u; vsJ.reserved[0]=2u;
         std::memcpy(vsJ.gen11,dr.vs,16u);
         psJ.stage=IGGT_TRANS_STAGE_PS; psJ.gen11Bytes=16u; psJ.constGrfs=11u; psJ.sbeAttrs=6u;
@@ -815,7 +826,7 @@ void testService(IntelGtNativeTest &test) {
             cp.bindingCount=1u;
             cp.bindings[0]={a64Id,0u,256u,true,false};
             cp.texIn={tySurfId,64u,32u,256u,4u,GenFmtBGRA8Unorm,1u,true,false}; // texOut==0, texIn==TileY IOSurface!
-            IgGtTranslateJob csJ={};
+            auto &csJ=resetJob(tmpJobA);
             csJ.stage=IGGT_TRANS_STAGE_COMPUTE; csJ.gen11Bytes=16u; csJ.curbeDwords=8u;
             csJ.threadsPerGroup=1u; csJ.groupCountY=2u; csJ.simd16=1u; csJ.reserved[1]=1u;
             std::memcpy(csJ.gen11,cp.kernel,16u);
@@ -881,7 +892,7 @@ void testService(IntelGtNativeTest &test) {
             mdr.hwElems[1]={0x085u,0u,1u};
             mdr.sbeAttrs=2u; mdr.vsConstGrfs=2u; mdr.psConstGrfs=0u;
             mdr.vsBytes=16u; mdr.psBytes=16u; mdr.vs[0]=0xDE; mdr.ps[0]=0xAD;
-            IgGtTranslateJob mVsJ={}, mPsJ={};
+            auto &mVsJ=resetJob(tmpJobA), &mPsJ=resetJob(tmpJobB);
             mVsJ.stage=IGGT_TRANS_STAGE_VS; mVsJ.gen11Bytes=16u; mVsJ.constGrfs=2u; mVsJ.sbeAttrs=2u;
             mVsJ.vsBufBaseVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+0x100000u;
             mVsJ.reserved[0]=1u; mVsJ.reserved[1]=2u; mVsJ.reserved[2]=0x23u;
@@ -924,7 +935,7 @@ void testService(IntelGtNativeTest &test) {
                 idr.sbeAttrs=2u; idr.vsConstGrfs=2u; idr.psConstGrfs=0u;
                 idr.psSimd16=true; idr.psKillsPixel=true;
                 idr.vsBytes=16u; idr.psBytes=16u; idr.vs[0]=0xDE; idr.ps[0]=0xAD;
-                IgGtTranslateJob mPs16J=mPsJ;
+                auto &mPs16J=resetJob(tmpJobC); mPs16J=mPsJ;
                 mPs16J.reserved[0]=4u; // psSimd16!
                 seedCache(mPs16J,0u);
                 // Pre-fill code heap with 0xFF to verify executeRender zeroes 128B EU prefetch tail!
@@ -953,7 +964,7 @@ void testService(IntelGtNativeTest &test) {
                 idr.sgvsInstEn=true;     idr.sgvsInstElem=2u;     idr.sgvsInstComp=1u;
                 idr.sgvsBaseInstEn=true; idr.sgvsBaseInstElem=2u; idr.sgvsBaseInstComp=2u;
                 // Note: comp3 left to synthetic compCtrl=3 (STORE_1_FP -> 0x3f800000)!
-                IgGtTranslateJob sgVsJ={};
+                auto &sgVsJ=resetJob(tmpJobA);
                 sgVsJ.stage=IGGT_TRANS_STAGE_VS; sgVsJ.gen11Bytes=16u; sgVsJ.constGrfs=2u; sgVsJ.sbeAttrs=2u;
                 sgVsJ.vsBufBaseVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+0x100000u;
                 sgVsJ.reserved[0]=1u; sgVsJ.reserved[1]=3u; sgVsJ.reserved[2]=0x423u;
@@ -980,7 +991,7 @@ void testService(IntelGtNativeTest &test) {
             hcp.simdWidth=16u; hcp.simd16=true;
             hcp.samplerAddrMode=0u; // WRAP
             hcp.texOut={hdCompTexId,1920u,1080u,7680u,4u,GenFmtBGRA8Unorm,4u,false,true};
-            IgGtTranslateJob hdCsJ={};
+            auto &hdCsJ=resetJob(tmpJobA);
             hdCsJ.stage=IGGT_TRANS_STAGE_COMPUTE; hdCsJ.gen11Bytes=16u; hdCsJ.curbeDwords=8u;
             hdCsJ.threadsPerGroup=1u; hdCsJ.groupCountY=1080u; hdCsJ.simd16=1u; hdCsJ.reserved[1]=1u;
             std::memcpy(hdCsJ.gen11,hcp.kernel,16u);
@@ -1012,7 +1023,7 @@ void testService(IntelGtNativeTest &test) {
                     dd.sbeAttrs=2u; dd.vsConstGrfs=2u; dd.psConstGrfs=0u;
                     dd.vsBytes=16u; dd.psBytes=16u; dd.vs[0]=0x71; dd.ps[0]=0x72;
                 }
-                IgGtTranslateJob dVsJ={}, dPsJ={};
+                auto &dVsJ=resetJob(tmpJobA), &dPsJ=resetJob(tmpJobB);
                 dVsJ.stage=IGGT_TRANS_STAGE_VS; dVsJ.gen11Bytes=16u; dVsJ.constGrfs=2u; dVsJ.sbeAttrs=2u;
                 dVsJ.vsBufBaseVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+0x100000u; dVsJ.vsBufBti=1u;
                 std::memcpy(dVsJ.gen11,drp->draws[0].vs,16u);
@@ -1060,7 +1071,7 @@ void testService(IntelGtNativeTest &test) {
                     drp->draws[k].psBufOffset[0]=k*256u;
                     drp->draws[k].psBufBytes[0]=65536u-k*256u;
                     drp->draws[k].psBufBti[0]=2u;
-                    IgGtTranslateJob sj=dPsJ;
+                    auto &sj=resetJob(tmpJobC); sj=dPsJ;
                     sj.curbe[0]=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+0x100100u+k*256u;
                     seedCache(sj,0u);
                 }
@@ -1137,7 +1148,7 @@ void testService(IntelGtNativeTest &test) {
                 s8p.groupCountX=4u; s8p.groupCountY=4u; s8p.threadsPerGroup=4u;
                 s8p.simdWidth=8u; s8p.bindingCount=1u;
                 s8p.bindings[0]={a64Id,0u,256u,true,false};
-                IgGtTranslateJob s8J={};
+                auto &s8J=resetJob(tmpJobA);
                 s8J.stage=IGGT_TRANS_STAGE_COMPUTE; s8J.gen11Bytes=16u; s8J.curbeDwords=8u;
                 s8J.threadsPerGroup=4u; s8J.groupCountY=4u; s8J.simd16=0u; s8J.reserved[1]=1u;
                 std::memcpy(s8J.gen11,s8p.kernel,16u);
@@ -1176,7 +1187,7 @@ void testService(IntelGtNativeTest &test) {
                 rp52.useRawIndirect=true; rp52.indirectBytes=64u;
                 rp52.groupCountX=4u; rp52.groupCountY=4u; rp52.threadsPerGroup=1u; rp52.simdWidth=8u;
                 rp52.texOut={tex0Id,32u,32u,128u,4u,GenFmtBGRA8Unorm,0u,false,true};
-                IgGtTranslateJob j52={};
+                auto &j52=resetJob(tmpJobA);
                 j52.stage=IGGT_TRANS_STAGE_COMPUTE; j52.gen11Bytes=16u; j52.curbeDwords=8u;
                 j52.threadsPerGroup=1u; j52.groupCountY=4u; j52.simd16=0u; j52.reserved[1]=1u;
                 std::memcpy(j52.gen11,rp52.kernel,16u);
@@ -1238,7 +1249,7 @@ void testService(IntelGtNativeTest &test) {
                 d53.psTexID=f32RtId; d53.psTexWidth=32; d53.psTexHeight=32; d53.psTexPitch=512;
                 d53.psTexBpp=16; d53.psTexGenFormat=GenFmtRGBA32Float; d53.psTexBti=1u;
                 d53.vsBytes=16u; d53.psBytes=16u; d53.vs[0]=0x53; d53.ps[0]=0x54;
-                IgGtTranslateJob v53J={}, p53J={};
+                auto &v53J=resetJob(tmpJobA), &p53J=resetJob(tmpJobB);
                 v53J.stage=IGGT_TRANS_STAGE_VS; v53J.gen11Bytes=16u; v53J.constGrfs=2u; v53J.sbeAttrs=1u;
                 std::memcpy(v53J.gen11,d53.vs,16u);
                 p53J.stage=IGGT_TRANS_STAGE_PS; p53J.gen11Bytes=16u; p53J.sbeAttrs=1u;
@@ -1286,7 +1297,7 @@ void testService(IntelGtNativeTest &test) {
                     cd.vsBufID=a64Id; cd.vsBufOffset=0u; cd.vsBufBytes=4096u; cd.vsBufBti=1u;
                     cd.vsBytes=16u; cd.psBytes=16u; cd.vs[0]=0x58; cd.ps[0]=0x59;
                 }
-                IgGtTranslateJob v58J={}, p58J={};
+                auto &v58J=resetJob(tmpJobA), &p58J=resetJob(tmpJobB);
                 v58J.stage=IGGT_TRANS_STAGE_VS; v58J.gen11Bytes=16u; v58J.constGrfs=2u; v58J.sbeAttrs=1u;
                 v58J.vsBufBaseVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+0x100000u; v58J.vsBufBti=1u;
                 v58J.gen11[0]=0x58;
@@ -1434,7 +1445,7 @@ void testService(IntelGtNativeTest &test) {
                     d65.sbeAttrs=1u; d65.vsConstGrfs=0u; d65.psConstGrfs=0u; // vsConstGrfs=0 forces useA64=true!
                     d65.isIndexed=true; d65.ibID=heapTexBuf; d65.ibOffset=0x200u; d65.ibBytes=sizeof(hIdx); d65.ibFormat=1u;
                     d65.vsBytes=16u; d65.psBytes=16u; d65.vs[0]=0x65; d65.ps[0]=0x66;
-                    IgGtTranslateJob v65J={}, p65J={};
+                    auto &v65J=resetJob(tmpJobA), &p65J=resetJob(tmpJobB);
                     v65J.stage=IGGT_TRANS_STAGE_VS; v65J.gen11Bytes=16u; v65J.constGrfs=0u; v65J.sbeAttrs=1u;
                     v65J.vsBufBaseVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+0x100000u;
                     v65J.reserved[0]=1u; v65J.reserved[1]=1u; v65J.reserved[2]=4u;
@@ -1462,7 +1473,7 @@ void testService(IntelGtNativeTest &test) {
                     cp65.bindingCount=1u;
                     cp65.bindings[0]={heapTexBuf,0u,256u,true,false,4096u,true};
                     cp65.arenaUsed=256u;
-                    IgGtTranslateJob c65J={};
+                    auto &c65J=resetJob(tmpJobA);
                     c65J.stage=IGGT_TRANS_STAGE_COMPUTE; c65J.gen11Bytes=16u; c65J.gen11[0]=0x67;
                     c65J.threadsPerGroup=1u; c65J.groupCountY=1u;
                     seedCache(c65J,0u);
@@ -1543,7 +1554,7 @@ void testService(IntelGtNativeTest &test) {
                     cp69.bindingCount=1u;
                     cp69.bindings[0]={vb0Id,0u,64u,true,false,0u,false};
                     cp69.arenaUsed=64u;
-                    IgGtTranslateJob c69J={};
+                    auto &c69J=resetJob(tmpJobA);
                     c69J.stage=IGGT_TRANS_STAGE_COMPUTE; c69J.gen11Bytes=16u; c69J.gen11[0]=0x69;
                     c69J.threadsPerGroup=4u; c69J.groupCountY=2u; c69J.simd16=1u; c69J.reserved[1]=1u;
                     seedCache(c69J,0u);
@@ -1624,7 +1635,7 @@ void testService(IntelGtNativeTest &test) {
                     d74.sgvsInstEn=true; d74.sgvsInstElem=5u; d74.sgvsInstComp=1u;
                     d74.sbeAttrs=1u; d74.vsConstGrfs=2u; d74.psConstGrfs=0u;
                     d74.vsBytes=16u; d74.psBytes=16u; d74.vs[0]=0x74; d74.ps[0]=0x59;
-                    IgGtTranslateJob v74J={};
+                    auto &v74J=resetJob(tmpJobA);
                     v74J.stage=IGGT_TRANS_STAGE_VS; v74J.gen11Bytes=16u; v74J.constGrfs=2u; v74J.sbeAttrs=1u;
                     v74J.vsBufBaseVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+0x100000u;
                     v74J.reserved[0]=1u; v74J.reserved[1]=6u; v74J.reserved[2]=0x244233u;
@@ -1667,6 +1678,43 @@ void testService(IntelGtNativeTest &test) {
     // Restore original entries/words before delete-resource checks.
     entries[0]=2; entries[4]=3; entries[7]=228;
     std::memcpy(reinterpret_cast<void *>(list.address),entries,sizeof(entries));
+    // Wave 112: Sentinel VA binary patching in ShaderCache — two PS jobs differing only in dynamic psBuf0Va
+    // share one cache entry (0 extra misses!) and patch uncompressed Gen12 mov imm32 while skipping compacted 8B ops.
+    {
+        auto *pJobA=new IgGtTranslateJob{};
+        pJobA->stage=IGGT_TRANS_STAGE_PS; pJobA->gen11Bytes=16u; pJobA->curbeDwords=8u;
+        pJobA->curbe[0]=0x03501200u; pJobA->curbe[1]=0x03502400u; pJobA->curbe[4]=0x10u; pJobA->curbe[5]=0x11u;
+        pJobA->gen11[0]=0xAAu; pJobA->gen11[1]=0xBBu;
+        auto *pJobB=new IgGtTranslateJob{*pJobA};
+        pJobB->curbe[0]=0x03509900u; pJobB->curbe[1]=0x0350AA00u;
+        U64 hLoA=0, hHiA=0, hLoB=0, hHiB=0;
+        hashTranslateJob(*pJobA,hLoA,hHiA);
+        hashTranslateJob(*pJobB,hLoB,hHiB);
+        assert(hLoA==hLoB && hHiA==hHiB); // VA-normalized hash matches!
+        // Seed ShaderCache with 40B Gen12 binary: 8B compacted + 16B mov sentinel0 + 16B mov sentinel1
+        unsigned char g12[48]={};
+        auto put32=[&](U32 off, U32 val) { std::memcpy(g12+off,&val,4u); };
+        put32(0u,(1u<<29)|0x61u); put32(4u,0x12345678u); // compacted 8B (must be skipped!)
+        put32(8u,0x80000061u); put32(20u,IGGT_PATCH_PS_BASE+0u);
+        put32(24u,0x80000061u); put32(36u,IGGT_PATCH_PS_BASE+1u);
+        U32 slotIdx=test.shaderCache->nextVictim++ % ShaderCache::Slots;
+        if (test.shaderCache->poolCursor+48u>ShaderCache::PoolBytes) test.shaderCache->poolCursor=0u;
+        auto &se=test.shaderCache->entries[slotIdx];
+        se.valid=true; se.hashLo=hLoA; se.hashHi=hHiA; se.lastUsed=++test.shaderCache->lruClock;
+        se.stage=IGGT_TRANS_STAGE_PS; se.gen11Bytes=16u; se.gen12Bytes=48u; se.replyFlags=0u;
+        se.poolOff=test.shaderCache->poolCursor;
+        std::memcpy(test.shaderCache->pool+se.poolOff,g12,48u);
+        test.shaderCache->poolCursor+=48u;
+        unsigned char outA[48]={}, outB[48]={};
+        U32 outLenA=0, outLenB=0;
+        const U32 missesBefore=test.cacheMisses;
+        assert(test.translateShader(*pJobA,outA,outLenA) && outLenA==48u);
+        assert(test.translateShader(*pJobB,outB,outLenB) && outLenB==48u);
+        assert(test.cacheMisses==missesBefore); // BOTH hit ShaderCache!
+        assert(readWord(outA+20u)==0x03501200u && readWord(outA+36u)==0x03502400u);
+        assert(readWord(outB+20u)==0x03509900u && readWord(outB+36u)==0x0350AA00u);
+        delete pJobA; delete pJobB;
+    }
     U64 id=1;
     assert(!method(shared,1,nullptr,0,nullptr,0,&id) && method(shared,1,nullptr,0,nullptr,0,&id));
     assert(submit()==kIOReturnUnsupported);

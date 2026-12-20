@@ -36,8 +36,10 @@
 #define IGGT_FULL_CODE_OFFSET            0x1600000u /* 1.0 MiB: built-in (0..64K) + custom GEN12 shaders */
 #define IGGT_FULL_CODE_BYTES             0x0100000u
 #define IGGT_FULL_CUSTOM_CODE_MIN        0x0010000u /* First 64 KiB reserved for kernel built-ins */
-#define IGGT_FULL_BATCH_OFFSET           0x1700000u /* 512 KiB: RCS0 command batch */
-#define IGGT_FULL_BATCH_BYTES            0x0080000u
+#define IGGT_FULL_BATCH_OFFSET           0x1700000u /* 128 KiB: RCS0 command batch (32768 dwords) */
+#define IGGT_FULL_BATCH_BYTES            0x0020000u
+#define IGGT_FULL_SCRATCH_OFFSET         0x1720000u /* 384 KiB: per-thread PS scratch space (BTI 0xFF A32) */
+#define IGGT_FULL_SCRATCH_BYTES          0x0060000u
 #define IGGT_FULL_DYN_OFFSET             0x1780000u /* 256 KiB: dynamic state heap */
 #define IGGT_FULL_DYN_BYTES              0x0040000u
 #define IGGT_FULL_UNI_OFFSET             0x17C0000u /* 128 KiB: VS/PS/CS uniform buffers */
@@ -45,13 +47,14 @@
 #define IGGT_FULL_SURF_OFFSET            0x17E0000u /* 128 KiB: RENDER_SURFACE_STATE & binding tables */
 #define IGGT_FULL_SURF_BYTES             0x0020000u
 
-#define IGGT_FULL_MAX_WIDTH              1920u
+#define IGGT_FULL_MAX_WIDTH              2048u
 #define IGGT_FULL_MAX_HEIGHT             1088u
-#define IGGT_FULL_PITCH_BYTES            7680u /* 1920 * 4 = 60 TileY tiles wide */
+#define IGGT_FULL_MAX_TALL_HEIGHT        1152u /* Color-only RT0 max height when !DEPTH && !RT1 && !STENCIL */
+#define IGGT_FULL_PITCH_BYTES            7680u /* Legacy 1920*4 pitch; >7680 row widths use 128B-aligned rtPitch */
 #define IGGT_FULL_MAX_TEX_DIM            1024u
-#define IGGT_FULL_MAX_VERTICES           65528u /* Verts 65528..65535 reserved for clear + present quads */
+#define IGGT_FULL_MAX_VERTICES           65528u /* Verts 65528..65535 reserved for clear + present/RT1-clear quads */
 #define IGGT_FULL_MAX_DRAWS              64u
-#define IGGT_FULL_MAX_SHADER_BYTES       65536u
+#define IGGT_FULL_MAX_SHADER_BYTES       655360u
 #define IGGT_FULL_PASS_LIMIT             60000u
 
 /* Render pass flags (extends IGGT_RENDER_FLAG_* / IGGT_HIGHRES_FLAG_*) */
@@ -61,6 +64,11 @@
 #define IGGT_FULL_FLAG_GPU_CLEAR         0x00000800u /* Clear color+depth on GPU via Sub-pass 0 quad */
 #define IGGT_FULL_FLAG_TEX_EXTENDED      0x00001000u /* Reuse unused DEPTH+TEX (12 MiB @ 0x0800000) for up to 1920x1080 sampled textures (!DEPTH_ENABLE) */
 #define IGGT_FULL_FLAG_CLEAR_F32         0x00002000u /* Use exact IEEE-754 binary32 RGBA clearColorRgbaBits[4] for Sub-pass 0 GPU clear */
+#define IGGT_FULL_FLAG_RT1_ENABLE        0x00004000u /* Bind secondary render target RT1 at BTI 2 (in DEPTH region, !DEPTH_ENABLE) */
+#define IGGT_FULL_FLAG_RT1_CLEAR         0x00008000u /* Clear RT1 via Sub-pass 0 GPU quad using clearRt1RgbaBits[4] */
+#define IGGT_FULL_FLAG_STENCIL_ENABLE    0x00010000u /* Bind 3DSTATE_STENCIL_BUFFER (S8) at stencilOffset */
+#define IGGT_FULL_FLAG_STENCIL_CLEAR     0x00020000u /* Clear stencil buffer bytes to (clearStencil & 0xFF) before GPU runs */
+#define IGGT_FULL_FLAG_READBACK_RT1      0x00040000u /* CLFLUSH RT1 buffer after GPU finishes */
 #define IGGT_FULL_TEX_EXT_OFFSET         IGGT_FULL_DEPTH_OFFSET
 #define IGGT_FULL_TEX_EXT_BYTES          (IGGT_FULL_DEPTH_BYTES + IGGT_FULL_TEX_BYTES)
 
@@ -110,6 +118,9 @@
 #define IGGT_SAMPLER_ADDR_V_MASK         0x00000070u
 #define IGGT_SAMPLER_FLAG_OVERRIDE       0x00000100u /* On extraTex[et]: emit SAMPLER_STATE[1+et] even when extraTex[et].enabled==0 */
 #define IGGT_SAMPLER_FLAG_1D_ARRAY       0x00000200u /* Bind texture as SURFTYPE_1D SurfaceArray=1 (Depth=texHeight-1, QPitch=(pitch/bpp)>>2) */
+#define IGGT_SAMPLER_FLAG_SCS_SET        0x00010000u /* Use bits [31:20] as 12-bit RENDER_SURFACE_STATE DW7 SCS (R:27:25 G:24:22 B:21:19 A:18:16) */
+#define IGGT_SAMPLER_SCS_SHIFT           20u
+#define IGGT_SAMPLER_SCS_MASK            0xFFF00000u
 
 /* Extended Gen12 3D_Color_Buffer_Blend_Factor values (constant blend color, alpha-saturate, dual-source) */
 #define IGGT_BLEND_SRC_ALPHA_SATURATE    6u
@@ -183,6 +194,11 @@ struct IgGtFullExtraTex {
     unsigned int samplerFlags; /* IGGT_SAMPLER_FLAG_* */
 };
 
+struct IgGtFullBufBind {
+    unsigned int gpuVa; /* 0 = unbound; else Arena DATA VA inside [IGGT_FULL_ARENA_BASE_VA+DATA..+DATA_BYTES) */
+    unsigned int bytes; /* 4..IGGT_FULL_DATA_BYTES */
+};
+
 struct IgGtFullDrawCmd {
     unsigned int vertexStart;
     unsigned int vertexCount;
@@ -243,7 +259,7 @@ struct IgGtFullDrawCmd {
     unsigned int sbeAttrs;            /* 0 defaults to 4, else 1..16 SBE interpolated attributes */
     unsigned int vsConstGrfs;         /* 0 uses legacy flag length (2/4), else 1..8 VS push constant GRFs */
     unsigned int psConstGrfs;         /* 0 uses legacy flag length (2/4), else 1..16 PS push constant GRFs */
-    struct IgGtFullExtraTex extraTex[3]; /* Optional extra sampled textures bound at BTI 3, 4, 5 + samplers 1..3 */
+    struct IgGtFullExtraTex extraTex[5]; /* Optional extra sampled textures bound at BTI 3, 4, 5, 6, 7 (samplers 1..3 for [0..2]) */
     /* Optional SBE interpolation & PS extra depth/UAV controls (Wave 70, 0-defaulted): */
     unsigned int sbePointSpriteMask;  /* 3DSTATE_SBE DW2 PointSpriteTextureCoordinateEnable ([[point_coord]]) */
     unsigned int sbeConstInterpMask;  /* 3DSTATE_SBE DW3 ConstantInterpolationEnable ([[flat]]) */
@@ -253,11 +269,32 @@ struct IgGtFullDrawCmd {
     unsigned int vpScaleYBits;
     unsigned int vpTransXBits;
     unsigned int vpTransYBits;
+    /* Optional MRT1 (RT1 at BTI 2) blend state + 3DSTATE_WM_DEPTH_STENCIL stencil controls (Wave 100, 0-defaulted): */
+    unsigned int rt1BlendEnable;
+    unsigned int rt1SrcColorFactor;
+    unsigned int rt1DstColorFactor;
+    unsigned int rt1ColorBlendOp;
+    unsigned int rt1SrcAlphaFactor;
+    unsigned int rt1DstAlphaFactor;
+    unsigned int rt1AlphaBlendOp;
+    unsigned int rt1ColorWriteDisableMask;
+    unsigned int stencilDw1;          /* 3DSTATE_WM_DEPTH_STENCIL DW1 stencil bits [31:2] (depth bits masked off) */
+    unsigned int stencilDw2;          /* 3DSTATE_WM_DEPTH_STENCIL DW2 front/back test & write masks */
+    unsigned int stencilDw3;          /* 3DSTATE_WM_DEPTH_STENCIL DW3 front/back reference values */
+    /* Wave 117: native hardware BTI 8..15 PS buffer states, up to 16 raw PS samplers, and PS scratch space (0-defaulted): */
+    struct IgGtFullBufBind psBufs[8]; /* Optional PS buffer SURFTYPE_BUFFER bindings at Stage 4 BTI 8..15 */
+    unsigned int psSamplerRaw[16][4]; /* Optional raw 16B Gen12 SAMPLER_STATE[0..15] when psSamplerRawCount > 0 */
+    unsigned int psSamplerRawCount;   /* 0 = legacy 4-sampler path, else 1..16 raw samplers at IG_GTFM_SAMPLER16_BASE */
+    unsigned int psScratchExp;        /* 0 = disabled, else (exp+1) in [1..4] (1=1KB, 2=2KB, 3=4KB, 4=8KB/thread) */
+    /* Wave 118: optional identity Apple BTI indices [1..38] inside 40-entry BTI table (0 = legacy slot) */
+    unsigned int texBti;
+    unsigned int extraTexBti[5];
+    unsigned int psBufBti[8];
 };
 
 struct IgGtFullRenderRequest {
-    unsigned int width;          /* 1..1920 */
-    unsigned int height;         /* 1..1080 */
+    unsigned int width;          /* 1..2048 */
+    unsigned int height;         /* 1..1152 */
     unsigned int colorFormat;    /* 0 or IGGT_SURF_FMT_* (0 defaults to BGRA8_UNORM) */
     unsigned int loadAction;     /* IGGT_LOAD_ACTION_CLEAR or LOAD */
     unsigned int clearColor;           /* Linear BGRA8 fallback */
@@ -275,6 +312,13 @@ struct IgGtFullRenderRequest {
     unsigned int flushCodeBytes; /* Bytes inside CODE arena to CLFLUSH */
     unsigned int drawCount;      /* 1..64 */
     struct IgGtFullDrawCmd draws[IGGT_FULL_MAX_DRAWS];
+    /* Optional MRT1 + Stencil + dynamic TEX sub-pool layout inside DEPTH+TEX (Wave 100, 0-defaulted): */
+    unsigned int rt1Format;            /* IGGT_SURF_FMT_* when IGGT_FULL_FLAG_RT1_ENABLE (0 defaults to RG16_FLOAT) */
+    unsigned int clearRt1RgbaBits[4];  /* Exact linear binary32 {r,g,b,a} when IGGT_FULL_FLAG_RT1_CLEAR */
+    unsigned int stencilOffset;        /* 4 KiB-aligned arena offset for S8 stencil when IGGT_FULL_FLAG_STENCIL_ENABLE */
+    unsigned int clearStencil;         /* 0..255 byte value when IGGT_FULL_FLAG_STENCIL_CLEAR */
+    unsigned int texBaseOffset;        /* Optional 4 KiB-aligned TEX pool base offset inside [DEPTH..DATA) (0 = legacy) */
+    unsigned int texPoolBytesOverride; /* Optional TEX pool byte capacity when texBaseOffset != 0 */
 };
 
 struct IgGtFullRenderResponse {
@@ -301,7 +345,7 @@ struct IgGtFullComputeRequest {
     unsigned int outBufBytes;    /* 4..2097152, multiple of 4 */
     unsigned int groupCountX;    /* 1..4096 */
     unsigned int groupCountY;    /* 1..2048 */
-    unsigned int threadsPerGroup;/* 1..64 (1 thread = 8, 16, or 32 SIMD lanes) */
+    unsigned int threadsPerGroup;/* 1..128 (1 thread = 8, 16, or 32 SIMD lanes) */
     unsigned int flags;          /* IGGT_RENDER_FLAG_RELEASE_AFTER | IGGT_FULL_FLAG_FLUSH_CODE | IGGT_FULL_COMPUTE_* */
     unsigned int paramsBits[16]; /* 64 bytes of compute uniforms pushed via CURBE into r1..r2 */
     /* Optional 2D texture bindings for CoreImage / Metal compute kernels (when IGGT_FULL_COMPUTE_BIND_TEX set): */

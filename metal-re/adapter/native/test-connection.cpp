@@ -820,6 +820,22 @@ static void testGen11Translate() {
         assert(out.find("send.smpl (8|M0) r50 r48 r49 0x40 0x42320001")!=std::string::npos); // BTI 0x12 -> TEX0(BTI 1)
         assert(out.find("sendc.rc (8|M0) null r121 r123 0x140 0x440b1402 {EOT}")!=std::string::npos); // RT1 write -> BTI 2
 
+        // Wave 100: MRT1 RT1-only PS (RenderBox clip mask writing ONLY BTI 1!) must stay at BTI 2 when hasRt1=true
+        // so it NEVER overwrites RT0 (BTI 0), AND split-send (16|M0) hdc.dc0 byte gathering read with non-adjacent src1!
+        const std::string psRt1MaskOnly =
+            "L0:\n"
+            "(W&f0.1) sends (16|M0) r56:ud r37 r69 0x4A 0x02210511\n"
+            "sendsc (8|M0) null:ud r122 r124 0x125 0x440B1401 {EOT}\n";
+        RenderTranslateOptions rt1MaskOpts = {};
+        rt1MaskOpts.psBuf1Va = 0x03510000u; rt1MaskOpts.psBuf1Bti = 0x11u;
+        rt1MaskOpts.hasRt1 = true;
+        assert(translateGen11RenderShaderAsm(psRt1MaskOnly, false, rt1MaskOpts, out));
+        assert(out.find("add (8|M0) r125.0<2>:ud r125.0<16;8,2>:ud r37.0<8;8,1>:ud") != std::string::npos ||
+               out.find("r37.0<8;8,1>:ud") != std::string::npos);
+        assert(out.find("r69.0<8;8,1>:ud") != std::string::npos);
+        assert(out.find("sendc.rc (8|M0) null r122 r124 0x100 0x440b1402 {EOT}") != std::string::npos); // BTI 1 -> RT1 (BTI 2)!
+        assert(out.find("0x440b1400") == std::string::npos); // NEVER clobbers RT0!
+
         // Multi-texture PS (up to 4 packed Apple BTIs -> Stage 4 BTIs 1, 3, 4, 5 + samplers 0..3)!
         const std::string psMultiTex=
             "L0:\n"
@@ -1157,6 +1173,132 @@ static void testGen11Translate() {
                 "send (16|M0) r40:f r30:ud 0x0a 0x02200819\n"
                 "sendc (16|M0) null r40:f 0x25 0x08031000 {EOT}\n";
             assert(!translateGen11RenderShaderAsm(psBadDc0,false,dc16Opts,psDc16Out));
+
+            // Wave 107: PS dc1 untyped surface read (RenderBox ps1560 BTI 0x11: split SIMD16 R + SIMD8 RG)
+            // lowers to Tiger Lake A64 untyped surface read (0x04146eff / 0x04246cff), and unmapped dc1 BTI fails closed!
+            RenderTranslateOptions dc1Opts={};
+            dc1Opts.constGrfs=1u; dc1Opts.sbeAttrs=1u;
+            dc1Opts.psBuf0Va=0x03500000u; dc1Opts.psBuf0Bti=0x10u;
+            dc1Opts.psBuf1Va=0x03501000u; dc1Opts.psBuf1Bti=0x11u;
+            const char *psDc1 =
+                "L0:\n"
+                "(W&f0.0) sends (16|M0) r72:d r36 r37 0x4C 0x02205E11\n"
+                "send (8|M0) r43:d r35:f 0xC 0x02206C11\n"
+                "sendc (8|M0) null r43:f 0x25 0x08031400 {EOT}\n";
+            std::string psDc1Out;
+            assert(translateGen11RenderShaderAsm(psDc1,false,dc1Opts,psDc1Out));
+            assert(psDc1Out.find("(W&f0.0) send.dc1 (8|M0) r72")!=std::string::npos);
+            assert(psDc1Out.find("(W&f0.0) send.dc1 (8|M8) r73")!=std::string::npos);
+            assert(psDc1Out.find("0x04146eff")!=std::string::npos);
+            assert(psDc1Out.find("send.dc1 (8|M0) r43")!=std::string::npos);
+            assert(psDc1Out.find("0x04246cff")!=std::string::npos);
+            assert(psDc1Out.find("0x02205E11")==std::string::npos && psDc1Out.find("0x02206C11")==std::string::npos);
+            const char *psBadDc1 =
+                "L0:\n"
+                "send (8|M0) r43:d r35:f 0xC 0x02206C19\n"
+                "sendc (8|M0) null r43:f 0x25 0x08031400 {EOT}\n";
+            assert(!translateGen11RenderShaderAsm(psBadDc1,false,dc1Opts,psDc1Out));
+
+            // Wave 108: True PS SIMD width detected from hdc.rc EOT write overrides stale 3DSTATE_PS DW6 psSimd16!
+            // (Prevents iconservicesagent 80B SIMD8 shader with DW6 bit 1 from dispatching as 16-pixel and hanging EU01!)
+            RenderTranslateOptions s8FixOpts={};
+            s8FixOpts.constGrfs=0u; s8FixOpts.sbeAttrs=1u; s8FixOpts.psAttrStartGrf=2u; s8FixOpts.psSimd16=true;
+            const char *ps80bSimd8 =
+                "L0:\n"
+                "mov (8|M0) r124.0<1>:f r2.3<0;1,0>:f\n"
+                "sendsc (8|M0) null:ud r124 null 0x25 0x08031400 {EOT}\n";
+            std::string ps80bOut;
+            U32 ps80bSimd=0u;
+            assert(translateGen11RenderShaderAsm(ps80bSimd8,false,s8FixOpts,ps80bOut,nullptr,&ps80bSimd));
+            assert(ps80bSimd==8u);
+            assert(ps80bOut.find("mov (8|M0) r2.0<1>:ud r4.0<8;8,1>:ud")!=std::string::npos);
+            assert(ps80bOut.find("r7.0<8;8,1>:ud")==std::string::npos);
+            U32 ps16Simd=0u;
+            assert(translateGen11RenderShaderAsm(psDc16,false,dc16Opts,psDc16Out,nullptr,&ps16Simd));
+            assert(ps16Simd==16u);
+
+            // Wave 110: Gen11 sr0.2 (Dispatch Mask, reserved/0 on Tiger Lake 12p1!) lowers to active pixel mask!
+            const char *psSr02 =
+                "L0:\n"
+                "(W) mov (1|M0) f1.0<2>:uw sr0.2<0;1,0>:ud\n"
+                "(W) mov (1|M0) r8.0<1>:ud sr0.2<0;1,0>:ud\n"
+                "sendsc (8|M0) null:ud r124 null 0x25 0x08031400 {EOT}\n";
+            std::string psSr02Out;
+            assert(translateGen11RenderShaderAsm(psSr02,false,s8FixOpts,psSr02Out));
+            assert(psSr02Out.find("sr0.2")==std::string::npos);
+            assert(psSr02Out.find("(W) mov (1|M0) f1.0<1>:uw 0:uw")!=std::string::npos);
+            assert(psSr02Out.find("cmp (8|M0) (eq)f1.0 null<1>:uw r0.0<0;1,0>:uw r0.0<0;1,0>:uw")!=std::string::npos);
+            assert(psSr02Out.find("ce0.0<0;1,0>:ud")!=std::string::npos);
+
+            // Wave 113: Zero-scratch scalar 32x32->32 mul (1|M0) when all 128 GRFs are live (iconservicesagent 5872B!)
+            {
+                std::string fullCs = "L0:\n";
+                for (int r = 2; r < 128; ++r)
+                    fullCs += "mov (1|M0) r" + std::to_string(r) + ".0<1>:ud 0:ud\n";
+                fullCs += "(W) mul (1|M0) r4.2<1>:d r6.1<0;1,0>:d r120.6<0;1,0>:d\n"
+                          "send (8|M0) null r127 0x27 0x02000010 {EOT}\n";
+                std::string fullCsOut;
+                U32 zCurbe[8] = {};
+                assert(translateGen11ToGen12Asm(fullCs, zCurbe, 8u, 1u, 1u, fullCsOut, true, nullptr, nullptr, 16u, true));
+                assert(fullCsOut.find("mul (1|M0) r4.2<1>:ud r6.2<0;1,0>:uw r120.13<0;1,0>:uw") != std::string::npos);
+                assert(fullCsOut.find("mad (1|M0) r4.2<1>:ud r4.2<0;0>:ud r6.3<0;0>:uw r120.12<0>:uw") != std::string::npos);
+                assert(fullCsOut.find("shl (1|M0) r4.2<1>:ud r4.2<0;1,0>:ud 16:uw") != std::string::npos);
+                assert(fullCsOut.find("mad (1|M0) r4.2<1>:ud r4.2<0;0>:ud r6.2<0;0>:uw r120.12<0>:uw") != std::string::npos);
+                assert(fullCsOut.find("acc0") == std::string::npos);
+            }
+
+            // Waves 117-118: Native BTI PS buffers (BTI 8..15 + identity bti40 1..38 + BTI 39 SURFTYPE_NULL),
+            // 16 PS samplers (samp 12), PS BTI 0xFF A32 scratch detection, zero-free-GRF mach/fdiv/pow (incl. (sat) & r0),
+            // and (16|M16) unary math.* split to (8|M16)+(8|M24)!
+            {
+                std::string fullPs = "L0:\n";
+                for (int r = 16; r < 124; ++r)
+                    fullPs += "mov (8|M0) r" + std::to_string(r) + ".0<1>:f 0.0:f\n";
+                fullPs +=
+                    "(W) send (1|M0) r4 r8:f 0xA 0x02110414\n"            // dc0 BTI 20
+                    "send (8|M0) r20:f r4:f 0xC 0x02306818\n"             // dc1 BTI 24
+                    "sends (8|M0) null:ud r44 r15 0x4C 0x02026EFF\n"      // dc1 BTI 0xFF A32 scratch write
+                    "sends (8|M0) r6:w r115 r4 0x82 0x421A0C19\n"         // smpl BTI 25, samp 12
+                    "sends (8|M0) r10:w r4 r5 0x42 0x42420024\n"          // smpl BTI 36 (dead branch)
+                    "(W) mul (8|M0) acc0.0<1>:d r4.0<8;8,1>:d r0.8<0;1,0>:uw\n"
+                    "mach (8|M0) r5.0<1>:d r4.0<8;8,1>:d r0.4<0;1,0>:d\n"
+                    "math.fdiv (8|M0) (sat)r1.0<1>:hf r12.0<8;8,1>:hf r2.8<0;1,0>:hf\n"
+                    "math.fdiv (8|M0) r8.0<1>:hf r8.0<8;8,1>:hf r6.0<8;8,1>:hf\n"
+                    "(f1.1) math.pow (8|M0) r0.0<1>:f r0.0<8;8,1>:f 6.277385e+00:f\n"
+                    "sendsc (8|M0) null:ud r124 null 0x25 0x48031400 {EOT}\n";
+                RenderTranslateOptions idOpts = {};
+                idOpts.psUseNativeBtiBufs = true;
+                idOpts.psAllow16Samplers  = true;
+                idOpts.psIdentityBti      = true;
+                std::string idOut;
+                bool idRtR = false, idScratch = false;
+                U32 idSimd = 0u;
+                assert(translateGen11RenderShaderAsm(fullPs, false, idOpts, idOut, &idRtR, &idSimd, &idScratch));
+                assert(idScratch);
+                assert(idOut.find("send.dc0 (1|M0) r4 r8 null 0x0 0x02110414") != std::string::npos);
+                assert(idOut.find("send.dc1 (8|M0) r20 r4 null 0x0 0x02306818") != std::string::npos);
+                assert(idOut.find("send.smpl (8|M0) r6 r115 r4 0x80 0x421a0c19") != std::string::npos);
+                assert(idOut.find("send.smpl (8|M0) r10 r4 r5 0x40 0x42420024") != std::string::npos);
+                assert(idOut.find("mul (8|M0) r5.0<1>:ud r4.0<16;8,2>:uw r0.9<0;1,0>:uw") != std::string::npos);
+                assert(idOut.find("mov (8|M0) acc0.0<1>:hf r8.0<8;8,1>:hf") != std::string::npos);
+                assert(idOut.find("(f1.1) math.log (8|M0) r0.0<1>:f r0.0<8;8,1>:f") != std::string::npos);
+
+                // Wave 118b: (16|M16) unary math.inv / math.pow split -> (8|M16) + (8|M24)
+                const char *m16Cs =
+                    "L0:\n"
+                    "math.inv (16|M16) r40.0<1>:f r40.0<8;8,1>:f\n"
+                    "math.pow (16|M16) r72.0<1>:f (abs)r54.0<8;8,1>:f 4.166667e-01:f\n"
+                    "send (8|M0) null r127 0x27 0x02000010 {EOT}\n";
+                std::string m16Out;
+                U32 zc[8] = {};
+                assert(translateGen11ToGen12Asm(m16Cs, zc, 8u, 32u, 2u, m16Out, false, nullptr, nullptr, 32u, true));
+                assert(m16Out.find("math.inv (8|M16) r40.0<1>:f r40.0<8;8,1>:f") != std::string::npos);
+                assert(m16Out.find("math.inv (8|M24) r41.0<1>:f r41.0<8;8,1>:f") != std::string::npos);
+                assert(m16Out.find("math.log (8|M16)") != std::string::npos &&
+                       m16Out.find("math.log (8|M24)") != std::string::npos &&
+                       m16Out.find("math.exp (8|M16) r72.0<1>:f") != std::string::npos &&
+                       m16Out.find("math.exp (8|M24) r73.0<1>:f") != std::string::npos);
+            }
 
             // Wave 52: Exact compute shader texture BTI mask extraction from IGA_GEN11 disasm
             // (smpl BTI 1 + dc1 typed-read BTI 2 -> rMask=0x06; dc1 typed-write BTI 3 -> wMask=0x08;
@@ -2388,7 +2530,7 @@ int main() {
             memit({0x781f0004u, (1u<<22), 0,0,0,0});
             memit({0x78100007u, 0x00u, 0,0,0,0, 0,1u,0});
             memit({0x7820000au, 0x40u, 0,0,0,0, 2u,(7u<<16), 0,0,0,0}); // SIMD16-only (DW6=2), StartGRF0=7!
-            memit({0x784f0000u, (1u<<31)|(1u<<25)|(1u<<8)});            // PS_EXTRA PixelShaderKillsPixel=1!
+            memit({0x784f0000u, (1u<<31)|(1u<<28)|(1u<<8)});            // PS_EXTRA PixelShaderKillsPixel=1 (Gen11/12 DW1 bit 28)!
             memit({0x784b0000u, 4u});
             memit({0x7b000008u, 0u, 3u, 0u, 1u, 0u, 0u, 0,0,0});
             memit({0x05000000u});
@@ -2719,6 +2861,64 @@ int main() {
                     assert(planRender(inhSub,*pool,*rplan) && rplan->valid && rplan->isNoOp);
                     writeU32(inhC,dccp-40u+4u,40u);
                     writeU32(inhS,28,dccp);
+
+                    // Wave 111: (1) 32B-stride stencil-only clear with BTI0=SURFTYPE_NULL (st=7) & PS_BLEND=0 must
+                    // NOT clear color RT0; (2) mid-pass 8B-stride CCS resolve (psFastClearEn=0) AFTER an earlier 32B
+                    // clear VB must NOT match the stale 32B clear VB and wipe RT0 before the 2nd draw!
+                    writeU32(rs, 0x240u, 0x480u);      // psBtOff=0x240 -> SURFTYPE_NULL at 0x480
+                    writeU32(rs, 0x480u, 7u << 29);    // SURFTYPE_NULL!
+                    U32 vbOff32 = 0x300u;
+                    const float c32[24] = {
+                        64.f, 32.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f,
+                        0.f,  32.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f,
+                        0.f,  0.f,  0.f, 1.f, 0.f, 0.f, 0.f, 0.f,
+                    };
+                    std::memcpy(dcv + vbOff32, c32, sizeof(c32));
+                    // Reuse inhC/inhS with a 0x10005 96B clearVb entry pointing at dcv+vbOff32!
+                    U32 c111Off = 0u;
+                    auto c111tok = [&](std::initializer_list<U32> ws) {
+                        for (U32 w : ws) { writeU32(inhC, c111Off, w); c111Off += 4u; }
+                    };
+                    c111tok({0x10000u, 28u, 0u, 0u, 0u, 0u, 0u});
+                    c111tok({0x10003u, 32u, 0u, 2*8u, 3*8u, 4*8u, 0u, 0u});
+                    c111tok({0x10005u, 28u, 0u, 1u, 1*8u, vbOff32, vbOff32 + 96u});
+                    c111tok({0x10004u, 48u, 0u, 0u, 1u, 0u,0u,0u, 5*8u, 0x440u, 0u, 0u});
+                    U32 c111EndTok = c111Off;
+                    c111tok({0x10001u, 40u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u});
+                    writeU32(inhS, 28, c111Off);
+                    dcbo = 0u;
+                    // Stencil-only 32B clear (BTI0=SURFTYPE_NULL, PS_BLEND=0) -> must NOT clear RT0!
+                    dcemit({0x782au << 16, 0x240u});
+                    dcemit({0x784du << 16, 0u});
+                    dcemit({0x784eu << 16 | 2u, 0x4900000cu, 0u, 0u});
+                    dcemit({0x78080003u, (0u<<26)|32u, 0u, 0u, 96u});
+                    dcemit({0x78100007u, 0u,0,0,0,0, 0,0u,0});
+                    dcemit({0x784b0000u, 0x0fu});
+                    dcemit({0x7b000008u, 0u, 3u, 0u, 1u, 0u, 0u, 0,0,0});
+                    // Draw 0 on RT0 (BTI0=0x440) -> doClear MUST be false!
+                    dcemit({0x782au << 16, 0x200u});
+                    dcemit({0x784du << 16, 1u << 30});
+                    dcemit({0x78100007u, 0x00u, 0,0,0,0, 0,1u,0});
+                    dcemit({0x7820000au, 0x40u, 0,0,0,0, 1u,(4u<<16), 0,0,0,0});
+                    dcemit({0x784b0000u, 4u});
+                    dcemit({0x7b000008u, 0u, 3u, 0u, 1u, 0u, 0u, 0,0,0});
+                    // Mid-pass 8B-stride CCS resolve (psFastClearEn=0) with earlier 32B clearVb in clearVbs!
+                    dcemit({0x78080003u, (0u<<26)|8u, 0u, 0u, 24u});
+                    dcemit({0x78100007u, 0u,0,0,0,0, 0,0u,0});
+                    dcemit({0x7820000au, 0x40u, 0,0,0,0, (1u<<6),(4u<<16), 0,0,0,0});
+                    dcemit({0x784b0000u, 0x0fu});
+                    dcemit({0x7b000008u, 0u, 3u, 0u, 1u, 0u, 0u, 0,0,0});
+                    // Draw 1 on RT0 -> doClear MUST STILL be false (NOT wiped by stale 32B clearVb)!
+                    dcemit({0x78100007u, 0x00u, 0,0,0,0, 0,1u,0});
+                    dcemit({0x7820000au, 0x40u, 0,0,0,0, 1u,(4u<<16), 0,0,0,0});
+                    dcemit({0x784b0000u, 4u});
+                    dcemit({0x7b000008u, 0u, 3u, 0u, 1u, 0u, 0u, 0,0,0});
+                    dcemit({0x05000000u});
+                    writeU32(inhC, c111EndTok + 8u, dcbo / 4u);
+                    writeU32(inhC, c111EndTok + 12u, dcbo / 4u);
+                    assert(planRender(inhSub, *pool, *rplan) && rplan->valid && rplan->drawCount == 2u);
+                    assert(!rplan->draws[0].doClear && !rplan->draws[1].doClear);
+                    assert(!rplan->draws[1].passStart);
                 }
                 // Reject reason telemetry check: unknown token sets rejectReason==3 and rejectDetail==(sz<<16)|tok!
                 pcp=0;
@@ -3298,7 +3498,7 @@ int main() {
                         b58emit({0x781f0004u, (2u<<22), 0x00000002u, 0x00000001u, 0, 0}); // DW2=pointSprite, DW3=flat!
                         b58emit({0x78100007u, 0x00u, 0,0,0,0, 0,1u,0});
                         b58emit({0x7820000au, 0x40u, 0,0,0,0, 1u,(4u<<16), 0,0,0,0});
-                        b58emit({0x784f0000u, (1u<<31)|(3u<<26)|(1u<<25)|(1u<<12)|(1u<<8)}); // oDepth=ON_LE + Kills + HasUAV!
+                        b58emit({0x784f0000u, (1u<<31)|(1u<<28)|(3u<<26)|(1u<<8)|(1u<<2)}); // oDepth=ON_LE + Kills(28) + HasUAV(2)!
                         b58emit({0x784b0000u, 3u}); // LINESTRIP!
                         b58emit({0x7b000008u, 0u, 5u, 0u, 4u, 0u, 0u, 0,0,0}); // instanced LINESTRIP (iCount=4)!
                         b58emit({0x05000000u});

@@ -1,12 +1,49 @@
 // SPDX-License-Identifier: MIT
 // Included by the isolated RCS candidate inside IntelGtBringup.cpp.
+static inline bool igGtUseLlcCoherent(IOService *svc) {
+    static int cached = -1;
+    if (cached < 0) {
+        UInt32 arg = 1u;
+        PE_parse_boot_argn("iggt-llc-coherent", &arg, sizeof(arg));
+        cached = (arg != 0u && svc && svc->getProperty("GTRcsWbMocsReady") == kOSBooleanTrue) ? 1 : 0;
+        if (svc) svc->setProperty("GTRcsLlcCoherentActive", cached != 0);
+    }
+    return cached != 0;
+}
+
 static inline void igGtHighResFlushCpuRange(const UInt8 *start, UInt32 bytes) {
     if (!start || !bytes) return;
     __asm__ volatile("mfence" ::: "memory");
     const uintptr_t first=reinterpret_cast<uintptr_t>(start) & ~static_cast<uintptr_t>(63u);
     const uintptr_t end=reinterpret_cast<uintptr_t>(start)+bytes;
     for (uintptr_t line=first; line<end; line+=64u)
-        __asm__ volatile("clflush %0" : : "m"(*reinterpret_cast<const volatile char *>(line)));
+        __asm__ volatile(".byte 0x66; clflush %0" : : "m"(*reinterpret_cast<const volatile char *>(line)));
+    __asm__ volatile("mfence" ::: "memory");
+}
+
+static inline UInt32 igGtFullColorFmtBpp(UInt32 fmt) {
+    if (fmt==0u || (fmt>=0x0C0u && fmt<=0x0FFu)) return 4u;
+    if (fmt>=0x080u && fmt<=0x0BFu) return 8u;
+    if (fmt>=0x100u && fmt<=0x13Fu) return 2u;
+    if (fmt>=0x140u && fmt<=0x17Fu) return 1u;
+    return 16u;
+}
+
+static inline void igGtHighResFlushRect(const UInt8 *start, UInt32 pitch, UInt32 rowBytes, UInt32 rows) {
+    if (!start || !pitch || !rowBytes || !rows) return;
+    if (rowBytes>pitch) rowBytes=pitch;
+    if (rowBytes>=(pitch>>1)) {
+        igGtHighResFlushCpuRange(start,rows*pitch);
+        return;
+    }
+    __asm__ volatile("mfence" ::: "memory");
+    for (UInt32 y=0u; y<rows; ++y) {
+        const uintptr_t rowStart=reinterpret_cast<uintptr_t>(start)+static_cast<uintptr_t>(y)*pitch;
+        const uintptr_t first=rowStart & ~static_cast<uintptr_t>(63u);
+        const uintptr_t end=rowStart+rowBytes;
+        for (uintptr_t line=first; line<end; line+=64u)
+            __asm__ volatile(".byte 0x66; clflush %0" : : "m"(*reinterpret_cast<const volatile char *>(line)));
+    }
     __asm__ volatile("mfence" ::: "memory");
 }
 
@@ -330,7 +367,7 @@ void IntelGtBringup::releaseClientArena(SInt32 slot) {
     IOLockLock(fQueueLock);
     if (fFullMetalMultiClient) {
         fClientArenas[slot].inUse=false;
-        if (slot>0 && !fFaulted) freeClientArenaSlot((UInt32)slot);
+        if (slot>1 && !fFaulted) freeClientArenaSlot((UInt32)slot);
     }
     IOLockUnlock(fQueueLock);
 }
@@ -667,10 +704,12 @@ IOReturn IntelGtBringup::runFullRenderPass(const IgGtFullRenderRequest &request,
 
     IgGtRcsScanoutPresentSpec presentSpec={};
     UInt32 scanW=0u, scanH=0u;
+    fQuietFastPath=(fRcsRenderPasses>0u);
     if (wantPresent) {
         IGGtPresentTarget target={};
         IGGtScanoutFill fill={};
         if (!scanoutPresentTarget(&target) || !validateScanoutMapping()) {
+            fQuietFastPath=false;
             IOLockUnlock(fQueueLock);
             return kIOReturnNotReady;
         }
@@ -679,6 +718,7 @@ IOReturn IntelGtBringup::runFullRenderPass(const IgGtFullRenderRequest &request,
                                   request.presentX,request.presentY,
                                   request.presentWidth,request.presentHeight,&fill)!=IG_GTSCAN_FILL_OK ||
             (fill.gpuAddress & 63u)!=0u || (target.strideBytes & 63u)!=0u) {
+            fQuietFastPath=false;
             IOLockUnlock(fQueueLock);
             return kIOReturnBadArgument;
         }
@@ -713,7 +753,8 @@ IOReturn IntelGtBringup::runFullRenderPass(const IgGtFullRenderRequest &request,
     fRcsHighResPresentH=presentSpec.dstHeight;
     fRcsHighResPresentLinear=presentSpec.linearFilter;
     fRcsHighResPresentActive=wantPresent;
-    setProperty("GTRcsFullMetalPassRequested",true);
+    fQuietFastPath=(fRcsRenderPasses>0u);
+    if (!fQuietFastPath) setProperty("GTRcsFullMetalPassRequested",true);
     const bool passed=(fRcsClaimed || claimRcsComputeEngine()) && runRcsComputeProof(fRcsRenderPasses);
     fRcsFullRenderReq=nullptr;
     fRcsHighResPresentActive=false;
@@ -723,7 +764,7 @@ IOReturn IntelGtBringup::runFullRenderPass(const IgGtFullRenderRequest &request,
     if (passed) {
         response.width=request.width;
         response.height=request.height;
-        response.pitchBytes=IGGT_FULL_PITCH_BYTES;
+        response.pitchBytes=igGtRcsFullRtPitchBytes(request.width,request.colorFormat);
         response.presented=wantPresent ? 1u : 0u;
         response.presentX=wantPresent ? request.presentX : 0u;
         response.presentY=wantPresent ? request.presentY : 0u;
@@ -740,12 +781,16 @@ IOReturn IntelGtBringup::runFullRenderPass(const IgGtFullRenderRequest &request,
                                     completedIndex>=IGGT_FULL_PASS_LIMIT));
     if (!releaseNow && stopRcsComputeEngine()) {
         fRcsRenderPasses=completedIndex;
-        setProperty("GTRcsRenderPassesCompleted",fRcsRenderPasses,32);
-        setProperty("GTRcsRenderPassPassed",true);
-        setProperty("GTExperimentalRuntimeState","render-idle");
+        if (!fQuietFastPath || (fRcsRenderPasses & 63u)==0u) {
+            setProperty("GTRcsRenderPassesCompleted",fRcsRenderPasses,32);
+            setProperty("GTRcsRenderPassPassed",true);
+            setProperty("GTExperimentalRuntimeState","render-idle");
+        }
+        fQuietFastPath=false;
         IOLockUnlock(fQueueLock);
         return kIOReturnSuccess;
     }
+    fQuietFastPath=false;
 
     fRuntimeWindowOpen=false;
     fFaulted=true;
@@ -813,7 +858,8 @@ IOReturn IntelGtBringup::runFullCompute(const IgGtFullComputeRequest &request,
     fRcsFullRenderReq=nullptr;
     fRcsFullComputeReq=&request;
     fRcsHighResPresentActive=false;
-    setProperty("GTRcsFullComputeRequested",true);
+    fQuietFastPath=(fRcsRenderPasses>0u);
+    if (!fQuietFastPath) setProperty("GTRcsFullComputeRequested",true);
     const bool passed=(fRcsClaimed || claimRcsComputeEngine()) && runRcsComputeProof(fRcsRenderPasses);
     fRcsFullComputeReq=nullptr;
     fActiveFullArenaCPU=nullptr;
@@ -831,12 +877,16 @@ IOReturn IntelGtBringup::runFullCompute(const IgGtFullComputeRequest &request,
                                     completedIndex>=IGGT_FULL_PASS_LIMIT));
     if (!releaseNow && stopRcsComputeEngine()) {
         fRcsRenderPasses=completedIndex;
-        setProperty("GTRcsRenderPassesCompleted",fRcsRenderPasses,32);
-        setProperty("GTRcsFullComputePassed",true);
-        setProperty("GTExperimentalRuntimeState","render-idle");
+        if (!fQuietFastPath || (fRcsRenderPasses & 63u)==0u) {
+            setProperty("GTRcsRenderPassesCompleted",fRcsRenderPasses,32);
+            setProperty("GTRcsFullComputePassed",true);
+            setProperty("GTExperimentalRuntimeState","render-idle");
+        }
+        fQuietFastPath=false;
         IOLockUnlock(fQueueLock);
         return kIOReturnSuccess;
     }
+    fQuietFastPath=false;
 
     fRuntimeWindowOpen=false;
     fFaulted=true;
@@ -875,36 +925,41 @@ bool IntelGtBringup::stageTriangleImage() {
                 reinterpret_cast<UInt32 *>(fActiveFullArenaCPU),IGGT_FULL_ARENA_BYTES,
                 fRcsFullComputeReq,fRcsSequence,&batchWords))
             return false;
-        igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DATA_OFFSET+fRcsFullComputeReq->inBufOffset,
-                                 fRcsFullComputeReq->inBufBytes);
-        igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DATA_OFFSET+fRcsFullComputeReq->outBufOffset,
-                                 fRcsFullComputeReq->outBufBytes);
-        if ((fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_BIND_TEX)!=0u) {
-            const bool texTileY=(fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_TEX_TILEY)!=0u;
-            const UInt32 texBaseOff=(fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_TEX_EXTENDED)
-                ? IGGT_FULL_COMPUTE_TEX_EXT_OFFSET : IGGT_FULL_TEX_OFFSET;
-            if (fRcsFullComputeReq->texWidth!=0u && fRcsFullComputeReq->texHeight!=0u) {
-                const UInt32 texRows=texTileY ? ((fRcsFullComputeReq->texHeight+31u)&~31u) : fRcsFullComputeReq->texHeight;
-                igGtHighResFlushCpuRange(fActiveFullArenaCPU+texBaseOff+fRcsFullComputeReq->texOffset,
-                                         fRcsFullComputeReq->texPitchBytes*texRows);
+        const bool llcCoh=igGtUseLlcCoherent(this);
+        if (!llcCoh) {
+            igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DATA_OFFSET+fRcsFullComputeReq->inBufOffset,
+                                     fRcsFullComputeReq->inBufBytes);
+            igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DATA_OFFSET+fRcsFullComputeReq->outBufOffset,
+                                     fRcsFullComputeReq->outBufBytes);
+            if ((fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_BIND_TEX)!=0u) {
+                const bool texTileY=(fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_TEX_TILEY)!=0u;
+                const UInt32 texBaseOff=(fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_TEX_EXTENDED)
+                    ? IGGT_FULL_COMPUTE_TEX_EXT_OFFSET : IGGT_FULL_TEX_OFFSET;
+                if (fRcsFullComputeReq->texWidth!=0u && fRcsFullComputeReq->texHeight!=0u) {
+                    const UInt32 texRows=texTileY ? ((fRcsFullComputeReq->texHeight+31u)&~31u) : fRcsFullComputeReq->texHeight;
+                    igGtHighResFlushCpuRange(fActiveFullArenaCPU+texBaseOff+fRcsFullComputeReq->texOffset,
+                                             fRcsFullComputeReq->texPitchBytes*texRows);
+                }
+                if (fRcsFullComputeReq->texInWidth!=0u && fRcsFullComputeReq->texInHeight!=0u) {
+                    const UInt32 inRows=texTileY ? ((fRcsFullComputeReq->texInHeight+31u)&~31u) : fRcsFullComputeReq->texInHeight;
+                    igGtHighResFlushCpuRange(fActiveFullArenaCPU+texBaseOff+fRcsFullComputeReq->texInOffset,
+                                             fRcsFullComputeReq->texInPitchBytes*inRows);
+                }
+                if (fRcsFullComputeReq->texIn2Width!=0u && fRcsFullComputeReq->texIn2Height!=0u) {
+                    const UInt32 in2Rows=texTileY ? ((fRcsFullComputeReq->texIn2Height+31u)&~31u) : fRcsFullComputeReq->texIn2Height;
+                    igGtHighResFlushCpuRange(fActiveFullArenaCPU+texBaseOff+fRcsFullComputeReq->texIn2Offset,
+                                             fRcsFullComputeReq->texIn2PitchBytes*in2Rows);
+                }
             }
-            if (fRcsFullComputeReq->texInWidth!=0u && fRcsFullComputeReq->texInHeight!=0u) {
-                const UInt32 inRows=texTileY ? ((fRcsFullComputeReq->texInHeight+31u)&~31u) : fRcsFullComputeReq->texInHeight;
-                igGtHighResFlushCpuRange(fActiveFullArenaCPU+texBaseOff+fRcsFullComputeReq->texInOffset,
-                                         fRcsFullComputeReq->texInPitchBytes*inRows);
-            }
-            if (fRcsFullComputeReq->texIn2Width!=0u && fRcsFullComputeReq->texIn2Height!=0u) {
-                const UInt32 in2Rows=texTileY ? ((fRcsFullComputeReq->texIn2Height+31u)&~31u) : fRcsFullComputeReq->texIn2Height;
-                igGtHighResFlushCpuRange(fActiveFullArenaCPU+texBaseOff+fRcsFullComputeReq->texIn2Offset,
-                                         fRcsFullComputeReq->texIn2PitchBytes*in2Rows);
-            }
+            igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DYN_OFFSET,256u);
+            const UInt32 uniFlushBytes=((fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_RAW_INDIRECT)!=0u)
+                ? fRcsFullComputeReq->indirectDataBytes : 256u;
+            igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_UNI_OFFSET,uniFlushBytes);
+            igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_SURF_OFFSET,768u);
+        } else {
+            __asm__ volatile("sfence" ::: "memory");
         }
         igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_BATCH_OFFSET,batchWords*4u);
-        igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DYN_OFFSET,256u);
-        const UInt32 uniFlushBytes=((fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_RAW_INDIRECT)!=0u)
-            ? fRcsFullComputeReq->indirectDataBytes : 256u;
-        igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_UNI_OFFSET,uniFlushBytes);
-        igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_SURF_OFFSET,512u);
         return true;
     }
     const UInt32 l3=read32(0xB134u);
@@ -912,17 +967,21 @@ bool IntelGtBringup::stageTriangleImage() {
     const UInt32 gtMode=read32(0x7008u);
     const bool gtModeReady=gtMode!=0xFFFFFFFFu && (gtMode&(1u<<10))==0u && read32(0x7008u)==gtMode;
     const UInt32 ffMode2=read32(0x6604u);
-    setProperty("GTRcsTriangleL3Allocation",l3,32);
-    setProperty("GTRcsTriangleL3Ready",l3Ready);
-    setProperty("GTRcsTriangleGtMode",gtMode,32);
-    setProperty("GTRcsTriangleGtModeReady",gtModeReady);
-    setProperty("GTRcsTriangleFfMode2",ffMode2,32);
+    if (!fQuietFastPath || !l3Ready || !gtModeReady) {
+        setProperty("GTRcsTriangleL3Allocation",l3,32);
+        setProperty("GTRcsTriangleL3Ready",l3Ready);
+        setProperty("GTRcsTriangleGtMode",gtMode,32);
+        setProperty("GTRcsTriangleGtModeReady",gtModeReady);
+        setProperty("GTRcsTriangleFfMode2",ffMode2,32);
+    }
     if (!l3Ready || !gtModeReady) return false;
     if (fRcsFullRenderReq) {
         if (!fFullArenaReady || !fActiveFullArenaCPU) return false;
-        setProperty("GTRcsTriangleDrawWidth",fRcsFullRenderReq->width,32);
-        setProperty("GTRcsTriangleDrawHeight",fRcsFullRenderReq->height,32);
-        setProperty("GTRcsTriangleDrawClearColor",fRcsFullRenderReq->clearColor,32);
+        if (!fQuietFastPath) {
+            setProperty("GTRcsTriangleDrawWidth",fRcsFullRenderReq->width,32);
+            setProperty("GTRcsTriangleDrawHeight",fRcsFullRenderReq->height,32);
+            setProperty("GTRcsTriangleDrawClearColor",fRcsFullRenderReq->clearColor,32);
+        }
         IgGtRcsScanoutPresentSpec presentSpec={
             fRcsHighResPresentAddr,fRcsHighResPresentPitch,
             fRcsHighResPresentW,fRcsHighResPresentH,fRcsHighResPresentLinear
@@ -937,40 +996,87 @@ bool IntelGtBringup::stageTriangleImage() {
             return false;
         const bool gpuClear=(fRcsFullRenderReq->loadAction==IGGT_LOAD_ACTION_CLEAR) &&
                             ((fRcsFullRenderReq->flags & IGGT_FULL_FLAG_GPU_CLEAR)!=0u);
-        if (!gpuClear) {
-            igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_COLOR_OFFSET,
-                                     fRcsFullRenderReq->height*IGGT_FULL_PITCH_BYTES);
-            if (fRcsFullRenderReq->loadAction==IGGT_LOAD_ACTION_CLEAR &&
-                (fRcsFullRenderReq->flags & IGGT_RENDER_FLAG_DEPTH_ENABLE)!=0u) {
-                const UInt32 alignedRows=(fRcsFullRenderReq->height+31u)&~31u;
-                igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DEPTH_OFFSET,
-                                         alignedRows*IGGT_FULL_PITCH_BYTES);
+        const bool rt1En=(fRcsFullRenderReq->flags & IGGT_FULL_FLAG_RT1_ENABLE)!=0u;
+        const bool rt1Clr=rt1En && ((fRcsFullRenderReq->flags & IGGT_FULL_FLAG_RT1_CLEAR)!=0u);
+        const bool stEn=(fRcsFullRenderReq->flags & IGGT_FULL_FLAG_STENCIL_ENABLE)!=0u;
+        const bool stClr=stEn && ((fRcsFullRenderReq->flags & IGGT_FULL_FLAG_STENCIL_CLEAR)!=0u);
+        const bool llcCoh=igGtUseLlcCoherent(this);
+        if (!llcCoh) {
+            if (!gpuClear) {
+                const UInt32 rtPitch=igGtRcsFullRtPitchBytes(fRcsFullRenderReq->width,fRcsFullRenderReq->colorFormat);
+                const UInt32 colorRowBytes=fRcsFullRenderReq->width*igGtFullColorFmtBpp(fRcsFullRenderReq->colorFormat);
+                igGtHighResFlushRect(fActiveFullArenaCPU+IGGT_FULL_COLOR_OFFSET,
+                                     rtPitch,colorRowBytes,fRcsFullRenderReq->height);
+                if (fRcsFullRenderReq->loadAction==IGGT_LOAD_ACTION_CLEAR &&
+                    (fRcsFullRenderReq->flags & IGGT_RENDER_FLAG_DEPTH_ENABLE)!=0u) {
+                    const UInt32 dPitch=(fRcsFullRenderReq->width<=1920u) ? IGGT_FULL_PITCH_BYTES : ((fRcsFullRenderReq->width*4u+127u)&~127u);
+                    const UInt32 alignedRows=(fRcsFullRenderReq->height+31u)&~31u;
+                    igGtHighResFlushRect(fActiveFullArenaCPU+IGGT_FULL_DEPTH_OFFSET,
+                                         dPitch,fRcsFullRenderReq->width*4u,alignedRows);
+                }
             }
+            if (rt1En && !rt1Clr) {
+                const UInt32 rt1Fmt=fRcsFullRenderReq->rt1Format ? fRcsFullRenderReq->rt1Format : IGGT_SURF_FMT_RG16_FLOAT;
+                const UInt32 rt1Pitch=igGtRcsFullRt1PitchBytes(fRcsFullRenderReq->width,rt1Fmt);
+                igGtHighResFlushRect(fActiveFullArenaCPU+IGGT_FULL_DEPTH_OFFSET,
+                                     rt1Pitch,fRcsFullRenderReq->width*igGtFullColorFmtBpp(rt1Fmt),fRcsFullRenderReq->height);
+            }
+            if (stClr) {
+                const UInt32 sPitch=igGtRcsFullStencilPitchBytes(fRcsFullRenderReq->width);
+                const UInt32 alignedRows=(fRcsFullRenderReq->height+31u)&~31u;
+                igGtHighResFlushCpuRange(fActiveFullArenaCPU+fRcsFullRenderReq->stencilOffset,
+                                         alignedRows*sPitch);
+            }
+            if (gpuClear) {
+                igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DATA_OFFSET+
+                                         IG_GTFM_CLEAR_QUAD_VERT*sizeof(IgGtRenderVertex3DBits),128u);
+            }
+            if (fRcsHighResPresentActive || rt1Clr) {
+                igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DATA_OFFSET+
+                                         IG_GTFM_PRESENT_QUAD_VERT*sizeof(IgGtRenderVertex3DBits),128u);
+            }
+            if (fRcsFullRenderReq->flushVertBytes!=0u) {
+                igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DATA_OFFSET,
+                                         fRcsFullRenderReq->flushVertBytes);
+            }
+            if ((fRcsFullRenderReq->flags & IGGT_FULL_FLAG_FLUSH_TEX)!=0u &&
+                fRcsFullRenderReq->flushTexBytes!=0u) {
+                const UInt32 texBaseOff = fRcsFullRenderReq->texBaseOffset
+                    ? fRcsFullRenderReq->texBaseOffset
+                    : ((fRcsFullRenderReq->flags & IGGT_FULL_FLAG_TEX_EXTENDED)
+                        ? IGGT_FULL_TEX_EXT_OFFSET : IGGT_FULL_TEX_OFFSET);
+                igGtHighResFlushCpuRange(fActiveFullArenaCPU+texBaseOff+fRcsFullRenderReq->flushTexOffset,
+                                         fRcsFullRenderReq->flushTexBytes);
+            }
+            const UInt32 nDr=fRcsFullRenderReq->drawCount;
+            igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DYN_OFFSET,128u);
+            if (nDr) {
+                igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DYN_OFFSET+IG_GTHR_BLEND_BASE_OFFSET,nDr*64u);
+                igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DYN_OFFSET+IG_GTHR_SCISSOR_BASE_OFFSET,nDr*32u);
+                igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DYN_OFFSET+IG_GTHR_SAMPLER_BASE_OFFSET,nDr*32u);
+                igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DYN_OFFSET+IG_GTHR_SFCLIP_BASE_OFFSET,nDr*64u);
+                igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DYN_OFFSET+IG_GTHR_CCVP_BASE_OFFSET,nDr*32u);
+                igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DYN_OFFSET+IG_GTFM_SAMPLER4_BASE,nDr*64u);
+                igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DYN_OFFSET+IG_GTFM_CC_BASE,nDr*64u);
+                igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_UNI_OFFSET,nDr*IG_GTFM_UNI_STRIDE);
+                igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_SURF_OFFSET,nDr*IG_GTFM_SURF_STRIDE);
+            }
+            if (gpuClear || rt1Clr) {
+                igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DYN_OFFSET+IG_GTFM_CLR_BLEND_OFF,0x100u);
+                igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_SURF_OFFSET+IG_GTFM_CLR_SURF_BASE,0x100u);
+            }
+            if (fRcsHighResPresentActive) {
+                igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DYN_OFFSET+IG_GTFM_PRES_BLEND_OFF,0x100u);
+                igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_SURF_OFFSET+IG_GTFM_PRES_SURF_BASE,0x100u);
+            }
+        } else {
+            __asm__ volatile("sfence" ::: "memory");
         }
-        if (gpuClear) {
-            igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DATA_OFFSET+
-                                     IG_GTFM_CLEAR_QUAD_VERT*sizeof(IgGtRenderVertex3DBits),128u);
-        }
-        if (fRcsHighResPresentActive) {
-            igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DATA_OFFSET+
-                                     IG_GTFM_PRESENT_QUAD_VERT*sizeof(IgGtRenderVertex3DBits),128u);
-        }
-        if (fRcsFullRenderReq->flushVertBytes!=0u) {
-            igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DATA_OFFSET,
-                                     fRcsFullRenderReq->flushVertBytes);
-        }
-        if ((fRcsFullRenderReq->flags & IGGT_FULL_FLAG_FLUSH_TEX)!=0u &&
-            fRcsFullRenderReq->flushTexBytes!=0u) {
-            const UInt32 texBaseOff = (fRcsFullRenderReq->flags & IGGT_FULL_FLAG_TEX_EXTENDED)
-                ? IGGT_FULL_TEX_EXT_OFFSET : IGGT_FULL_TEX_OFFSET;
-            igGtHighResFlushCpuRange(fActiveFullArenaCPU+texBaseOff+fRcsFullRenderReq->flushTexOffset,
-                                     fRcsFullRenderReq->flushTexBytes);
-        }
-        igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_CODE_OFFSET,4096u);
+        if (!fQuietFastPath)
+            igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_CODE_OFFSET,4096u);
         igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_BATCH_OFFSET,batchWords*4u);
-        igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_DYN_OFFSET,0x7000u);
-        igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_UNI_OFFSET,0x10100u);
-        igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_SURF_OFFSET,0x8400u);
+        if (gpuClear || rt1Clr || fRcsHighResPresentActive)
+            igGtHighResFlushCpuRange(fActiveFullArenaCPU+IGGT_FULL_UNI_OFFSET+IG_GTFM_IDENT_MVP_OFF,64u);
         return true;
     }
     if (fRcsHighResReq) {
@@ -1023,55 +1129,79 @@ bool IntelGtBringup::checkTriangleReadback(bool completed, const volatile UInt32
     const UInt32 state=fence[IG_GTRT_STATE_MARKER/sizeof(UInt32)];
     const UInt32 flush=fence[IG_GTRT_FLUSH_MARKER/sizeof(UInt32)];
     const bool markers=completed && entry==fRcsSequence && state==fRcsSequence;
-    setProperty("GTRcsTriangleEntryCheckpoint",entry,32);
-    setProperty("GTRcsTriangleStateCheckpoint",state,32);
-    setProperty("GTRcsTriangleFlushCheckpoint",flush,32);
-    setProperty("GTRcsTriangleMarkersPassed",markers);
+    if (!fQuietFastPath || !fRcsRetired || !markers) {
+        setProperty("GTRcsTriangleEntryCheckpoint",entry,32);
+        setProperty("GTRcsTriangleStateCheckpoint",state,32);
+        setProperty("GTRcsTriangleFlushCheckpoint",flush,32);
+        setProperty("GTRcsTriangleMarkersPassed",markers);
+    }
     if (!fRcsRetired || !markers) return false;
 
     if (fRcsFullComputeReq) {
         const bool ok=(flush==fRcsSequence);
         if (ok && fActiveFullArenaCPU) {
-            igGtHighResFlushCpuRange(
-                fActiveFullArenaCPU+IGGT_FULL_DATA_OFFSET+fRcsFullComputeReq->outBufOffset,
-                fRcsFullComputeReq->outBufBytes);
-            if ((fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_BIND_TEX)!=0u) {
-                const bool texTileY=(fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_TEX_TILEY)!=0u;
-                const UInt32 texBaseOff=(fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_TEX_EXTENDED)
-                    ? IGGT_FULL_COMPUTE_TEX_EXT_OFFSET : IGGT_FULL_TEX_OFFSET;
-                if (fRcsFullComputeReq->texWidth!=0u && fRcsFullComputeReq->texHeight!=0u) {
-                    const UInt32 texRows=texTileY ? ((fRcsFullComputeReq->texHeight+31u)&~31u) : fRcsFullComputeReq->texHeight;
-                    igGtHighResFlushCpuRange(
-                        fActiveFullArenaCPU+texBaseOff+fRcsFullComputeReq->texOffset,
-                        fRcsFullComputeReq->texPitchBytes*texRows);
+            if (!igGtUseLlcCoherent(this)) {
+                igGtHighResFlushCpuRange(
+                    fActiveFullArenaCPU+IGGT_FULL_DATA_OFFSET+fRcsFullComputeReq->outBufOffset,
+                    fRcsFullComputeReq->outBufBytes);
+                if ((fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_BIND_TEX)!=0u) {
+                    const bool texTileY=(fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_TEX_TILEY)!=0u;
+                    const UInt32 texBaseOff=(fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_TEX_EXTENDED)
+                        ? IGGT_FULL_COMPUTE_TEX_EXT_OFFSET : IGGT_FULL_TEX_OFFSET;
+                    if (fRcsFullComputeReq->texWidth!=0u && fRcsFullComputeReq->texHeight!=0u) {
+                        const UInt32 texRows=texTileY ? ((fRcsFullComputeReq->texHeight+31u)&~31u) : fRcsFullComputeReq->texHeight;
+                        igGtHighResFlushCpuRange(
+                            fActiveFullArenaCPU+texBaseOff+fRcsFullComputeReq->texOffset,
+                            fRcsFullComputeReq->texPitchBytes*texRows);
+                    }
+                    if (fRcsFullComputeReq->texInWidth!=0u && fRcsFullComputeReq->texInHeight!=0u) {
+                        const UInt32 inRows=texTileY ? ((fRcsFullComputeReq->texInHeight+31u)&~31u) : fRcsFullComputeReq->texInHeight;
+                        igGtHighResFlushCpuRange(
+                            fActiveFullArenaCPU+texBaseOff+fRcsFullComputeReq->texInOffset,
+                            fRcsFullComputeReq->texInPitchBytes*inRows);
+                    }
+                    if (fRcsFullComputeReq->texIn2Width!=0u && fRcsFullComputeReq->texIn2Height!=0u) {
+                        const UInt32 in2Rows=texTileY ? ((fRcsFullComputeReq->texIn2Height+31u)&~31u) : fRcsFullComputeReq->texIn2Height;
+                        igGtHighResFlushCpuRange(
+                            fActiveFullArenaCPU+texBaseOff+fRcsFullComputeReq->texIn2Offset,
+                            fRcsFullComputeReq->texIn2PitchBytes*in2Rows);
+                    }
                 }
-                if (fRcsFullComputeReq->texInWidth!=0u && fRcsFullComputeReq->texInHeight!=0u) {
-                    const UInt32 inRows=texTileY ? ((fRcsFullComputeReq->texInHeight+31u)&~31u) : fRcsFullComputeReq->texInHeight;
-                    igGtHighResFlushCpuRange(
-                        fActiveFullArenaCPU+texBaseOff+fRcsFullComputeReq->texInOffset,
-                        fRcsFullComputeReq->texInPitchBytes*inRows);
-                }
-                if (fRcsFullComputeReq->texIn2Width!=0u && fRcsFullComputeReq->texIn2Height!=0u) {
-                    const UInt32 in2Rows=texTileY ? ((fRcsFullComputeReq->texIn2Height+31u)&~31u) : fRcsFullComputeReq->texIn2Height;
-                    igGtHighResFlushCpuRange(
-                        fActiveFullArenaCPU+texBaseOff+fRcsFullComputeReq->texIn2Offset,
-                        fRcsFullComputeReq->texIn2PitchBytes*in2Rows);
-                }
+            } else {
+                __asm__ volatile("lfence" ::: "memory");
             }
         }
-        setProperty("GTRcsTriangleReadbackPassed",ok);
+        if (!fQuietFastPath || !ok) setProperty("GTRcsTriangleReadbackPassed",ok);
         return ok;
     }
 
     if (fRcsFullRenderReq) {
         const bool ok=(flush==fRcsSequence);
-        if (ok && fActiveFullArenaCPU && (fRcsFullRenderReq->flags & IGGT_FULL_FLAG_READBACK_COLOR)!=0u) {
-            igGtHighResFlushCpuRange(
-                fActiveFullArenaCPU+IGGT_FULL_COLOR_OFFSET,
-                fRcsFullRenderReq->height*IGGT_FULL_PITCH_BYTES);
+        if (ok && fActiveFullArenaCPU) {
+            if (!igGtUseLlcCoherent(this)) {
+                if ((fRcsFullRenderReq->flags & IGGT_FULL_FLAG_READBACK_COLOR)!=0u) {
+                    const UInt32 rtPitch=igGtRcsFullRtPitchBytes(fRcsFullRenderReq->width,fRcsFullRenderReq->colorFormat);
+                    const UInt32 colorRowBytes=fRcsFullRenderReq->width*igGtFullColorFmtBpp(fRcsFullRenderReq->colorFormat);
+                    igGtHighResFlushRect(
+                        fActiveFullArenaCPU+IGGT_FULL_COLOR_OFFSET,
+                        rtPitch,colorRowBytes,fRcsFullRenderReq->height);
+                }
+                if ((fRcsFullRenderReq->flags & IGGT_FULL_FLAG_RT1_ENABLE)!=0u &&
+                    (fRcsFullRenderReq->flags & IGGT_FULL_FLAG_READBACK_RT1)!=0u) {
+                    const UInt32 rt1Fmt=fRcsFullRenderReq->rt1Format ? fRcsFullRenderReq->rt1Format : IGGT_SURF_FMT_RG16_FLOAT;
+                    const UInt32 rt1Pitch=igGtRcsFullRt1PitchBytes(fRcsFullRenderReq->width,rt1Fmt);
+                    igGtHighResFlushRect(
+                        fActiveFullArenaCPU+IGGT_FULL_DEPTH_OFFSET,
+                        rt1Pitch,fRcsFullRenderReq->width*igGtFullColorFmtBpp(rt1Fmt),fRcsFullRenderReq->height);
+                }
+            } else {
+                __asm__ volatile("lfence" ::: "memory");
+            }
         }
-        setProperty("GTRcsTrianglePaddingMismatches",(UInt64)0u,32);
-        setProperty("GTRcsTriangleReadbackPassed",ok);
+        if (!fQuietFastPath || !ok) {
+            setProperty("GTRcsTrianglePaddingMismatches",(UInt64)0u,32);
+            setProperty("GTRcsTriangleReadbackPassed",ok);
+        }
         return ok;
     }
 

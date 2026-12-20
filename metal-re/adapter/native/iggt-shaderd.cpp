@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -67,14 +68,30 @@ bool translateOne(const IgGtTranslateJob &job, IgGtTranslateReply &reply) {
         opts.vsBufBaseVa     = job.vsBufBaseVa;
         opts.vsBufBti        = job.vsBufBti;
         opts.psTexBti        = job.psTexBti;
-        opts.isHwVertexFetch = (job.reserved[0] & 1u) != 0u;
-        opts.allowA64        = (job.reserved[0] & 2u) != 0u;
-        opts.psSimd16        = !isVs && ((job.reserved[0] & 4u) != 0u);
-        opts.hwElemCount     = job.reserved[1];
-        opts.psAttrStartGrf  = isVs ? 0u : job.reserved[2];
+        opts.isHwVertexFetch    = (job.reserved[0] & 1u) != 0u;
+        opts.allowA64           = (job.reserved[0] & 2u) != 0u;
+        opts.psSimd16           = !isVs && ((job.reserved[0] & 4u) != 0u);
+        opts.hasRt1             = !isVs && ((job.reserved[0] & 8u) != 0u);
+        opts.psUseNativeBtiBufs = !isVs && ((job.reserved[0] & 16u) != 0u);
+        opts.psAllow16Samplers  = !isVs && ((job.reserved[0] & 32u) != 0u);
+        opts.psIdentityBti      = !isVs && ((job.reserved[0] & 64u) != 0u);
+        opts.hwElemCount        = job.reserved[1];
+        opts.psAttrStartGrf  = isVs ? 0u : (job.reserved[2] & 0xFFFFu);
+        opts.psTexExtraBti   = isVs ? 0u : (job.reserved[2] >> 16u);
         opts.hwElemMask      = isVs ? job.reserved[2] : 0u;
         if (isVs) {
-            if (job.curbeDwords >= 8u) {
+            if (job.curbeDwords >= 16u) {
+                opts.vsBuf1Va  = job.curbe[0];
+                opts.vsBuf2Va  = job.curbe[1];
+                opts.vsBuf3Va  = job.curbe[2];
+                opts.vsBuf1Bti = job.curbe[8];
+                opts.vsBuf2Bti = job.curbe[9];
+                opts.vsBuf3Bti = job.curbe[10];
+                for (U32 ei = 0u; ei < 4u; ++ei) {
+                    opts.vsBufExtraVa[ei]  = job.curbe[3u + ei];
+                    opts.vsBufExtraBti[ei] = job.curbe[11u + ei];
+                }
+            } else if (job.curbeDwords >= 8u) {
                 opts.vsBuf1Va  = job.curbe[0];
                 opts.vsBuf2Va  = job.curbe[1];
                 opts.vsBuf3Va  = job.curbe[2];
@@ -108,9 +125,14 @@ bool translateOne(const IgGtTranslateJob &job, IgGtTranslateReply &reply) {
                 opts.psBuf1Bti = (job.curbeDwords >= 4u && job.curbe[3]) ? job.curbe[3] : 0x11u;
             }
         }
+        U32 simdOverride = 0u;
+        bool usesScratch = false;
         ok = translateGen11RenderBinaryToGen12(job.gen11, job.gen11Bytes,
-                                               isVs, opts, out, &err, &hasRtRead);
+                                               isVs, opts, out, &err, &hasRtRead, &simdOverride, &usesScratch);
         if (ok && !isVs && hasRtRead) reply.reserved |= IGGT_TRANS_REPLY_FLAG_RT_READ;
+        if (ok && !isVs && simdOverride == 8u)  reply.reserved |= IGGT_TRANS_REPLY_FLAG_PS_FORCE_SIMD8;
+        if (ok && !isVs && simdOverride == 16u) reply.reserved |= IGGT_TRANS_REPLY_FLAG_PS_FORCE_SIMD16;
+        if (ok && !isVs && usesScratch)         reply.reserved |= IGGT_TRANS_REPLY_FLAG_PS_SCRATCH;
     } else {
         err = "unknown stage";
     }
@@ -180,8 +202,10 @@ bool translateOne(const IgGtTranslateJob &job, IgGtTranslateReply &reply) {
     std::memcpy(reply.gen12, out.data(), out.size());
     reply.gen12Bytes = static_cast<unsigned int>(out.size());
     reply.status = 0u;
-    fprintf(stderr, "[iggt-shaderd] job %u stage=%u translated %uB -> %uB Tiger Lake 12p1\n",
-            job.jobId, job.stage, job.gen11Bytes, reply.gen12Bytes);
+    if (job.jobId <= 32u || job.gen11Bytes > 8192u || (job.jobId % 500u) == 0u) {
+        fprintf(stderr, "[iggt-shaderd] job %u stage=%u translated %uB -> %uB Tiger Lake 12p1\n",
+                job.jobId, job.stage, job.gen11Bytes, reply.gen12Bytes);
+    }
     return true;
 }
 } // namespace
@@ -222,6 +246,8 @@ int main() {
         fprintf(stderr, "[iggt-shaderd] connected to IntelGtNativeTest (mailbox=%#llx, %lluB)\n",
                 mapRep.userAddress, mapRep.bytes);
 
+        auto localJob = std::make_unique<IgGtTranslateJob>();
+        auto localReply = std::make_unique<IgGtTranslateReply>();
         while (!gStop) {
             IgGtTranslatorWaitReply waitRep = {};
             size_t waitSz = sizeof(waitRep);
@@ -230,13 +256,18 @@ int main() {
                 if (!gStop) fprintf(stderr, "[iggt-shaderd] waitJob ended kr=%#x\n", kr);
                 break;
             }
-            // Copy job out of shared mailbox before translating.
-            IgGtTranslateJob localJob = {};
-            std::memcpy(&localJob, &mb->job, sizeof(localJob));
-            IgGtTranslateReply localReply = {};
-            translateOne(localJob, localReply);
-            std::memcpy(&mb->reply, &localReply, sizeof(localReply));
-            IgGtTranslatorCompleteReq done = {waitRep.jobId, localReply.status};
+            // Copy only the active shader bytes out of shared mailbox (vs 65 KiB!).
+            const size_t jobHdr = offsetof(IgGtTranslateJob, gen11);
+            std::memcpy(localJob.get(), &mb->job, jobHdr);
+            const size_t g11Copy = (localJob->gen11Bytes <= IGGT_TRANS_MAX_SHADER_BYTES) ? localJob->gen11Bytes : 0u;
+            if (g11Copy) std::memcpy(localJob->gen11, mb->job.gen11, g11Copy);
+            std::memset(localReply.get(), 0, offsetof(IgGtTranslateReply, gen12));
+            translateOne(*localJob, *localReply);
+            const size_t repHdr = offsetof(IgGtTranslateReply, gen12);
+            const size_t g12Copy = (localReply->status == 0u && localReply->gen12Bytes <= IGGT_TRANS_MAX_SHADER_BYTES)
+                ? localReply->gen12Bytes : 0u;
+            std::memcpy(&mb->reply, localReply.get(), repHdr + g12Copy);
+            IgGtTranslatorCompleteReq done = {waitRep.jobId, localReply->status};
             kr = IOConnectCallStructMethod(conn, IGGT_TRANS_SEL_COMPLETE_JOB, &done, sizeof(done), nullptr, nullptr);
             if (kr == kIOReturnBadArgument) {
                 fprintf(stderr, "[iggt-shaderd] completeJob(%u) stale/aborted by client (continuing without disconnect)\n", waitRep.jobId);

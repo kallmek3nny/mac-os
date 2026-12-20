@@ -244,12 +244,13 @@ inline bool parseUserPtrResource(const void *in, U64 bytes, UserPtrRequest &req)
     const U32 baseOpt=args.options&~OptionMask;
     if (!args.external || !args.length || args.length>PoolBytes) return false;
     if (args.kind==UserPtrBufferKind) {
-        if (args.shape!=BufferShape || (baseOpt!=ApplicationBuffer && baseOpt!=DriverStorage)) return false;
+        if ((args.shape!=BufferShape && args.shape!=0x00000101u) ||
+            (baseOpt!=ApplicationBuffer && baseOpt!=DriverStorage)) return false;
         req={args.external,0,0,0,0,0,U32(args.length),true,U32(args.length)};
         return true;
     }
     if (args.kind!=UserPtrKind || !validResourceShape(args.shape) ||
-        (args.shape&0xffffu)!=0x0101u || baseOpt!=DriverStorage) return false;
+        (args.shape&0xffu)!=0x01u || baseOpt!=DriverStorage) return false;
     const U32 dims=readReqWord(in,0x008);
     const U32 depth=readReqWord(in,0x00c);
     const U32 pitch=readReqWord(in,0x070);
@@ -267,7 +268,8 @@ inline bool parseUserPtrResource(const void *in, U64 bytes, UserPtrRequest &req)
     // while keeping args.length as gpuBytes for the GPU VA span.
     const bool tailPitchOk=(tailPitch==0u) || (tailPitch>=width*bpp && tailPitch<=MaxTexturePitch);
     const U64 neededBytes=U64(height ? (height-1u) : 0u)*pitch + U64(width)*bpp;
-    if (!width || width>MaxTextureDim || !height || height>MaxTextureDim || depth!=1 || mips!=1 ||
+    if (!width || width>MaxTextureDim || !height || height>MaxTextureDim || depth!=1 ||
+        mips<1u || mips>16u ||
         ((args.shape>>24)&0xffu)!=bpp || !supportedLinearFormat(genFmt,bpp) ||
         pitch<width*bpp || pitch>MaxTexturePitch || !tailPitchOk ||
         !neededBytes || neededBytes>args.length) return false;
@@ -627,7 +629,7 @@ template<class Mapping> struct Storage {
             const U64 bandBase=baseOff+U64(band)*tilesPerRow*4096u;
             for (U32 txStart=0;txStart<usedTiles;txStart+=maxTiles) {
                 const U32 cnt=(usedTiles-txStart<maxTiles) ? (usedTiles-txStart) : maxTiles;
-                if (!readData(id,bandBase+U64(txStart)*4096u,scratch,cnt*4096u)) return false;
+                if (!readData(id,bandBase+U64(txStart)*4096u,scratch,cnt*4096u,allowRaw)) return false;
                 const U32 minBx=txStart<<7;
                 const U32 maxBx=(txStart+cnt)<<7;
                 for (U32 oy=ty;oy<tyEnd;++oy) {
