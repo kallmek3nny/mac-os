@@ -553,6 +553,10 @@ if errorlevel 1 (set FAILED=1 & echo   FAIL NVAmpereHostSyncMemOp610.hpp) else (
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107BusPciPexDiag610.hpp) else (echo   ok   NVGa107BusPciPexDiag610.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107SyncHealthForensics610.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107SyncHealthForensics610.hpp) else (echo   ok   NVGa107SyncHealthForensics610.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107DeviceCapsBif610.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVGa107DeviceCapsBif610.hpp) else (echo   ok   NVGa107DeviceCapsBif610.hpp)
+"!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVAmpereRenderTargetZbc610.hpp
+if errorlevel 1 (set FAILED=1 & echo   FAIL NVAmpereRenderTargetZbc610.hpp) else (echo   ok   NVAmpereRenderTargetZbc610.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGspEvents610.hpp
 if errorlevel 1 (set FAILED=1 & echo   FAIL NVGspEvents610.hpp) else (echo   ok   NVGspEvents610.hpp)
 "!CLANG!" %HDRFLAGS% -x c++ phase0-kext/NVGa107GpuRuntime610.hpp

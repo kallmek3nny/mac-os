@@ -979,3 +979,7 @@ add_kext_test(test_nv_ga107_bus_pci_pex_diag610 test_nv_ga107_bus_pci_pex_diag61
 
 # Unified GA107 cross-queue hardware sync compiler (Compute->3D->Present) and 4-stage silicon health forensics sweep.
 add_kext_test(test_nv_ga107_sync_health_forensics610 test_nv_ga107_sync_health_forensics610.cpp)
+
+# GA107 NV0080 device FB caps/compbit store/BIF reset-ASPM/NVDEC-NVENC caps and Ampere 0xC797 MRT blocklinear/pitch/clear-rect/ROP L2.
+add_kext_test(test_nv_ga107_device_caps_bif610 test_nv_ga107_device_caps_bif610.cpp)
+add_kext_test(test_nv_ampere_render_target_zbc610 test_nv_ampere_render_target_zbc610.cpp)

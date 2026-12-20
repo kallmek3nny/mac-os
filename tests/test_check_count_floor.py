@@ -2411,6 +2411,16 @@ MEASURED = {
     # Measured 2026-12-18 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
     #   test_nv_ga107_sync_health_forensics610 20 checks, 0 failures
     "test_nv_ga107_sync_health_forensics610": 20,
+    # GA107 NV0080 device FB caps V2, Compbit Backing Store layout, guarded BIF reset, ASPM CYA,
+    # PCIe power-control mask, and NVDEC/NVENC hardware capability table discovery.
+    # Measured 2026-12-19 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ga107_device_caps_bif610 20 checks, 0 failures
+    "test_nv_ga107_device_caps_bif610": 20,
+    # Ampere 0xC797 full MRT (0..7) blocklinear/pitch/layered-array color target descriptors with
+    # Metal 3 pixel format table, clear-rect + ZCULL fast-clear, and ROP L2 eviction policies.
+    # Measured 2026-12-19 with strict GCC C++17 -O2 -Wall -Wextra -Wpedantic -Werror and MSVC.
+    #   test_nv_ampere_render_target_zbc610 20 checks, 0 failures
+    "test_nv_ampere_render_target_zbc610": 20,
 }
 
 # A suite must call check helpers many times over. Uniform across suites on
