@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "../IntelGtRcsFullMetal.hpp"
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
