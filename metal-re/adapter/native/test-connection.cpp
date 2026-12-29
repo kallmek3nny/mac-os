@@ -379,6 +379,26 @@ static void testTransfers() {
                plan.ops[0].src.id==31 && plan.ops[0].srcTileX==32u*4u && plan.ops[0].srcTileY==12u &&
                plan.ops[0].dst.id==30 && plan.ops[0].dst.offset==512u && plan.ops[0].dstPitch==640u &&
                plan.ops[0].rowBytes==128u*4u && plan.ops[0].rows==64u);
+
+        // Wave 120: 0x10001 sCommandBufferEnd with trailing 16-bit fence IDs (1 wait + 2 update => +8B tail)!
+        U32 btCmdFence[48]={}; std::memcpy(btCmdFence,btCmd,sizeof(btCmd));
+        btCmdFence[37]=48u; // 40 + 4 * ceil((1+2)/2)
+        btCmdFence[44]=(2u<<16)|1u; // updateCount=2, waitCount=1
+        btCmdFence[46]=(7u<<16)|3u; btCmdFence[47]=9u;
+        btList[7]=sizeof(btCmdFence);
+        assert(planBlitsEx(btList,sizeof(btList),btCmdFence,sizeof(btCmdFence),metaBT,drvTB,plan) &&
+               plan.count==1u && plan.ops[0].dst.id==30);
+        // Negative control: wrong fence count vs token size must reject!
+        btCmdFence[44]=1u; // waitCount=1 -> expects 44B, not 48B
+        assert(!planBlitsEx(btList,sizeof(btList),btCmdFence,sizeof(btCmdFence),metaBT,drvTB,plan));
+        // Empty sync 0x10000 + 0x10001 with 1 update fence (72B total):
+        U32 syncFenceList[10+2*22]={2,0,1,0x80000000u|(40+2*88),3,0,0,72,2,2};
+        syncFenceList[10]=11; syncFenceList[10+22]=12;
+        U32 syncFenceCmd[18]={0x10000u,28u,0,0,0,0,0, 0x10001u,44u,0,56u,1u,0,0,0, (1u<<16),0, 5u};
+        assert(planBlitsEx(syncFenceList,sizeof(syncFenceList),syncFenceCmd,sizeof(syncFenceCmd),metaBT,drvTB,plan) &&
+               plan.isNoOp && plan.count==0u);
+        syncFenceCmd[15]=0u; // 0 fences with 44B token must reject!
+        assert(!planBlitsEx(syncFenceList,sizeof(syncFenceList),syncFenceCmd,sizeof(syncFenceCmd),metaBT,drvTB,plan));
     }
 
     // Wave 21: TileY 2D blit copies (0x30001 TileY->Linear, 0x30003 Linear->TileY & TileY->TileY subrect,
@@ -1577,6 +1597,19 @@ int main() {
     assert(ring.consumer==shared.userBase && ring.producer==reinterpret_cast<U64>(&pages.produced) &&
            ring.records==reinterpret_cast<U64>(pages.records));
     assert(call(shared,11,nullptr,0,nullptr,0)==Result::Unsupported);
+    {
+        // Metal's first -newFence asks for 256 and aborts unless exactly 256 comes back.
+        U64 want=256, got=0;
+        assert(call(shared,12,&want,sizeof(want),&got,sizeof(got))==Result::Success && got==256u);
+        want=0;
+        assert(call(shared,12,&want,sizeof(want),&got,sizeof(got))==Result::Invalid);
+        want=1ULL<<32;
+        assert(call(shared,12,&want,sizeof(want),&got,sizeof(got))==Result::Invalid);
+        want=256;
+        assert(call(shared,12,&want,4,&got,sizeof(got))==Result::Invalid);
+        assert(call(shared,12,&want,sizeof(want),&got,4)==Result::Invalid);
+        assert(call(device,12,&want,sizeof(want),&got,sizeof(got))!=Result::Success);
+    }
     assert(call(device,10,nullptr,0,&ring,sizeof(ring))==Result::Unsupported);
     U32 hw[162]={};
     assert(call(device,0x18,nullptr,0,hw,sizeof(hw))==Result::Success);
@@ -3607,6 +3640,34 @@ int main() {
             assert(wsPool->allocate(req,sizeof(req),&rep,sizeof(rep),1u,fakeOpen)==Result::Success); // uses last page
             assert(wsPool->allocate(req,sizeof(req),&rep,sizeof(rep),2u,fakeOpen)==Result::Success); // wraps to ScratchVA+Page!
             assert(wsPool->vaOf(2u)==ScratchVA+Page);
+            // After a wraparound, later allocations must also step over buffers that are still live.
+            wsPool->reset();
+            for (U32 i=0;i<3u;++i) // ids 1..3 at pages 0..2
+                assert(wsPool->allocate(req,sizeof(req),&rep,sizeof(rep),i+1u,fakeOpen)==Result::Success);
+            wsPool->nextVA=PoolBytes-Page-Page;
+            assert(wsPool->allocate(req,sizeof(req),&rep,sizeof(rep),4u,fakeOpen)==Result::Success); // id 4: last page
+            assert(wsPool->remove(false,1u)==Result::Success);
+            assert(wsPool->allocate(req,sizeof(req),&rep,sizeof(rep),5u,fakeOpen)==Result::Success); // id 5: freed page 0
+            assert(wsPool->allocate(req,sizeof(req),&rep,sizeof(rep),6u,fakeOpen)==Result::Success); // id 6: skips 2 and 3
+            assert(wsPool->vaOf(5u)==ScratchVA+Page && wsPool->vaOf(6u)==ScratchVA+4u*Page);
+            for (U32 i=2u;i<=6u;++i) for (U32 k=i+1u;k<=6u;++k) assert(wsPool->vaOf(i)!=wsPool->vaOf(k));
+            // Full address space is refused, and one freed page is found again wherever it is.
+            wsPool->reset();
+            {
+                ResourceRequest big=rr; big.length=128u*1024u*1024u;
+                unsigned char breq[IntelRequestBytes]={}; std::memcpy(breq,&big,sizeof(big));
+                auto tinyOpen=[](HostMap &m, U32 bytes)->bool { m.alloc(Page); m.region.bytes=bytes; return true; };
+                for (U32 i=0;i<7u;++i)
+                    assert(wsPool->allocate(breq,sizeof(breq),&rep,sizeof(rep),i+1u,tinyOpen)==Result::Success);
+                wsPool->used=0u; // isolate the address limit from the byte budget
+                assert(wsPool->allocate(breq,sizeof(breq),&rep,sizeof(rep),8u,tinyOpen)==Result::Unavailable);
+                const U64 freed=wsPool->vaOf(4u);
+                wsPool->used=PoolBytes/2u;
+                assert(wsPool->remove(false,4u)==Result::Success);
+                assert(wsPool->allocate(breq,sizeof(breq),&rep,sizeof(rep),9u,tinyOpen)==Result::Success);
+                assert(rep.gpu==freed);
+            }
+            wsPool->reset();
             // Verify IOSurface with PrivateBit|UntrackedBit, RGBA16F (0x084) & R8 (tailPitch=128) parse cleanly!
             unsigned char sreq[IntelRequestBytes]={};
             writeReqWord(sreq,0x000,IOSurfaceKind); writeReqWord(sreq,0x008,(64u<<16)|64u);

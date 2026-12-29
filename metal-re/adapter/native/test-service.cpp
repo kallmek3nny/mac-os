@@ -42,13 +42,13 @@ struct IOExternalMethodArguments {
 enum { kIOReturnSuccess, kIOReturnBadArgument, kIOReturnUnsupported, kIOReturnNoResources,
        kIOReturnError, kIOReturnNotReady, kIOReturnNotPermitted, kIOReturnNoMemory, kIOReturnIOError,
        kIOReturnNotPrivileged, kIOReturnAborted };
-enum { kIODirectionInOut=1, kIODirectionOut=2, kIOMemoryKernelUserShared=2, kIOMapAnywhere=4, kIOMapReadOnly=8,
+enum { kIODirectionInOut=1, kIODirectionOut=2, kIOMemoryKernelUserShared=2, kIOMapAnywhere=4, kIOMapReadOnly=8, kIOMapUnique=0x800,
        kIOMemoryPurgeableKeepCurrent=1, kIOMemoryPurgeableNonVolatile=2, kIOMemoryPurgeableVolatile=3, kIOMemoryPurgeableEmpty=4,
        kIOUserNotifyOptionCanDrop=1, THREAD_ABORTSAFE=1, THREAD_AWAKENED=0, kMicrosecondScale=1000, kMillisecondScale=1000000 };
 static const char *const kIOClientPrivilegeAdministrator="admin";
 static unsigned tasks[3];
 static task_t caller=&tasks[1],kernel_task=&tasks[0];
-static int references, objects, mappings, readOnlyMaps, releases, slotMask, calls, faultMap, failPass;
+static int references, objects, mappings, readOnlyMaps, uniqueMaps, uniqueUnmaps, releases, slotMask, calls, faultMap, failPass;
 static bool enable=true, live, failSend, failArena, isAdmin=true;
 static U64 clockTicks=0x100000000ULL;
 static std::vector<U64> cookies;
@@ -148,13 +148,21 @@ struct IOMemoryMap : OSObject {
     task_t task;
     U64 address;
     U32 length;
-    bool mapped=true,ro;
-    IOMemoryMap(task_t t,U64 a,U32 n,bool readOnly) : task(t),address(a),length(n),ro(readOnly) {
+    bool mapped=true,ro,unique;
+    IOMemoryMap(task_t t,U64 a,U32 n,bool readOnly,bool isUnique=false)
+        : task(t),address(a),length(n),ro(readOnly),unique(isUnique) {
         ++mappings;
         readOnlyMaps+=ro;
+        uniqueMaps+=unique;
     }
-    void unmap() { assert(mapped); mapped=false; --mappings; readOnlyMaps-=ro; }
-    ~IOMemoryMap() override { assert(!mapped); }
+    void unmap() {
+        assert(mapped);
+        if (unique) ++uniqueUnmaps;
+        mapped=false; --mappings; readOnlyMaps-=ro;
+    }
+    ~IOMemoryMap() override {
+        if (mapped) { mapped=false; --mappings; readOnlyMaps-=ro; }
+    }
     task_t getAddressTask() const { return task; }
     U64 getAddress() const { return address; }
     U32 getLength() const { return length; }
@@ -203,7 +211,7 @@ struct IOBufferMemoryDescriptor : IOMemoryDescriptor {
     IOMemoryMap *createMappingInTask(task_t t,U64 address,U32 options,U32 offset,U32 bytes) override {
         assert((t==caller || t==kernel_task) && !address && !offset && length>=bytes && (options&kIOMapAnywhere));
         if (faultMap && !--faultMap) t=(t==caller) ? kernel_task : caller;
-        return new IOMemoryMap(t,reinterpret_cast<uintptr_t>(pages),bytes,options&kIOMapReadOnly);
+        return new IOMemoryMap(t,reinterpret_cast<uintptr_t>(pages),bytes,options&kIOMapReadOnly,options&kIOMapUnique);
     }
 };
 struct IOSurface : OSObject {
@@ -420,6 +428,29 @@ void testService(IntelGtNativeTest &test) {
     ShmemReply list={},cmd={};
     assert(!method(shared,7,nullptr,0,&list,sizeof(list),&bytes));
     assert(!method(shared,7,nullptr,0,&cmd,sizeof(cmd),&bytes));
+    {
+        // Shared selector 12 (IOAccelSharedAllocateFenceMemory) through externalMethod.
+        U64 wantFences=256u, gotFences=0u;
+        assert(!method(shared,12,&wantFences,sizeof(wantFences),&gotFences,sizeof(gotFences)) && gotFences==256u);
+        wantFences=0u;
+        assert(method(shared,12,&wantFences,sizeof(wantFences),&gotFences,sizeof(gotFences))==kIOReturnBadArgument);
+        // Metal doubles a full segment list and aborts when the larger one is refused.
+        auto *shClient=static_cast<IOAccelIntelGtUserClient *>(shared);
+        const U32 usedBefore=shClient->storage->used;
+        for (U64 grown=2u*CommandBytes;grown<=MaxCommandBytes;grown*=2u) {
+            ShmemReply big={};
+            assert(!method(shared,7,nullptr,0,&big,sizeof(big),&grown));
+            assert(big.bytes==grown && shClient->storage->list(big.id)->bytes==grown);
+            assert(shClient->storage->used==usedBefore+grown && test.poolBytes==shClient->storage->used);
+            U64 gone=big.id;
+            assert(!method(shared,8,nullptr,0,nullptr,0,&gone));
+            assert(shClient->storage->used==usedBefore && test.poolBytes==usedBefore);
+        }
+        for (U64 bad : {U64(CommandBytes)-Page,U64(CommandBytes)+4u,U64(MaxCommandBytes)+Page,1ULL<<32}) {
+            ShmemReply none={};
+            assert(method(shared,7,nullptr,0,&none,sizeof(none),&bad) && !none.address);
+        }
+    }
     U32 entries[98]={2,0,1,0x80000188,3,0,0,228,4,4};
     entries[10]=13; entries[32]=14; entries[54]=1; entries[76]=2;
     entries[60]=entries[82]=65536; entries[72]=entries[94]=0x15;
@@ -1763,6 +1794,7 @@ void testService(IntelGtNativeTest &test) {
     closeClient(device);
     assert(!test.properties["NativeOpenClients"] && !test.properties["NativeStoragePools"]);
     assert(!mappings && !references && !readOnlyMaps && !slotMask && releases==3);
+    assert(uniqueMaps>0 && uniqueUnmaps==0 && !test.poolBytes);
 }
 #ifdef __clang__
 #pragma clang diagnostic pop

@@ -169,6 +169,15 @@ inline Result call(const Client &client, U32 selector, const void *in, U64 inByt
     }
     if (client.type==Device && selector==9)
         return in && inBytes==16 && !outBytes ? Result::Success : Result::Invalid;
+    // IOAccelSharedAllocateFenceMemory: Metal asserts that the reply equals the requested fence count.
+    // Work runs one submission at a time in queue order, so a fence needs no backing memory here.
+    if (client.type==Shared && selector==12) {
+        U64 fences=0;
+        if (!in || inBytes!=sizeof(fences)) return Result::Invalid;
+        __builtin_memcpy(&fences,in,sizeof(fences));
+        if (!fences || fences>65536u) return Result::Invalid;
+        return reply(fences,out,outBytes);
+    }
     if (inBytes) return Result::Invalid;
     if (client.type==Device) {
         switch (selector) {

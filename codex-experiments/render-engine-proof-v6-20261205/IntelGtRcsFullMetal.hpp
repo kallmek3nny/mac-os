@@ -303,9 +303,10 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
     if ((rt1Enabled || stencilEnabled) && texExtended && !req->texBaseOffset) return false;
 
     const IGU32 rtPitch = igGtRcsFullRtPitchBytes(req->width, req->colorFormat);
-    const bool allowTall = (!depthEnabled && !rt1Enabled && !stencilEnabled &&
-                            (!texExtended || req->texBaseOffset >= IGGT_FULL_DEPTH_OFFSET + 0x80000u));
-    if (!allowTall && req->height > IGGT_FULL_MAX_HEIGHT) return false;
+    if (!rtPitch || rtPitch > 16384u) return false;
+    const IGU64 colorBytesRaw = static_cast<IGU64>(req->height) * rtPitch;
+    const bool allowLargeColor = (!depthEnabled && !rt1Enabled);
+    if (!allowLargeColor && req->height > IGGT_FULL_MAX_HEIGHT) return false;
     // Present-only (0-draw LOAD + PRESENT_SCANOUT) never touches DEPTH or TEX, so full-screen
     // 1920x1080 RGBA16Float (15.82 MiB) can stream straight through COLOR+DEPTH+TEX without CPU f16 conversion!
     const bool presentOnlyHdrPool = (req->drawCount == 0u) &&
@@ -317,13 +318,14 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
                                     req->flushTexBytes == 0u;
     const IGU32 colorLimit = presentOnlyHdrPool
         ? IGGT_FULL_DATA_OFFSET
-        : (allowTall ? (IGGT_FULL_COLOR_BYTES + 0x80000u) : IGGT_FULL_COLOR_BYTES);
-    if (!rtPitch || rtPitch > 16384u ||
-        static_cast<IGU64>(req->height) * rtPitch > colorLimit)
-        return false;
+        : (allowLargeColor ? IGGT_FULL_TEX_OFFSET : IGGT_FULL_COLOR_BYTES);
+    if (colorBytesRaw > colorLimit) return false;
 
-    IGU32 reservedDepthEnd = (req->height > IGGT_FULL_MAX_HEIGHT)
-        ? (IGGT_FULL_DEPTH_OFFSET + 0x80000u) : IGGT_FULL_DEPTH_OFFSET;
+    const IGU32 colorAlignedEnd = static_cast<IGU32>((colorBytesRaw + 4095ull) & ~4095ull);
+    IGU32 reservedDepthEnd = (colorAlignedEnd > IGGT_FULL_DEPTH_OFFSET)
+        ? colorAlignedEnd : IGGT_FULL_DEPTH_OFFSET;
+    if (texExtended && req->texBaseOffset == 0u && reservedDepthEnd > IGGT_FULL_TEX_EXT_OFFSET)
+        return false;
     if (depthEnabled) {
         const IGU32 dPitch = (req->width <= 1920u) ? IGGT_FULL_PITCH_BYTES : ((req->width * 4u + 127u) & ~127u);
         const IGU64 dBytes = static_cast<IGU64>((req->height + 31u) & ~31u) * dPitch;

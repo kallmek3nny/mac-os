@@ -427,7 +427,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                         return cfail(2u, 0x40003u);
                 } else if (tok == 0x40008u && sz >= 12u && sz <= 48u) {
                     // Compute barrier / synchronization hint token (no-op on Stage 4).
-                } else if (tok == 0x40001u && sz >= 28u && sz <= 128u) {
+                } else if (tok == 0x40001u && sz >= 28u && sz <= 512u && !(sz & 3u)) {
                     if (pos + sz != cmdLen) return cfail(2u, tok);
                     batchEndDw = readWord(cmd + pos + 12u);
                     sawEnd = true;
@@ -493,8 +493,10 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
         } else if (firstTok == 0x10000u && (sawComputeSub || nSub > 1u)) {
             BlitPlan &dstBlit = sawComputeSub ? out.postBlit : out.preBlit;
             bool &hasBlitFlag = sawComputeSub ? out.hasPostBlit : out.hasPreBlit;
-            if (cmdLen == 68u && readWord(cmd + 4u) == 28u &&
-                readWord(cmd + 28u) == 0x10001u && readWord(cmd + 32u) == 40u &&
+            if (cmdLen >= 68u && readWord(cmd + 4u) == 28u &&
+                readWord(cmd + 28u) == 0x10001u &&
+                readWord(cmd + 32u) >= 40u && readWord(cmd + 32u) <= 512u &&
+                !(readWord(cmd + 32u) & 3u) && 28u + readWord(cmd + 32u) == cmdLen &&
                 readWord(cmd + 36u) == 0u) {
                 // Empty synchronizeResource / trailing fence sub-segment (drawDw == 0).
             } else if (cmdLen >= 68u) {
@@ -575,7 +577,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                 const U32 rawMeta = readWord(cmd + eOff + 12u);
                 if (texTokCount < 32u) texToks[texTokCount++] = {tokBatchDw, ref, tokOff, rawMeta};
             }
-        } else if (tok == 0x40001u && sz >= 28u && sz <= 128u) {
+        } else if (tok == 0x40001u && sz >= 28u && sz <= 512u && !(sz & 3u)) {
             subBatchEndDw = readWord(cmd + pos + 12u);
         }
         pos += sz;

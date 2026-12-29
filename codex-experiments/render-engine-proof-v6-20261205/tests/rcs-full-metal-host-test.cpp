@@ -200,12 +200,26 @@ int main(int argc, char **argv) {
         check(!igGtRcsFullValidateRenderRequest(&fmtReq, codeHeap), "Wave 93: reject SCS bits without SCS_SET");
         fmtReq.draws[0].samplerFlags = 0u;
 
-        // Negative controls: unsupported format, RGBA16F exceeding 8 MiB color arena, NaN in fixed-function VS
+        // Negative controls + Wave 120 large RGBA16F / tall RT spilling into unused DEPTH arena (<= 16.5 MiB)
         fmtReq.colorFormat = 0x1FFu;
         check(!igGtRcsFullValidateRenderRequest(&fmtReq, codeHeap), "reject unsupported RT surface format");
         fmtReq.colorFormat = IGGT_SURF_FMT_RGBA16_FLOAT;
-        fmtReq.width = 1984u; fmtReq.height = 1080u; // 15872 * 1080 = 16.3 MiB > IGGT_FULL_COLOR_BYTES (8 MiB)
-        check(!igGtRcsFullValidateRenderRequest(&fmtReq, codeHeap), "reject RGBA16F target exceeding 8 MiB color arena");
+        fmtReq.width = 1984u; fmtReq.height = 1080u; // 15872 * 1080 = 16.35 MiB <= IGGT_FULL_TEX_OFFSET (16.5 MiB) when !DEPTH
+        check(igGtRcsFullValidateRenderRequest(&fmtReq, codeHeap), "Wave 120: accept 1984x1080 RGBA16F without depth (<= 16.5 MiB)");
+        fmtReq.flags |= IGGT_RENDER_FLAG_DEPTH_ENABLE;
+        check(!igGtRcsFullValidateRenderRequest(&fmtReq, codeHeap), "reject RGBA16F target exceeding 8 MiB color arena when DEPTH enabled");
+        fmtReq.flags &= ~IGGT_RENDER_FLAG_DEPTH_ENABLE;
+        fmtReq.width = 2048u; fmtReq.height = 1088u; // 16384 * 1088 = 17.0 MiB > IGGT_FULL_TEX_OFFSET (16.5 MiB)
+        check(!igGtRcsFullValidateRenderRequest(&fmtReq, codeHeap), "reject RGBA16F target exceeding 16.5 MiB COLOR+DEPTH arena");
+        // Wave 120: iconservicesagent 1184x1184 RGBA16F (10.70 MiB) + S8 stencil (1.41 MiB) + custom texBaseOffset
+        fmtReq.width = 1184u; fmtReq.height = 1184u;
+        fmtReq.flags = IGGT_FULL_FLAG_GPU_CLEAR | IGGT_FULL_FLAG_READBACK_COLOR | IGGT_FULL_FLAG_STENCIL_ENABLE;
+        fmtReq.stencilOffset = IGGT_FULL_DEPTH_OFFSET; // overlaps 10.70 MiB color tail (0xAB2000) -> must reject!
+        check(!igGtRcsFullValidateRenderRequest(&fmtReq, codeHeap), "Wave 120: reject 1184x1184 RGBA16F when stencil overlaps color tail");
+        fmtReq.stencilOffset = 0xAB2000u; // page-aligned end of 1184 * 9472 = 11,214,848
+        fmtReq.texBaseOffset = 0xC1B000u; // after 1216 * 1216 = 0x169000 W-tiled stencil
+        fmtReq.texPoolBytesOverride = IGGT_FULL_DATA_OFFSET - fmtReq.texBaseOffset;
+        check(igGtRcsFullValidateRenderRequest(&fmtReq, codeHeap), "Wave 120: accept 1184x1184 RGBA16F + stencil + custom tex pool");
         IgGtFullRenderRequest badFix = req;
         badFix.draws[1].vsMvpBits[0] = 0x7FC00000u; // built-in MVP VS still enforces finite floats!
         check(!igGtRcsFullValidateRenderRequest(&badFix, codeHeap), "reject NaN in built-in fixed-function VS");

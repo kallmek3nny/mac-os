@@ -49,7 +49,7 @@
 
 #define IGGT_FULL_MAX_WIDTH              2048u
 #define IGGT_FULL_MAX_HEIGHT             1088u
-#define IGGT_FULL_MAX_TALL_HEIGHT        1152u /* Color-only RT0 max height when !DEPTH && !RT1 && !STENCIL */
+#define IGGT_FULL_MAX_TALL_HEIGHT        2048u /* Color-only/stencil RT0 max height when !DEPTH && !RT1 */
 #define IGGT_FULL_PITCH_BYTES            7680u /* Legacy 1920*4 pitch; >7680 row widths use 128B-aligned rtPitch */
 #define IGGT_FULL_MAX_TEX_DIM            1024u
 #define IGGT_FULL_MAX_VERTICES           65528u /* Verts 65528..65535 reserved for clear + present/RT1-clear quads */

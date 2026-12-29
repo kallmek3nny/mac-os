@@ -330,7 +330,8 @@ struct Mapping {
     void close() {
         region={};
         if (surfaceUserMap) {
-            surfaceUserMap->unmap();
+            // Never call unmap() on an IOSurface IOMemoryMap: release() drops our retain cleanly
+            // without tearing down IOSurface's own user mapping (and openSurface also passes kIOMapUnique).
             surfaceUserMap->release();
             surfaceUserMap=nullptr;
         }
@@ -421,9 +422,9 @@ struct Mapping {
             planeOff<=alloc && effectiveSpan<=alloc-planeOff &&
             alloc<=PoolBytes && md && mdLen>=alloc) {
             isReadOnly=false;
-            surfaceUserMap=md->createMappingInTask(task,0,kIOMapAnywhere,0,alloc);
+            surfaceUserMap=md->createMappingInTask(task,0,kIOMapAnywhere|kIOMapUnique,0,alloc);
             if (!surfaceUserMap) {
-                surfaceUserMap=md->createMappingInTask(task,0,kIOMapAnywhere|kIOMapReadOnly,0,alloc);
+                surfaceUserMap=md->createMappingInTask(task,0,kIOMapAnywhere|kIOMapUnique|kIOMapReadOnly,0,alloc);
                 isReadOnly=true;
             }
             if (surfaceUserMap && surfaceUserMap->getAddressTask()==task &&
@@ -798,6 +799,7 @@ class IntelGtNativeTest final : public IOService {
     }
 #endif
     U64 trace=0;
+    U64 poolBytes=0; // Sum of Storage::used over every Shared client, guarded by gate
     U32 cachedScanW=0, cachedScanH=0;
     bool online=false;
 
@@ -951,6 +953,7 @@ void IntelGtNativeTest::publishCounts() {
     setProperty("NativeShaderCacheMisses",cacheMisses,32);
     setProperty("NativeShaderCachePatches",cachePatches,32);
     setProperty("NativeAllocFails",allocFails,32);
+    setProperty("NativePoolMB",U32(poolBytes>>20),32);
     setProperty("NativeSubmitRejects",submitRejects,32);
     setProperty("NativeExecFails",execFails,32);
     setProperty("NativeDisplayPipeFlips",displayPipeFlips,32);
@@ -1250,6 +1253,7 @@ void IOAccelIntelGtUserClient::closeResources() {
             state.registered=false;
         }
         if (storage) {
+            service->poolBytes-=storage->used;
             storage->reset();
             IOFree(storage,sizeof(Storage<Mapping>));
             storage=nullptr;
@@ -1930,7 +1934,13 @@ IOReturn IOAccelIntelGtUserClient::externalMethod(uint32_t selector, IOExternalM
         bcopy(args->asyncReference,completion,3*sizeof(completion[0]));
         return kIOReturnSuccess;
     }
-    if (state.type==Shared) return callShared(selector,*args);
+    if (state.type==Shared) {
+        if ((selector==0 || selector==7) && service->poolBytes>=AllPoolsBudget) return kIOReturnNoResources;
+        const U32 before=storage->used;
+        const IOReturn kr=callShared(selector,*args);
+        service->poolBytes=service->poolBytes-before+storage->used;
+        return kr;
+    }
     if (args->scalarInputCount) return kIOReturnUnsupported;
     if (state.type==Queue && selector==1) {
         if (!state.registered || !args->structureInput || args->structureOutputSize ||
@@ -3092,7 +3102,15 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         const U32 rt1Fmt=passRt1 ? (isRt1Rgba32f ? IGGT_SURF_FMT_RGBA32_FLOAT : first.rt1GenFormat) : 0u;
         const U32 rt1ArenaPitch=passRt1 ? U32((U64(first.targetWidth)*rt1Bpp+127u)&~127u) : 0u;
         const U32 rt1ArenaBytes=passRt1 ? U32((U64(first.targetHeight)*rt1ArenaPitch+4095u)&~4095u) : 0u;
-        U32 depthTail=passDepth ? IGGT_FULL_TEX_OFFSET : (passRt1 ? (IGGT_FULL_DEPTH_OFFSET+rt1ArenaBytes) : IGGT_FULL_DEPTH_OFFSET);
+        const U32 rtBpp=first.targetBpp ? first.targetBpp : 4u;
+        const U32 rtArenaPitch=(first.targetWidth<=1920u && U64(first.targetWidth)*rtBpp<=IGGT_FULL_PITCH_BYTES)
+            ? IGGT_FULL_PITCH_BYTES
+            : U32((U64(first.targetWidth)*rtBpp+127u)&~127u);
+        const U32 colorArenaEnd=U32((U64(first.targetHeight)*rtArenaPitch+4095ull)&~4095ull);
+        const bool colorOverDepth=(!passDepth && !passRt1 && colorArenaEnd>IGGT_FULL_DEPTH_OFFSET);
+        U32 depthTail=passDepth ? IGGT_FULL_TEX_OFFSET :
+                      (passRt1 ? (IGGT_FULL_DEPTH_OFFSET+rt1ArenaBytes) :
+                      (colorOverDepth ? colorArenaEnd : IGGT_FULL_DEPTH_OFFSET));
         bool passStencil=false;
         U32 stencilOff=0u;
         // Wave 119: hardware 3DSTATE_STENCIL_BUFFER enabled by default (override via iggt-stencil=0).
@@ -3105,7 +3123,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 depthTail+=sBytes;
             }
         }
-        bool customTexPool=(passRt1 || passStencil);
+        bool customTexPool=(passRt1 || passStencil || colorOverDepth);
         bool useExtTex=false;
         if (!passDepth && !customTexPool) {
             auto *seenEst=plan.execEstTex;
@@ -3130,17 +3148,10 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 }
             }
             if (estTex>IGGT_FULL_TEX_BYTES) useExtTex=true;
-            if (useExtTex && first.targetHeight>IGGT_FULL_MAX_HEIGHT) {
-                customTexPool=true;
-                depthTail=IGGT_FULL_DEPTH_OFFSET+0x80000u;
-            }
         }
         const U32 texArenaOff=customTexPool ? depthTail : (useExtTex ? IGGT_FULL_TEX_EXT_OFFSET : IGGT_FULL_TEX_OFFSET);
-        const U32 texArenaCap=customTexPool ? (IGGT_FULL_DATA_OFFSET-depthTail) : (useExtTex ? IGGT_FULL_TEX_EXT_BYTES : IGGT_FULL_TEX_BYTES);
-        const U32 rtBpp=first.targetBpp ? first.targetBpp : 4u;
-        const U32 rtArenaPitch=(first.targetWidth<=1920u && U64(first.targetWidth)*rtBpp<=IGGT_FULL_PITCH_BYTES)
-            ? IGGT_FULL_PITCH_BYTES
-            : U32((U64(first.targetWidth)*rtBpp+127u)&~127u);
+        const U32 texArenaCap=customTexPool ? (depthTail<=IGGT_FULL_DATA_OFFSET ? IGGT_FULL_DATA_OFFSET-depthTail : 0u) :
+                              (useExtTex ? IGGT_FULL_TEX_EXT_BYTES : IGGT_FULL_TEX_BYTES);
         const bool isRtRgba32f=(first.targetGenFormat==GenFmtRGBA32Float && rtBpp==16u);
         const bool doClear=(!isCont && first.doClear);
         const bool doClearRt1=(passRt1 && !isCont && first.doClearRt1);

@@ -35,7 +35,7 @@ static_assert(sizeof(ResourceState)==0x130 && __builtin_offsetof(ResourceState,i
               __builtin_offsetof(ResourceState,intelPrivate)==0x108,
               "resource identity");
 
-enum : U32 { IntelRequestBytes=3784, MaxResources=1024, PoolBytes=1024u*1024u*1024u };
+enum : U32 { IntelRequestBytes=3784, MaxResources=4096, PoolBytes=1024u*1024u*1024u };
 constexpr U32 BufferShape=0x01000101, ColorShape=0x04000101;
 constexpr U32 ApplicationBuffer=0x470, DriverStorage=0x430, CoherentBit=0x0800, UntrackedBit=0x1000, PrivateBit=0x2000;
 constexpr U32 OptionMask=PrivateBit|UntrackedBit|CoherentBit;
@@ -301,9 +301,10 @@ inline ResourceReply describeResource(U64 base, U64 gpu, U64 length, U64 trace) 
 // within a connection. The VA namespace is only used by the 25G342 encoder.
 // Scratch has a reserved page and all decoded work resolves by local handle.
 constexpr U64 ScratchVA=0x100000000ULL;
-constexpr U32 MaxCommandPages=128;
-constexpr U32 CommandBytes=128*1024;
-constexpr U32 TestBudget=256u*1024u*1024u;
+constexpr U32 MaxCommandPages=1024; // Two per open command buffer
+constexpr U32 CommandBytes=128*1024, MaxCommandBytes=16*1024*1024;
+constexpr U32 TestBudget=PoolBytes; // Per connection
+constexpr U64 AllPoolsBudget=4ULL*1024*1024*1024; // Wired memory across every connection
 struct Region {
     unsigned char *cpu;
     U64 user,bytes;
@@ -842,6 +843,7 @@ template<class Mapping> struct Storage {
     Mapping lists[MaxCommandPages];
     U32 bufferCount, listCount, used;
     U64 nextVA;
+    bool vaWrapped;
 
     U32 findBufferSlot() const {
         if (bufferCount<MaxResources) return bufferCount;
@@ -857,32 +859,37 @@ template<class Mapping> struct Storage {
     }
     bool allocVA(U32 span, U64 &outVa) {
         if (!span || span>PoolBytes-Page) return false;
-        if (span<=PoolBytes-Page-nextVA) {
-            outVa=ScratchVA+Page+nextVA;
-            nextVA+=span;
-            return true;
+        const U64 first=ScratchVA+Page, endLimit=ScratchVA+PoolBytes;
+        if (!vaWrapped) {
+            if (span<=PoolBytes-Page-nextVA) {
+                outVa=first+nextVA;
+                nextVA+=span;
+                return true;
+            }
+            vaWrapped=true;
+            nextVA=0;
         }
-        // Recycle freed VA space after wraparound (e.g. long-running WindowServer).
-        U64 cand=ScratchVA+Page;
-        const U64 endLimit=ScratchVA+PoolBytes;
-        for (;;) {
-            if (cand>endLimit || span>endLimit-cand) return false;
+        // After the first wraparound every address may belong to a live buffer, so each candidate is
+        // checked: from the last allocation to the end, then once more from the start.
+        U64 cand=first+nextVA;
+        for (U32 pass=0;pass<2u;) {
             bool clash=false;
-            for (U32 i=0;i<bufferCount;++i) {
+            for (U32 i=0;i<bufferCount && cand<=endLimit && span<=endLimit-cand;++i) {
                 const auto &b=buffers[i];
                 if (!b.map.region.cpu || !b.gpuVA || !b.gpuSpan) continue;
                 if (cand<b.gpuVA+b.gpuSpan && b.gpuVA<cand+span) {
                     cand=(b.gpuVA+b.gpuSpan+Page-1)&~U64(Page-1);
                     clash=true;
-                    break;
                 }
             }
+            if (cand>endLimit || span>endLimit-cand) { cand=first; ++pass; continue; }
             if (!clash) {
                 outVa=cand;
-                nextVA=(cand-(ScratchVA+Page))+span;
+                nextVA=(cand-first)+span;
                 return true;
             }
         }
+        return false;
     }
 
     void reset() {
@@ -902,6 +909,7 @@ template<class Mapping> struct Storage {
         for (U32 i=0;i<listCount;++i) lists[i].close();
         bufferCount=listCount=used=0;
         nextVA=0;
+        vaWrapped=false;
     }
     U64 vaOf(U32 id) const {
         if (!id || id>bufferCount || !buffers[id-1].map.region.cpu) return 0;
@@ -1464,13 +1472,15 @@ template<class Mapping> struct Storage {
         if (slot>=MaxResources || total>TestBudget-used) return Result::Unavailable;
         U64 va=0;
         const U64 savedNext=nextVA;
+        const bool savedWrap=vaWrapped;
         if (!allocVA(length,va)) return Result::Unavailable;
         auto &b=buffers[slot];
-        if (!open(b.map,total)) { nextVA=savedNext; return Result::Unavailable; }
+        if (!open(b.map,total)) { nextVA=savedNext; vaWrapped=savedWrap; return Result::Unavailable; }
         const auto &r=b.map.region;
         if (!r.cpu || !r.user || r.bytes!=total || r.user>~0ULL-total || (r.user&(Page-1))) {
             b.map.close();
             nextVA=savedNext;
+            vaWrapped=savedWrap;
             return Result::Unavailable;
         }
         if (slot==bufferCount) ++bufferCount;
@@ -1583,14 +1593,16 @@ template<class Mapping> struct Storage {
         if (slot>=MaxResources || Page>TestBudget-used) return Result::Unavailable;
         U64 va=0;
         const U64 savedNext=nextVA;
+        const bool savedWrap=vaWrapped;
         if (!allocVA(gpuSpan,va)) return Result::Unavailable;
         auto &b=buffers[slot];
         unsigned char *dataPtr=nullptr;
-        if (!openUserPtr(b.map,req,dataPtr)) { nextVA=savedNext; return Result::Unavailable; }
+        if (!openUserPtr(b.map,req,dataPtr)) { nextVA=savedNext; vaWrapped=savedWrap; return Result::Unavailable; }
         const auto &r=b.map.region;
         if (!r.cpu || !r.user || r.bytes!=Page || (r.user&(Page-1))) {
             b.map.close();
             nextVA=savedNext;
+            vaWrapped=savedWrap;
             return Result::Unavailable;
         }
         if (slot==bufferCount) ++bufferCount;
@@ -1617,19 +1629,22 @@ template<class Mapping> struct Storage {
     }
     template<class Open>
     Result createList(U64 bytes, void *out, U64 outBytes, Open open) {
-        if (bytes!=CommandBytes || !out || outBytes!=sizeof(ShmemReply)) return Result::Invalid;
+        // MTLIOAccelCommandBufferStorageGrowSegmentList doubles the size up to 2 MiB, then adds 1 MiB,
+        // and aborts the process when the larger list is refused.
+        if (bytes<CommandBytes || bytes>MaxCommandBytes || (bytes&(Page-1)) ||
+            !out || outBytes!=sizeof(ShmemReply)) return Result::Invalid;
         const U32 slot=findListSlot();
         if (slot>=MaxCommandPages || bytes>TestBudget-used) return Result::Unavailable;
         auto &m=lists[slot];
-        if (!open(m,CommandBytes)) return Result::Unavailable;
+        if (!open(m,U32(bytes))) return Result::Unavailable;
         if (!m.region.cpu || !m.region.user || m.region.bytes!=bytes || (m.region.user&(Page-1)) ||
             m.region.user>~0ULL-bytes) {
             m.close();
             return Result::Unavailable;
         }
         if (slot==listCount) ++listCount;
-        used+=CommandBytes;
-        return reply(ShmemReply{m.region.user,CommandBytes,slot+1u},out,outBytes);
+        used+=U32(bytes);
+        return reply(ShmemReply{m.region.user,U32(bytes),slot+1u},out,outBytes);
     }
     Result remove(bool command, U64 id) {
         if (!id || id>(command ? listCount : bufferCount)) return Result::Invalid;

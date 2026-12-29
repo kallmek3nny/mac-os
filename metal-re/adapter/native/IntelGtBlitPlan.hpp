@@ -232,20 +232,35 @@ inline bool isFiniteFloat(float v) {
     return (bits&0x7f800000u)!=0x7f800000u;
 }
 
+// Validate a 0x10001 sCommandBufferEnd token, including optional trailing 16-bit fence IDs
+// appended by AppleIntelICLGraphicsMTLDriver::CommandStreamBlit/Render::commit.
+inline bool validBlitEndTok(const unsigned char *cmd, U32 pos, U32 end, U32 &outSz) {
+    if (pos + 40u > end) return false;
+    if (readWord(cmd + pos) != 0x10001u) return false;
+    const U32 sz = readWord(cmd + pos + 4u);
+    if (sz < 40u || sz > 512u || (sz & 3u) || pos + sz != end) return false;
+    const U32 fCounts = readWord(cmd + pos + 32u);
+    const U32 fWait = fCounts & 0xFFFFu, fUpd = fCounts >> 16;
+    const U32 tail = ((fWait + fUpd + 1u) / 2u) * 4u;
+    if (sz != 40u + tail) return false;
+    outSz = sz;
+    return true;
+}
+
 // Strict verifier for a pure MTLLoadActionClear render pass emitted by the
 // 25G342 Intel plug-in (0x10000, 0x10005, 0x10003, 0x10004, 0x10001).
 // Rejects any draw pass with custom geometry, extra 3DPRIMITIVEs, or non-RECTLIST topology.
 template<class MetaOf, class DriverOf>
 bool planRenderClear(const unsigned char *entries, U32 groupCount, const unsigned char *cmd, U32 end,
                      MetaOf metaOf, DriverOf driverOf, BlitPlan &plan, bool append=false) {
-    if (end!=176 || groupCount<2u) return false;
+    U32 endSz=0u;
+    if (end<176u || groupCount<2u || !validBlitEndTok(cmd,136u,end,endSz)) return false;
     auto word=[&](U32 pos, U32 offset) { return readWord(cmd+pos+offset); };
-    // Exact 5-token sequence: 0x10000(28), 0x10005(28), 0x10003(32), 0x10004(48), 0x10001(40).
+    // Exact 5-token sequence: 0x10000(28), 0x10005(28), 0x10003(32), 0x10004(48), 0x10001(40+fences).
     if (word(0,0)!=0x10000 || word(0,4)!=28 ||
         word(28,0)!=0x10005 || word(28,4)!=28 ||
         word(56,0)!=0x10003 || word(56,4)!=32 ||
-        word(88,0)!=0x10004 || word(88,4)!=48 ||
-        word(136,0)!=0x10001 || word(136,4)!=40) return false;
+        word(88,0)!=0x10004 || word(88,4)!=48) return false;
     for (U32 i=8;i<16;i+=4) if (word(0,i)) return false;
     if (word(0,24)) return false;
     const U32 vbBatchDw=word(28,8), vbCount=word(28,12), vbRef=word(28,16), vbOff=word(28,20), vbLen=word(28,24);
@@ -392,16 +407,22 @@ bool planBlit3dSurfaceCopy(const unsigned char *entries, U32 groupCount, const u
     auto bfail=[&](U32 step) -> bool { if (outFailStep) *outFailStep=step; return false; };
     const bool compact=(end>=152u && readWord(cmd+28)==0x30001u);
     const U32 firstPairOff=compact ? 28u : 60u;
-    if (end<firstPairOff+84u+40u || ((end-firstPairOff-40u)%84u)!=0u || groupCount<3u) return bfail(1u);
-    const U32 copyCount=(end-firstPairOff-40u)/84u;
-    if (!copyCount || copyCount>BlitPlan::Limit) return bfail(1u);
+    if (end<firstPairOff+84u+40u || groupCount<3u) return bfail(1u);
     auto word=[&](U32 pos, U32 offset) { return readWord(cmd+pos+offset); };
-    const U32 endOffTok=end-40u;
-    // Exact sequence: 0x10000(28), [0x10003(32)], copyCount * (0x30001(56) + 0x10005(28)), 0x10001(40).
+    // Exact sequence: 0x10000(28), [0x10003(32)], copyCount * (0x30001(56) + 0x10005(28)), 0x10001(40+fences).
     if (word(0,0)!=0x10000 || word(0,4)!=28 ||
         (!compact && (word(28,0)!=0x10003 || word(28,4)!=32)) ||
         word(firstPairOff,0)!=0x30001 || word(firstPairOff,4)!=56) return bfail(2u);
-    if (word(endOffTok,0)!=0x10001 || word(endOffTok,4)!=40) return bfail(13u);
+    U32 copyCount=0u, endOffTok=firstPairOff;
+    while (endOffTok+84u+40u<=end && word(endOffTok,0)==0x30001u && word(endOffTok,4)==56u &&
+           word(endOffTok+56u,0)==0x10005u && word(endOffTok+56u,4)==28u) {
+        ++copyCount;
+        endOffTok+=84u;
+        if (copyCount>BlitPlan::Limit) return bfail(1u);
+    }
+    if (!copyCount) return bfail(1u);
+    U32 endTokSz=0u;
+    if (!validBlitEndTok(cmd,endOffTok,end,endTokSz)) return bfail(13u);
     const U32 batchRef=word(0,12);
     if (word(0,8) || (batchRef && !validResRef(entries,groupCount,batchRef)) || (word(0,24) & ~1u)) return bfail(14u);
     const U32 batchID=resRefID(entries,batchRef);
@@ -708,17 +729,18 @@ bool planBlitsSubSegment(const unsigned char *entries, U32 groupCount, U32 total
         return true;
     }
     if (totalRes<2 || end<68) return false;
-    // 68-byte 0x10000 + 0x10001 sub-segment: either empty synchronizeResource: (drawDw==0)
+    // 68+-byte 0x10000 + 0x10001(40+fences) sub-segment: either empty synchronizeResource: (drawDw==0)
     // OR small-buffer inline MI_STORE_DATA_IMM fillBuffer: (<= 1 KiB, drawDw >= 4)!
-    if (end==68 && readWord(cmd)==0x10000 && readWord(cmd+4)==28 &&
-        readWord(cmd+28)==0x10001 && readWord(cmd+32)==40) {
+    U32 syncEndSz=0u;
+    if (end>=68u && readWord(cmd)==0x10000 && readWord(cmd+4)==28 &&
+        validBlitEndTok(cmd,28u,end,syncEndSz)) {
         const U32 batchBaseBytes = readWord(cmd+16);
         const U32 drawDw = readWord(cmd+36), endDw = readWord(cmd+40);
         if (readWord(cmd+8) || readWord(cmd+12) || (batchBaseBytes & 3u) ||
             readWord(cmd+20) || readWord(cmd+24)) return false;
         if (drawDw == 0u && endDw == 56u && readWord(cmd+44) == 1u &&
             (!readWord(cmd+48) || readWord(cmd+48) == 0x800u)) {
-            for (unsigned i=52;i<68;i+=4) if (readWord(cmd+i)) return false;
+            if (readWord(cmd+52) || readWord(cmd+56) || readWord(cmd+64)) return false;
             if (!append) plan.isNoOp=true;
             return true;
         }
@@ -807,19 +829,19 @@ bool planBlitsSubSegment(const unsigned char *entries, U32 groupCount, U32 total
         return false;
     }
     // Check for verified pure MTLLoadActionClear render pass or 1..N 0x30001 3D full-surface/sub-rect/1DArray-slice copies
-    // (standalone with 0x10003: 100+N*84 bytes OR compact trailing inheriting STATE_BASE_ADDRESS: 68+N*84 bytes).
-    if (end==176 && readWord(cmd+28)==0x10005)
+    // (standalone with 0x10003: 100+N*84+fences bytes OR compact trailing inheriting STATE_BASE_ADDRESS: 68+N*84+fences bytes).
+    if (end>=176u && readWord(cmd+28)==0x10005 && validBlitEndTok(cmd,136u,end,syncEndSz))
         return planRenderClear(entries,groupCount,cmd,end,metaOf,driverOf,plan,append);
-    if ((end==156u && readWord(cmd+28)==0x10003u && readWord(cmd+32)==32u &&
+    if ((end>=156u && readWord(cmd+28)==0x10003u && readWord(cmd+32)==32u &&
          readWord(cmd+60)==0x30001u && readWord(cmd+64)==56u && (((readWord(cmd+112)>>16)&0xFFu)==4u) &&
-         readWord(cmd+116)==0x10001u && readWord(cmd+120)==40u) ||
-        (end==124u && readWord(cmd+28)==0x30001u && readWord(cmd+32)==56u && (((readWord(cmd+80)>>16)&0xFFu)==4u) &&
-         readWord(cmd+84)==0x10001u && readWord(cmd+88)==40u)) {
+         validBlitEndTok(cmd,116u,end,syncEndSz)) ||
+        (end>=124u && readWord(cmd+28)==0x30001u && readWord(cmd+32)==56u && (((readWord(cmd+80)>>16)&0xFFu)==4u) &&
+         validBlitEndTok(cmd,84u,end,syncEndSz))) {
         if (!append) plan.isNoOp=true;
         return true;
     }
-    if ((end>=184u && ((end-100u)%84u)==0u && readWord(cmd+28)==0x10003 && readWord(cmd+60)==0x30001) ||
-        (end>=152u && ((end-68u)%84u)==0u && readWord(cmd+28)==0x30001))
+    if ((end>=184u && readWord(cmd+28)==0x10003 && readWord(cmd+60)==0x30001) ||
+        (end>=152u && readWord(cmd+28)==0x30001))
         return planBlit3dSurfaceCopy(entries,groupCount,cmd,end,metaOf,driverOf,plan,outFailStep,append,
                                      fallbackInstID,fallbackDynID,fallbackSshID);
     if (totalRes<3) return false;
@@ -865,9 +887,10 @@ bool planBlitsSubSegment(const unsigned char *entries, U32 groupCount, U32 total
         const U32 token=word(0), size=word(4);
         if (size>end-pos || size<12 || word(8)) return false;
         if (token==0x10001) {
-            if (size!=40 || size!=end-pos || n==startN || word(12)!=56 ||
+            U32 endSz=0u;
+            if (!validBlitEndTok(cmd,pos,end,endSz) || endSz!=size || n==startN || word(12)!=56 ||
                 word(16)>1u || (word(20) && word(20)!=0x800u && word(20)!=0x48u && word(20)!=0x8b8u && (word(20) & 3u)) ||
-                word(24) || word(28) || word(32) ||
+                word(24) || word(28) ||
                 (word(36) && word(36)!=0x10000u)) return false;
             plan.count=n;
             plan.isNoOp=false;
@@ -1005,14 +1028,15 @@ inline bool isPlausibleBlitSubCmd(const unsigned char *cmd, U32 end) {
     const U32 sz0  = readWord(cmd + 4u);
     const U32 tok1 = readWord(cmd + 28u);
     if (tok0 != 0x10000u || sz0 != 28u) {
-        if ((end == 156u && tok1 == 0x10003u && readWord(cmd + 60u) == 0x30001u) ||
-            (end == 124u && tok1 == 0x30001u))
+        if ((end >= 156u && tok1 == 0x10003u && readWord(cmd + 60u) == 0x30001u) ||
+            (end >= 124u && tok1 == 0x30001u))
             return true;
         return false;
     }
+    U32 tmpEndSz = 0u;
     if ((tok1 & 0xFFFF0000u) == 0x30000u) return true; // 0x30000..0x30005 blit tokens
-    if (tok1 == 0x10001u) return end == 68u;           // 68B sync or inline MI_STORE_DATA_IMM fill
-    if (tok1 == 0x10005u) return end == 176u;          // 176B pure MTLLoadActionClear
+    if (tok1 == 0x10001u) return validBlitEndTok(cmd, 28u, end, tmpEndSz); // 68+B sync or inline MI_STORE_DATA_IMM fill
+    if (tok1 == 0x10005u) return end >= 176u && validBlitEndTok(cmd, 136u, end, tmpEndSz); // 176+B pure MTLLoadActionClear
     if (tok1 == 0x10003u) return end >= 156u && readWord(cmd + 60u) == 0x30001u;
     return false;
 }

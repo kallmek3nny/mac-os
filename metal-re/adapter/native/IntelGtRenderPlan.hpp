@@ -635,7 +635,7 @@ bool decodeRtEntryHelper(const Storage<Mapping> &pool, const unsigned char *entr
                          U32 rslot, U32 rpSurfOff, U32 btIdx,
                          const unsigned char *rtSurf, U32 rtSurfBytes,
                          U32 rtInstID, U32 rtDynID, U32 rtSurfID,
-                         bool allowTall1152,
+                         bool allowLargeColor, bool hasStencil,
                          U32 &outID, ResourceMeta &outMeta, U32 &outBaseOff, bool &outIsHeap,
                          U32 *outErrDetail) {
     outID = 0u; outMeta = {}; outBaseOff = 0u; outIsHeap = false;
@@ -662,8 +662,15 @@ bool decodeRtEntryHelper(const Storage<Mapping> &pool, const unsigned char *entr
     ResourceMeta m = pool.metaOf(rtID);
     U32 baseOff = 0u;
     bool isHeap = false;
-    const U32 maxRtH = allowTall1152 ? 1152u : 1088u;
-    const U64 maxRtBytes = allowTall1152 ? 0x0880000ull : 0x0800000ull;
+    const U32 maxRtH = allowLargeColor ? 2048u : 1088u;
+    const U64 maxRtBytes = allowLargeColor ? 0x1080000ull : 0x0800000ull;
+    auto fitsStencil = [&](U32 w, U32 h, U32 arenaPitch) -> bool {
+        if (!hasStencil || !allowLargeColor) return true;
+        const U64 colorEnd = (U64(h) * arenaPitch + 4095ull) & ~4095ull;
+        const U64 baseEnd = (colorEnd > 0x0800000ull) ? colorEnd : 0x0800000ull;
+        const U64 sBytes = U64((w + 63u) & ~63u) * U64((h + 63u) & ~63u);
+        return baseEnd <= 0x1300000ull && sBytes <= 0x1300000ull - baseEnd;
+    };
     if (m.transferable && m.width && m.height) {
         if (rtSurf && rtSsOff != ~0u) {
             const U32 vdw0 = readWord(rtSurf + rtSsOff + 0u);
@@ -696,7 +703,7 @@ bool decodeRtEntryHelper(const Storage<Mapping> &pool, const unsigned char *entr
             if (st == 1u && (sTile == 0u || isTy) && ssOffHi == 0u && fullOff <= 0xFFFFFFFFull &&
                 sBpp && isRenderSurfaceFormatSupported(sFmt, sBpp) &&
                 sW <= 2048u && sH <= maxRtH && rtArenaPitch <= 16384u &&
-                U64(sH) * rtArenaPitch <= maxRtBytes &&
+                U64(sH) * rtArenaPitch <= maxRtBytes && fitsStencil(sW, sH, rtArenaPitch) &&
                 sPitch >= U64(sW) * sBpp && sPitch <= MaxTexturePitch &&
                 (!isTy || ((sPitch & 127u) == 0u && (fullOff & 4095u) == 0u))) {
                 const U64 needed = isTy ? (U64((sH + 31u) & ~31u) * sPitch) : (U64(sH) * sPitch);
@@ -720,6 +727,7 @@ bool decodeRtEntryHelper(const Storage<Mapping> &pool, const unsigned char *entr
         ? 7680u : U32((U64(m.width) * m.bpp + 127u) & ~127u);
     if (!isRenderSurfaceFormatSupported(m.genFormat, m.bpp) ||
         mArenaPitch > 16384u || U64(m.height) * mArenaPitch > maxRtBytes ||
+        !fitsStencil(m.width, m.height, mArenaPitch) ||
         U64(m.width) * m.bpp > m.pitch) {
         if (outErrDetail) *outErrDetail = 0x40000u | ((m.genFormat & 0x1FFu) << 7) | (m.bpp & 0x7Fu);
         return false;
@@ -848,10 +856,10 @@ bool resolveRtByBtiHelper(const Storage<Mapping> &pool, const unsigned char *ent
     outHandled = true;
     if (rel0) {
         const bool hasCand1 = (!subHasDepth && rel1 && rel1->surfOff != rel0->surfOff);
-        const bool allowTall = !subHasDepth && !subHasStencil && !hasCand1;
+        const bool allowLargeColor = !subHasDepth && !hasCand1;
         if (!decodeRtEntryHelper(pool, entries, batchRef, batchID, psBtOff,
                                  rel0->slot, rel0->surfOff, 0u, rtSurf, rtSurfBytes,
-                                 rtInstID, rtDynID, rtSurfID, allowTall,
+                                 rtInstID, rtDynID, rtSurfID, allowLargeColor, subHasStencil,
                                  outRtID, outMeta, outBaseOff, outIsHeap, outErrDet))
             return false;
         if (outRt0SurfOff) *outRt0SurfOff = rel0->surfOff;
@@ -861,7 +869,7 @@ bool resolveRtByBtiHelper(const Storage<Mapping> &pool, const unsigned char *ent
             candMeta = {};
             if (decodeRtEntryHelper(pool, entries, batchRef, batchID, psBtOff,
                                     rel1->slot, rel1->surfOff, 1u, rtSurf, rtSurfBytes,
-                                    rtInstID, rtDynID, rtSurfID, false,
+                                    rtInstID, rtDynID, rtSurfID, false, false,
                                     cId, candMeta, cOff, cHeap, nullptr) &&
                 candMeta.width == outMeta.width && candMeta.height == outMeta.height &&
                 !(cId == outRtID && cOff == outBaseOff)) {
@@ -878,7 +886,7 @@ bool resolveRtByBtiHelper(const Storage<Mapping> &pool, const unsigned char *ent
     candMeta = {};
     if (!decodeRtEntryHelper(pool, entries, batchRef, batchID, psBtOff,
                              rel1->slot, rel1->surfOff, 1u, rtSurf, rtSurfBytes,
-                             rtInstID, rtDynID, rtSurfID, false,
+                             rtInstID, rtDynID, rtSurfID, false, false,
                              cId, candMeta, cOff, cHeap, outErrDet))
         return false;
     if (!subHasDepth) {
@@ -895,7 +903,7 @@ bool resolveRtByBtiHelper(const Storage<Mapping> &pool, const unsigned char *ent
                 partnerMeta = {};
                 if (!decodeRtEntryHelper(pool, entries, batchRef, batchID, psBtOff,
                                          rr.slot, rr.surfOff, 0u, rtSurf, rtSurfBytes,
-                                         rtInstID, rtDynID, rtSurfID, false,
+                                         rtInstID, rtDynID, rtSurfID, false, false,
                                          pId, partnerMeta, pOff, pHeap, nullptr))
                     continue;
                 if (pId == cId && pOff == cOff) continue;
@@ -2206,16 +2214,20 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
         //   - Post-render blits (after render sub-segments) -> out.postBlit (e.g. RT readback / copy)
         //   - Strict no-reordering guard: refuses Render after a non-empty postBlit!
         if (nSub > 1u) {
-            const bool isEmptySync68 = (end == 68u && readWord(cmd + 28) == 0x10001u &&
-                                        readWord(cmd + 32) == 40u && readWord(cmd + 36) == 0u);
-            const bool isInlineFill68 = (!sawRenderSub && totalRes >= 3u && end == 68u &&
-                                         readWord(cmd + 28) == 0x10001u &&
-                                         readWord(cmd + 32) == 40u && readWord(cmd + 36) >= 4u);
-            const bool isFastBlit152 = (end == 152u && readWord(cmd + 28) == 0x30001u &&
-                                        readWord(cmd + 84) == 0x10005u && readWord(cmd + 112) == 0x10001u);
-            const bool isSyncHint116 = (end == 116u && (readWord(cmd + 28) == 0x1001eu || readWord(cmd + 28) == 0x1001fu) &&
-                                        readWord(cmd + 32) == 48u && readWord(cmd + 76) == 0x10001u &&
-                                        readWord(cmd + 80) == 40u);
+            const U32 endTokSz28 = (end >= 68u) ? readWord(cmd + 32u) : 0u;
+            const bool endTok28Ok = (end >= 68u && readWord(cmd + 28u) == 0x10001u &&
+                                     endTokSz28 >= 40u && endTokSz28 <= 512u && !(endTokSz28 & 3u) &&
+                                     28u + endTokSz28 == end);
+            const bool isEmptySync68 = (endTok28Ok && readWord(cmd + 36u) == 0u);
+            const bool isInlineFill68 = (!sawRenderSub && totalRes >= 3u && endTok28Ok && readWord(cmd + 36u) >= 4u);
+            const bool isFastBlit152 = (end >= 152u && readWord(cmd + 28u) == 0x30001u &&
+                                        readWord(cmd + 84u) == 0x10005u && readWord(cmd + 112u) == 0x10001u &&
+                                        readWord(cmd + 116u) >= 40u && readWord(cmd + 116u) <= 512u &&
+                                        !(readWord(cmd + 116u) & 3u) && 112u + readWord(cmd + 116u) == end);
+            const bool isSyncHint116 = (end >= 116u && (readWord(cmd + 28u) == 0x1001eu || readWord(cmd + 28u) == 0x1001fu) &&
+                                        readWord(cmd + 32u) == 48u && readWord(cmd + 76u) == 0x10001u &&
+                                        readWord(cmd + 80u) >= 40u && readWord(cmd + 80u) <= 512u &&
+                                        !(readWord(cmd + 80u) & 3u) && 76u + readWord(cmd + 80u) == end);
             if (isEmptySync68 && sawRenderSub) {
                 const U32 bRef = readWord(cmd + 12u);
                 const U32 bBase = readWord(cmd + 16u);
@@ -2227,7 +2239,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                 continue;
             }
             bool isExplicitBlitSub = isFastBlit152 ||
-                                     (end == 184u && readWord(cmd + 28) == 0x10003u && readWord(cmd + 60) == 0x30001u);
+                                     (end >= 184u && readWord(cmd + 28u) == 0x10003u && readWord(cmd + 60u) == 0x30001u);
             if (!isExplicitBlitSub && !isEmptySync68 && !isInlineFill68) {
                 bool hasBlitTok = false, hasRtTok = false;
                 for (U32 tp = 28u; tp + 8u <= end; ) {
@@ -2438,7 +2450,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                 if (48u + hizCnt * 4u != sz) return fail(3u, 0x1020u);
             } else if (tok == 0x30001u && sz == 56u && (((readWord(cmd + pos + 52) >> 16) & 0xFFu) == 4u)) {
                 // Inline generateMipmaps blit token inside a render sub-segment (mip 0 already populated).
-            } else if (tok == 0x10001u && sz >= 40u && sz <= 128u) {
+            } else if (tok == 0x10001u && sz >= 40u && sz <= 512u && !(sz & 3u)) {
                 if (pos + sz != end) return fail(3u, tok);
                 batchLenDw = readWord(cmd + pos + 12);
                 sawEnd = true;
@@ -2539,10 +2551,10 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     if (rtPatches[i].batchDw <= drawDw) rp = &rtPatches[i];
                 if (outRt0SurfOff) *outRt0SurfOff = rp->surfOff;
                 if (outRt1SurfOff) *outRt1SurfOff = rp->rt1SurfOff;
-                const bool allowTall = !subHasDepth && !subHasStencil && (rp->rt1Slot == 0u);
+                const bool allowLargeColor = !subHasDepth && (rp->rt1Slot == 0u);
                 if (!decodeRtEntryHelper(pool, entries, batchRef, batchID, psBtOff,
                                          rp->rtSlot, rp->surfOff, 0u, rtSurf, rtSurfBytes,
-                                         rtInstID, rtDynID, rtSurfID, allowTall,
+                                         rtInstID, rtDynID, rtSurfID, allowLargeColor, subHasStencil,
                                          outRtID, outMeta, outBaseOff, outIsHeap, &errDet))
                     return fail(10u, errDet);
                 if (!subHasDepth && rp->rt1Slot != 0u) {
@@ -2551,7 +2563,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     ResourceMeta &cMeta = out.parseCandRt1Meta; cMeta = {};
                     if (decodeRtEntryHelper(pool, entries, batchRef, batchID, psBtOff,
                                             rp->rt1Slot, rp->rt1SurfOff, 1u, rtSurf, rtSurfBytes,
-                                            rtInstID, rtDynID, rtSurfID, false,
+                                            rtInstID, rtDynID, rtSurfID, false, false,
                                             cId, cMeta, cOff, cHeap, nullptr) &&
                         cMeta.width == outMeta.width && cMeta.height == outMeta.height &&
                         !(cId == outRtID && cOff == outBaseOff)) {
