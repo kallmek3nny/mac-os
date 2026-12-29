@@ -31,7 +31,7 @@ class MatchDecompUnitTests(unittest.TestCase):
             + sorted((ROOT / 'decomp').glob('*.m'))
             + sorted((ROOT / 'decomp').glob('*.mm'))
         )
-        self.assertGreaterEqual(len(sources), 180)
+        self.assertGreaterEqual(len(sources), 186)
         for src in sources:
             md.check_pure_source(src)
 
@@ -184,16 +184,16 @@ class MatchDecompLiveTests(unittest.TestCase):
 
         rep = md.verify_manifest(manifest_path)
         self.assertEqual(len({u['image_sha256'] for u in mdata['units']}), 71)
-        self.assertEqual(rep['functions'], 60226)
-        self.assertEqual(rep['exact_functions'], 60226)
-        self.assertEqual(rep['total_insns'], 601701)
-        self.assertEqual(rep['matched_insns'], 601701)
+        self.assertEqual(rep['functions'], 61518)
+        self.assertEqual(rep['exact_functions'], 61518)
+        self.assertEqual(rep['total_insns'], 704513)
+        self.assertEqual(rep['matched_insns'], 704513)
         self.assertEqual(rep['overall_pct'], 100.0)
 
         modes = {it['mode'] for it in rep['items']}
         self.assertEqual(modes, {'raw', 'reloc'})
         raw_funcs = [it for it in rep['items'] if it['mode'] == 'raw']
-        self.assertEqual(len(raw_funcs), 22667)
+        self.assertEqual(len(raw_funcs), 22781)
         self.assertTrue(all(it['raw_matched_insns'] == it['target_insns'] for it in raw_funcs))
 
         callbacks = [it for it in rep['items'] if it['unit'].endswith('_callbacks')]
