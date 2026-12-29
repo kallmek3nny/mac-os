@@ -30,7 +30,8 @@ static io_service_t panelFramebuffer(void) {
     while ((candidate = IOIteratorNext(it))) {
         io_name_t name = {};
         if ((IOObjectConformsTo(candidate, "IONDRVFramebuffer") &&
-             !IORegistryEntryGetName(candidate, name) && !strcmp(name, ".Display_boot")) ||
+             !IORegistryEntryGetName(candidate, name) &&
+             (!strcmp(name, ".Display_boot") || !strcmp(name, "IONDRVFramebuffer"))) ||
             (IOObjectConformsTo(candidate, "IntelGtPanel") && [property(candidate, CFSTR("IGGTPanelABI")) isEqual:@1])) {
             if (result) {
                 IOObjectRelease(candidate);
@@ -101,8 +102,11 @@ static void endVBL(VBLObservation *vbl) {
 static void sampleTiming(CGDirectDisplayID display, io_service_t fb, unsigned goal) {
     NSDictionary *config = property(fb, CFSTR("IOFBConfig"));
     if (![config isKindOfClass:NSDictionary.class]) config = nil;
-    printf("IOFB0Hz=%s IOFBNeedsRefresh=%s\n", [config[@"IOFB0Hz"] description].UTF8String ?: "absent",
-           [property(fb, CFSTR("IOFBNeedsRefresh")) description].UTF8String ?: "absent");
+    printf("IOFB0Hz=%s IOFBNeedsRefresh=%s IOFBCurrentPixelClock=%s IOFBCurrentPixelCount=%s\n",
+           [config[@"IOFB0Hz"] description].UTF8String ?: "absent",
+           [property(fb, CFSTR("IOFBNeedsRefresh")) description].UTF8String ?: "absent",
+           [property(fb, CFSTR("IOFBCurrentPixelClock")) description].UTF8String ?: "absent",
+           [property(fb, CFSTR("IOFBCurrentPixelCount")) description].UTF8String ?: "absent");
     CVDisplayLinkRef link = NULL;
     CVReturn result = CVDisplayLinkCreateWithCGDisplay(display, &link);
     if (result || !link) { printf("CVDisplayLink create=%d\n", result); return; }
@@ -169,13 +173,15 @@ int main(int argc, const char **argv) {
         IOReturn kr = IOAccelFindAccelerator(fb, &accel, &idx);
         id path = property(fb, CFSTR(kIOAccelTypesKey));
         id index = property(fb, CFSTR(kIOAccelIndexKey));
+        id revision = property(fb, CFSTR("IOAccelRevision"));
         io_service_t link = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IntelGtDisplayLink"));
         io_registry_entry_t bridge = 0;
         if (link) IORegistryEntryGetParentEntry(link, kIOServicePlane, &bridge);
         uint64_t bridgeID = entryID(bridge);
-        printf("IOKit fb=%#" PRIx64 " link=%s bridge=%#" PRIx64 " path=%s index=%s\n",
+        printf("IOKit fb=%#" PRIx64 " link=%s bridge=%#" PRIx64 " path=%s index=%s revision=%s\n",
                entryID(fb), [property(link, CFSTR("IGGTDisplayLinkState")) description].UTF8String ?: "absent",
-               bridgeID, [path description].UTF8String ?: "absent", [index description].UTF8String ?: "absent");
+               bridgeID, [path description].UTF8String ?: "absent", [index description].UTF8String ?: "absent",
+               [revision description].UTF8String ?: "absent");
         printf("IOAccelFindAccelerator kr=%#x accelerator=%#" PRIx64 " index=%u\n", kr, entryID(accel), idx);
         id<MTLDevice> device = MTLCreateSystemDefaultDevice();
         id<MTLDevice> current = CGDirectDisplayCopyCurrentMetalDevice(display);
@@ -183,7 +189,8 @@ int main(int argc, const char **argv) {
                (size_t)MTLCopyAllDevices().count, device.registryID, current.registryID,
                device.name.UTF8String ?: "nil");
         bool linked = bridgeID && !kr && idx == 0 && bridgeID == entryID(accel) &&
-            IOObjectConformsTo(bridge, "IntelGtAcceleratorBridge") &&
+            (IOObjectConformsTo(bridge, "IntelGtAcceleratorBridge") ||
+             IOObjectConformsTo(bridge, "IntelGtNativeAccelerator")) &&
             [path isKindOfClass:NSString.class] && [index isEqual:@0];
         bool app = bridgeID && device.registryID == bridgeID;
         bool active = bridgeID && current.registryID == bridgeID;

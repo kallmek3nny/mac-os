@@ -791,9 +791,35 @@ int main(int argc, char **argv) {
                   ((dM[IG_GTHR_BLEND_BASE_OFFSET / 4u + 3u] >> 31) & 1u) == 1u &&
                   dM[IG_GTHR_BLEND_BASE_OFFSET / 4u + 3u] == dM[IG_GTHR_BLEND_BASE_OFFSET / 4u + 5u],
                   "Wave 100 BLEND_STATE masks RT0 (0xF) and mirrors RT1 blend in Entry 1 and Entry 2");
-            const unsigned char *stBytes = reinterpret_cast<const unsigned char *>(arena.data()) + mrtReq.stencilOffset;
-            check(stBytes[0] == 0xA5u && stBytes[127] == 0xA5u,
-                  "Wave 100 STENCIL_CLEAR fills S8 stencil buffer with clearStencil byte");
+            auto countStencilClears = [&](IGU32 words, IGU32 value) {
+                IGU32 n = 0u;
+                for (IGU32 i = 0u; i + 3u < words; ++i)
+                    if (bM[i] == 0x784E0002u && bM[i + 1u] == 0x4900000Cu && bM[i + 2u] == 0x00FF0000u &&
+                        bM[i + 3u] == (value << 8)) ++n;
+                return n;
+            };
+            check(countStencilClears(mrtWords, 0xA5u) == 1u, "STENCIL_CLEAR emits one GPU stencil REPLACE draw");
+            {
+                // Per-draw clear with the request-level flag off, e.g. a second encoder on the same target.
+                IgGtFullRenderRequest dcReq = mrtReq;
+                dcReq.flags &= ~IGGT_FULL_FLAG_STENCIL_CLEAR;
+                dcReq.drawCount = 2u;
+                dcReq.draws[1] = dcReq.draws[0];
+                dcReq.draws[1].drawFlags |= IGGT_FULL_DRAW_CLEAR_STENCIL | (0x05u << IGGT_FULL_DRAW_CLEAR_STENCIL_SHIFT);
+                IGU32 dcWords = 0u;
+                check(igGtRcsFullWriteRenderImage(base.data(), IG_GTHR_BASE_BYTES, arena.data(), IGGT_FULL_ARENA_BYTES,
+                                                  &dcReq, nullptr, 0x52435402u, 0xD0000020u, &dcWords) &&
+                      countStencilClears(dcWords, 0x05u) == 1u && countStencilClears(dcWords, 0xA5u) == 0u,
+                      "Per-draw CLEAR_STENCIL emits exactly one clear with its own value");
+                dcReq.draws[1].drawFlags &= ~IGGT_FULL_DRAW_CLEAR_STENCIL;
+                check(!igGtRcsFullValidateRenderRequest(&dcReq, codeHeap), "Reject a stencil value without CLEAR_STENCIL");
+                dcReq.draws[1].drawFlags = dcReq.draws[0].drawFlags | IGGT_FULL_DRAW_CLEAR_STENCIL;
+                dcReq.flags &= ~IGGT_FULL_FLAG_STENCIL_ENABLE;
+                check(!igGtRcsFullValidateRenderRequest(&dcReq, codeHeap), "Reject CLEAR_STENCIL without a stencil buffer");
+                check(igGtRcsFullWriteRenderImage(base.data(), IG_GTHR_BASE_BYTES, arena.data(), IGGT_FULL_ARENA_BYTES,
+                                                  &mrtReq, nullptr, 0x52435400u, 0xD0000020u, &mrtWords),
+                      "Recompose the original request for the checks below");
+            }
             bool sawStBuf = false, sawStDs = false;
             for (IGU32 i = 0u; i + 7u < mrtWords; ++i) {
                 if (bM[i] == 0x78060006u && (bM[i + 1u] >> 29) == 1u && bM[i + 2u] == IGGT_FULL_ARENA_BASE_VA + mrtReq.stencilOffset)
@@ -802,6 +828,35 @@ int main(int argc, char **argv) {
                     sawStDs = true;
             }
             check(sawStBuf && sawStDs, "Wave 100 emits 3DSTATE_STENCIL_BUFFER (SURFTYPE_2D) and 3DSTATE_WM_DEPTH_STENCIL stencil words");
+            // Pitches Apple's encoder emits on 25G342 for widths 64/128/200/640/1920 (W-tiled S8).
+            check(igGtRcsFullStencilPitchBytes(64u) == 128u && igGtRcsFullStencilPitchBytes(128u) == 256u &&
+                  igGtRcsFullStencilPitchBytes(200u) == 512u && igGtRcsFullStencilPitchBytes(640u) == 1280u &&
+                  igGtRcsFullStencilPitchBytes(1920u) == 3840u, "Stencil pitch matches Apple's W-tiled layout");
+            check(igGtRcsFullStencilBytes(64u, 64u) == 4096u && igGtRcsFullStencilBytes(1920u, 1080u) == 1920u * 1088u,
+                  "Stencil size is one 4 KiB page per 64x64 texels");
+            // Stencil-only draw without a fragment shader: nothing dispatches, stencil state still emitted.
+            mrtReq.draws[0].drawFlags = IGGT_FULL_DRAW_CUSTOM_VS | IGGT_FULL_DRAW_NO_PS;
+            mrtReq.draws[0].psCodeOffset = 0u; mrtReq.draws[0].psCodeBytes = 0u;
+            IGU32 npWords = 0u;
+            check(igGtRcsFullWriteRenderImage(base.data(), IG_GTHR_BASE_BYTES, arena.data(), IGGT_FULL_ARENA_BYTES,
+                                              &mrtReq, nullptr, 0x52435401u, 0xD0000020u, &npWords),
+                  "NO_PS stencil draw validates and composes");
+            IGU32 npLast = 0u;
+            for (IGU32 i = 0u; i + 7u < npWords; ++i)
+                if (bM[i] == 0x7B000005u) npLast = i;
+            bool npPs = false, npExtra = false, npBlend = false, npStencil = false;
+            for (IGU32 i = (npLast > 48u) ? (npLast - 48u) : 0u; i < npLast; ++i) {
+                if (bM[i] == 0x7820000Au) npPs = (bM[i + 6u] & 7u) == 0u;
+                if (bM[i] == 0x784F0000u) npExtra = bM[i + 1u] == 0u;
+                if (bM[i] == 0x784D0000u) npBlend = bM[i + 1u] == 0u;
+                if (bM[i] == 0x784E0002u) npStencil = (bM[i + 1u] & 0x0Cu) == 0x0Cu;
+            }
+            check(npPs && npExtra && npBlend && npStencil,
+                  "NO_PS emits no dispatch width, PixelShaderValid=0, HasWriteableRT=0 and keeps stencil test+write");
+            mrtReq.draws[0].drawFlags |= IGGT_FULL_DRAW_CUSTOM_PS;
+            check(!igGtRcsFullValidateRenderRequest(&mrtReq, codeHeap), "Reject NO_PS combined with CUSTOM_PS");
+            mrtReq.draws[0].drawFlags = IGGT_FULL_DRAW_CUSTOM_VS | IGGT_FULL_DRAW_NO_PS | IGGT_FULL_DRAW_PS_KILLS;
+            check(!igGtRcsFullValidateRenderRequest(&mrtReq, codeHeap), "Reject NO_PS combined with PS_KILLS");
             // 1920x1152 color-only WindowServer tall RT validates (and rejects when DEPTH enabled!)
             IgGtFullRenderRequest tallReq = {};
             tallReq.width = 1920u; tallReq.height = 1152u;
@@ -1015,25 +1070,26 @@ int main(int argc, char **argv) {
                 draw0BtiPtr = w118B[i + 1u];
             if (w118B[i] == 0x7820000Au && w118B[i + 1u] == w118Req->draws[0].psCodeOffset) {
                 const IGU32 dw3 = w118B[i + 3u];
-                if (((dw3 >> 27) & 7u) == 4u && ((dw3 >> 18) & 0xFFu) == 40u && (dw3 & 0xFu) == 1u)
+                const IGU32 dw4 = w118B[i + 4u];
+                if (((dw3 >> 27) & 7u) == 4u && ((dw3 >> 18) & 0xFFu) == 64u && (dw3 & 0x7Fu) == 0u && (dw4 & 0xFu) == 1u)
                     foundPsDw3 = true;
             }
         }
-        check(foundSbaScratch, "Wave 118 STATE_BASE_ADDRESS points GeneralStateBase at IG_GTFM_SCRATCH_VA (384 KiB)");
-        check(foundSamp16, "Wave 118 3DSTATE_SAMPLER_STATE_POINTERS_PS uses IG_GTFM_SAMPLER16_BASE");
-        check(foundPsDw3, "Wave 118 3DSTATE_PS DW3 encodes SamplerCount=4, BtiCnt=40, PerThreadScratch=1 (2KB)");
+        check(foundSbaScratch, "Wave 119 STATE_BASE_ADDRESS points GeneralStateBase at IG_GTFM_SCRATCH_VA (1.5 MiB)");
+        check(foundSamp16, "Wave 119 3DSTATE_SAMPLER_STATE_POINTERS_PS uses IG_GTFM_SAMPLER16_BASE");
+        check(foundPsDw3, "Wave 119 3DSTATE_PS DW3 encodes SamplerCount=4, BtiCnt=64, DW3[6:0]=0 & DW4[3:0]=1 (2KB scratch)");
         check(w118Dyn[(IG_GTFM_SAMPLER16_BASE + 12u * 16u) / 4u + 0u] == 0x10024000u &&
-              w118Dyn[(IG_GTFM_SAMPLER16_BASE + 12u * 16u) / 4u + 2u] == 0u,
-              "Wave 118 SAMPLER_STATE[12] preserved with border color pointer zeroed to DYN+0");
-        check(draw0BtiPtr >= IG_GTFM_PSBUF_SURF_BASE && draw0BtiPtr + 160u <= IG_GTFM_PSBUF_SURF_LIMIT,
-              "Wave 118 bti40 allocated strictly below 64 KiB");
+              w118Dyn[(IG_GTFM_SAMPLER16_BASE + 12u * 16u) / 4u + 2u] == (IG_GTFM_BORDER_COLOR_OFFSET | 0x8u),
+              "Wave 119 SAMPLER_STATE[12] preserves DW2[3:0] and points border color at IG_GTFM_BORDER_COLOR_OFFSET");
+        check(draw0BtiPtr >= IG_GTFM_PSBUF_SURF_BASE && draw0BtiPtr + 256u <= IG_GTFM_PSBUF_SURF_LIMIT,
+              "Wave 119 bti64 allocated strictly below 64 KiB");
         if (draw0BtiPtr >= IG_GTFM_PSBUF_SURF_BASE) {
             const IGU32 *bt = w118Surf + draw0BtiPtr / 4u;
-            check(bt[0] == 0u && bt[25] == 64u && bt[31] == 192u && bt[20] >= IG_GTFM_PSBUF_SURF_BASE && bt[39] == 128u,
-                  "Wave 118 bti40 maps RT0@0, TEX0@25, TEX1@31, PSBUF0@20, SURFTYPE_NULL@39");
+            check(bt[0] == 0u && bt[25] == 64u && bt[31] == 192u && bt[20] >= IG_GTFM_PSBUF_SURF_BASE && bt[63] == 128u,
+                  "Wave 119 bti64 maps RT0@0, TEX0@25, TEX1@31, PSBUF0@20, SURFTYPE_NULL@63");
         }
-        w118Req->draws[0].texBti = 39u;
-        check(!igGtRcsFullValidateRenderRequest(w118Req, codeHeap), "Reject texBti >= 39");
+        w118Req->draws[0].texBti = 63u;
+        check(!igGtRcsFullValidateRenderRequest(w118Req, codeHeap), "Reject texBti >= 63");
         w118Req->draws[0].texBti = 25u;
         w118Req->draws[0].psSamplerRawCount = 17u;
         check(!igGtRcsFullValidateRenderRequest(w118Req, codeHeap), "Reject psSamplerRawCount > 16");

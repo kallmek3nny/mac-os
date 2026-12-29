@@ -31,9 +31,10 @@ static const IGU32 IG_GTFM_BATCH_MAX_DWORDS = IGGT_FULL_BATCH_BYTES / sizeof(IGU
 static const IGU32 IG_GTFM_CLEAR_QUAD_VERT  = 65528u;
 static const IGU32 IG_GTFM_PRESENT_QUAD_VERT = 65532u;
 
-// Dynamic state layout inside IG_GTFM_DYN_VA (256 KiB = 0x00000..0x3FFFF):
-//   0x00000: COLOR_CALC_STATE (64B)
-//   0x00040: CPS_STATE        (32B)
+// Dynamic state layout inside IG_GTFM_DYN_VA (128 KiB = 0x00000..0x1FFFF):
+//   0x00000..0x0003F: Render default COLOR_CALC_STATE (zeroed) / Compute IDD (32B)
+//   0x00040..0x0007F: Render CPS_STATE (zeroed) / Compute SAMPLER_STATE[0..3] (64B)
+//   0x00080..0x000BF: Dedicated 64B zeroed transparent-black SAMPLER_BORDER_COLOR_STATE
 //   0x00100..0x010FF: 64 x 64B BLEND_STATE
 //   0x01100..0x018FF: 64 x 32B SCISSOR_RECT
 //   0x01900..0x020FF: 64 x 32B SAMPLER_STATE
@@ -41,6 +42,7 @@ static const IGU32 IG_GTFM_PRESENT_QUAD_VERT = 65532u;
 //   0x03100..0x038FF: 64 x 32B CC_VIEWPORT
 //   0x04000..0x041FF: Sub-pass 0 (GPU clear) dynamic state
 //   0x04200..0x043FF: Sub-pass 2 (live present) dynamic state
+static const IGU32 IG_GTFM_BORDER_COLOR_OFFSET = 0x0080u; // Dedicated 64B zeroed {0,0,0,0} SAMPLER_BORDER_COLOR_STATE (Render + Compute)
 static const IGU32 IG_GTFM_CLR_BLEND_OFF    = 0x4000u;
 static const IGU32 IG_GTFM_CLR_SFCLIP_OFF   = 0x4040u;
 static const IGU32 IG_GTFM_CLR_CCVP_OFF     = 0x4080u;
@@ -51,7 +53,7 @@ static const IGU32 IG_GTFM_PRES_CCVP_OFF    = 0x4280u;
 static const IGU32 IG_GTFM_PRES_SCISSOR_OFF = 0x42A0u;
 static const IGU32 IG_GTFM_PRES_SAMPLER_OFF = 0x42C0u;
 static const IGU32 IG_GTFM_SAMPLER4_BASE    = 0x5000u; // 64 draws x 64B (4 x 16B SAMPLER_STATE each)
-static const IGU32 IG_GTFM_CC_BASE          = 0x6000u; // 64 draws x 64B (per-draw COLOR_CALC_STATE; keeps DYN+0 zeroed for border color)
+static const IGU32 IG_GTFM_CC_BASE          = 0x6000u; // 64 draws x 64B (per-draw COLOR_CALC_STATE; keeps DYN+0 & +0x80 zeroed)
 static const IGU32 IG_GTFM_SAMPLER16_BASE   = 0x8000u; // 64 draws x 256B (16 x 16B SAMPLER_STATE each)
 
 // Uniform layout inside IG_GTFM_UNI_VA (128 KiB):
@@ -87,6 +89,25 @@ static const IGU32 IG_GTFM_PSBUF_SURF_LIMIT = 0x10000u;
 static_assert(IGGT_FULL_MAX_DRAWS * IG_GTFM_SURF_STRIDE <= IG_GTFM_CLR_SURF_BASE, "draws fit before CLR_SURF");
 static_assert(IG_GTFM_PRES_SURF_BASE + 0x200u <= IG_GTFM_PSBUF_SURF_BASE, "PRES fits before PSBUF");
 static_assert(IG_GTFM_PSBUF_SURF_LIMIT <= 0x10000u, "BTI pointers must fit 16-bit BINDING_TABLE_STATE");
+static_assert(IG_GTFM_PSBUF_SURF_LIMIT <= IGGT_FULL_SURF_BYTES, "SURF heap covers BTI limit");
+static_assert(IGGT_FULL_COLOR_OFFSET + IGGT_FULL_COLOR_BYTES == IGGT_FULL_DEPTH_OFFSET, "COLOR->DEPTH contiguous");
+static_assert(IGGT_FULL_DEPTH_OFFSET + IGGT_FULL_DEPTH_BYTES == IGGT_FULL_TEX_OFFSET, "DEPTH->TEX contiguous");
+static_assert(IGGT_FULL_TEX_OFFSET + IGGT_FULL_TEX_BYTES == IGGT_FULL_DATA_OFFSET, "TEX->DATA contiguous");
+static_assert(IGGT_FULL_DATA_OFFSET + IGGT_FULL_DATA_BYTES == IGGT_FULL_CODE_OFFSET, "DATA->CODE contiguous");
+static_assert(IGGT_FULL_CODE_OFFSET + IGGT_FULL_CODE_BYTES == IGGT_FULL_BATCH_OFFSET, "CODE->BATCH contiguous");
+static_assert(IGGT_FULL_BATCH_OFFSET + IGGT_FULL_BATCH_BYTES == IGGT_FULL_SCRATCH_OFFSET, "BATCH->SCRATCH contiguous");
+static_assert(IGGT_FULL_SCRATCH_OFFSET + IGGT_FULL_SCRATCH_BYTES == IGGT_FULL_DYN_OFFSET, "SCRATCH->DYN contiguous");
+static_assert(IGGT_FULL_DYN_OFFSET + IGGT_FULL_DYN_BYTES == IGGT_FULL_UNI_OFFSET, "DYN->UNI contiguous");
+static_assert(IGGT_FULL_UNI_OFFSET + IGGT_FULL_UNI_BYTES == IGGT_FULL_SURF_OFFSET, "UNI->SURF contiguous");
+static_assert(IGGT_FULL_SURF_OFFSET + IGGT_FULL_SURF_BYTES == IGGT_FULL_ARENA_BYTES, "SURF->ARENA exact 24 MiB");
+static_assert((IGGT_FULL_SCRATCH_OFFSET & 4095u) == 0u && (IGGT_FULL_SCRATCH_BYTES & 4095u) == 0u, "SCRATCH page-aligned");
+static_assert(IGGT_FULL_SCRATCH_BYTES >= 672u * 2048u, "SCRATCH fits 96 EUs x 7 threads @ 2 KiB/thread");
+static_assert((IG_GTFM_BORDER_COLOR_OFFSET & ~0x00FFFFC0u) == 0u, "Border color offset must fit DW2[23:6] 64B-aligned");
+static_assert(IG_GTFM_BORDER_COLOR_OFFSET >= IG_GTHR_CPS_STATE_OFFSET + 64u &&
+              IG_GTFM_BORDER_COLOR_OFFSET + 64u <= IG_GTHR_BLEND_BASE_OFFSET,
+              "Border color slot disjoint from CC/CPS/IDD/ComputeSampler and BLEND_STATE");
+static_assert(IG_GTFM_SAMPLER16_BASE + IGGT_FULL_MAX_DRAWS * 256u <= IGGT_FULL_DYN_BYTES, "DYN heap fits 64 draws");
+static_assert(IG_GTFM_IDENT_MVP_OFF + 64u <= IGGT_FULL_UNI_BYTES, "UNI heap fits ident MVP");
 
 static inline void igGtRcsFullWriteRawBufSurf(IGU32 out[16], IGU32 gpuVa, IGU32 bytes);
 
@@ -207,7 +228,7 @@ static inline void igGtRcsFullBuildSampler(IGU32 magFilt, IGU32 addrU, IGU32 fla
     const IGU32 unormBit = (flags & IGGT_SAMPLER_FLAG_NON_NORM) ? (1u << 10) : 0u;
     out[0] = (2u << 27) | (magFilt << 17) | (minFilt << 14);
     out[1] = 0u;
-    out[2] = 0u;
+    out[2] = IG_GTFM_BORDER_COLOR_OFFSET;
     out[3] = linearRound | unormBit | (addrU << 6) | (addrV << 3) | addrU;
 }
 
@@ -229,7 +250,20 @@ static inline IGU32 igGtRcsFullRt1PitchBytes(IGU32 width, IGU32 rt1Fmt) {
 
 static inline IGU32 igGtRcsFullStencilPitchBytes(IGU32 width) {
     if (!width) return 0u;
-    return (width + 127u) & ~127u;
+    // Stencil is W-tiled: a 4 KiB tile covers 64x64 texels but is 128 bytes x 32 rows for pitch purposes.
+    return ((width + 63u) & ~63u) * 2u;
+}
+
+static inline IGU32 igGtRcsFullStencilBytes(IGU32 width, IGU32 height) {
+    return igGtRcsFullStencilPitchBytes(width) * (((height + 63u) & ~63u) / 2u);
+}
+
+static inline bool igGtRcsFullAnyStencilClear(const IgGtFullRenderRequest *req) {
+    if ((req->flags & IGGT_FULL_FLAG_STENCIL_ENABLE) == 0u) return false;
+    if ((req->flags & IGGT_FULL_FLAG_STENCIL_CLEAR) != 0u) return true;
+    for (IGU32 d = 0u; d < req->drawCount && d < IGGT_FULL_MAX_DRAWS; ++d)
+        if ((req->draws[d].drawFlags & IGGT_FULL_DRAW_CLEAR_STENCIL) != 0u) return true;
+    return false;
 }
 
 static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest *req,
@@ -272,7 +306,18 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
     const bool allowTall = (!depthEnabled && !rt1Enabled && !stencilEnabled &&
                             (!texExtended || req->texBaseOffset >= IGGT_FULL_DEPTH_OFFSET + 0x80000u));
     if (!allowTall && req->height > IGGT_FULL_MAX_HEIGHT) return false;
-    const IGU32 colorLimit = allowTall ? (IGGT_FULL_COLOR_BYTES + 0x80000u) : IGGT_FULL_COLOR_BYTES;
+    // Present-only (0-draw LOAD + PRESENT_SCANOUT) never touches DEPTH or TEX, so full-screen
+    // 1920x1080 RGBA16Float (15.82 MiB) can stream straight through COLOR+DEPTH+TEX without CPU f16 conversion!
+    const bool presentOnlyHdrPool = (req->drawCount == 0u) &&
+                                    (req->loadAction == IGGT_LOAD_ACTION_LOAD) &&
+                                    wantPresent &&
+                                    !depthEnabled && !rt1Enabled && !stencilEnabled &&
+                                    !texExtended && req->texBaseOffset == 0u &&
+                                    (req->flags & IGGT_FULL_FLAG_FLUSH_TEX) == 0u &&
+                                    req->flushTexBytes == 0u;
+    const IGU32 colorLimit = presentOnlyHdrPool
+        ? IGGT_FULL_DATA_OFFSET
+        : (allowTall ? (IGGT_FULL_COLOR_BYTES + 0x80000u) : IGGT_FULL_COLOR_BYTES);
     if (!rtPitch || rtPitch > 16384u ||
         static_cast<IGU64>(req->height) * rtPitch > colorLimit)
         return false;
@@ -298,7 +343,7 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
     }
     if (stencilEnabled) {
         const IGU32 sPitch = igGtRcsFullStencilPitchBytes(req->width);
-        const IGU64 sBytes = (static_cast<IGU64>((req->height + 31u) & ~31u) * sPitch + 4095ull) & ~4095ull;
+        const IGU64 sBytes = igGtRcsFullStencilBytes(req->width, req->height);
         if (!sPitch || !sBytes || (req->stencilOffset & 4095u) != 0u ||
             req->stencilOffset < reservedDepthEnd || req->stencilOffset > IGGT_FULL_DATA_OFFSET ||
             sBytes > IGGT_FULL_DATA_OFFSET - req->stencilOffset)
@@ -344,10 +389,13 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
                                    IGGT_FULL_DRAW_PS_EXTRA_CONSTANTS | IGGT_FULL_DRAW_USE_TEX |
                                    IGGT_FULL_DRAW_RT_READ | IGGT_FULL_DRAW_PS_SIMD16 |
                                    IGGT_FULL_DRAW_PS_KILLS | IGGT_FULL_DRAW_PS_HAS_UAV |
-                                   IGGT_FULL_DRAW_RAW_VIEWPORT;
+                                   IGGT_FULL_DRAW_RAW_VIEWPORT | IGGT_FULL_DRAW_PS_NATIVE_BTI |
+                                   IGGT_FULL_DRAW_NO_PS;
+    const IGU32 stencilClearFlags = IGGT_FULL_DRAW_CLEAR_STENCIL | (0xFFu << IGGT_FULL_DRAW_CLEAR_STENCIL_SHIFT);
     for (IGU32 d = 0u; d < req->drawCount; ++d) {
         const IgGtFullDrawCmd &cmd = req->draws[d];
-        if ((cmd.drawFlags & ~allowedDrawFlags) != 0u) return false;
+        const bool drawClearsStencil = stencilEnabled && (cmd.drawFlags & IGGT_FULL_DRAW_CLEAR_STENCIL) != 0u;
+        if ((cmd.drawFlags & ~(allowedDrawFlags | (drawClearsStencil ? stencilClearFlags : 0u))) != 0u) return false;
         if (cmd.topology < IGGT_TOPO_POINTLIST || cmd.topology > IGGT_TOPO_TRIFAN) return false;
         const IGU32 minVerts = (cmd.topology == IGGT_TOPO_POINTLIST) ? 1u :
                                ((cmd.topology == IGGT_TOPO_LINELIST || cmd.topology == IGGT_TOPO_LINESTRIP) ? 2u : 3u);
@@ -419,6 +467,10 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
         const bool customVs = (cmd.drawFlags & IGGT_FULL_DRAW_CUSTOM_VS) != 0u;
         const bool customPs = (cmd.drawFlags & IGGT_FULL_DRAW_CUSTOM_PS) != 0u;
         const bool useTex = (cmd.drawFlags & IGGT_FULL_DRAW_USE_TEX) != 0u;
+        if ((cmd.drawFlags & IGGT_FULL_DRAW_NO_PS) != 0u &&
+            (customPs || useTex || !customVs || (cmd.drawFlags & IGGT_FULL_DRAW_RT_READ) != 0u ||
+             cmd.psSamplerRawCount != 0u || cmd.psScratchExp != 0u))
+            return false;
         if (customVs) {
             if (!igGtRcsFullValidateShader(codeHeapDwords, cmd.vsCodeOffset, cmd.vsCodeBytes)) return false;
         } else if ((cmd.drawFlags & IGGT_FULL_DRAW_VS_EXTRA_UNIFORMS) != 0u) {
@@ -429,7 +481,8 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
         } else {
             if (cmd.psMode > IGGT_PS_MODE_LIT_TEXTURE_2D) return false;
             if ((cmd.drawFlags & (IGGT_FULL_DRAW_PS_PUSH_CONSTANTS | IGGT_FULL_DRAW_PS_SIMD16 |
-                                  IGGT_FULL_DRAW_PS_KILLS | IGGT_FULL_DRAW_PS_HAS_UAV)) != 0u ||
+                                  IGGT_FULL_DRAW_PS_KILLS | IGGT_FULL_DRAW_PS_HAS_UAV |
+                                  IGGT_FULL_DRAW_PS_NATIVE_BTI)) != 0u ||
                 cmd.psComputedDepthMode != 0u) return false;
             if ((cmd.psMode == IGGT_PS_MODE_TEXTURE_2D || cmd.psMode == IGGT_PS_MODE_LIT_TEXTURE_2D) && !useTex)
                 return false;
@@ -477,10 +530,10 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
                 static_cast<IGU64>(ex.texPitchBytes) * ex.texHeight > texPoolBytes - ex.texOffset)
                 return false;
         }
-        if (cmd.psSamplerRawCount > 16u || cmd.psScratchExp > 4u || cmd.texBti >= 39u) return false;
-        for (IGU32 et = 0u; et < 5u; ++et) if (cmd.extraTexBti[et] >= 39u) return false;
+        if (cmd.psSamplerRawCount > 16u || cmd.psScratchExp > 4u || cmd.texBti >= 63u) return false;
+        for (IGU32 et = 0u; et < 5u; ++et) if (cmd.extraTexBti[et] >= 63u) return false;
         for (IGU32 pb = 0u; pb < 8u; ++pb) {
-            if (cmd.psBufBti[pb] >= 39u) return false;
+            if (cmd.psBufBti[pb] >= 63u) return false;
             if (!cmd.psBufs[pb].gpuVa && !cmd.psBufs[pb].bytes) continue;
             if (!customPs || cmd.psBufs[pb].gpuVa < IG_GTFM_DATA_VA ||
                 cmd.psBufs[pb].gpuVa >= IG_GTFM_DATA_VA + IGGT_FULL_DATA_BYTES ||
@@ -529,12 +582,12 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
     auto arenaDw = [&](IGU32 off) -> IGU32 * { return arena + off / sizeof(IGU32); };
     auto zeroDw = [](IGU32 *p, IGU32 n) { for (IGU32 i = 0u; i < n; ++i) p[i] = 0u; };
 
-    // Zero only the 4 fence checkpoint dwords (16B vs 4096B of UC pool!) + 128B DYN border/CPS header.
+    // Zero only the 4 fence checkpoint dwords (16B vs 4096B of UC pool!) + 256B DYN header (CC + CPS + 64B border color @ +0x80).
     basePool[(IG_GTRT_FENCE_VA + IG_GTRT_FLUSH_MARKER) / 4u] = 0u;
     basePool[(IG_GTRT_FENCE_VA + IG_GTRT_ENTRY_MARKER) / 4u] = 0u;
     basePool[(IG_GTRT_FENCE_VA + IG_GTRT_STATE_MARKER) / 4u] = 0u;
     basePool[IG_GTRT_FENCE_VA / 4u + 1u] = 0u;
-    zeroDw(arenaDw(IGGT_FULL_DYN_OFFSET), 32u);
+    zeroDw(arenaDw(IGGT_FULL_DYN_OFFSET), 64u);
 
     // Install built-in verified Tiger Lake 12p1 shaders at CODE_OFFSET + 0..0x0FFF.
     unsigned char *codeBytesPtr = arenaBytesPtr + IGGT_FULL_CODE_OFFSET;
@@ -570,13 +623,9 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
             for (IGU32 i = 0u; i < depthDw; ++i) depth[i] = req->clearDepthBits;
         }
     }
-    if (stencilClear) {
-        const IGU32 alignedRows = (req->height + 31u) & ~31u;
-        const IGU32 stencilBytes = alignedRows * stencilPitch;
-        const unsigned char fillByte = static_cast<unsigned char>(req->clearStencil & 0xFFu);
-        unsigned char *stPtr = arenaBytesPtr + req->stencilOffset;
-        for (IGU32 i = 0u; i < stencilBytes; ++i) stPtr[i] = fillByte;
-    }
+    // Stencil is cleared by a GPU draw, never by the CPU: stencil lines left in the GPU caches by an
+    // earlier pass would otherwise hide a CPU fill.
+    const bool anyStencilClear = igGtRcsFullAnyStencilClear(req);
 
     // Shared identity MVP for Sub-pass 0 clear & Sub-pass 2 live present.
     unsigned char *uniPtr = arenaBytesPtr + IGGT_FULL_UNI_OFFSET;
@@ -613,7 +662,7 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
     };
 
     // Sub-pass 0 GPU clear state + full-screen quad vertices (RT0: 65528..65531, RT1: 65532..65535).
-    if (gpuClear || rt1Clear) {
+    if (gpuClear || rt1Clear || anyStencilClear) {
         const IGU32 cSfClip[16] = {
             igGtRcsSmallU32ToF32Bits(req->width, true, false),
             igGtRcsSmallU32ToF32Bits(req->height, true, true),
@@ -633,7 +682,7 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
         igGtRcsTriangleCopyRecord(dynPtr, IG_GTFM_CLR_SCISSOR_OFF, cScissor);
         igGtRcsTriangleCopyRecord(dynPtr, IG_GTFM_CLR_BLEND_OFF, cBlend);
     }
-    if (gpuClear) {
+    if (gpuClear || anyStencilClear) {
         igGtRcsTriangleCopyRecord(surfPtr, IG_GTFM_CLR_SURF_BASE, rtSurface);
         const IGU32 clrBti[2] = {IG_GTFM_CLR_SURF_BASE, 0u};
         igGtRcsTriangleCopyRecord(surfPtr, IG_GTFM_CLR_SURF_BASE + 128u, clrBti);
@@ -777,27 +826,35 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
             psBufSurfOffs[pb] = bOff;
             bti[8u + pb] = bOff;
         }
-        const bool needBti40 = hasAnyPsBuf || hasCustomBti || (cmd.psCodeBytes > 32768u) ||
+        const bool psNativeBti = (cmd.drawFlags & IGGT_FULL_DRAW_PS_NATIVE_BTI) != 0u;
+        const bool needBti64 = psNativeBti || hasAnyPsBuf || hasCustomBti || (cmd.psCodeBytes > 32768u) ||
                                (cmd.psSamplerRawCount > 0u) || (cmd.psScratchExp > 0u);
-        if (needBti40) {
-            if (psBufSurfCursor + 192u > IG_GTFM_PSBUF_SURF_LIMIT) return false;
-            IGU32 bti40[40];
-            for (IGU32 bi = 0u; bi < 40u; ++bi) bti40[bi] = sBase + 128u; // SURFTYPE_NULL default (incl. BTI 16 & 39!)
-            bti40[0] = sBase;
-            if (rt1Enabled) bti40[2] = sBase + 448u;
-            if (useTex) bti40[cmd.texBti ? cmd.texBti : 1u] = sBase + 64u;
+        if (needBti64) {
+            if (psBufSurfCursor + 256u > IG_GTFM_PSBUF_SURF_LIMIT) return false;
+            IGU32 *bti64 = arenaDw(IGGT_FULL_SURF_OFFSET + psBufSurfCursor);
+            for (IGU32 bi = 0u; bi < 64u; ++bi) bti64[bi] = sBase + 128u; // SURFTYPE_NULL default (incl. BTI 16 & 63!)
+            bti64[0] = sBase;
+            if (rt1Enabled) {
+                bti64[1] = sBase + 448u;
+                bti64[2] = sBase + 448u;
+            }
+            if (useTex) {
+                const IGU32 tBti = cmd.texBti ? cmd.texBti : 1u;
+                if (!(rt1Enabled && tBti == 2u)) bti64[tBti] = sBase + 64u;
+            }
             for (IGU32 et = 0u; et < 5u; ++et) {
                 if (!cmd.extraTex[et].enabled) continue;
                 const IGU32 exOff = (et < 3u) ? (sBase + 192u + et * 64u) : (sBase + 512u + (et - 3u) * 64u);
-                bti40[cmd.extraTexBti[et] ? cmd.extraTexBti[et] : (3u + et)] = exOff;
+                const IGU32 eBti = cmd.extraTexBti[et] ? cmd.extraTexBti[et] : (3u + et);
+                if (!(rt1Enabled && eBti == 2u)) bti64[eBti] = exOff;
             }
             for (IGU32 pb = 0u; pb < 8u; ++pb) {
                 if (!psBufSurfOffs[pb]) continue;
-                bti40[cmd.psBufBti[pb] ? cmd.psBufBti[pb] : (8u + pb)] = psBufSurfOffs[pb];
+                const IGU32 pBti = cmd.psBufBti[pb] ? cmd.psBufBti[pb] : (8u + pb);
+                if (!(rt1Enabled && pBti == 2u)) bti64[pBti] = psBufSurfOffs[pb];
             }
             drawBtiPtr[d] = psBufSurfCursor;
-            igGtRcsTriangleCopyRecord(surfPtr, drawBtiPtr[d], bti40);
-            psBufSurfCursor += 192u;
+            psBufSurfCursor += 256u;
         } else {
             drawBtiPtr[d] = sBase + 384u;
             igGtRcsTriangleCopyRecord(surfPtr, sBase + 384u, bti);
@@ -906,11 +963,14 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
         }
         if (cmd.psSamplerRawCount > 0u) {
             for (IGU32 si = 0u; si < 16u; ++si) {
-                IGU32 rawS[4] = {sampler[0], sampler[1], 0u, sampler[3]};
+                IGU32 rawS[4] = {sampler[0], sampler[1], IG_GTFM_BORDER_COLOR_OFFSET, sampler[3]};
                 if (si < cmd.psSamplerRawCount) {
                     rawS[0] = cmd.psSamplerRaw[si][0];
                     rawS[1] = cmd.psSamplerRaw[si][1];
-                    rawS[2] = 0u; // Always point IndirectStatePointer at zeroed DYN+0 transparent-black border color!
+                    // Preserve DW2[3:0] (LodClampMagnificationMode, SrgbDecode, ReturnFilterWeight*),
+                    // clear reserved DW2[31:24]/DW2[5:4], and point IndirectStatePointer DW2[23:6] at
+                    // dedicated zeroed 64B transparent-black SAMPLER_BORDER_COLOR_STATE (DYN+0x80).
+                    rawS[2] = (cmd.psSamplerRaw[si][2] & 0x0000000Fu) | IG_GTFM_BORDER_COLOR_OFFSET;
                     rawS[3] = cmd.psSamplerRaw[si][3];
                 }
                 igGtRcsTriangleCopyRecord(dynPtr, IG_GTFM_SAMPLER16_BASE + d * 256u + si * 16u, rawS);
@@ -961,7 +1021,7 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
         const IGU32 pFilter = present->linearFilter ? IGGT_FILTER_LINEAR : IGGT_FILTER_NEAREST;
         const IGU32 pRound = present->linearFilter ? (0x3Fu << 13) : 0u;
         const IGU32 pSamp[4] = {
-            (2u << 27) | (pFilter << 17) | (pFilter << 14), 0u, 0u,
+            (2u << 27) | (pFilter << 17) | (pFilter << 14), 0u, IG_GTFM_BORDER_COLOR_OFFSET,
             pRound | (IGGT_ADDR_CLAMP << 6) | (IGGT_ADDR_CLAMP << 3) | IGGT_ADDR_CLAMP,
         };
         igGtRcsTriangleCopyRecord(dynPtr, IG_GTFM_PRES_SFCLIP_OFF, pSfClip);
@@ -1100,12 +1160,14 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
         store, IG_GTRT_FENCE_VA + IG_GTRT_STATE_MARKER, 0u, sequence,
     };
 
+    const IGU32 sbaStall[] = {pc, stall, 0u, 0u, 0u, 0u};
     w.append(entry);
     w.append(drain);
     w.append(invalidate);
     w.append(preamble);
     w.append(csDebugMode2);
     w.append(stateBase);
+    w.append(sbaStall);
     w.append(urb);
     w.append(inactiveStages);
     w.append(pushAlloc);
@@ -1191,9 +1253,37 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
         w.append(clrRt1State);
     }
 
+    // Full-target stencil REPLACE with no pixel shader (same 3DSTATE_WM_DEPTH_STENCIL words Apple emits).
+    auto emitStencilClear = [&](IGU32 value) {
+        const IGU32 stClear[] = {
+            0x78150009u | (IG_GTRT_WB_MOCS << 8),
+            0u, 2u << 16, 0u, 0u, 0u, 0u, 0u, 0u,
+            IG_GTFM_UNI_VA + IG_GTFM_IDENT_MVP_OFF, 0u,
+            0x78100007u, IG_GTR3D_MVP_VS_OFFSET, 0u, 0u, 0u, 0u,
+            (2u << 20) | (1u << 11), (545u << 22) | (1u << 2) | 1u, 0u,
+            0x781F0004u, (3u << 28) | (4u << 22) | (1u << 21) | (2u << 11) | (1u << 5),
+            0u, 0u, 0xFFFFFFFFu, 0xFFFFFFFFu,
+            0x78170009u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+            0x78210000u, IG_GTFM_CLR_SFCLIP_OFF,
+            0x78230000u, IG_GTFM_CLR_CCVP_OFF,
+            0x780F0000u, IG_GTFM_CLR_SCISSOR_OFF,
+            0x78500003u, (IGGT_CULL_NONE << 16), 0u, 0u, 0u,
+            0x784E0002u, 0x4900000Cu, 0x00FF0000u, (value & 0xFFu) << 8,
+            0x784D0000u, 0u,
+            0x7820000Au, IG_GTR3D_RGB_PS_OFFSET, 0u, 0u, 0u, 0u, 63u << 23, 0u, 0u, 0u, 0u, 0u,
+            0x784F0000u, 0u,
+            0x784B0000u, IGGT_TOPO_TRISTRIP,
+            0x7B000005u, IGGT_TOPO_TRISTRIP, 4u, IG_GTFM_CLEAR_QUAD_VERT, 1u, 0u, 0u,
+        };
+        w.append(stClear);
+    };
+    if (stencilClear) emitStencilClear(req->clearStencil);
+
     // Sub-pass 1: 1..64 programmable draws.
     for (IGU32 d = 0u; d < req->drawCount; ++d) {
         const IgGtFullDrawCmd &cmd = req->draws[d];
+        if ((cmd.drawFlags & IGGT_FULL_DRAW_CLEAR_STENCIL) != 0u)
+            emitStencilClear(cmd.drawFlags >> IGGT_FULL_DRAW_CLEAR_STENCIL_SHIFT);
         const bool customVs = (cmd.drawFlags & IGGT_FULL_DRAW_CUSTOM_VS) != 0u;
         const bool customPs = (cmd.drawFlags & IGGT_FULL_DRAW_CUSTOM_PS) != 0u;
         const bool vsExtra = (cmd.drawFlags & IGGT_FULL_DRAW_VS_EXTRA_UNIFORMS) != 0u;
@@ -1274,7 +1364,8 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
             (rt1Enabled && cmd.rt1BlendEnable &&
             (cmd.rt1SrcAlphaFactor != cmd.rt1SrcColorFactor || cmd.rt1DstAlphaFactor != cmd.rt1DstColorFactor ||
              cmd.rt1AlphaBlendOp != cmd.rt1ColorBlendOp));
-        const IGU32 psBlendDw1 = (1u << 30) | (indepAlpha ? (1u << 7) : 0u) |
+        const bool noPs = (cmd.drawFlags & IGGT_FULL_DRAW_NO_PS) != 0u;
+        const IGU32 psBlendDw1 = noPs ? 0u : (1u << 30) | (indepAlpha ? (1u << 7) : 0u) |
             (cmd.blendEnable ? ((1u << 29) | (cmd.srcAlphaFactor << 24) |
                                 (cmd.dstAlphaFactor << 19) | (cmd.srcColorFactor << 14) |
                                 (cmd.dstColorFactor << 9)) : 0u);
@@ -1288,16 +1379,30 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
             if (cmd.psBufBti[pb] != 0u) anyCustomBti = true;
             if (cmd.psBufs[pb].gpuVa && cmd.psBufs[pb].bytes) anyPsBuf = true;
         }
+        const bool psNativeBti = customPs && ((cmd.drawFlags & IGGT_FULL_DRAW_PS_NATIVE_BTI) != 0u);
         const IGU32 psSampEnc = (cmd.psSamplerRawCount > 4u) ? 4u
                               : ((useTex || anyExtraTex || cmd.psSamplerRawCount > 0u) ? 1u : 0u);
-        const bool needBti40 = anyPsBuf || anyCustomBti || (cmd.psCodeBytes > 32768u) ||
+        const bool needBti64 = psNativeBti || anyPsBuf || anyCustomBti || (cmd.psCodeBytes > 32768u) ||
                                (cmd.psSamplerRawCount > 0u) || (cmd.psScratchExp > 0u);
-        const IGU32 psBtiCnt = needBti40 ? 40u : 8u;
+        const IGU32 psBtiCnt = needBti64 ? 64u : 8u;
         const IGU32 psScratchBits = cmd.psScratchExp ? ((cmd.psScratchExp - 1u) & 0xFu) : 0u;
-        const IGU32 psDw3 = (1u << 30) | (psSampEnc << 27) | (psBtiCnt << 18) | psScratchBits;
-        const IGU32 psDw6 = (63u << 23) | (psPush ? (1u << 11) : 0u) | (psSimd16 ? (1u << 1) : 1u);
+        const IGU32 psDw3 = (1u << 30) | (psSampEnc << 27) | (psBtiCnt << 18);
+        // Gen12 3DSTATE_PS DW4[3:0] = PerThreadScratchSpace (1024 << enc); DW4[31:10]/DW5 = ScratchSpaceBasePointer (0 -> GeneralStateBase = IG_GTFM_SCRATCH_VA).
+        const IGU32 psDw4 = psScratchBits;
+        IGU32 maxThreadsPerPsd = 63u;
+        if (cmd.psScratchExp > 0u) {
+            const IGU32 perThreadBytes = 1024u << psScratchBits;
+            // Bound concurrent PSD threads across up to 6 Tiger Lake DSS/PSDs (and >= 2*PSD) so
+            // hardware scratch slots never exceed GeneralStateBufferSize (IGGT_FULL_SCRATCH_BYTES) or clobber siblings!
+            const IGU32 maxSlotThreads = IGGT_FULL_SCRATCH_BYTES / (6u * perThreadBytes);
+            if (maxSlotThreads == 0u) return false;
+            if (maxSlotThreads - 1u < maxThreadsPerPsd)
+                maxThreadsPerPsd = maxSlotThreads - 1u;
+        }
+        const IGU32 psDw6 = (maxThreadsPerPsd << 23) | (psPush ? (1u << 11) : 0u) |
+                            (noPs ? 0u : (psSimd16 ? (1u << 1) : 1u));
         const IGU32 psDw7 = (psSimd16 ? 7u : 4u) << 16;
-        const IGU32 psExtraDw1 = (1u << 31) | (psKills ? (1u << 28) : 0u) |
+        const IGU32 psExtraDw1 = noPs ? 0u : (1u << 31) | (psKills ? (1u << 28) : 0u) |
                                  ((cmd.psComputedDepthMode & 3u) << 26) |
                                  (1u << 8) | (psHasUav ? (1u << 2) : 0u);
 
@@ -1314,7 +1419,7 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
             0x78240000u, (IG_GTHR_BLEND_BASE_OFFSET + d * 64u) | 1u,
             0x784D0000u, psBlendDw1,
             0x782F0000u, psSamplerPtr,
-            0x7820000Au, psKernel, 0u, psDw3, 0u, 0u, psDw6, psDw7, 0u, 0u, 0u, 0u,
+            0x7820000Au, psKernel, 0u, psDw3, psDw4, 0u, psDw6, psDw7, 0u, 0u, 0u, 0u,
             0x784F0000u, psExtraDw1,
             0x784B0000u, cmd.topology,
             0x7B000005u, cmd.topology, cmd.vertexCount, cmd.vertexStart, 1u, 0u, 0u,
@@ -1645,10 +1750,10 @@ static inline bool igGtRcsFullWriteComputeImage(IGU32 *basePool, IGU32 baseBytes
                           : (cWrap ? IGGT_ADDR_WRAP
                           : (cMirror ? IGGT_ADDR_MIRROR : IGGT_ADDR_CLAMP));
         const IGU32 unormBit = (req->flags & IGGT_FULL_COMPUTE_SAMPLER_UNORM) ? (1u << 10) : 0u;
-        // DW2 = 0x80u points to zeroed 64B transparent-black SAMPLER_BORDER_COLOR_STATE at DYN_VA + 0x80.
+        // DW2 = IG_GTFM_BORDER_COLOR_OFFSET (0x80u) points to zeroed 64B transparent-black SAMPLER_BORDER_COLOR_STATE.
         const IGU32 compSampler[4] = {
             (2u << 27) | (cFilt << 17) | (cFilt << 14),
-            0u, cBorder ? 0x80u : 0u,
+            0u, cBorder ? IG_GTFM_BORDER_COLOR_OFFSET : 0u,
             cRound | unormBit | (cAddr << 6) | (cAddr << 3) | cAddr,
         };
         for (IGU32 si = 0u; si < 4u; ++si)

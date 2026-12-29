@@ -127,7 +127,7 @@ bool executeRender(const RenderPlan &plan, unsigned char *targetPixels,
                    const unsigned char *const *vsBufPtrs, const unsigned char *const *psTexPtrs) {
 #ifdef IGGT_HAS_IGA
     if (!plan.valid || !plan.drawCount || !targetPixels) return false;
-    // Layout inside Stage 4 DATA arena (2 MiB @ VA 0x03400000):
+    // Layout inside Stage 4 DATA arena (2 MiB @ IGGT_FULL_ARENA_BASE_VA + IGGT_FULL_DATA_OFFSET):
     //   [0x000000 .. 0x100000): up to 32,768 vertex_id slots (32B each)
     //   [0x100000 .. 0x200000): up to 1 MiB VS buffer bindings (64B-aligned)
     constexpr U32 VsBufArenaStart = 0x100000u;

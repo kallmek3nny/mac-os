@@ -29,19 +29,19 @@
 #define IGGT_FULL_COLOR_BYTES            0x0800000u
 #define IGGT_FULL_DEPTH_OFFSET           0x0800000u /* 8.5 MiB: up to 1920x1080 D32F TileY (pitch 7680, 1088 rows) */
 #define IGGT_FULL_DEPTH_BYTES            0x0880000u
-#define IGGT_FULL_TEX_OFFSET             0x1080000u /* 3.5 MiB: sampled 2D textures (up to 1024x1024) */
-#define IGGT_FULL_TEX_BYTES              0x0380000u
-#define IGGT_FULL_DATA_OFFSET            0x1400000u /* 2.0 MiB: vertices (65536x32B) or compute buffers */
+#define IGGT_FULL_TEX_OFFSET             0x1080000u /* 2.5 MiB: sampled 2D textures (11.0 MiB with TEX_EXTENDED) */
+#define IGGT_FULL_TEX_BYTES              0x0280000u
+#define IGGT_FULL_DATA_OFFSET            0x1300000u /* 2.0 MiB: vertices (65536x32B) or compute buffers */
 #define IGGT_FULL_DATA_BYTES             0x0200000u
-#define IGGT_FULL_CODE_OFFSET            0x1600000u /* 1.0 MiB: built-in (0..64K) + custom GEN12 shaders */
+#define IGGT_FULL_CODE_OFFSET            0x1500000u /* 1.0 MiB: built-in (0..64K) + custom GEN12 shaders */
 #define IGGT_FULL_CODE_BYTES             0x0100000u
 #define IGGT_FULL_CUSTOM_CODE_MIN        0x0010000u /* First 64 KiB reserved for kernel built-ins */
-#define IGGT_FULL_BATCH_OFFSET           0x1700000u /* 128 KiB: RCS0 command batch (32768 dwords) */
+#define IGGT_FULL_BATCH_OFFSET           0x1600000u /* 128 KiB: RCS0 command batch (32768 dwords) */
 #define IGGT_FULL_BATCH_BYTES            0x0020000u
-#define IGGT_FULL_SCRATCH_OFFSET         0x1720000u /* 384 KiB: per-thread PS scratch space (BTI 0xFF A32) */
-#define IGGT_FULL_SCRATCH_BYTES          0x0060000u
-#define IGGT_FULL_DYN_OFFSET             0x1780000u /* 256 KiB: dynamic state heap */
-#define IGGT_FULL_DYN_BYTES              0x0040000u
+#define IGGT_FULL_SCRATCH_OFFSET         0x1620000u /* 1.5 MiB: per-thread PS scratch space (BTI 0xFF A32; fits 96 EUs x 7 = 672 threads @ 2 KiB/thread) */
+#define IGGT_FULL_SCRATCH_BYTES          0x0180000u
+#define IGGT_FULL_DYN_OFFSET             0x17A0000u /* 128 KiB: dynamic state heap (<= 48 KiB used: 0x0000..0xBFFF) */
+#define IGGT_FULL_DYN_BYTES              0x0020000u
 #define IGGT_FULL_UNI_OFFSET             0x17C0000u /* 128 KiB: VS/PS/CS uniform buffers */
 #define IGGT_FULL_UNI_BYTES              0x0020000u
 #define IGGT_FULL_SURF_OFFSET            0x17E0000u /* 128 KiB: RENDER_SURFACE_STATE & binding tables */
@@ -90,6 +90,10 @@
 #define IGGT_FULL_DRAW_PS_KILLS          0x00000100u /* PS uses discard_fragment() (3DSTATE_PS_EXTRA DW1 bit 25 PixelShaderKillsPixel) */
 #define IGGT_FULL_DRAW_PS_HAS_UAV        0x00000200u /* PS writes storage buffer/UAV (3DSTATE_PS_EXTRA DW1 bit 12 PixelShaderHasUAV) */
 #define IGGT_FULL_DRAW_RAW_VIEWPORT      0x00000400u /* Use raw binary32 vpScaleX/Y/TransX/Y (negative/oversize/Y-flipped/subpixel viewports) */
+#define IGGT_FULL_DRAW_PS_NATIVE_BTI     0x00000800u /* Force 64-entry PS BTI table (BTI 0..62 + BTI 63 SURFTYPE_NULL; never fall back to 8-entry table) */
+#define IGGT_FULL_DRAW_NO_PS             0x00001000u /* No fragment shader: PixelShaderValid=0, no color writes; stencil/depth still update */
+#define IGGT_FULL_DRAW_CLEAR_STENCIL     0x00002000u /* Clear the whole stencil buffer to drawFlags[31:24] before this draw */
+#define IGGT_FULL_DRAW_CLEAR_STENCIL_SHIFT 24u
 
 /* Compute dispatch flags (strictly disjoint from IGGT_RENDER_FLAG_* and IGGT_FULL_FLAG_*) */
 #define IGGT_FULL_COMPUTE_SIMD16         0x00000100u
@@ -286,7 +290,7 @@ struct IgGtFullDrawCmd {
     unsigned int psSamplerRaw[16][4]; /* Optional raw 16B Gen12 SAMPLER_STATE[0..15] when psSamplerRawCount > 0 */
     unsigned int psSamplerRawCount;   /* 0 = legacy 4-sampler path, else 1..16 raw samplers at IG_GTFM_SAMPLER16_BASE */
     unsigned int psScratchExp;        /* 0 = disabled, else (exp+1) in [1..4] (1=1KB, 2=2KB, 3=4KB, 4=8KB/thread) */
-    /* Wave 118: optional identity Apple BTI indices [1..38] inside 40-entry BTI table (0 = legacy slot) */
+    /* Wave 118/119: optional identity Apple BTI indices [1..62] inside 64-entry BTI table (0 = legacy slot, 63 = SURFTYPE_NULL) */
     unsigned int texBti;
     unsigned int extraTexBti[5];
     unsigned int psBufBti[8];

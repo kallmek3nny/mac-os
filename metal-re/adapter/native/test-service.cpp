@@ -44,7 +44,7 @@ enum { kIOReturnSuccess, kIOReturnBadArgument, kIOReturnUnsupported, kIOReturnNo
        kIOReturnNotPrivileged, kIOReturnAborted };
 enum { kIODirectionInOut=1, kIODirectionOut=2, kIOMemoryKernelUserShared=2, kIOMapAnywhere=4, kIOMapReadOnly=8,
        kIOMemoryPurgeableKeepCurrent=1, kIOMemoryPurgeableNonVolatile=2, kIOMemoryPurgeableVolatile=3, kIOMemoryPurgeableEmpty=4,
-       kIOUserNotifyOptionCanDrop=1, THREAD_ABORTSAFE=1, THREAD_AWAKENED=0, kMillisecondScale=1000000 };
+       kIOUserNotifyOptionCanDrop=1, THREAD_ABORTSAFE=1, THREAD_AWAKENED=0, kMicrosecondScale=1000, kMillisecondScale=1000000 };
 static const char *const kIOClientPrivilegeAdministrator="admin";
 static unsigned tasks[3];
 static task_t caller=&tasks[1],kernel_task=&tasks[0];
@@ -121,7 +121,7 @@ struct IOUserClient : IOService {
     void terminate() {}
     static void releaseAsyncReference64(U64 *ref) { assert(ref[0]==42 || ref[0]==52 || ref[0]==62); ++releases; }
     static IOReturn sendAsyncResult64WithOptions(U64 *ref,IOReturn status,U64 *args,U32 n,U32 options) {
-        assert(!status && options==kIOUserNotifyOptionCanDrop);
+        assert(!status && options==0u);
         if (n==7) {
             assert(ref[0]==42 && ref[1]==43 && ref[2]==44 && !ref[3]);
             assert(!args[1] && !args[6] && args[3]==1 && args[5]==1 && args[4]>args[2]);
@@ -137,7 +137,9 @@ struct IOUserClient : IOService {
             return kIOReturnSuccess;
         }
         assert(n==11 && ref[0]==62 && ref[1]==63 && ref[2]==64);
-        assert((args[1]&0xffffffffULL)==0u && (args[1]>>32)>0u && args[3]>0u && args[8]==1u);
+        assert((args[1]&0xffffffffULL)==0u && (args[1]>>32)>0u &&
+               args[2]>0u && args[3]>0u && args[4]>=args[2] && args[5]>0u && args[6]>0u && args[7]>0u &&
+               args[8]==1u);
         lastTxCookie=args[0]; ++txEvents;
         return kIOReturnSuccess;
     }
@@ -637,11 +639,11 @@ void testService(IntelGtNativeTest &test) {
         std::memcpy(txArgs+0x20,&sId48,4);
         assert(method(dp,8,txArgs,sizeof(txArgs),nullptr,0)==kIOReturnSuccess);
         assert(test.properties["NativeDisplayPipeFlips"]==3 && test.properties["NativeDisplayPipePresented"]==2 && !dp1080->md->prepared);
-        // Wave 22: Wide HDR 1920x4 RGBA16Float (bpp=8, rowBytes=15360 > 7680) converts to BGRA8Unorm & presents!
+        // Wave 119: Wide HDR 1920x4 RGBA16Float (bpp=8, rowBytes=15360) presents directly via GPU sampler!
         auto *dpHdr=new IOSurface(1920,4,1920u*8u,8,1920u*4u*8u,caller);
         {
             auto *p=static_cast<unsigned char *>(dpHdr->md->getBytesNoCopy());
-            // Pixel (0,0): R=1.0(0x3C00), G=0.5(0x3800), B=0.0(0x0000), A=1.0(0x3C00) -> BGRA8 {0,128,255,255}
+            // Pixel (0,0): R=1.0(0x3C00), G=0.5(0x3800), B=0.0(0x0000), A=1.0(0x3C00)
             const unsigned short px[4]={0x3C00u,0x3800u,0x0000u,0x3C00u};
             std::memcpy(p,px,sizeof(px));
         }
@@ -653,8 +655,8 @@ void testService(IntelGtNativeTest &test) {
         assert(method(dp,8,txArgs,sizeof(txArgs),nullptr,0)==kIOReturnSuccess);
         test.gt->lastRenderReq=nullptr;
         assert(test.properties["NativeDisplayPipeFlips"]==4 && test.properties["NativeDisplayPipePresented"]==3 &&
-               hdrCap.colorFormat==IGGT_SURF_FMT_BGRA8_UNORM && hdrCap.width==1920u && hdrCap.height==4u &&
-               test.gt->lastPresentColor0==0xFFFF8000u && !dpHdr->md->prepared);
+               hdrCap.colorFormat==IGGT_SURF_FMT_RGBA16_FLOAT && hdrCap.width==1920u && hdrCap.height==4u &&
+               test.gt->lastPresentColor0==0x38003C00u && !dpHdr->md->prepared);
         // sel=9 transactionWait
         unsigned char wArgs[0x0c]={};
         assert(method(dp,9,wArgs,sizeof(wArgs),nullptr,0)==kIOReturnSuccess);
@@ -737,13 +739,22 @@ void testService(IntelGtNativeTest &test) {
         auto seedCache=[&](const IgGtTranslateJob &j, U32 rFlags) {
             U64 hLo=0, hHi=0;
             hashTranslateJob(j,hLo,hHi);
-            auto &e=test.shaderCache->entries[test.shaderCache->nextVictim++ % ShaderCache::Slots];
+            const U32 slotIdx=test.shaderCache->nextVictim++ % ShaderCache::Slots;
+            auto &e=test.shaderCache->entries[slotIdx];
             if (test.shaderCache->poolCursor+16u>ShaderCache::PoolBytes) test.shaderCache->poolCursor=0u;
-            e.valid=true; e.hashLo=hLo; e.hashHi=hHi; e.stage=j.stage;
+            e.valid=true; e.isLarge=false; e.hashLo=hLo; e.hashHi=hHi; e.stage=j.stage;
             e.gen11Bytes=j.gen11Bytes; e.gen12Bytes=16u; e.replyFlags=rFlags;
             e.poolOff=test.shaderCache->poolCursor;
             std::memset(test.shaderCache->pool+e.poolOff,0x11,16u);
             test.shaderCache->poolCursor+=16u;
+            const U32 bStart=U32((hLo ^ (hHi >> 17)) & (ShaderCache::HashBuckets - 1u));
+            for (U32 p=0u; p<ShaderCache::HashBuckets; ++p) {
+                const U32 idx=(bStart + p) & (ShaderCache::HashBuckets - 1u);
+                if (test.shaderCache->hashBuckets[idx] < 0) {
+                    test.shaderCache->hashBuckets[idx]=static_cast<short>(slotIdx);
+                    break;
+                }
+            }
         };
         auto tmpJobA=std::make_unique<IgGtTranslateJob>();
         auto tmpJobB=std::make_unique<IgGtTranslateJob>();
@@ -788,12 +799,28 @@ void testService(IntelGtNativeTest &test) {
         // Verify unrolled TRISTRIP vertices carry exact (vertex_id, instance_id, base_instance=7) & odd winding!
         const U32 *v=test.gt->lastRenderVerts;
         assert(v[0*8+0]==0u && v[0*8+1]==0u && v[0*8+2]==7u);
-        assert(v[3*8+0]==2u && v[3*8+1]==0u && v[3*8+2]==7u); // odd tri swapped (2, 1, 3)!
-        assert(v[4*8+0]==1u && v[4*8+1]==0u && v[4*8+2]==7u);
+        assert(v[3*8+0]==1u && v[3*8+1]==0u && v[3*8+2]==7u); // odd tri (1, 3, 2): same winding + first provoking vertex!
+        assert(v[4*8+0]==3u && v[4*8+1]==0u && v[4*8+2]==7u);
+        assert(v[5*8+0]==2u && v[5*8+1]==0u && v[5*8+2]==7u);
         assert(v[12*8+0]==0u && v[12*8+1]==2u && v[12*8+2]==7u); // instance 2!
         // Verify readback pixel landed in RT0!
         U32 rtPx0=0;
         assert(pool.readData(rtId,0u,&rtPx0,4u) && rtPx0==0xFF112233u);
+        // Same draw without a fragment function: only the VS is looked up and no PS state is submitted.
+        {
+            *test.renderPlan=*rp;
+            auto &nd=test.renderPlan->draws[0];
+            nd.noPs=true; nd.psBytes=0u; nd.psTexID=0u; nd.psExtraTexCount=0u; nd.psConstGrfs=0u; nd.psA64Count=0u;
+            auto np=std::make_unique<IgGtFullRenderRequest>();
+            test.gt->lastRenderReq=np.get();
+            const U32 npHits=test.cacheHits, npMisses=test.cacheMisses;
+            assert(test.executeRender(pool));
+            test.gt->lastRenderReq=nullptr;
+            assert(test.cacheHits==npHits+1u && test.cacheMisses==npMisses && np->drawCount==1u);
+            assert((np->draws[0].drawFlags & (IGGT_FULL_DRAW_NO_PS|IGGT_FULL_DRAW_CUSTOM_PS|IGGT_FULL_DRAW_CUSTOM_VS))==
+                   (IGGT_FULL_DRAW_NO_PS|IGGT_FULL_DRAW_CUSTOM_VS));
+            assert(!np->draws[0].psCodeBytes && !np->draws[0].psCodeOffset && np->draws[0].vsCodeBytes);
+        }
 
         // End-to-end executeCompute(): BISECT 3 k_tex (texIn-only external TileY IOSurface -> user output buffer)!
         {
@@ -1700,11 +1727,21 @@ void testService(IntelGtNativeTest &test) {
         U32 slotIdx=test.shaderCache->nextVictim++ % ShaderCache::Slots;
         if (test.shaderCache->poolCursor+48u>ShaderCache::PoolBytes) test.shaderCache->poolCursor=0u;
         auto &se=test.shaderCache->entries[slotIdx];
-        se.valid=true; se.hashLo=hLoA; se.hashHi=hHiA; se.lastUsed=++test.shaderCache->lruClock;
+        se.valid=true; se.isLarge=false; se.hashLo=hLoA; se.hashHi=hHiA; se.lastUsed=++test.shaderCache->lruClock;
         se.stage=IGGT_TRANS_STAGE_PS; se.gen11Bytes=16u; se.gen12Bytes=48u; se.replyFlags=0u;
         se.poolOff=test.shaderCache->poolCursor;
         std::memcpy(test.shaderCache->pool+se.poolOff,g12,48u);
         test.shaderCache->poolCursor+=48u;
+        {
+            const U32 bStart=U32((hLoA ^ (hHiA >> 17)) & (ShaderCache::HashBuckets - 1u));
+            for (U32 p=0u; p<ShaderCache::HashBuckets; ++p) {
+                const U32 idx=(bStart + p) & (ShaderCache::HashBuckets - 1u);
+                if (test.shaderCache->hashBuckets[idx] < 0) {
+                    test.shaderCache->hashBuckets[idx]=static_cast<short>(slotIdx);
+                    break;
+                }
+            }
+        }
         unsigned char outA[48]={}, outB[48]={};
         U32 outLenA=0, outLenB=0;
         const U32 missesBefore=test.cacheMisses;

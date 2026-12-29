@@ -14,6 +14,19 @@ static_assert(FillCode+sizeof(IntelGtKernels::paint)<=IGGT_FULL_CODE_BYTES,"fixe
 static_assert(BlitPlan::MaxBytes*2<=IGGT_FULL_DATA_BYTES && BlitPlan::MaxBytes/LaneBytes<=4096,
               "fixed compute limits");
 
+// Fast, strict-aliasing-safe 32-bit pattern fill (bytes must be a multiple of 4).
+inline void fillWords32(unsigned char *dst, U32 bytes, U32 fillWord) {
+    if ((fillWord & 0xFFu) == ((fillWord >> 8) & 0xFFu) &&
+        (fillWord & 0xFFFFu) == (fillWord >> 16)) {
+        __builtin_memset(dst, int(fillWord & 0xFFu), bytes);
+        return;
+    }
+    const U64 fill64 = U64(fillWord) | (U64(fillWord) << 32);
+    U32 i = 0u;
+    for (; i + 8u <= bytes; i += 8u) __builtin_memcpy(dst + i, &fill64, 8u);
+    if (i + 4u <= bytes) __builtin_memcpy(dst + i, &fillWord, 4u);
+}
+
 // Execute any validated 1D or strided 2D transfer/fill in 128 KiB GPU chunks.
 // Every output pixel/word is produced on physical Tiger Lake RCS0 silicon.
 template<class Submit>
@@ -31,12 +44,12 @@ bool executeTransfer(const Transfer &op, const void *source, void *destination,
     auto *data=arena+IGGT_FULL_DATA_OFFSET;
     const auto *srcBytes=static_cast<const unsigned char *>(source);
     auto *dstBytes=static_cast<unsigned char *>(destination);
+    bool codeUploaded=false;
 
     auto dispatchChunk=[&](U32 validBytes) -> bool {
         const U32 padded=(validBytes+LaneBytes-1u)&~(LaneBytes-1u);
         if (!padded || padded>BlitPlan::MaxBytes) return false;
         if (source && padded>validBytes) __builtin_memset(data+validBytes,0,padded-validBytes);
-        else if (!source) __builtin_memset(data,0,padded);
         IgGtFullComputeRequest req={};
         req.csCodeOffset=source ? CopyCode : FillCode;
         req.csCodeBytes=source ? sizeof(IntelGtKernels::transfer) : sizeof(IntelGtKernels::paint);
@@ -44,11 +57,13 @@ bool executeTransfer(const Transfer &op, const void *source, void *destination,
         req.outBufOffset=(padded+63u)&~63u;
         req.groupCountX=padded/LaneBytes;
         req.groupCountY=req.threadsPerGroup=1;
-        req.flags=IGGT_FULL_FLAG_FLUSH_CODE;
         req.paramsBits[0]=op.fill;
-        __builtin_memset(data+req.outBufOffset,0,padded);
-        __builtin_memcpy(arena+IGGT_FULL_CODE_OFFSET+req.csCodeOffset,
-                         source ? IntelGtKernels::transfer : IntelGtKernels::paint,req.csCodeBytes);
+        if (!codeUploaded) {
+            __builtin_memcpy(arena+IGGT_FULL_CODE_OFFSET+req.csCodeOffset,
+                             source ? IntelGtKernels::transfer : IntelGtKernels::paint,req.csCodeBytes);
+            req.flags=IGGT_FULL_FLAG_FLUSH_CODE;
+            codeUploaded=true;
+        }
         IgGtFullComputeResponse response={};
         return submit(req,response) && response.groupsExecuted==req.groupCountX &&
                response.passIndex && response.fenceValue;
@@ -87,10 +102,14 @@ bool executeTransfer(const Transfer &op, const void *source, void *destination,
     return true;
 }
 
-template<class Mapping, class Submit>
-bool executeTransferIO(const Transfer &op, const Storage<Mapping> &pool,
-                       unsigned char *arena, U64 capacity, Submit submit,
-                       unsigned char *scratch = nullptr, U32 scratchCap = 0u) {
+// Fast unified-memory CPU transfer for in-kernel blits: eliminates 64 sequential
+// 128 KiB RCS0 GPU roundtrips on 1080p copies/fills while routing all external
+// IOSurface/UserPtr and TileY I/O through Storage<Mapping>'s bounds-checked,
+// purged-surface-safe methods (staging in up to 2 MiB IGGT_FULL_DATA_BYTES chunks).
+template<class Mapping>
+bool executeTransferIOCpu(const Transfer &op, const Storage<Mapping> &pool,
+                          unsigned char *arena, U64 capacity,
+                          unsigned char *scratch = nullptr, U32 scratchCap = 0u) {
     const U32 rowBytes=op.rowBytes ? op.rowBytes : op.length;
     const U32 rows=op.rows ? op.rows : 1u;
     const U32 srcPitch=op.srcPitch ? op.srcPitch : rowBytes;
@@ -103,11 +122,121 @@ bool executeTransferIO(const Transfer &op, const Storage<Mapping> &pool,
     if (!total || total>BlitPlan::MaxTransferBytes) return false;
     auto *data=arena+IGGT_FULL_DATA_OFFSET;
 
+    const unsigned char *directSrc=nullptr;
+    U32 directSrcLen=0u;
+    if (hasSrc && !pool.isExternal(op.src.id)) {
+        const U32 sz=pool.sizeOf(op.src.id);
+        if (sz) { directSrc=pool.bytesOf(op.src.id); directSrcLen=sz; }
+        else if (op.srcIsHeapBacking) { directSrc=pool.driverBytesOf(op.src.id,directSrcLen); }
+    }
+    unsigned char *directDst=nullptr;
+    U32 directDstLen=0u;
+    if (!pool.isExternal(op.dst.id)) {
+        const U32 sz=pool.sizeOf(op.dst.id);
+        if (sz) { directDst=pool.bytesOf(op.dst.id); directDstLen=sz; }
+    }
+
+    // Contiguous 1D (or tightly-packed 2D) linear path: zero-bounce direct copy/fill
+    // when pointers are resident, else 2 MiB chunked streaming through arena DATA.
+    if (!anyTileY && (rows==1 || (dstPitch==rowBytes && (!hasSrc || srcPitch==rowBytes)))) {
+        if (hasSrc) {
+            if (directSrc && op.src.id!=op.dst.id) {
+                if (U64(op.src.offset)>directSrcLen || total>directSrcLen-U64(op.src.offset)) return false;
+                return pool.writeData(op.dst.id,op.dst.offset,directSrc+op.src.offset,U32(total),op.dstIsHeapBacking);
+            }
+            for (U64 off=0;off<total;) {
+                const U32 chunk=(total-off>IGGT_FULL_DATA_BYTES) ? U32(IGGT_FULL_DATA_BYTES) : U32(total-off);
+                if (!pool.readData(op.src.id,U64(op.src.offset)+off,data,chunk,op.srcIsHeapBacking)) return false;
+                if (!pool.writeData(op.dst.id,U64(op.dst.offset)+off,data,chunk,op.dstIsHeapBacking)) return false;
+                off+=chunk;
+            }
+            return true;
+        }
+        if (directDst) {
+            if (U64(op.dst.offset)>directDstLen || total>directDstLen-U64(op.dst.offset)) return false;
+            fillWords32(directDst+op.dst.offset,U32(total),op.fill);
+            return true;
+        }
+        const U32 firstChunk=(total>IGGT_FULL_DATA_BYTES) ? U32(IGGT_FULL_DATA_BYTES) : U32(total);
+        fillWords32(data,firstChunk,op.fill);
+        for (U64 off=0;off<total;) {
+            const U32 chunk=(total-off>firstChunk) ? firstChunk : U32(total-off);
+            if (!pool.writeData(op.dst.id,U64(op.dst.offset)+off,data,chunk,op.dstIsHeapBacking)) return false;
+            off+=chunk;
+        }
+        return true;
+    }
+
+    // Strided 2D linear zero-bounce fast paths.
+    if (!anyTileY) {
+        if (hasSrc && directSrc && op.src.id!=op.dst.id) {
+            const U64 srcNeeded=U64(rows-1u)*srcPitch+rowBytes;
+            if (U64(op.src.offset)>directSrcLen || srcNeeded>directSrcLen-U64(op.src.offset)) return false;
+            return pool.writeRows(op.dst.id,op.dst.offset,dstPitch,
+                                  directSrc+op.src.offset,srcPitch,rowBytes,rows,op.dstIsHeapBacking);
+        }
+        if (!hasSrc && directDst) {
+            const U64 dstNeeded=U64(rows-1u)*dstPitch+rowBytes;
+            if (U64(op.dst.offset)>directDstLen || dstNeeded>directDstLen-U64(op.dst.offset)) return false;
+            for (U32 y=0;y<rows;++y)
+                fillWords32(directDst+U64(op.dst.offset)+U64(y)*dstPitch,rowBytes,op.fill);
+            return true;
+        }
+    }
+
+    // TileY / external-source / same-resource 2D path: up to 2 MiB per batch.
+    if (rowBytes>IGGT_FULL_DATA_BYTES) return false;
+    const U32 rowsPerChunk=IGGT_FULL_DATA_BYTES/rowBytes;
+    if (!hasSrc) {
+        const U32 fillRows=(rows>rowsPerChunk) ? rowsPerChunk : rows;
+        fillWords32(data,fillRows*rowBytes,op.fill);
+    }
+    for (U32 y=0;y<rows;) {
+        const U32 batchRows=(rows-y>rowsPerChunk) ? rowsPerChunk : (rows-y);
+        if (hasSrc) {
+            const bool rdOk=op.srcIsTileY
+                ? pool.readTileYRect(op.src.id,op.src.offset,srcPitch,op.srcTileX,op.srcTileY+y,
+                                     data,rowBytes,rowBytes,batchRows,scratch,scratchCap,op.srcIsHeapBacking)
+                : pool.readRows(op.src.id,U64(op.src.offset)+U64(y)*srcPitch,srcPitch,
+                                data,rowBytes,rowBytes,batchRows,op.srcIsHeapBacking);
+            if (!rdOk) return false;
+        }
+        const bool wrOk=op.dstIsTileY
+            ? pool.writeTileYRect(op.dst.id,op.dst.offset,dstPitch,op.dstTileX,op.dstTileY+y,
+                                  data,rowBytes,rowBytes,batchRows,scratch,scratchCap,op.dstIsHeapBacking)
+            : pool.writeRows(op.dst.id,U64(op.dst.offset)+U64(y)*dstPitch,dstPitch,
+                             data,rowBytes,rowBytes,batchRows,op.dstIsHeapBacking);
+        if (!wrOk) return false;
+        y+=batchRows;
+    }
+    return true;
+}
+
+template<class Mapping, class Submit>
+bool executeTransferIO(const Transfer &op, const Storage<Mapping> &pool,
+                       unsigned char *arena, U64 capacity, Submit submit,
+                       unsigned char *scratch = nullptr, U32 scratchCap = 0u) {
+#ifdef KERNEL
+    (void)submit;
+    return executeTransferIOCpu(op,pool,arena,capacity,scratch,scratchCap);
+#else
+    const U32 rowBytes=op.rowBytes ? op.rowBytes : op.length;
+    const U32 rows=op.rows ? op.rows : 1u;
+    const U32 srcPitch=op.srcPitch ? op.srcPitch : rowBytes;
+    const U32 dstPitch=op.dstPitch ? op.dstPitch : rowBytes;
+    const bool hasSrc=(op.src.id!=0u);
+    const bool anyTileY=(op.srcIsTileY || op.dstIsTileY);
+    if (!arena || capacity!=IGGT_FULL_ARENA_BYTES || !op.dst.id || !rowBytes || !rows || (!hasSrc && (rowBytes%4)) ||
+        dstPitch<rowBytes || (hasSrc && srcPitch<rowBytes)) return false;
+    const U64 total=U64(rowBytes)*rows;
+    if (!total || total>BlitPlan::MaxTransferBytes) return false;
+    auto *data=arena+IGGT_FULL_DATA_OFFSET;
+    bool codeUploaded=false;
+
     auto dispatchChunk=[&](U32 validBytes) -> bool {
         const U32 padded=(validBytes+LaneBytes-1u)&~(LaneBytes-1u);
         if (!padded || padded>BlitPlan::MaxBytes) return false;
         if (hasSrc && padded>validBytes) __builtin_memset(data+validBytes,0,padded-validBytes);
-        else if (!hasSrc) __builtin_memset(data,0,padded);
         IgGtFullComputeRequest req={};
         req.csCodeOffset=hasSrc ? CopyCode : FillCode;
         req.csCodeBytes=hasSrc ? sizeof(IntelGtKernels::transfer) : sizeof(IntelGtKernels::paint);
@@ -117,9 +246,11 @@ bool executeTransferIO(const Transfer &op, const Storage<Mapping> &pool,
         req.groupCountY=req.threadsPerGroup=1;
         req.flags=IGGT_FULL_FLAG_FLUSH_CODE;
         req.paramsBits[0]=op.fill;
-        __builtin_memset(data+req.outBufOffset,0,padded);
-        __builtin_memcpy(arena+IGGT_FULL_CODE_OFFSET+req.csCodeOffset,
-                         hasSrc ? IntelGtKernels::transfer : IntelGtKernels::paint,req.csCodeBytes);
+        if (!codeUploaded) {
+            __builtin_memcpy(arena+IGGT_FULL_CODE_OFFSET+req.csCodeOffset,
+                             hasSrc ? IntelGtKernels::transfer : IntelGtKernels::paint,req.csCodeBytes);
+            codeUploaded=true;
+        }
         IgGtFullComputeResponse response={};
         return submit(req,response) && response.groupsExecuted==req.groupCountX &&
                response.passIndex && response.fenceValue;
@@ -162,5 +293,6 @@ bool executeTransferIO(const Transfer &op, const Storage<Mapping> &pool,
         y+=batchRows;
     }
     return true;
+#endif
 }
 } // namespace IntelGtConnection

@@ -996,12 +996,57 @@ bool planBlitsSubSegment(const unsigned char *entries, U32 groupCount, U32 total
     return false;
 }
 
+// Minimal-header pre-filter for Work::prepare: inspects at most 4 dwords from
+// cmd to reject Compute (0x40000) and Render CBs before copying bulk bytes.
+inline bool isPlausibleBlitSubCmd(const unsigned char *cmd, U32 end) {
+    if (end == 0u) return true;
+    if (end < 68u || end > BlitPlan::MaxCommands) return false;
+    const U32 tok0 = readWord(cmd);
+    const U32 sz0  = readWord(cmd + 4u);
+    const U32 tok1 = readWord(cmd + 28u);
+    if (tok0 != 0x10000u || sz0 != 28u) {
+        if ((end == 156u && tok1 == 0x10003u && readWord(cmd + 60u) == 0x30001u) ||
+            (end == 124u && tok1 == 0x30001u))
+            return true;
+        return false;
+    }
+    if ((tok1 & 0xFFFF0000u) == 0x30000u) return true; // 0x30000..0x30005 blit tokens
+    if (tok1 == 0x10001u) return end == 68u;           // 68B sync or inline MI_STORE_DATA_IMM fill
+    if (tok1 == 0x10005u) return end == 176u;          // 176B pure MTLLoadActionClear
+    if (tok1 == 0x10003u) return end >= 156u && readWord(cmd + 60u) == 0x30001u;
+    return false;
+}
+
+// Scan a sub-segment's token stream for 0x10003 (STATE_BASE_ADDRESS) so trailing
+// compact 0x30001 blit sub-segments (including ModeMixed slices) inherit inst/dyn/ssh IDs.
+inline void scanSubSegmentStateBase(const unsigned char *entries, U32 groupCount,
+                                    const unsigned char *cmd, U32 end,
+                                    U32 &curInstID, U32 &curDynID, U32 &curSshID) {
+    if (end < 60u || readWord(cmd) != 0x10000u || readWord(cmd + 4u) != 28u) return;
+    for (U32 pos = 28u; pos + 8u <= end; ) {
+        const U32 tok = readWord(cmd + pos), sz = readWord(cmd + pos + 4u);
+        if (sz < 12u || sz > end - pos || (sz & 3u)) break;
+        if (tok == 0x10003u && sz == 32u) {
+            const U32 instRef = readWord(cmd + pos + 12u);
+            const U32 dynRef  = readWord(cmd + pos + 16u);
+            const U32 sshRef  = readWord(cmd + pos + 20u);
+            if (validResRef(entries, groupCount, instRef)) curInstID = resRefID(entries, instRef);
+            if (validResRef(entries, groupCount, dynRef))  curDynID  = resRefID(entries, dynRef);
+            if (validResRef(entries, groupCount, sshRef))  curSshID  = resRefID(entries, sshRef);
+        }
+        pos += sz;
+    }
+}
+
 // Based on the Intel plug-in's v2 segment list, with 88-byte 6-lane resource groups.
 // Resolve each use against an owned buffer or IOSurface texture. Driver buffers are never written.
+// Optional subBegin/subEnd (0, 0 = all sub-segments) slices a range for ModeMixed CBs.
 template<class MetaOf, class DriverOf, class VaOf>
 bool planBlitsExVa(const void *list, U64 listBytes, const void *commands,
                    U64 commandBytes, MetaOf metaOf, DriverOf driverOf, VaOf vaOf, BlitPlan &plan,
-                   U32 *outFailStep=nullptr, bool allowAnySeq=false) {
+                   U32 *outFailStep=nullptr, bool allowAnySeq=false,
+                   U32 subBegin=0u, U32 subEnd=0u, U32 cmdBase=0u,
+                   U32 fallbackInstID=0u, U32 fallbackDynID=0u, U32 fallbackSshID=0u) {
     if (outFailStep) *outFailStep=0u;
     plan.count=0;
     plan.isNoOp=false;
@@ -1016,7 +1061,7 @@ bool planBlitsExVa(const void *list, U64 listBytes, const void *commands,
     if (segBytes<16) { if (outFailStep) *outFailStep=0x202u; return false; }
     const U32 seq=readWord(header), nSub=readWord(header+8), outerFlags=readWord(header+12);
     // Empty 0-subsegment fence/event-only commit (e.g. WindowServer sync/present/event-only CB).
-    if (nSub==0u && !readWord(header+4) &&
+    if (nSub==0u && subBegin==0u && (subEnd==0u || subEnd==~0u) && !readWord(header+4) &&
         ((seq>=2 && (allowAnySeq || !(seq&1)) && (outerFlags==0x80000010u || outerFlags==0x00000010u || outerFlags==0u)) ||
          (segOff==24u && seq==0u && outerFlags==0u))) {
         plan.isNoOp=true;
@@ -1024,12 +1069,21 @@ bool planBlitsExVa(const void *list, U64 listBytes, const void *commands,
     }
     const U32 totalSegBytes=outerFlags & 0x0FFFFFFFu;
     const U32 outerHi=outerFlags>>28;
-    if (segBytes<40 || seq<2 || (!allowAnySeq && (seq&1)) || readWord(header+4) || !nSub || nSub>128u ||
+    if (segBytes<40 || seq<2 || (!allowAnySeq && (seq&1)) || readWord(header+4) || !nSub || nSub>256u ||
         (outerHi!=8u && outerHi!=0u) || totalSegBytes<40u || totalSegBytes>segBytes) {
         if (outFailStep) *outFailStep=0x203u | ((seq&1u)<<4) | ((totalSegBytes>segBytes ? 1u : 0u)<<5);
         return false;
     }
+    const U32 effBegin=subBegin;
+    const U32 effEnd=(subEnd==0u || subEnd>nSub) ? nSub : subEnd;
+    if (effBegin>=effEnd) {
+        if (outFailStep) *outFailStep=0x203u;
+        return false;
+    }
+    const bool sliced=(effBegin>0u || effEnd<nSub);
+    U32 curInstID=fallbackInstID, curDynID=fallbackDynID, curSshID=fallbackSshID;
     U32 curSubOff=16u;
+    bool anyDecoded=false;
     for (U32 sub=0u; sub<nSub; ++sub) {
         if (curSubOff+24u>totalSegBytes) { if (outFailStep) *outFailStep=0x204u; plan.count=0; plan.isNoOp=false; return false; }
         const unsigned char *sHdr=header+curSubOff;
@@ -1041,14 +1095,37 @@ bool planBlitsExVa(const void *list, U64 listBytes, const void *commands,
         if (!seqOk || subPad || !groupCount || groupCount>MaxResources ||
             totalRes<groupCount || totalRes>groupCount*6u ||
             curSubOff+subBytes>totalSegBytes ||
-            cmdStart>cmdEnd || cmdEnd>commandBytes || (cmdStart%4) || (cmdEnd%4)) {
+            cmdStart>cmdEnd || (cmdStart%4) || (cmdEnd%4)) {
             if (outFailStep) *outFailStep=0x100u | (!seqOk ? 1u : 2u);
             plan.count=0; plan.isNoOp=false; return false;
         }
-        if (!planBlitsSubSegment(sHdr+24u,groupCount,totalRes,rawCmd+cmdStart,cmdEnd-cmdStart,
-                                 metaOf,driverOf,vaOf,plan,outFailStep,sub>0u)) {
+        if (sub<effBegin || sub>=effEnd) {
+            if (sub<effBegin && cmdEnd>cmdStart && cmdStart>=cmdBase && U64(cmdEnd-cmdBase)<=commandBytes)
+                scanSubSegmentStateBase(sHdr+24u,groupCount,rawCmd+(cmdStart-cmdBase),cmdEnd-cmdStart,
+                                        curInstID,curDynID,curSshID);
+            curSubOff+=subBytes;
+            continue;
+        }
+        const U32 subLen=cmdEnd-cmdStart;
+        const unsigned char *subCmd=rawCmd;
+        if (subLen>0u) {
+            if (cmdStart<cmdBase || U64(cmdEnd-cmdBase)>commandBytes) {
+                if (outFailStep) *outFailStep=0x102u;
+                plan.count=0; plan.isNoOp=false; return false;
+            }
+            subCmd=rawCmd+(cmdStart-cmdBase);
+        } else if (!sliced && cmdBase==0u && !allowAnySeq && cmdEnd>commandBytes) {
+            if (outFailStep) *outFailStep=0x102u;
             plan.count=0; plan.isNoOp=false; return false;
         }
+        if (!planBlitsSubSegment(sHdr+24u,groupCount,totalRes,subCmd,subLen,
+                                 metaOf,driverOf,vaOf,plan,outFailStep,anyDecoded,
+                                 curInstID,curDynID,curSshID)) {
+            plan.count=0; plan.isNoOp=false; return false;
+        }
+        if (subLen>0u)
+            scanSubSegmentStateBase(sHdr+24u,groupCount,subCmd,subLen,curInstID,curDynID,curSshID);
+        anyDecoded=true;
         curSubOff+=subBytes;
     }
     if (curSubOff!=totalSegBytes) { plan.count=0; plan.isNoOp=false; return false; }
@@ -1058,20 +1135,23 @@ bool planBlitsExVa(const void *list, U64 listBytes, const void *commands,
 
 template<class MetaOf, class DriverOf>
 bool planBlitsEx(const void *list, U64 listBytes, const void *commands,
-                 U64 commandBytes, MetaOf metaOf, DriverOf driverOf, BlitPlan &plan) {
+                 U64 commandBytes, MetaOf metaOf, DriverOf driverOf, BlitPlan &plan,
+                 U32 subBegin=0u, U32 subEnd=0u) {
     auto noVa=[](U32)->U64 { return 0ull; };
-    return planBlitsExVa(list,listBytes,commands,commandBytes,metaOf,driverOf,noVa,plan);
+    return planBlitsExVa(list,listBytes,commands,commandBytes,metaOf,driverOf,noVa,plan,
+                         nullptr,false,subBegin,subEnd);
 }
 
 // Backward-compatible overload for buffer-only unit tests.
 template<class SizeOf> bool planBlits(const void *list, U64 listBytes, const void *commands,
-                                     U64 commandBytes, SizeOf sizeOf, BlitPlan &plan) {
+                                     U64 commandBytes, SizeOf sizeOf, BlitPlan &plan,
+                                     U32 subBegin=0u, U32 subEnd=0u) {
     auto metaOf=[&](U32 id)->ResourceMeta {
         const U32 sz=U32(sizeOf(id));
         return sz ? ResourceMeta{sz,0,0,0,0,0,true,false,false} : ResourceMeta{};
     };
     auto noDriver=[](U32, U32 &len)->const unsigned char * { len=0; return nullptr; };
-    return planBlitsEx(list,listBytes,commands,commandBytes,metaOf,noDriver,plan);
+    return planBlitsEx(list,listBytes,commands,commandBytes,metaOf,noDriver,plan,subBegin,subEnd);
 }
 
 // Copy the mutable lists once before validation. The session lock protects
@@ -1080,23 +1160,135 @@ struct Work {
     unsigned char list[BlitPlan::MaxList], commands[BlitPlan::MaxCommands];
     BlitPlan plan;
     U32 lastFailStep=0u;
-    template<class Mapping> bool prepare(const Submission &s, const Storage<Mapping> &pool) {
+    template<class Mapping> bool prepare(const Submission &s, const Storage<Mapping> &pool,
+                                         U32 subBegin=0u, U32 subEnd=0u) {
         plan.count=0;
         plan.isNoOp=false;
         lastFailStep=0u;
         if (s.count!=1 || !s.scheduled || !s.completed || s.scheduled==s.completed || s.commands==s.segments)
             return false;
         const auto *a=pool.list(s.segments), *b=pool.list(s.commands);
-        if (!a || !b || a->bytes<16u) return false;
-        const U32 copyList=(a->bytes<sizeof(list)) ? U32(a->bytes) : U32(sizeof(list));
-        const U32 copyCmd=(b->bytes<sizeof(commands)) ? U32(b->bytes) : U32(sizeof(commands));
-        __builtin_memcpy(list,a->cpu,copyList);
-        if (copyCmd) __builtin_memcpy(commands,b->cpu,copyCmd);
+        if (!a || !b || a->bytes<16u) { lastFailStep=0x201u; return false; }
+
+        // Minimal-header pre-check on shared memory BEFORE copying any bulk list/command bytes.
+        // Rejects Compute (0x40000) and Render CBs with 0 bytes copied, and copies only the
+        // exact segment & command slice needed when the submission is a plausible blit.
+        const unsigned char *rawList=a->cpu;
+        const unsigned char *rawCmd=b->cpu;
+        const U32 segOff=(a->bytes>=40u && readWord(rawList+12u)==0x40000001u) ? 24u : 0u;
+        const U64 segAvail=a->bytes-segOff;
+        if (segAvail<16u) { lastFailStep=0x202u; return false; }
+        const unsigned char *outer=rawList+segOff;
+        const U32 seq=readWord(outer), pad4=readWord(outer+4u);
+        const U32 nSub=readWord(outer+8u), outerFlags=readWord(outer+12u);
+
+        // Empty 0-subsegment fence/event-only commit: copy only 16 or 40 header bytes.
+        if (nSub==0u) {
+            if (subBegin!=0u || (subEnd!=0u && subEnd!=~0u) || pad4 ||
+                !((seq>=2u && (outerFlags==0x80000010u || outerFlags==0x00000010u || outerFlags==0u)) ||
+                  (segOff==24u && seq==0u && outerFlags==0u))) {
+                lastFailStep=0x203u;
+                return false;
+            }
+            const U32 hdrBytes=segOff+16u;
+            __builtin_memcpy(list,rawList,hdrBytes);
+            return planBlitsExVa(list,hdrBytes,commands,0u,
+                                 [&](U32 id){ return pool.metaOf(id); },
+                                 [&](U32 id, U32 &len){ return pool.driverBytesOf(id,len); },
+                                 [&](U32 id){ return pool.vaOf(id); },
+                                 plan,&lastFailStep,true);
+        }
+
+        const U32 totalSegBytes=outerFlags & 0x0FFFFFFFu;
+        const U32 outerHi=outerFlags>>28;
+        if (segAvail<40u || seq<2u || pad4 || nSub>256u ||
+            (outerHi!=8u && outerHi!=0u) || totalSegBytes<40u || totalSegBytes>segAvail) {
+            lastFailStep=0x203u | ((seq&1u)<<4) | ((totalSegBytes>segAvail ? 1u : 0u)<<5);
+            return false;
+        }
+        const U32 effBegin=subBegin;
+        const U32 effEnd=(subEnd==0u || subEnd>nSub) ? nSub : subEnd;
+        if (effBegin>=effEnd) { lastFailStep=0x203u; return false; }
+
+        U32 curSubOff=16u;
+        U32 sliceSegStart=0u, sliceSegEnd=0u;
+        U32 minCmdStart=~0u, maxCmdEnd=0u;
+        bool hasCmdBytes=false;
+        bool needsCompactStateBase=false;
+        for (U32 sub=0u; sub<nSub; ++sub) {
+            if (curSubOff+24u>totalSegBytes) { lastFailStep=0x204u; return false; }
+            const unsigned char *sHdr=outer+curSubOff;
+            const U32 subSeq=readWord(sHdr+0u), subPad=readWord(sHdr+4u);
+            const U32 cmdStart=readWord(sHdr+8u), cmdEnd=readWord(sHdr+12u);
+            const U32 totalRes=readWord(sHdr+16u), groupCount=readWord(sHdr+20u);
+            const U32 subBytes=24u+groupCount*88u;
+            if (subSeq<=seq || subPad || !groupCount || groupCount>MaxResources ||
+                totalRes<groupCount || totalRes>groupCount*6u ||
+                curSubOff+subBytes>totalSegBytes ||
+                cmdStart>cmdEnd || (cmdStart&3u) || (cmdEnd&3u)) {
+                lastFailStep=0x100u | ((subSeq<=seq) ? 1u : 2u);
+                return false;
+            }
+            if (sub==effBegin) sliceSegStart=curSubOff;
+            if (sub>=effBegin && sub<effEnd) {
+                if (cmdEnd>b->bytes) { lastFailStep=0x102u; return false; }
+                const U32 subLen=cmdEnd-cmdStart;
+                if (!isPlausibleBlitSubCmd(rawCmd+cmdStart,subLen)) return false;
+                if (subLen>=152u && readWord(rawCmd+cmdStart+28u)==0x30001u)
+                    needsCompactStateBase=true;
+                if (subLen>0u) {
+                    if (!hasCmdBytes || cmdStart<minCmdStart) minCmdStart=cmdStart;
+                    if (cmdEnd>maxCmdEnd) maxCmdEnd=cmdEnd;
+                    hasCmdBytes=true;
+                }
+                if (sub+1u==effEnd) sliceSegEnd=curSubOff+subBytes;
+            }
+            curSubOff+=subBytes;
+        }
+        if (curSubOff!=totalSegBytes) return false;
+
+        U32 fbInst=0u, fbDyn=0u, fbSsh=0u;
+        if (needsCompactStateBase && effBegin>0u) {
+            U32 scanOff=16u;
+            for (U32 sub=0u; sub<effBegin; ++sub) {
+                if (scanOff+24u>totalSegBytes) break;
+                const unsigned char *sHdr=outer+scanOff;
+                const U32 cmdStart=readWord(sHdr+8u), cmdEnd=readWord(sHdr+12u);
+                const U32 groupCount=readWord(sHdr+20u);
+                if (!groupCount || groupCount>MaxResources) break;
+                const U32 subBytes=24u+groupCount*88u;
+                if (scanOff+subBytes>totalSegBytes) break;
+                if (cmdStart<cmdEnd && !(cmdStart&3u) && !(cmdEnd&3u) && cmdEnd<=b->bytes)
+                    scanSubSegmentStateBase(sHdr+24u,groupCount,rawCmd+cmdStart,cmdEnd-cmdStart,
+                                            fbInst,fbDyn,fbSsh);
+                scanOff+=subBytes;
+            }
+        }
+
+        const U32 cmdBase=hasCmdBytes ? minCmdStart : 0u;
+        const U32 copyCmd=hasCmdBytes ? (maxCmdEnd-minCmdStart) : 0u;
+        if (copyCmd>sizeof(commands)) { lastFailStep=0x206u; return false; }
+        const bool sliced=(effBegin>0u || effEnd<nSub);
+        U32 copyList=0u;
+        if (!sliced) {
+            copyList=segOff+totalSegBytes;
+            if (copyList>sizeof(list)) { lastFailStep=0x205u; return false; }
+            __builtin_memcpy(list,rawList,copyList);
+        } else {
+            if (sliceSegEnd<=sliceSegStart) { lastFailStep=0x205u; return false; }
+            const U32 sliceSegBytes=sliceSegEnd-sliceSegStart;
+            copyList=16u+sliceSegBytes;
+            if (copyList>sizeof(list)) { lastFailStep=0x205u; return false; }
+            const U32 synHdr[4]={seq,0u,effEnd-effBegin,(outerHi<<28)|copyList};
+            __builtin_memcpy(list,synHdr,16u);
+            __builtin_memcpy(list+16u,outer+sliceSegStart,sliceSegBytes);
+        }
+        if (copyCmd) __builtin_memcpy(commands,rawCmd+cmdBase,copyCmd);
         return planBlitsExVa(list,copyList,commands,copyCmd,
                              [&](U32 id){ return pool.metaOf(id); },
                              [&](U32 id, U32 &len){ return pool.driverBytesOf(id,len); },
                              [&](U32 id){ return pool.vaOf(id); },
-                             plan,&lastFailStep,true);
+                             plan,&lastFailStep,true,0u,0u,cmdBase,fbInst,fbDyn,fbSsh);
     }
     template<class Mapping, class Run> bool run(const Storage<Mapping> &pool, Run transfer) const {
         if (plan.isNoOp && !plan.count) return true;

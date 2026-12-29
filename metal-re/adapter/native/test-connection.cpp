@@ -1631,11 +1631,13 @@ int main() {
         std::memcpy(hvtx,h4,8);
         hvtx[8]=255; hvtx[9]=0; hvtx[10]=128;
         U32 ub[4]={};
-        assert(unpackHwElement(hvtx,16,{0x087u,0u},ub) &&
+        assert(unpackHwElement(hvtx,16,{0x084u,0u},ub) &&
                ub[0]==f32b(1.0f) && ub[1]==f32b(0.5f) && ub[2]==f32b(-1.0f) && ub[3]==f32b(2.0f));
+        assert(unpackHwElement(hvtx,16,{0x087u,0u},ub) &&
+               ub[0]==(0x3C00u | (0x3800u << 16)) && ub[1]==(0xBC00u | (0x4000u << 16)) && ub[3]==1u);
         assert(unpackHwElement(hvtx,16,{0x106u,8u},ub) && ub[0]==f32b(1.0f) && ub[1]==f32b(0.0f));
         assert(unpackHwElement(hvtx,16,{0x140u,10u},ub) && ub[0]==f32b(128.0f/255.0f));
-        assert(hwElemGrfCount(0x040u)==3u && hwElemGrfCount(0x087u)==4u &&
+        assert(hwElemGrfCount(0x040u)==3u && hwElemGrfCount(0x084u)==4u && hwElemGrfCount(0x087u)==2u &&
                hwElemGrfCount(0x106u)==2u && hwElemGrfCount(0x140u)==1u);
 
         // 2) Multi-bpp TileY round-trip (odd widths for bpp=1, 2, 4, 8!)
@@ -2183,7 +2185,7 @@ int main() {
         emit({0x784d0000u, (1u<<29)|(3u<<14)|(19u<<9)|(1u<<24)|(19u<<19)}); // PS_BLEND
         emit({0x78080003u, (18u<<26)|20u, 0u, 0u, 4096u}); // VB idx=18 stride=20
         emit({0x78090003u, (18u<<26)|(1u<<25)|(0x040u<<16)|0u, 0x11130000u,
-                           (18u<<26)|(1u<<25)|(0x087u<<16)|12u, 0x11110000u}); // VE(2): vec3 + half4
+                           (18u<<26)|(1u<<25)|(0x084u<<16)|12u, 0x11110000u}); // VE(2): vec3 + half4
         emit({0x780a0003u, (1u<<8), 0u, 0u, 4096u}); // IB U16
         emit({0x781f0004u, (1u<<22), 0u, 0u, 0u, 0u}); // SBE attrs=1
         emit({0x78100007u, 0x00u, 0u, 0u, 0u, 0u, 0u, 1u, 0u}); // VS@0x00 en=1
@@ -2537,6 +2539,34 @@ int main() {
             writeU32(mc,mcp-40u+8u,mbo/4u); writeU32(mc,mcp-40u+12u,mbo/4u);
             assert(planRender(mSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u);
             assert(rplan->draws[0].psSimd16 && rplan->draws[0].psKillsPixel && rplan->draws[0].psAttrStartGrf==7u);
+            assert(!rplan->draws[0].noPs && rplan->draws[0].psBytes!=0u);
+
+            // No fragment function: 3DSTATE_WM words as emitted by Apple on 25G342 for a stencil-only
+            // pipeline (0x80480184, ForceOff) and a normal one (0x80000284). 3DSTATE_PS stays stale.
+            for (U32 wm : {0x80480184u, 0x80000284u}) {
+                mbo=0u;
+                memit({0x78080007u, (0u<<26)|12u, 0,0,4096u, (1u<<26)|8u, 0,0,4096u});
+                memit({0x78090003u, (0u<<26)|(1u<<25)|(0x040u<<16)|0u, 0x11130000u,
+                                    (1u<<26)|(1u<<25)|(0x085u<<16)|0u, 0x11330000u});
+                memit({0x781f0004u, (1u<<22), 0,0,0,0});
+                memit({0x78100007u, 0x00u, 0,0,0,0, 0,1u,0});
+                memit({0x7820000au, 0x40u, 0,0,0,0, 2u,(7u<<16), 0,0,0,0});
+                memit({0x784f0000u, (1u<<31)|(1u<<28)|(1u<<8)});
+                memit({0x78140000u, wm});
+                memit({0x784b0000u, 4u});
+                memit({0x7b000008u, 0u, 3u, 0u, 1u, 0u, 0u, 0,0,0});
+                memit({0x05000000u});
+                writeU32(mc,mcp-40u+8u,mbo/4u); writeU32(mc,mcp-40u+12u,mbo/4u);
+                assert(planRender(mSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u);
+                const auto &nd=rplan->draws[0];
+                const bool wantNoPs=(wm==0x80480184u);
+                assert(nd.noPs==wantNoPs && (nd.psBytes==0u)==wantNoPs && nd.vsBytes!=0u);
+                assert(nd.psSimd16==!wantNoPs && nd.psKillsPixel==!wantNoPs);
+                if (wantNoPs) {
+                    assert(!nd.psTexID && !nd.psConstGrfs && !nd.psA64Count && !nd.psExtraTexCount && !nd.psSamplerRawCount);
+                    for (U32 k=0;k<RenderDrawPlan::MaxPsBufs;++k) assert(!nd.psBufID[k] && !nd.psBufBti[k]);
+                }
+            }
 
             // Wave 24: PS buffers resolved from BOTH 0x1000c (BTI 0x10) & 0x1000d (BTI 2 & BTI 0x11, >4096B)!
             {

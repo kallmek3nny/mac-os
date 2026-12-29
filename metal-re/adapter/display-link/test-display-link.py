@@ -142,22 +142,23 @@ int main() {
     auto publish=[](auto &f){ callbacks[gIOPublishNotification]->send(&f); };
     publish(foreign); publish(second);
     assert(foreign.props.empty() && second.props.empty());
-    for (auto key : {kIOAccelIndexKey,kIOAccelTypesKey}) {
+    for (auto key : {kIOAccelIndexKey,kIOAccelTypesKey,"IOAccelRevision"}) {
         fb.failKey=key; publish(fb); assert(fb.props.empty() && fb.refs==1);
         fb.failKey=""; fb.setProperty(key,"existing"); auto *old=fb.getProperty(key);
         publish(fb); assert(fb.props.size()==1 && fb.getProperty(key)==old);
         fb.removeProperty(key);
     }
     publish(fb); publish(fb);
-    assert(fb.refs==2 && fb.props.size()==2);
+    assert(fb.refs==2 && fb.props.size()==3);
     assert(dynamic_cast<OSNumber *>(fb.getProperty(kIOAccelIndexKey))->value==0);
     assert(dynamic_cast<OSString *>(fb.getProperty(kIOAccelTypesKey))->value=="IOService:/IGPU/GT/bridge");
+    assert(dynamic_cast<OSNumber *>(fb.getProperty("IOAccelRevision"))->value==2);
     callbacks[gIOTerminatedNotification]->send(&fb);
     assert(fb.props.empty() && fb.refs==1);
     link.stop(&bridge);
     existing=&fb;
     IntelGtDisplayLink early;
-    assert(early.start(&bridge) && fb.props.size()==2);
+    assert(early.start(&bridge) && fb.props.size()==3);
     fb.setProperty(kIOAccelTypesKey,"other-owner");
     early.stop(&bridge);
     assert(fb.props.size()==1 && dynamic_cast<OSString *>(fb.getProperty(kIOAccelTypesKey))->value=="other-owner");
@@ -178,15 +179,16 @@ int main() {
     fb.inactive=true; connect(child); fb.inactive=false;
     assert(fb.props.empty() && foreign.props.empty() && fb.refs==1);
     connect(child); connect(child); publish(fb);
-    assert(fb.refs==2 && fb.props.size()==2);
+    assert(fb.refs==2 && fb.props.size()==3);
     assert(dynamic_cast<OSString *>(fb.getProperty(kIOAccelTypesKey))->value=="IOService:/IGPU/GT/bridge");
+    assert(dynamic_cast<OSNumber *>(fb.getProperty("IOAccelRevision"))->value==2);
     callbacks[gIOTerminatedNotification]->send(&fb);
     assert(fb.refs==1 && fb.props.empty());
     renamed.stop(&bridge);
     // Tahoe early-boot IONDRVFramebuffer (before .Display_boot rename) also links immediately.
     fb.name="IONDRVFramebuffer";
     IntelGtDisplayLink earlyNdrv;
-    assert(earlyNdrv.start(&bridge) && fb.refs==2 && fb.props.size()==2);
+    assert(earlyNdrv.start(&bridge) && fb.refs==2 && fb.props.size()==3);
     earlyNdrv.stop(&bridge);
     assert(fb.refs==1 && fb.props.empty());
     fb.name=".Display_boot";
@@ -203,17 +205,30 @@ int main() {
     panel.number("IGPresentRefresh16_16",9446967);
     panel.parent=&other; publish(panel); assert(panel.refs==1);
     panel.parent=&pci; publish(panel); publish(fb);
-    assert(panel.refs==2 && panel.getProperty(kIOAccelTypesKey) && fb.refs==1);
+    assert(panel.refs==2 && panel.getProperty(kIOAccelTypesKey) &&
+           dynamic_cast<OSNumber *>(panel.getProperty("IOAccelRevision"))->value==2 && fb.refs==1);
     callbacks[gIOTerminatedNotification]->send(&panel);
-    assert(panel.refs==1 && !panel.getProperty(kIOAccelTypesKey));
-    publish(fb); assert(fb.refs==2);
+    assert(panel.refs==1 && !panel.getProperty(kIOAccelTypesKey) && !panel.getProperty("IOAccelRevision"));
+    publish(fb); assert(fb.refs==2 && fb.props.size()==3);
+    // Late IntelGtPanel arrival upgrades cleanly from fallback IONDRVFramebuffer!
+    // First, a failed panel publication must leave fallback IONDRVFramebuffer safely linked.
+    panel.failKey="IOAccelRevision";
+    publish(panel);
+    assert(fb.refs==2 && fb.props.size()==3 && panel.refs==1 && !panel.getProperty(kIOAccelTypesKey));
+    panel.failKey="";
+    // Now a healthy validated IntelGtPanel atomically takes over and unlinks IONDRVFramebuffer.
+    publish(panel);
+    assert(panel.refs==2 && panel.getProperty(kIOAccelTypesKey) &&
+           dynamic_cast<OSNumber *>(panel.getProperty("IOAccelRevision"))->value==2 &&
+           fb.refs==1 && fb.props.empty());
     native.stop(&bridge);
+    assert(panel.refs==1 && !panel.getProperty(kIOAccelTypesKey));
     existing=&fb;
     // A child can exist before the bridge loads. Both immediate callbacks
     // must leave just one owned reference. Partial setup must undo the pair.
     existingConnect=&child;
     IntelGtDisplayLink already;
-    assert(already.start(&bridge) && fb.refs==2 && fb.props.size()==2);
+    assert(already.start(&bridge) && fb.refs==2 && fb.props.size()==3);
     already.stop(&bridge);
     failConnect=true;
     IntelGtDisplayLink failed;
@@ -225,6 +240,7 @@ int main() {
 
     // Native Apple MTLIGAccelDevice stack: IOPCIDevice -> IntelGtBringup -> IntelGtNativeTest -> IntelGtNativeAccelerator
     IOService nativeSvc("IntelGtNativeTest",&gt), nativeAccel("IntelGtNativeAccelerator",&nativeSvc);
+    IOService vendorMarker("IntelGtVendorFramebuffer",&nativeAccel);
     resolved=&nativeAccel;
     // Refuse missing ABI properties
     { IntelGtDisplayLink bad; assert(!bad.start(&nativeAccel)); }
@@ -235,13 +251,16 @@ int main() {
     nativeSvc.number("IntelGtNativeTestABI",1);
     IntelGtDisplayLink nativeLink;
     assert(nativeLink.start(&nativeAccel));
+    publish(vendorMarker);
+    assert(vendorMarker.props.empty() && vendorMarker.refs==1);
     publish(fb);
-    assert(fb.refs==2 && fb.props.size()==2);
+    assert(fb.refs==2 && fb.props.size()==3);
     assert(dynamic_cast<OSNumber *>(fb.getProperty(kIOAccelIndexKey))->value==0);
     assert(dynamic_cast<OSString *>(fb.getProperty(kIOAccelTypesKey))->value=="IOService:/IGPU/GT/bridge");
+    assert(dynamic_cast<OSNumber *>(fb.getProperty("IOAccelRevision"))->value==2);
     nativeLink.stop(&nativeAccel);
     assert(fb.refs==1 && fb.props.empty() && pci.refs==1 && nativeAccel.refs==1 && nativeSvc.refs==1);
-    puts("PASS IntelGtPanel + IntelGtNativeAccelerator timing and ownership, boot fallback, late name, conflicts, partial setup and detach");
+    puts("PASS IntelGtPanel + IntelGtNativeAccelerator timing, IOAccelRevision=2, panel upgrade, boot fallback, late name, conflicts, partial setup and detach");
 }
 '''
 

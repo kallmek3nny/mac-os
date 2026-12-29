@@ -21,6 +21,7 @@ private:
     IOLock *lock = nullptr;
     OSString *path = nullptr;
     OSNumber *index = nullptr;
+    OSNumber *revision = nullptr;
 
     static bool onPublish(void *, void *, IOService *, IONotifier *);
     static bool onConnect(void *, void *, IOService *, IONotifier *);
@@ -34,12 +35,21 @@ private:
 
 OSDefineMetaClassAndStructors(IntelGtDisplayLink, IOService)
 
+static constexpr const char *kIOAccelRevisionKeyName = "IOAccelRevision";
+
 static bool numberIs(IOService *service, const char *key, uint64_t expected) {
     OSObject *value = service->copyProperty(key);
     OSNumber *number = OSDynamicCast(OSNumber, value);
     const bool matches = number && number->unsigned64BitValue() == expected;
     OSSafeReleaseNULL(value);
     return matches;
+}
+
+static bool isValidatedPanel(IOService *fb) {
+    return fb && fb->metaCast("IntelGtPanel") &&
+        numberIs(fb, "IGGTPanelABI", 1) &&
+        numberIs(fb, "IGPresentPixelClockKHz", 353800) &&
+        numberIs(fb, "IGPresentRefresh16_16", 9446967);
 }
 
 bool IntelGtDisplayLink::start(IOService *provider) {
@@ -75,9 +85,12 @@ bool IntelGtDisplayLink::start(IOService *provider) {
         OSSafeReleaseNULL(entry);
     }
     index = OSNumber::withNumber(0ULL, 32);
+    // Apple's IOAccelDisplayPipe::init publishes IOAccelRevision = 2 alongside
+    // IOAccelTypes and IOAccelIndex to identify IOAcceleratorFamily2 DisplayPipes.
+    revision = OSNumber::withNumber(2ULL, 32);
     lock = IOLockAlloc();
     OSDictionary *match = serviceMatching("IOFramebuffer");
-    if (path && index && lock && match) {
+    if (path && index && revision && lock && match) {
         setProperty("IGGTDisplayLinkState", "waiting-for-framebuffer");
         // Installation can immediately invoke the callback for existing services.
         terminated = addMatchingNotification(gIOTerminatedNotification, match, onTerminate, this);
@@ -108,7 +121,16 @@ bool IntelGtDisplayLink::onPublish(void *target, void *, IOService *fb, IONotifi
     if (fb->getProvider() != self->pci || (!fb->metaCast("IONDRVFramebuffer") &&
         !fb->metaCast("IntelGtPanel"))) return true;
     IOLockLock(self->lock);
-    if (!self->framebuffer && !self->isInactive() && !fb->isInactive()) self->link(fb);
+    if (!self->isInactive() && !fb->isInactive()) {
+        // Upgrade from fallback IONDRVFramebuffer (0 Hz, no VBL) to a validated
+        // IntelGtPanel (hardware Pipe A VBL) if IntelGtPanel arrives from AuxKC
+        // while IONDRVFramebuffer is still attached.
+        if (!self->framebuffer ||
+            (self->framebuffer != fb && !self->framebuffer->metaCast("IntelGtPanel") &&
+             isValidatedPanel(fb))) {
+            self->link(fb);
+        }
+    }
     IOLockUnlock(self->lock);
     return true;
 }
@@ -132,12 +154,15 @@ bool IntelGtDisplayLink::onTerminate(void *target, void *, IOService *fb, IONoti
 IOReturn IntelGtDisplayLink::publishPair(OSObject *target, void *arg, void *, void *, void *) {
     auto *self = static_cast<IntelGtDisplayLink *>(target);
     auto *fb = static_cast<IOService *>(arg);
-    if (fb->getProperty(kIOAccelTypesKey) || fb->getProperty(kIOAccelIndexKey))
+    if (fb->getProperty(kIOAccelTypesKey) || fb->getProperty(kIOAccelIndexKey) ||
+        fb->getProperty(kIOAccelRevisionKeyName))
         return kIOReturnExclusiveAccess;
     if (!fb->setProperty(kIOAccelIndexKey, self->index) ||
         !fb->setProperty(kIOAccelTypesKey, self->path) ||
+        !fb->setProperty(kIOAccelRevisionKeyName, self->revision) ||
         fb->getProperty(kIOAccelIndexKey) != self->index ||
-        fb->getProperty(kIOAccelTypesKey) != self->path) {
+        fb->getProperty(kIOAccelTypesKey) != self->path ||
+        fb->getProperty(kIOAccelRevisionKeyName) != self->revision) {
         removePair(self, fb, nullptr, nullptr, nullptr);
         return kIOReturnError;
     }
@@ -149,25 +174,32 @@ IOReturn IntelGtDisplayLink::removePair(OSObject *target, void *arg, void *, voi
     auto *fb = static_cast<IOService *>(arg);
     if (fb->getProperty(kIOAccelTypesKey) == self->path) fb->removeProperty(kIOAccelTypesKey);
     if (fb->getProperty(kIOAccelIndexKey) == self->index) fb->removeProperty(kIOAccelIndexKey);
+    if (fb->getProperty(kIOAccelRevisionKeyName) == self->revision) fb->removeProperty(kIOAccelRevisionKeyName);
     return kIOReturnSuccess;
 }
 
 void IntelGtDisplayLink::link(IOService *fb) {
     if (fb->metaCast("IntelGtPanel")) {
-        if (!numberIs(fb, "IGGTPanelABI", 1) || !numberIs(fb, "IGPresentPixelClockKHz", 353800) ||
-            !numberIs(fb, "IGPresentRefresh16_16", 9446967)) return;
+        if (!isValidatedPanel(fb)) return;
     } else {
         const char *name = fb->getName();
         if (!name || (strcmp(name, ".Display_boot") != 0 && strcmp(name, "IONDRVFramebuffer") != 0)) return;
     }
     IOReturn result = fb->runPropertyAction(publishPair, this, fb);
     if (result != kIOReturnSuccess) {
-        setProperty("IGGTDisplayLinkState", result == kIOReturnExclusiveAccess ?
-                    "existing-association" : "publication-failed");
+        if (!framebuffer) {
+            setProperty("IGGTDisplayLinkState", result == kIOReturnExclusiveAccess ?
+                        "existing-association" : "publication-failed");
+        }
         return;
     }
+    IOService *previous = framebuffer;
     fb->retain();
     framebuffer = fb;
+    if (previous) {
+        previous->runPropertyAction(removePair, this, previous);
+        OSSafeReleaseNULL(previous);
+    }
     setProperty("IGGTDisplayLinkState", "published");
 }
 
@@ -185,6 +217,7 @@ void IntelGtDisplayLink::detachObservers() {
     if (terminated) { terminated->remove(); terminated = nullptr; }
     unlink();
     if (lock) { IOLockFree(lock); lock = nullptr; }
+    OSSafeReleaseNULL(revision);
     OSSafeReleaseNULL(index);
     OSSafeReleaseNULL(path);
     OSSafeReleaseNULL(pci);
