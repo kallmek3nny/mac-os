@@ -1,0 +1,126 @@
+{
+  "default_inputs_root": "F:\\metalre-26-27-archive\\compiler-decompilation\\Instruction-maps-20261214\\Corpus-inputs",
+  "units": [
+    {
+      "name": "mps_preferred_device_block",
+      "source": "metal_performance_shaders.c",
+      "flags": ["--target=arm64e-apple-macos15", "-O2", "-mcpu=apple-a12", "-Wno-uninitialized", "-fptrauth-returns", "-fptrauth-calls", "-fptrauth-auth-traps"],
+      "target_image": "expansion-wave4-20261217/26B131-arm64e-MetalPerformanceShaders.macho",
+      "image_sha256": "844a8d5ce7c871211299b52e974b3dab1d5efd4d769197f0ff567e9c678d0c91",
+      "functions": [
+        {
+          "symbol": "____MPSGetPreferredDevice_block_invoke",
+          "apple_name": "___MPSGetPreferredDevice_block_invoke",
+          "target_entry": "0x1ce0c6f64",
+          "target_size": 712,
+          "mode": "reloc",
+          "min_match_pct": 97.75
+        }
+      ]
+    },
+    {
+      "name": "metal_metrics_sync_near",
+      "source": "metal_metrics_impl.m",
+      "flags": ["--target=arm64e-apple-macos15", "-Os", "-mcpu=apple-a12", "-fobjc-runtime=macosx-15.0", "-fobjc-exceptions", "-fvisibility=hidden", "-fstack-protector", "-Wno-uninitialized", "-fptrauth-returns", "-fptrauth-calls", "-fptrauth-auth-traps"],
+      "target_image": "expansion-wave3-20261217/26B131-arm64e-MetalMetrics.macho",
+      "image_sha256": "29f75bc1602cc471d84cddd71527c82693efb1fa07384a78157f631470646fe0",
+      "functions": [
+        {
+          "symbol": "-[MTLMetricsService_Impl removePerFrameMetricsListener:]",
+          "apple_name": "-[MTLMetricsService_Impl removePerFrameMetricsListener:]",
+          "target_entry": "0x29c22b210",
+          "target_size": 388,
+          "mode": "reloc",
+          "min_match_pct": 85.57
+        },
+        {
+          "symbol": "-[MTLMetricsService_Impl metricsUpdatedForLayer:metrics:]",
+          "apple_name": "-[MTLMetricsService_Impl metricsUpdatedForLayer:metrics:]",
+          "target_entry": "0x29c22b394",
+          "target_size": 504,
+          "mode": "reloc",
+          "min_match_pct": 90.48
+        }
+      ]
+    },
+    {
+      "name": "agx_occupancy",
+      "source": "agx_occupancy.cpp",
+      "flags": ["--target=arm64e-apple-macos15", "-O2", "-std=c++20", "-mcpu=apple-a12", "-fptrauth-returns", "-fptrauth-calls"],
+      "target_image": "expansion-20261217/26B131-arm64e-AGXMetalG18G.macho",
+      "image_sha256": "7dbf98a18ee18562c3269314cdc6dee9aedd176bc1fa5474df67393876a48189",
+      "functions": [
+        {
+          "symbol": "__ZN3AGX16OccupancyManagerINS_6HAL4007ClassesENS1_8EncodersEE16calculateOMUCostERKNS_13PackedOMUInfoENSt3__18optionalIjEESA_SA_SA_SA_SA_",
+          "apple_name": "AGX::OccupancyManager<HAL400>::calculateOMUCost",
+          "target_entry": "0x252d11f48",
+          "target_size": 596,
+          "mode": "raw",
+          "min_match_pct": 95.97
+        }
+      ]
+    },
+    {
+      "name": "agx_g18g_texture",
+      "source": "agx_g18g_hw.cpp",
+      "flags": ["--target=arm64e-apple-macos15", "-O2", "-std=c++20", "-mcpu=apple-m1", "-fptrauth-returns", "-fptrauth-calls", "-fno-exceptions"],
+      "target_image": "expansion-20261217/26B131-arm64e-AGXMetalG18G.macho",
+      "image_sha256": "7dbf98a18ee18562c3269314cdc6dee9aedd176bc1fa5474df67393876a48189",
+      "functions": [
+        {
+          "symbol": "__ZNK3AGX7TextureIL22AGXTextureMemoryLayout4ENS_6HAL4008EncodersENS2_7ClassesEE14getLevelOffsetILNS5_4ViewE0EEEmjj",
+          "apple_name": "AGX::Texture<Layout4,HAL400>::getLevelOffset<View0>",
+          "target_entry": "0x252ef574c",
+          "target_size": 84,
+          "mode": "reloc",
+          "min_match_pct": 95.24
+        }
+      ]
+    },
+    {
+      "name": "gpu_compiler_utils_hashers",
+      "source": "gpu_compiler_utils_api.cpp",
+      "flags": ["--target=arm64e-apple-macos15", "-O2", "-std=c++20", "-mcpu=apple-a12", "-fstack-protector-strong", "-fptrauth-returns", "-fptrauth-calls"],
+      "target_image": "expansion-wave3-20261217/26B131-arm64e-libGPUCompilerUtils.macho",
+      "image_sha256": "b61e9c7a1f1b4de44410edea66de7a0a6dbfc8ff7c37e9248e08bf29a10186ea",
+      "functions": [
+        {"symbol": "_MTLGPUCompilerHashComputePipelineScript", "apple_name": "_MTLGPUCompilerHashComputePipelineScript", "target_entry": "0x28b815d08", "target_size": 168, "mode": "reloc", "min_match_pct": 83.33},
+        {"symbol": "_MTLGPUCompilerHashVertexPipelineScript", "apple_name": "_MTLGPUCompilerHashVertexPipelineScript", "target_entry": "0x28b8161bc", "target_size": 168, "mode": "reloc", "min_match_pct": 83.33},
+        {"symbol": "_MTLGPUCompilerHashObjectPipelineScript", "apple_name": "_MTLGPUCompilerHashObjectPipelineScript", "target_entry": "0x28b816264", "target_size": 168, "mode": "reloc", "min_match_pct": 83.33},
+        {"symbol": "_MTLGPUCompilerHashMeshPipelineScript", "apple_name": "_MTLGPUCompilerHashMeshPipelineScript", "target_entry": "0x28b81630c", "target_size": 168, "mode": "reloc", "min_match_pct": 83.33},
+        {"symbol": "_MTLGPUCompilerHashFragmentPipelineScript", "apple_name": "_MTLGPUCompilerHashFragmentPipelineScript", "target_entry": "0x28b8163b4", "target_size": 168, "mode": "reloc", "min_match_pct": 83.33}
+      ]
+    },
+    {
+      "name": "mtl_compiler_helper_near",
+      "source": "mtl_compiler_helper.cpp",
+      "flags": ["--target=arm64e-apple-macos15", "-Os", "-std=c++20", "-mcpu=apple-a12", "-fptrauth-returns", "-fptrauth-calls", "-fno-exceptions", "-fvisibility=hidden"],
+      "target_image": "expansion-wave3-20261217/26B131-arm64e-libMTLCompilerHelper-32023.macho",
+      "image_sha256": "d3944f2c99a135b56841ba9fb6be3ba1b9cb73fd7be6cc35431ef6e7cf4ab9ff",
+      "functions": [
+        {"symbol": "__ZN15StaticHashTable11addFunctionEPKcj", "apple_name": "StaticHashTable::addFunction", "target_entry": "0x29716741c", "target_size": 128, "mode": "raw", "min_match_pct": 87.5},
+        {"symbol": "__ZN32MTLCompilerBuiltInFileReaderImpl9readBytesEPvm", "apple_name": "MTLCompilerBuiltInFileReaderImpl::readBytes", "target_entry": "0x297166910", "target_size": 100, "mode": "reloc", "min_match_pct": 80.0}
+      ]
+    },
+    {
+      "name": "iogpu_near",
+      "source": "iogpu_kernel.cpp",
+      "flags": ["--target=arm64e-apple-macos15", "-Os", "-std=c++20", "-mcpu=apple-a12", "-mgeneral-regs-only", "-fno-builtin", "-mbranch-protection=bti", "-fptrauth-returns", "-fptrauth-calls"],
+      "target_image": "26B131-arm64e/IOGPUFamily.macho",
+      "image_sha256": "af2d73eb030a9163dc935340bf9b3b3adc77bf02888078cf62048b038ef3e1c4",
+      "functions": [
+        {"symbol": "__ZN19IOGPUAllocationInfo16lookupAllocationEP11IOGPUMemory", "apple_name": "IOGPUAllocationInfo::lookupAllocation", "target_entry": "0xfffffe000ab9ae98", "target_size": 100, "mode": "raw", "min_match_pct": 88.0}
+      ]
+    },
+    {
+      "name": "iogpu_event_machine_near",
+      "source": "iogpu_event_machine.cpp",
+      "flags": ["--target=arm64e-apple-macos15", "-Os", "-std=c++20", "-mcpu=apple-a12", "-fno-delete-null-pointer-checks", "-mgeneral-regs-only", "-fno-builtin", "-mbranch-protection=bti", "-fptrauth-returns", "-fptrauth-calls", "-mllvm", "-pre-RA-sched=list-burr"],
+      "target_image": "26B131-arm64e/IOGPUFamily.macho",
+      "image_sha256": "af2d73eb030a9163dc935340bf9b3b3adc77bf02888078cf62048b038ef3e1c4",
+      "functions": [
+        {"symbol": "__ZN17IOGPUEventMachine19copyStampIdxInEventEP10IOGPUEventS1_i", "apple_name": "IOGPUEventMachine::copyStampIdxInEvent", "target_entry": "0xfffffe000ab6b1dc", "target_size": 100, "mode": "raw", "min_match_pct": 84.0}
+      ]
+    }
+  ]
+}

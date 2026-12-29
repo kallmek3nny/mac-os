@@ -1,0 +1,1453 @@
+{
+  "default_inputs_root": "F:\\metalre-26-27-archive\\compiler-decompilation\\Instruction-maps-20261214\\Corpus-inputs",
+  "units": [
+    {
+      "name": "gpu_raw_counter",
+      "source": "gpu_raw_counter.m",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-mcpu=apple-a12",
+        "-fobjc-runtime=macosx-15.0",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-Wno-objc-missing-super-calls",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave7-20261219/26B131-arm64e-GPURawCounter.macho",
+      "image_sha256": "c80847ae06347d78b1cba1489a99b44353faea51a66385bde0fa13ff0410d8b8",
+      "functions": [
+        {
+          "symbol": "-[_GPURawCounterSource setEnabled:error:]",
+          "apple_name": "-[_GPURawCounterSource setEnabled:error:]",
+          "target_entry": "0x246604a18",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "-[_GPURawCounterSource requestTriggers:firstErrorIndex:error:]",
+          "apple_name": "-[_GPURawCounterSource requestTriggers:firstErrorIndex:error:]",
+          "target_entry": "0x246604ac8",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "-[_GPURawCounterSource requestCounters:firstErrorIndex:error:]",
+          "apple_name": "-[_GPURawCounterSource requestCounters:firstErrorIndex:error:]",
+          "target_entry": "0x246604b58",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "-[_GPURawCounterSource ringBufferInfoAtIndex:base:size:dataOffset:dataSize:error:]",
+          "apple_name": "-[_GPURawCounterSource ringBufferInfoAtIndex:base:size:dataOffset:dataSize:error:]",
+          "target_entry": "0x246604b9c",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "-[_GPURawCounterSource drainRingBufferAtIndex:dataSize:error:]",
+          "apple_name": "-[_GPURawCounterSource drainRingBufferAtIndex:dataSize:error:]",
+          "target_entry": "0x246604bc0",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "-[_GPURawCounterSource pollCountersAtBufferIndex:withBlock:error:]",
+          "apple_name": "-[_GPURawCounterSource pollCountersAtBufferIndex:withBlock:error:]",
+          "target_entry": "0x246604cc0",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "-[_GPURawCounterSourceGroup startSamplingWithError:]",
+          "apple_name": "-[_GPURawCounterSourceGroup startSamplingWithError:]",
+          "target_entry": "0x246604de8",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "-[_GPURawCounterSourceGroup stopSamplingWithError:]",
+          "apple_name": "-[_GPURawCounterSourceGroup stopSamplingWithError:]",
+          "target_entry": "0x246604e0c",
+          "target_size": 4,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "mtl3_on_4",
+      "source": "mtl3_on_4.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fobjc-runtime=macosx-15.0",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave3-20261217/26B131-arm64e-MTL3On4.macho",
+      "image_sha256": "edbafd4c78ca7884d78b9b2f88ca6993599567f1683edcc9b0746f72c1bf22c2",
+      "functions": [
+        {
+          "symbol": "-[MTL3On4CommandBuffer waitUntilScheduled]",
+          "apple_name": "-[MTL3On4CommandBuffer waitUntilScheduled]",
+          "target_entry": "0x29715c05c",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "-[MTL3On4CommandBuffer encodeSignalEventScheduled:value:]",
+          "apple_name": "-[MTL3On4CommandBuffer encodeSignalEventScheduled:value:]",
+          "target_entry": "0x29715c6c4",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "__ZN24MTL3On4ResourceHazardMapC1Ev",
+          "apple_name": "__ZN24MTL3On4ResourceHazardMapC1Ev",
+          "target_entry": "0x29715e804",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "-[MTL3On4BlitCommandEncoder synchronizeResource:]",
+          "apple_name": "-[MTL3On4BlitCommandEncoder synchronizeResource:]",
+          "target_entry": "0x29715f340",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "-[MTL3On4BlitCommandEncoder synchronizeTexture:slice:level:]",
+          "apple_name": "-[MTL3On4BlitCommandEncoder synchronizeTexture:slice:level:]",
+          "target_entry": "0x29715f344",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "__ZN24MTL3On4ResourceFencePoolD1Ev",
+          "apple_name": "__ZN24MTL3On4ResourceFencePoolD1Ev",
+          "target_entry": "0x29716106c",
+          "target_size": 4,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "safe_eject_gpu",
+      "source": "safe_eject_gpu.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fobjc-runtime=macosx-15.0",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-Wno-objc-missing-super-calls",
+        "-Wno-format-security",
+        "-Wno-return-type-c-linkage",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave7-20261219/26B131-arm64e-SafeEjectGPU.macho",
+      "image_sha256": "b1b5094e81601200b18321881bb562d10e18052cff7df2a48f570203668fd3af",
+      "functions": [
+        {
+          "symbol": "-[SafeEjectGPUSession getEnclosureInfo]",
+          "apple_name": "-[SafeEjectGPUSession getEnclosureInfo]",
+          "target_entry": "0x2a4ec1ba0",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "-[SafeEjectGPU gpuAppMetricsStart]",
+          "apple_name": "-[SafeEjectGPU gpuAppMetricsStart]",
+          "target_entry": "0x2a4ec54dc",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "-[SafeEjectGPU gpuAppMetricsEnd]",
+          "apple_name": "-[SafeEjectGPU gpuAppMetricsEnd]",
+          "target_entry": "0x2a4ec54e0",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_seg_cold_policy",
+          "apple_name": "__ZL25policyPreferenceForBundleP8NSBundleP8NSStringS2_.cold.1",
+          "target_entry": "0x2a4ec7370",
+          "target_size": 4,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "mtl_sim_implementation",
+      "source": "mtl_sim_implementation.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fobjc-runtime=macosx-15.0",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-Wno-objc-missing-super-calls",
+        "-Wno-format-security",
+        "-Wno-return-type-c-linkage",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave3-20261217/26B131-arm64e-MTLSimImplementation.macho",
+      "image_sha256": "5407f1da0afdb1b47e4de46da3aae8239e1deb9ef678def100e8952c621cd720",
+      "functions": [
+        {
+          "symbol": "__ZN19MTLSimGlobalContextD1Ev",
+          "apple_name": "__ZN19MTLSimGlobalContextD1Ev",
+          "target_entry": "0x297265324",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "__ZN23MTLSimConnectionContextD1Ev",
+          "apple_name": "__ZN23MTLSimConnectionContextD1Ev",
+          "target_entry": "0x297265810",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "__ZN24MTLSimApplicationContextC1Ev",
+          "apple_name": "__ZN24MTLSimApplicationContextC1Ev",
+          "target_entry": "0x29726586c",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sim_emplace_on_zero_shared_weak",
+          "apple_name": "__ZNSt3__120__shared_ptr_emplaceI24MTLSimApplicationContextNS_9allocatorIS1_EEE21__on_zero_shared_weakEv",
+          "target_entry": "0x297268400",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sim_handle_event_cold1",
+          "apple_name": "____Z23MTLSimulatorHandleEventPU24objcproto13OS_xpc_object8NSObject_block_invoke.cold.1",
+          "target_entry": "0x297269b00",
+          "target_size": 4,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "accelerate_gpu",
+      "source": "accelerate_gpu.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fobjc-runtime=macosx-15.0",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-Wno-objc-missing-super-calls",
+        "-Wno-format-security",
+        "-Wno-return-type-c-linkage",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave7-20261219/26B131-arm64e-AccelerateGPU.macho",
+      "image_sha256": "27c220c7b665c667e1be1bf74e8ed137aedd1d7d92273a00463d5e9bd8bef061",
+      "functions": [
+        {
+          "symbol": "_gpuMaxBufferLength",
+          "apple_name": "_gpuMaxBufferLength",
+          "target_entry": "0x25e8da80c",
+          "target_size": 4,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agx_gpu_raw_counter",
+      "source": "agx_gpu_raw_counter.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-O2",
+        "-std=c++20",
+        "-mcpu=apple-m1",
+        "-fvisibility=hidden",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave3-20261217/26B131-arm64e-AGXGPURawCounter.macho",
+      "image_sha256": "cce418abaef2a1859ae1b01a048890ecda9a3ee6889f43d35677a366273f60c4",
+      "functions": [
+        {
+          "symbol": "_agx_src_flush_ring_buffers",
+          "apple_name": "__ZN20AGXGPURawCounterImpl10SourceImpl16flushRingBuffersEv",
+          "target_entry": "0x25e7604ec",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx_aps_post_process_reset",
+          "apple_name": "__ZN20AGXGPURawCounterImpl13SourceAPSImpl16postProcessResetEj",
+          "target_entry": "0x25e7697cc",
+          "target_size": 4,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "gpu_support_mercury",
+      "source": "gpu_support_mercury.c",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-mcpu=apple-m1",
+        "-fvisibility=hidden",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave7-20261219/26B131-arm64e-libGPUSupportMercury.macho",
+      "image_sha256": "c223fa2bfabfef287fb07578903bb364f3c9234fa861462867ae0cb6a45df8f4",
+      "functions": [
+        {
+          "symbol": "_gldReclaimBuffer",
+          "apple_name": "_gldReclaimBuffer",
+          "target_entry": "0x28cd8fa0c",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_gldWaitForFenceOnContext",
+          "apple_name": "_gldWaitForFenceOnContext",
+          "target_entry": "0x28cd90df8",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_gldReclaimFramebuffer",
+          "apple_name": "_gldReclaimFramebuffer",
+          "target_entry": "0x28cd90f08",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_gldDiscardFramebuffer",
+          "apple_name": "_gldDiscardFramebuffer",
+          "target_entry": "0x28cd90f0c",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_gldFinishBufferCPUAccess",
+          "apple_name": "_gldFinishBufferCPUAccess",
+          "target_entry": "0x28cd915c4",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_gpusFlushMemoryForOut",
+          "apple_name": "_gpusFlushMemoryForOut",
+          "target_entry": "0x28cd915c8",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_gpusFlushMemoryForIn",
+          "apple_name": "_gpusFlushMemoryForIn",
+          "target_entry": "0x28cd915cc",
+          "target_size": 4,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "metal_linker",
+      "source": "metal_linker.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-fno-exceptions",
+        "-Wno-return-type-c-linkage",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave3-20261217/26B131-arm64e-libmetallinker.macho",
+      "image_sha256": "db1fb271083d71d0ed1d9f000db6120732b04f70a1f6460a01eae3db5deb9bad",
+      "functions": [
+        {
+          "symbol": "_ml_aiversion_get_impl",
+          "apple_name": "__ZN5clang7metalfe9AIVersion7getImplERN4llvm11LLVMContextEjjjNS0_6AINode11StorageTypeEb",
+          "target_entry": "0x28c6e2578",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_ml_diag_dtor_d1",
+          "apple_name": "__ZN12_GLOBAL__N_134UberFunctionConstantDiagnosticInfoD1Ev",
+          "target_entry": "0x28c6f31c4",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_ml_func_destroy",
+          "apple_name": "__ZNSt3__110__function6__funcIZN5clang7metalfe25linkUberFunctionConstantsERN4llvm6ModuleENS4_8ArrayRefINS3_4BindEEEE3$_0FvRKNS4_14DiagnosticInfoEEE7destroyEv",
+          "target_entry": "0x28c6f33c0",
+          "target_size": 4,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "gputools_capture_odie",
+      "source": "gputools_capture_common.m",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-mcpu=apple-a12",
+        "-fobjc-runtime=macosx-15.0",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave3-20261217/26B131-arm64e-GPUToolsCaptureODIE.macho",
+      "image_sha256": "c51e166a229a78edbe5ff18db57bc6c931c1ef0912855c6e3806f5be10ca9ba9",
+      "functions": [
+        {
+          "symbol": "___swift_noop_void_return",
+          "apple_name": "___swift_noop_void_return",
+          "target_entry": "0x28cda8028",
+          "target_size": 4,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "gputools_capture_coreai",
+      "source": "gputools_capture_common.m",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-mcpu=apple-a12",
+        "-fobjc-runtime=macosx-15.0",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave3-20261217/26B131-arm64e-GPUToolsCaptureCoreAI.macho",
+      "image_sha256": "cabe3534b8963151fb33233f6de573fa8d9ccc15f49e7fa69b5c962588dcfa52",
+      "functions": [
+        {
+          "symbol": "___swift_noop_void_return",
+          "apple_name": "___swift_noop_void_return",
+          "target_entry": "0x28cd9ef0c",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "__swift_stdlib_malloc_size",
+          "apple_name": "__swift_stdlib_malloc_size",
+          "target_entry": "0x28cd9f000",
+          "target_size": 4,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "metal_performance_shaders",
+      "source": "metal_performance_shaders.c",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-O2",
+        "-mcpu=apple-a12",
+        "-Wno-uninitialized",
+        "-fptrauth-returns",
+        "-fptrauth-calls"
+      ],
+      "target_image": "expansion-wave4-20261217/26B131-arm64e-MetalPerformanceShaders.macho",
+      "image_sha256": "844a8d5ce7c871211299b52e974b3dab1d5efd4d769197f0ff567e9c678d0c91",
+      "functions": [
+        {
+          "symbol": "_MPSHintTemporaryMemoryHighWaterMark",
+          "apple_name": "_MPSHintTemporaryMemoryHighWaterMark",
+          "target_entry": "0x1ce0c6ea8",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_MPSSetHeapCacheDuration",
+          "apple_name": "_MPSSetHeapCacheDuration",
+          "target_entry": "0x1ce0c6eac",
+          "target_size": 4,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "mtl_compiler_helper_32023",
+      "source": "mtl_compiler_helper.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-fno-exceptions",
+        "-fvisibility=hidden"
+      ],
+      "target_image": "expansion-wave3-20261217/26B131-arm64e-libMTLCompilerHelper-32023.macho",
+      "image_sha256": "d3944f2c99a135b56841ba9fb6be3ba1b9cb73fd7be6cc35431ef6e7cf4ab9ff",
+      "functions": [
+        {
+          "symbol": "__ZN17MTLCompilerHelperD1Ev",
+          "apple_name": "MTLCompilerHelper::~MTLCompilerHelper(D1)",
+          "target_entry": "0x29716753c",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "__ZN32MTLCompilerBuiltInFileReaderImplD1Ev",
+          "apple_name": "MTLCompilerBuiltInFileReaderImpl::~dtor(D1)",
+          "target_entry": "0x297167554",
+          "target_size": 4,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "mtl_compiler_helper_32024",
+      "source": "mtl_compiler_helper.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-fno-exceptions",
+        "-fvisibility=hidden"
+      ],
+      "target_image": "expansion-wave3-20261217/26B131-arm64e-libMTLCompilerHelper-32024.macho",
+      "image_sha256": "534f83acec99e24d4d134b423c58bb35fff1d9c2545976ad9f59945d6179a9b8",
+      "functions": [
+        {
+          "symbol": "__ZN17MTLCompilerHelperD1Ev",
+          "apple_name": "MTLCompilerHelper::~MTLCompilerHelper(D1) [32024]",
+          "target_entry": "0x29723c53c",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "__ZN32MTLCompilerBuiltInFileReaderImplD1Ev",
+          "apple_name": "MTLCompilerBuiltInFileReaderImpl::~dtor(D1) [32024]",
+          "target_entry": "0x29723c554",
+          "target_size": 4,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "paravirt_compiler_plugin",
+      "source": "paravirt_compiler_plugin.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-vtable-pointer-address-discrimination",
+        "-fptrauth-vtable-pointer-type-discrimination",
+        "-fno-exceptions",
+        "-fvisibility=hidden"
+      ],
+      "target_image": "expansion-wave3-20261217/26B131-arm64e-libAppleParavirtCompilerPluginIOGPUFamily.macho",
+      "image_sha256": "ee27f013f5124e2daa05f85192d3dce18a2584412937a1081068fd564677c974",
+      "functions": [
+        {
+          "symbol": "_MTLCompilerBuildRequestWithOptions",
+          "apple_name": "_MTLCompilerBuildRequestWithOptions",
+          "target_entry": "0x247d11a5c",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "__ZN21AppleParavirtCompilerD1Ev",
+          "apple_name": "AppleParavirtCompiler::~AppleParavirtCompiler(D1)",
+          "target_entry": "0x247d11d60",
+          "target_size": 4,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "air_utility_shared_ml",
+      "source": "metal_linker.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-fno-exceptions",
+        "-Wno-return-type-c-linkage",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-20261217/26B131-arm64e-libairutility.macho",
+      "image_sha256": "6fd30118beb3d0be8096ec825cbe4c3b81de981d0af5ba2d84687d9eed346972",
+      "functions": [
+        {
+          "symbol": "_ml_aiversion_get_impl",
+          "apple_name": "__ZN5clang7metalfe9AIVersion7getImplERN4llvm11LLVMContextEjjjNS0_6AINode11StorageTypeEb",
+          "target_entry": "0x28c6c4094",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_ml_diag_dtor_d1",
+          "apple_name": "__ZN12_GLOBAL__N_134UberFunctionConstantDiagnosticInfoD1Ev",
+          "target_entry": "0x28c6d9c88",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_ml_func_destroy",
+          "apple_name": "__ZNSt3__110__function6__funcIZN5clang7metalfe25linkUberFunctionConstantsERN4llvm6ModuleENS4_8ArrayRefINS3_4BindEEEE3$_0FvRKNS4_14DiagnosticInfoEEE7destroyEv",
+          "target_entry": "0x28c6d9e6c",
+          "target_size": 4,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "air_utility_extra",
+      "source": "air_utility_extra.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-20261217/26B131-arm64e-libairutility.macho",
+      "image_sha256": "6fd30118beb3d0be8096ec825cbe4c3b81de981d0af5ba2d84687d9eed346972",
+      "functions": [
+        {
+          "symbol": "_MTLAddPipelineLevelPasses",
+          "apple_name": "_MTLAddPipelineLevelPasses",
+          "target_entry": "0x28c6b5164",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZNSt3__110__function6__funcIZ28MTLLinkUberFunctionConstantsE3$_0FvRKN4llvm14DiagnosticInfoEEED1Ev",
+          "target_entry": "0x28c6b5168",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZNSt3__110__function6__funcIZ28MTLLinkUberFunctionConstantsE3$_0FvRKN4llvm14DiagnosticInfoEEE7destroyEv",
+          "target_entry": "0x28c6b51fc",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN4llvm13ImmutablePass18getAsImmutablePassEv",
+          "target_entry": "0x28c6b78bc",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN4llvm2cl11OptionValueIN5clang7metalfe17VerificationLevelEED1Ev",
+          "target_entry": "0x28c6b7e18",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN4llvm2cl15OptionValueCopyIN5clang7metalfe17VerificationLevelEED1Ev",
+          "target_entry": "0x28c6b7f70",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN4llvm2cl6parserINSt3__15tupleIJjN12_GLOBAL__N_111StorageKindENS4_12ValueStorageEEEEED1Ev",
+          "target_entry": "0x28c6be9f8",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZNK4llvm2cl4listINSt3__15tupleIJjN12_GLOBAL__N_111StorageKindENS4_12ValueStorageEEEEbNS0_6parserIS7_EEE16printOptionValueEmb",
+          "target_entry": "0x28c6bfd5c",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN4llvm2cl4listINSt3__15tupleIJjN12_GLOBAL__N_111StorageKindENS4_12ValueStorageEEEEbNS0_6parserIS7_EEE19getExtraOptionNamesERNS_15SmallVectorImplIPKcEE",
+          "target_entry": "0x28c6bfd60",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN4llvm2cl6parserINSt3__15tupleIJjN12_GLOBAL__N_111StorageKindENS4_12ValueStorageEEEEE6anchorEv",
+          "target_entry": "0x28c6c0884",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN5clang7metalfe42AIRDiagnosticInfoRequiredMetadataIsMissingD1Ev",
+          "target_entry": "0x28c6c3424",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN5clang7metalfe39AIRDiagnosticInfoCorruptedNamedMetadataD1Ev",
+          "target_entry": "0x28c6c343c",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN5clang7metalfe34AIRDiagnosticInfoCorruptedMetadataD1Ev",
+          "target_entry": "0x28c6c3454",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN5clang7metalfe38AIRDiagnosticInfoCannotHaveGlobalCtorsD1Ev",
+          "target_entry": "0x28c6c346c",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN5clang7metalfe38AIRDiagnosticInfoCannotHaveGlobalDtorsD1Ev",
+          "target_entry": "0x28c6c3484",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN5clang7metalfe35AIRDiagnosticInfoFunctionNotAllowedD1Ev",
+          "target_entry": "0x28c6c349c",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN5clang7metalfe38AIRDiagnosticInfoInvalidBufferLocationD1Ev",
+          "target_entry": "0x28c6c34b4",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN5clang7metalfe39AIRDiagnosticInfoTooManyConstantBuffersD1Ev",
+          "target_entry": "0x28c6c34cc",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN5clang7metalfe39AIRDiagnosticInfoInvalidTextureLocationD1Ev",
+          "target_entry": "0x28c6c34e4",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN5clang7metalfe39AIRDiagnosticInfoInvalidSamplerLocationD1Ev",
+          "target_entry": "0x28c6c34fc",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN5clang7metalfe43AIRDiagnosticInfoInvalidVertexInputLocationD1Ev",
+          "target_entry": "0x28c6c3514",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN5clang7metalfe53AIRDiagnosticInfoDuplicatedFragmentInputAttributeNameD1Ev",
+          "target_entry": "0x28c6c352c",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN5clang7metalfe54AIRDiagnosticInfoDuplicatedRenderTargetAttachmentIndexD1Ev",
+          "target_entry": "0x28c6c3544",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN5clang7metalfe42AIRDiagnosticInfoDuplicateFunctionConstantD1Ev",
+          "target_entry": "0x28c6c355c",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN5clang7metalfe43AIRDiagnosticInfoTooManyPatchDataAttributesD1Ev",
+          "target_entry": "0x28c6c3574",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN5clang7metalfe34AIRDiagnosticInfoRecursiveFunctionD1Ev",
+          "target_entry": "0x28c6c358c",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN5clang7metalfe51AIRDiagnosticInfoVertexFunctionWritesToGlobalMemoryD1Ev",
+          "target_entry": "0x28c6c35a4",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN5clang7metalfe32AIRDiagnosticInfoTooManySamplersD1Ev",
+          "target_entry": "0x28c6c35bc",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZN5clang7metalfe39AIRDiagnosticInfoIllegalFunctionContextD1Ev",
+          "target_entry": "0x28c6c35d4",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZNSt3__110__function6__funcIZL30upgradeAtomicScopeFrom1d6To1d8RN4llvm6ModuleEE3$_0FbPKNS2_8FunctionEEE7destroyEv",
+          "target_entry": "0x28c6d4b10",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZNSt3__110__function6__funcIZL30upgradeAtomicScopeFrom1d6To1d8RN4llvm6ModuleEE3$_1FvPNS2_8FunctionEN5clang7metalfe14AIRIntrinsicIDEEED1Ev",
+          "target_entry": "0x28c6d4b40",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZNSt3__110__function6__funcIZL30upgradeAtomicScopeFrom1d6To1d8RN4llvm6ModuleEE3$_1FvPNS2_8FunctionEN5clang7metalfe14AIRIntrinsicIDEEE7destroyEv",
+          "target_entry": "0x28c6d4bc0",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZNSt3__110__function6__funcIZL26upgradeClzCtzFrom1d8To1d11RN4llvm6ModuleEE3$_0FbPKNS2_8FunctionEEED1Ev",
+          "target_entry": "0x28c6d4df0",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZNSt3__110__function6__funcIZL26upgradeClzCtzFrom1d8To1d11RN4llvm6ModuleEE3$_0FbPKNS2_8FunctionEEE7destroyEv",
+          "target_entry": "0x28c6d4e70",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZNSt3__110__function6__funcIZL26upgradeClzCtzFrom1d8To1d11RN4llvm6ModuleEE3$_1FvPNS2_8FunctionEN5clang7metalfe14AIRIntrinsicIDEEED1Ev",
+          "target_entry": "0x28c6d4ee8",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_au_ret_void",
+          "apple_name": "__ZNSt3__110__function6__funcIZL26upgradeClzCtzFrom1d8To1d11RN4llvm6ModuleEE3$_1FvPNS2_8FunctionEN5clang7metalfe14AIRIntrinsicIDEEE7destroyEv",
+          "target_entry": "0x28c6d4f68",
+          "target_size": 4,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "metal_framework_core",
+      "source": "metal_framework_core.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fobjc-runtime=macosx-15.0",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-Wno-return-type-c-linkage",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "26B131-arm64e/Metal.macho",
+      "image_sha256": "5d9ff2af3b403c60606817d851e61cdef555004ca8bd049e731f39761b571cd9",
+      "functions": [
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLDeviceFeatureQueries alloc]",
+          "target_entry": "0x193f5d1e4",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "-[_MTLDeviceFeatureQueries validate]",
+          "apple_name": "-[_MTLDeviceFeatureQueries validate]",
+          "target_entry": "0x193f607a4",
+          "target_size": 4,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLCommandQueueDescriptor alloc]",
+          "target_entry": "0x193f614dc",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLTextureDescriptor alloc]",
+          "target_entry": "0x193f625f8",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLRenderPassDescriptor alloc]",
+          "target_entry": "0x193f70358",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLRenderPassColorAttachmentDescriptor alloc]",
+          "target_entry": "0x193f70578",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLRenderPassDepthAttachmentDescriptor alloc]",
+          "target_entry": "0x193f7087c",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLRenderPassStencilAttachmentDescriptor alloc]",
+          "target_entry": "0x193f70a48",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLRenderPipelineDescriptor alloc]",
+          "target_entry": "0x193f71844",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLRenderPipelineColorAttachmentDescriptorArray alloc]",
+          "target_entry": "0x193f71a54",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLPipelineBufferDescriptorArray alloc]",
+          "target_entry": "0x193f71ae4",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLVertexDescriptor alloc]",
+          "target_entry": "0x193f71ba4",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLVertexBufferLayoutDescriptorArray alloc]",
+          "target_entry": "0x193f71ca4",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLVertexAttributeDescriptorArray alloc]",
+          "target_entry": "0x193f71d34",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLVertexBufferLayoutDescriptor alloc]",
+          "target_entry": "0x193f71e20",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLVertexAttributeDescriptor alloc]",
+          "target_entry": "0x193f71f74",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLRenderPipelineColorAttachmentDescriptor alloc]",
+          "target_entry": "0x193f73ae8",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLVertexAttribute alloc]",
+          "target_entry": "0x193f752c8",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLDepthStencilDescriptor alloc]",
+          "target_entry": "0x193f76f98",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLStencilDescriptor alloc]",
+          "target_entry": "0x193f770a4",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLSamplerDescriptor alloc]",
+          "target_entry": "0x193f7a23c",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLFunctionConstantValues alloc]",
+          "target_entry": "0x193f7aad8",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLComputePipelineDescriptor alloc]",
+          "target_entry": "0x193f7b9d4",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLFunctionConstant alloc]",
+          "target_entry": "0x193f7da98",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLType alloc]",
+          "target_entry": "0x193f7e700",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLArgument alloc]",
+          "target_entry": "0x193f7e82c",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLTileRenderPipelineColorAttachmentDescriptor alloc]",
+          "target_entry": "0x193f8f7e0",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLTileRenderPipelineColorAttachmentDescriptorArray alloc]",
+          "target_entry": "0x193f8fbec",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLTileRenderPipelineDescriptor alloc]",
+          "target_entry": "0x193f8fe1c",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLBufferLayoutDescriptor alloc]",
+          "target_entry": "0x193f97fbc",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLBufferLayoutDescriptorArray alloc]",
+          "target_entry": "0x193f98274",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLAttributeDescriptor alloc]",
+          "target_entry": "0x193f98488",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLAttributeDescriptorArray alloc]",
+          "target_entry": "0x193f986dc",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLStageInputOutputDescriptor alloc]",
+          "target_entry": "0x193f98918",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLPipelineBufferDescriptor alloc]",
+          "target_entry": "0x19405ad6c",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLIndirectArgumentDescriptor alloc]",
+          "target_entry": "0x19405d760",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLArgumentDescriptor alloc]",
+          "target_entry": "0x19405dba0",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLIntersectionFunctionTableDescriptor alloc]",
+          "target_entry": "0x19406b718",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLIntersectionFunctionTableDescriptorInternal alloc]",
+          "target_entry": "0x19406b7e4",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLComputePassSampleBufferAttachmentDescriptor alloc]",
+          "target_entry": "0x19406bb18",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLComputePassSampleBufferAttachmentDescriptorArray alloc]",
+          "target_entry": "0x19406bdb0",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLComputePassDescriptor alloc]",
+          "target_entry": "0x19406bfc0",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLCounterSampleBufferDescriptor alloc]",
+          "target_entry": "0x19406dae8",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLMotionEstimatorCapabilities alloc]",
+          "target_entry": "0x1940915dc",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLMotionEstimationPipelineDescriptor alloc]",
+          "target_entry": "0x194091a2c",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLAccelerationStructurePassDescriptor alloc]",
+          "target_entry": "0x194093528",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLHeapDescriptor alloc]",
+          "target_entry": "0x1940a94f4",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLVisibleFunctionTableDescriptor alloc]",
+          "target_entry": "0x1940b1e04",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLVisibleFunctionTableDescriptorInternal alloc]",
+          "target_entry": "0x1940b1ed0",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLCompileOptions alloc]",
+          "target_entry": "0x1940b56c0",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLAttribute alloc]",
+          "target_entry": "0x1940b740c",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLFunctionReflection alloc]",
+          "target_entry": "0x1940b79c8",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLRenderPassSampleBufferAttachmentDescriptor alloc]",
+          "target_entry": "0x1940fbff0",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLRenderPassSampleBufferAttachmentDescriptorArray alloc]",
+          "target_entry": "0x1940fc2d0",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLComputePipelineReflection alloc]",
+          "target_entry": "0x194100254",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLResourceStatePassSampleBufferAttachmentDescriptor alloc]",
+          "target_entry": "0x194105558",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLResourceStatePassSampleBufferAttachmentDescriptorArray alloc]",
+          "target_entry": "0x1941057f0",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLResourceStatePassDescriptor alloc]",
+          "target_entry": "0x194105a00",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLStructType alloc]",
+          "target_entry": "0x194105f20",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLPointerType alloc]",
+          "target_entry": "0x194106c2c",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLTextureReferenceType alloc]",
+          "target_entry": "0x19410717c",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLStructMember alloc]",
+          "target_entry": "0x194107fb8",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLArrayType alloc]",
+          "target_entry": "0x1941086f8",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLRenderPipelineReflection alloc]",
+          "target_entry": "0x19410d31c",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLLinkedFunctions alloc]",
+          "target_entry": "0x194117cc0",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLLinkedFunctionsInternal alloc]",
+          "target_entry": "0x194117d9c",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLBlitPassSampleBufferAttachmentDescriptor alloc]",
+          "target_entry": "0x19412c5a4",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLBlitPassSampleBufferAttachmentDescriptorArray alloc]",
+          "target_entry": "0x19412c83c",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLBlitPassDescriptor alloc]",
+          "target_entry": "0x19412ca4c",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLSharedEventListener alloc]",
+          "target_entry": "0x19412d548",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLFunctionDescriptor alloc]",
+          "target_entry": "0x19412d84c",
+          "target_size": 4,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_mtl_desc_alloc",
+          "apple_name": "+[MTLCommandBufferDescriptor alloc]",
+          "target_entry": "0x194133efc",
+          "target_size": 4,
+          "mode": "reloc"
+        }
+      ]
+    }
+  ]
+}
