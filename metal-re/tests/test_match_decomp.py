@@ -31,7 +31,7 @@ class MatchDecompUnitTests(unittest.TestCase):
             + sorted((ROOT / 'decomp').glob('*.m'))
             + sorted((ROOT / 'decomp').glob('*.mm'))
         )
-        self.assertGreaterEqual(len(sources), 159)
+        self.assertGreaterEqual(len(sources), 166)
         for src in sources:
             md.check_pure_source(src)
 
@@ -184,21 +184,25 @@ class MatchDecompLiveTests(unittest.TestCase):
 
         rep = md.verify_manifest(manifest_path)
         self.assertEqual(len({u['image_sha256'] for u in mdata['units']}), 71)
-        self.assertEqual(rep['functions'], 43727)
-        self.assertEqual(rep['exact_functions'], 43727)
-        self.assertEqual(rep['total_insns'], 191673)
-        self.assertEqual(rep['matched_insns'], 191673)
+        self.assertEqual(rep['functions'], 45003)
+        self.assertEqual(rep['exact_functions'], 45003)
+        self.assertEqual(rep['total_insns'], 218227)
+        self.assertEqual(rep['matched_insns'], 218227)
         self.assertEqual(rep['overall_pct'], 100.0)
 
         modes = {it['mode'] for it in rep['items']}
         self.assertEqual(modes, {'raw', 'reloc'})
         raw_funcs = [it for it in rep['items'] if it['mode'] == 'raw']
-        self.assertEqual(len(raw_funcs), 22318)
+        self.assertEqual(len(raw_funcs), 22395)
         self.assertTrue(all(it['raw_matched_insns'] == it['target_insns'] for it in raw_funcs))
 
         callbacks = [it for it in rep['items'] if it['unit'].endswith('_callbacks')]
-        self.assertEqual(len(callbacks), 1693)
+        self.assertEqual(len(callbacks), 1747)
         self.assertTrue(all(it['mode'] == 'raw' and it['target_insns'] == 9 for it in callbacks))
+
+        blk_helpers = [it for it in rep['items'] if it['unit'].endswith('_blk_helpers')]
+        self.assertEqual(len(blk_helpers), 855)
+        self.assertEqual(sum(it['target_insns'] for it in blk_helpers), 21960)
 
     def test_single_instruction_manifest_is_verified_separately(self):
         rep = md.verify_manifest(ROOT / 'decomp' / 'single_instruction_manifest.json')

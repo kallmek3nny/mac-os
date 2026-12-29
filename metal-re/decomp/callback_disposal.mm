@@ -274,3 +274,57 @@ void dispose_rewrite(Callback<Rewrite> *p) { delete p; }
 void dispose_dimension(Callback<long long(unsigned long)> *p) { delete p; }
 void dispose_pass_manager(Callback<void(mlir::OpPassManager &)> *p) { delete p; }
 }
+
+// Additional repeated MPSGraph MLIR, ANE, and Z3 callback signatures.
+namespace std::inline __1 { template<class T> class shared_ptr; }
+namespace mlir {
+class Value;
+struct TypeConverter { struct AttributeConversionResult; };
+namespace func { class CallOp; }
+namespace anec { class ANECDictionary; enum Family : unsigned; }
+namespace mps { enum ConstantAttributeConversionType : unsigned; enum LayoutConversionType : unsigned; }
+enum GreedySimplifyRegionLevel : unsigned;
+}
+namespace mpsgraph { enum ShapeFuncCallKind : unsigned; }
+namespace mbp { class term; }
+namespace dd { struct solver { struct equation; }; }
+namespace sat { class cut; }
+namespace nla { class nex; }
+namespace lp { class explanation; }
+template<class C> struct dependency_manager { struct dependency; };
+template<class T> struct scoped_dependency_manager { struct config; };
+using AnecDict = std::shared_ptr<mlir::anec::ANECDictionary>;
+using ShapeCall = void(mlir::func::CallOp, mpsgraph::ShapeFuncCallKind, llvm::StringRef,
+                       Vector<unsigned>, Vector<mlir::Value>);
+using AttrWalkPair = std::optional<std::pair<mlir::Attribute, mlir::WalkResult>>;
+using AttrConvRes = mlir::TypeConverter::AttributeConversionResult;
+using DepPtr = dependency_manager<scoped_dependency_manager<unsigned>::config>::dependency *;
+
+extern "C" {
+void dispose_anec_dict(Callback<AnecDict(AnecDict)> *p) { delete p; }
+void dispose_shape_call(Callback<ShapeCall> *p) { delete p; }
+void dispose_attr_walk_opt(Callback<AttrWalkPair(mlir::Attribute)> *p) { delete p; }
+void dispose_mps_const_conv(Callback<void(const mlir::mps::ConstantAttributeConversionType &)> *p) { delete p; }
+void dispose_mps_layout_conv(Callback<void(const mlir::mps::LayoutConversionType &)> *p) { delete p; }
+void dispose_int_opt(Callback<void(const int &)> *p) { delete p; }
+void dispose_ulong_opt(Callback<void(const unsigned long &)> *p) { delete p; }
+void dispose_ull_opt(Callback<void(const unsigned long long &)> *p) { delete p; }
+void dispose_anec_family_opt(Callback<void(const mlir::anec::Family &)> *p) { delete p; }
+void dispose_greedy_level_opt(Callback<void(const mlir::GreedySimplifyRegionLevel &)> *p) { delete p; }
+void dispose_attr_conv(Callback<AttrConvRes(mlir::Type, mlir::Attribute)> *p) { delete p; }
+void dispose_expr_refs(Callback<bool(expr *, expr *&, expr *&)> *p) { delete p; }
+void dispose_enode(Callback<void(euf::enode *)> *p) { delete p; }
+void dispose_mbp_term(Callback<bool(mbp::term *)> *p) { delete p; }
+void dispose_dd_eq(Callback<bool(dd::solver::equation &, bool &)> *p) { delete p; }
+void dispose_sat_cut(Callback<void(unsigned, const sat::cut &)> *p) { delete p; }
+void dispose_sat_lit_vec(Callback<void(sat::literal, const svector<sat::literal, unsigned> &)> *p) { delete p; }
+void dispose_sat_lit4(Callback<void(sat::literal, sat::literal, sat::literal, sat::literal)> *p) { delete p; }
+void dispose_nla_nex(Callback<bool(const nla::nex *)> *p) { delete p; }
+void dispose_uint_str(Callback<String(unsigned)> *p) { delete p; }
+void dispose_nla_nex2(Callback<bool(const nla::nex *, const nla::nex *)> *p) { delete p; }
+void dispose_lp_expl(Callback<void(const lp::explanation &)> *p) { delete p; }
+void dispose_sls_bvect(Callback<bool(const sls::bvect &)> *p) { delete p; }
+void dispose_os_ptr(Callback<void(OutputStream &, void *)> *p) { delete p; }
+void dispose_dep_ptr(Callback<DepPtr()> *p) { delete p; }
+void dispose_lit_vec_ret(Callback<svector<sat::literal, unsigned>()> *p) { delete p; }
+}
