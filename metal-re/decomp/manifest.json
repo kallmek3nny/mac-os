@@ -322425,6 +322425,4165 @@
           "mode": "reloc"
         }
       ]
+    },
+    {
+      "name": "metal_dealloc_long",
+      "source": "objc_dealloc_long.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "26B131-arm64e/Metal.macho",
+      "image_sha256": "5d9ff2af3b403c60606817d851e61cdef555004ca8bd049e731f39761b571cd9",
+      "functions": [
+        {
+          "symbol": "_dl_multi_30_38_d8_e0",
+          "apple_name": "-[MTLRenderPassDescriptorInternal dealloc]",
+          "target_entry": "0x193f77d3c",
+          "target_size": 100,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_dl_multi_18_30_38_a8_b0_28_48_50_58_40_10_98_d0_f8",
+          "apple_name": "-[MTLComputePipelineDescriptorInternal dealloc]",
+          "target_entry": "0x193f7c164",
+          "target_size": 180,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_dl_multi_50_38_48_100_70_88_90_98_a0_b8_c8_e0",
+          "apple_name": "-[MTLTileRenderPipelineDescriptorInternal dealloc]",
+          "target_entry": "0x193f8ffc8",
+          "target_size": 164,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_dl_multi_20_38_50_78",
+          "apple_name": "-[MTLIndirectInstanceAccelerationStructureDescriptor dealloc]",
+          "target_entry": "0x19402339c",
+          "target_size": 100,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_dl_multi_10_20_30_40_50_60_70_80",
+          "apple_name": "-[MTLGenericBVHBuffersSPI dealloc]",
+          "target_entry": "0x194093a88",
+          "target_size": 132,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_dl_multi_10_40_58_60",
+          "apple_name": "-[MTLCompileOptionsInternal dealloc]",
+          "target_entry": "0x1940b5934",
+          "target_size": 100,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_dl_multi_10_8_18_20_30_38_40_48_50",
+          "apple_name": "-[MTLFunctionReflectionInternal dealloc]",
+          "target_entry": "0x1940b82e0",
+          "target_size": 140,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_dl_multi_8_50_10_18_30_40_38_48",
+          "apple_name": "-[MTLComputePipelineReflectionInternal dealloc]",
+          "target_entry": "0x1941008f0",
+          "target_size": 132,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_dl_multi_8_10_18_20_28",
+          "apple_name": "-[MTLRenderPipelineFunctionsDescriptor dealloc]",
+          "target_entry": "0x1941160f0",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_dl_multi_10_18_20_40",
+          "apple_name": "-[MTLLinkedFunctionsInternal dealloc]",
+          "target_entry": "0x194117e9c",
+          "target_size": 100,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_dl_multi_48_8_10_20_28_38",
+          "apple_name": "-[MTLFunctionDescriptor dealloc]",
+          "target_entry": "0x19412d91c",
+          "target_size": 116,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_dl_multi_8_10_18_20",
+          "apple_name": "-[MTLFunctionStitchingGraph dealloc]",
+          "target_entry": "0x194131b10",
+          "target_size": 100,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "metaltools_dealloc_long",
+      "source": "objc_dealloc_long.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-20261217/26B131-arm64e-MetalTools.macho",
+      "image_sha256": "8db4b625111cbdd33942ff56142fa13e02cf1116c7cc6ae086e09424df28f81a",
+      "functions": [
+        {
+          "symbol": "_dl_multi_30_18_20_28_8_68_40_48_58_60_70_78_10",
+          "apple_name": "-[MTLGPUDebugGPULog dealloc]",
+          "target_entry": "0x21a347558",
+          "target_size": 172,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_dl_multi_10_28_30_38_8",
+          "apple_name": "-[MTLLegacySVGPULog dealloc]",
+          "target_entry": "0x21a45ef30",
+          "target_size": 108,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "mpsndarray_dealloc_long",
+      "source": "objc_dealloc_long.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave3-20261217/26B131-arm64e-MPSNDArray.macho",
+      "image_sha256": "6a2b1497ff99ebac47227d83367b023d7f120f6581aba5b2e68817eb483f08df",
+      "functions": [
+        {
+          "symbol": "_dl_multi_18_20_28_30",
+          "apple_name": "-[MPSNDArrayStitchedReductionDescriptor dealloc]",
+          "target_entry": "0x21a19a4c0",
+          "target_size": 100,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "gputoolsreplay_dealloc_long",
+      "source": "objc_dealloc_long.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave4-20261217/26B131-arm64e-GPUToolsReplay.macho",
+      "image_sha256": "653efeb10270c9e42891926e8dfc6ec507ca58b8fc10e4cbd71ee874dbf73c0d",
+      "functions": [
+        {
+          "symbol": "_dl_multi_10_20_8_28_18",
+          "apple_name": "-[GTTransportMessage dealloc]",
+          "target_entry": "0x28ce25afc",
+          "target_size": 108,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg18g_byref_moves",
+      "source": "objc_byref_moves.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-20261217/26B131-arm64e-AGXMetalG18G.macho",
+      "image_sha256": "7dbf98a18ee18562c3269314cdc6dee9aedd176bc1fa5474df67393876a48189",
+      "functions": [
+        {
+          "symbol": "_byref_move_ptr_28",
+          "apple_name": "___Block_byref_object_copy_.43",
+          "target_entry": "0x2532dbb58",
+          "target_size": 16,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg19p_byref_moves",
+      "source": "objc_byref_moves.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave5-20261217/26B131-arm64e-AGXMetalG19P.macho",
+      "image_sha256": "d8a30eb34f8fdf6e2083020ebecd1b11da382df1d34607224d07b9ebb23d869b",
+      "functions": [
+        {
+          "symbol": "_byref_move_ptr_28",
+          "apple_name": "___Block_byref_object_copy_.43",
+          "target_entry": "0x2541debc4",
+          "target_size": 16,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "agxmetal13_3_byref_moves",
+      "source": "objc_byref_moves.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "26B131-arm64e/AGXMetal13_3.macho",
+      "image_sha256": "e8b3e9e86c123e21420cdecb8f8e0432b1469be37436efde7c974673da5fbfda",
+      "functions": [
+        {
+          "symbol": "_byref_move_ptr_28",
+          "apple_name": "___Block_byref_object_copy_.43",
+          "target_entry": "0x248b8002c",
+          "target_size": 16,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "metalperformanceshadersgraph_byref_moves",
+      "source": "objc_byref_moves.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave8-20261219/26B131-arm64e-MetalPerformanceShadersGraph.macho",
+      "image_sha256": "5b40d661ccf66702783bf75a85071eaf2de3492e780e4070b575d68c5801e7cf",
+      "functions": [
+        {
+          "symbol": "_byref_move_ptr_28",
+          "apple_name": "___Block_byref_object_copy_",
+          "target_entry": "0x25a5a62f0",
+          "target_size": 16,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg17p_encoder_byref_moves",
+      "source": "objc_byref_moves.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "26B131-arm64e/lowering/AGXMetalG17P-encoder.macho",
+      "image_sha256": "13cd7a7eccd42a5c84868bec352e50b9410f345ca348c12ced60a56db199610e",
+      "functions": [
+        {
+          "symbol": "_byref_move_ptr_28",
+          "apple_name": "___Block_byref_object_copy_.43",
+          "target_entry": "0x25193e660",
+          "target_size": 16,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg14g_byref_moves",
+      "source": "objc_byref_moves.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG14G.macho",
+      "image_sha256": "997e9156eadb69aad2f45120b1449c75eddfe9e9178c5d4e63d7f4d618deefb2",
+      "functions": [
+        {
+          "symbol": "_byref_move_ptr_28",
+          "apple_name": "___Block_byref_object_copy_.43",
+          "target_entry": "0x249c2508c",
+          "target_size": 16,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg15g_b0_byref_moves",
+      "source": "objc_byref_moves.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG15G_B0.macho",
+      "image_sha256": "7dec30d76e13b32c0a2b01e40d3fe8e6d872911ba7d26fba0406a95f1963db68",
+      "functions": [
+        {
+          "symbol": "_byref_move_ptr_28",
+          "apple_name": "___Block_byref_object_copy_.43",
+          "target_entry": "0x24adf280c",
+          "target_size": 16,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg16g_b0_byref_moves",
+      "source": "objc_byref_moves.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG16G_B0.macho",
+      "image_sha256": "e15517185104603d03fddb82179c9faa255d51b6a2800bcd0799080caa957328",
+      "functions": [
+        {
+          "symbol": "_byref_move_ptr_28",
+          "apple_name": "___Block_byref_object_copy_.43",
+          "target_entry": "0x24e68b650",
+          "target_size": 16,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg17g_byref_moves",
+      "source": "objc_byref_moves.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG17G.macho",
+      "image_sha256": "240002da709a86676804b0528f3d4759394cafd43403b03ae2909225e047c6a1",
+      "functions": [
+        {
+          "symbol": "_byref_move_ptr_28",
+          "apple_name": "___Block_byref_object_copy_.43",
+          "target_entry": "0x250de4878",
+          "target_size": 16,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "metalperformanceshadersgraph_cxxd_deep",
+      "source": "objc_cxx_destruct_deep.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave8-20261219/26B131-arm64e-MetalPerformanceShadersGraph.macho",
+      "image_sha256": "5b40d661ccf66702783bf75a85071eaf2de3492e780e4070b575d68c5801e7cf",
+      "functions": [
+        {
+          "symbol": "_cd_aa1_aa0",
+          "apple_name": "-[MPSGraphColToImOp .cxx_destruct]",
+          "target_entry": "0x2584c5818",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa6_aa5_aa4_aa3_aa2_aa1_aa0",
+          "apple_name": "-[MPSGraphNDXANEProcedureInfo .cxx_destruct]",
+          "target_entry": "0x2585bdc48",
+          "target_size": 164,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa2_aa0_aa3",
+          "apple_name": "-[MPSGraphDepthwiseConvolution3DOpDescriptor .cxx_destruct]",
+          "target_entry": "0x2585e0754",
+          "target_size": 100,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa1_aa0",
+          "apple_name": "-[MPSGraphInternalCommandBuffer .cxx_destruct]",
+          "target_entry": "0x2585f8dc8",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa1_aa0_nw0_nw1_nw2",
+          "apple_name": "-[MPSGraphTensor .cxx_destruct]",
+          "target_entry": "0x2585f9afc",
+          "target_size": 132,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aaa_aa9_aa0_na0_na1_na2",
+          "apple_name": "-[MPSGraphExecutionDescriptor .cxx_destruct]",
+          "target_entry": "0x25860da68",
+          "target_size": 160,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa20_aa14_aab_aaa_aa9_aa0_aa21",
+          "apple_name": "-[MPSGraphCompilationDescriptor .cxx_destruct]",
+          "target_entry": "0x258611658",
+          "target_size": 164,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa0_aa2",
+          "apple_name": "-[MPSGraphConstantOp .cxx_destruct]",
+          "target_entry": "0x2586207e8",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa1_aa0",
+          "apple_name": "-[MPSGraphVariableOp .cxx_destruct]",
+          "target_entry": "0x258620eec",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa7_aa2_aa8_aa3_aa4_aa1_aa0",
+          "apple_name": "-[MPSGraphNDXRuntime .cxx_destruct]",
+          "target_entry": "0x258641e54",
+          "target_size": 164,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa2_aa0",
+          "apple_name": "-[MPSGraphTensorToBufferOp .cxx_destruct]",
+          "target_entry": "0x258646ef4",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa2_aa0",
+          "apple_name": "-[MPSGraphBufferToTensorOp .cxx_destruct]",
+          "target_entry": "0x25864767c",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa2_aa0_aa3_aa1_na0_na1",
+          "apple_name": "-[MPSGraphTensorData .cxx_destruct]",
+          "target_entry": "0x258650a00",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aw1_aa2_aa0",
+          "apple_name": "-[MPSGraphNDXAdapterCache .cxx_destruct]",
+          "target_entry": "0x25865628c",
+          "target_size": 96,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa2_aa0",
+          "apple_name": "-[MPSGraphIntermediateIdentifier .cxx_destruct]",
+          "target_entry": "0x25865bf30",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa3_aa2_aa1_aa0",
+          "apple_name": "-[MPSGraphStencilOpDescriptor .cxx_destruct]",
+          "target_entry": "0x258681af0",
+          "target_size": 116,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa3_aa2_aa0",
+          "apple_name": "-[MPSGraphDevice .cxx_destruct]",
+          "target_entry": "0x25869bf30",
+          "target_size": 100,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa2_aa0",
+          "apple_name": "-[MPSGraphDeviceDescriptor .cxx_destruct]",
+          "target_entry": "0x25869cb3c",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa1_aa0",
+          "apple_name": "-[MPSGraphPruningGradientOp .cxx_destruct]",
+          "target_entry": "0x25869e0dc",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa1_aa0",
+          "apple_name": "-[MPSGraphPruningOp .cxx_destruct]",
+          "target_entry": "0x25869e80c",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa0_aa1",
+          "apple_name": "-[MPSGraphExecutableConstantData .cxx_destruct]",
+          "target_entry": "0x2586a20e0",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa2_aa0",
+          "apple_name": "-[MPSGraphListData .cxx_destruct]",
+          "target_entry": "0x2586ee53c",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa2_aa0",
+          "apple_name": "-[MPSGraphViewerNodePortSPI .cxx_destruct]",
+          "target_entry": "0x2586fce38",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa1_aa0_aa2",
+          "apple_name": "-[MPSGraphViewerNodePropertyStringSPI .cxx_destruct]",
+          "target_entry": "0x2586fd398",
+          "target_size": 100,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa1_aa2_aa0",
+          "apple_name": "-[MPSGraphViewerNodePropertyEnumSPI .cxx_destruct]",
+          "target_entry": "0x2586fddf0",
+          "target_size": 100,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa2_aa0_aa4",
+          "apple_name": "-[MPSGraphViewerNodePropertyDataSPI .cxx_destruct]",
+          "target_entry": "0x2586fe378",
+          "target_size": 100,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa2_aa1_aa0",
+          "apple_name": "-[MPSGraphViewerNodeRegionSPI .cxx_destruct]",
+          "target_entry": "0x2586fea50",
+          "target_size": 100,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa5_aa6_aa4_aa3_aa2_aa1_aa0",
+          "apple_name": "-[MPSGraphViewerNodeSPI .cxx_destruct]",
+          "target_entry": "0x2586ffb2c",
+          "target_size": 164,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa1_aa0",
+          "apple_name": "-[MPSGraphViewerSPI .cxx_destruct]",
+          "target_entry": "0x25870013c",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa1_aa0",
+          "apple_name": "-[MPSGraphCallOp .cxx_destruct]",
+          "target_entry": "0x258717434",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa0_aa2_aa4",
+          "apple_name": "-[MPSGraphVariable .cxx_destruct]",
+          "target_entry": "0x2587210e0",
+          "target_size": 100,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa3_aa2_aa1_aa0",
+          "apple_name": "-[MPSGraphPooling4DOpDescriptor .cxx_destruct]",
+          "target_entry": "0x258724d50",
+          "target_size": 116,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa1_aa0",
+          "apple_name": "-[MPSCaptureCommandEncoder .cxx_destruct]",
+          "target_entry": "0x258730db8",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aab_aa9_aaa_aa7_aae_aa6_aa5_aad_aac_aa2_aa3_aa4_aa1_aa0_aa10",
+          "apple_name": "-[MPSGraphCaptureContext .cxx_destruct]",
+          "target_entry": "0x25873423c",
+          "target_size": 292,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa1_aa0",
+          "apple_name": "-[MPSGraphMakeListOp .cxx_destruct]",
+          "target_entry": "0x25875079c",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa5_aa3_aa2_aa4_aa1_aa0",
+          "apple_name": "-[MPSGraphOptimizer .cxx_destruct]",
+          "target_entry": "0x2587734ac",
+          "target_size": 148,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa3_aa2_aa1_aa0",
+          "apple_name": "-[MPSGraphAdamOptimizer .cxx_destruct]",
+          "target_entry": "0x258774d64",
+          "target_size": 116,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa2_aa1_aa0",
+          "apple_name": "-[MPSGraphStitchedOp .cxx_destruct]",
+          "target_entry": "0x258776030",
+          "target_size": 100,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa1_aa0",
+          "apple_name": "-[MPSGraphDelegatePrecompilationDescriptor .cxx_destruct]",
+          "target_entry": "0x25877e9f4",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa0_aa8_aa6_aa5_aa3_aa7_aa4_aa2_aa1",
+          "apple_name": "-[MPSGraphAICodeCompilerDelegate .cxx_destruct]",
+          "target_entry": "0x258785b48",
+          "target_size": 196,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa1_aa0",
+          "apple_name": "-[MPSGraphAICodeAdapterPackageToExecutable .cxx_destruct]",
+          "target_entry": "0x258786094",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa1_aa0",
+          "apple_name": "-[MPSGraphSDPADescriptor .cxx_destruct]",
+          "target_entry": "0x258792550",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa2_aa0_aa4",
+          "apple_name": "-[MPSGraphExecutableDescriptor .cxx_destruct]",
+          "target_entry": "0x25879a0ec",
+          "target_size": 100,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa13_aa12_aa3_aa2_aa0_aa1_aae_aad_na0_na1_na2_na3_na4",
+          "apple_name": "-[MPSGraphExecutableExecutionDescriptor .cxx_destruct]",
+          "target_entry": "0x25879b240",
+          "target_size": 280,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa1_aa0",
+          "apple_name": "-[MPSGraphExecutableEntryPoint .cxx_destruct]",
+          "target_entry": "0x25879b7d4",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa1_aa0",
+          "apple_name": "-[MPSGraphExecutableShapedEntryPoint .cxx_destruct]",
+          "target_entry": "0x25879bfcc",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa4_aa3_aa0",
+          "apple_name": "-[MPSGraphAneSessionDescriptor .cxx_destruct]",
+          "target_entry": "0x25879cd78",
+          "target_size": 100,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_aa1_aa0",
+          "apple_name": "-[MPSGraphExecutableConstantDataRequest .cxx_destruct]",
+          "target_entry": "0x2587e5530",
+          "target_size": 84,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "metalfx_cxxd_deep",
+      "source": "objc_cxx_destruct_deep.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-20261217/26B131-arm64e-MetalFX.macho",
+      "image_sha256": "05d7c37e693ace4e1a7e7418b5cb600f5433a5afaef01ca8499c83cb1f22466c",
+      "functions": [
+        {
+          "symbol": "_cd_fae8_fae0_fad8_fad0_fac8_fac0_fab8_fab0_faa8_faa0_fa98_fa90_fa88_fa80_fa78_fa70_fa68_fa10_fa8",
+          "apple_name": "-[UBFNet .cxx_destruct]",
+          "target_entry": "0x25787d040",
+          "target_size": 272,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_fa88_fa80_fa78_fa70_fa68_fa60_fr48_fr40_fr38_fr30_fr28_fr20_fr10_fa8",
+          "apple_name": "-[SBBRNet_MLP .cxx_destruct]",
+          "target_entry": "0x25787dfe0",
+          "target_size": 184,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_faa0_fa98_fa90_fa88_fa80_fr68_fr60_fr58_fr40_fr38_fr28_fr10_fa8",
+          "apple_name": "-[ConvKxKStride2 .cxx_destruct]",
+          "target_entry": "0x2578b7038",
+          "target_size": 172,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_fa30_fw28",
+          "apple_name": "-[_MTL4FXEffect .cxx_destruct]",
+          "target_entry": "0x2578b7a00",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_fa88_fr70_fr40_fr38_fa8",
+          "apple_name": "-[sBBRNet .cxx_destruct]",
+          "target_entry": "0x2578d49e8",
+          "target_size": 92,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_fa108_fa100_faf8_faf0_fae8_fae0_fad8_fad0_fac8_fa90_fa88_fr78_fr70_fr40_fr38_fr30_fr28_fr10_fa8",
+          "apple_name": "-[MaxPoolConv .cxx_destruct]",
+          "target_entry": "0x2578db250",
+          "target_size": 244,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_fac8_fa88_fa80_fa78_fa70_fr60_fr58_fr50_fr40_fr38_fr28_fr18_fa10_fa8",
+          "apple_name": "-[Conv3x3Stride2 .cxx_destruct]",
+          "target_entry": "0x2578dcb40",
+          "target_size": 184,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_faa0_fa98_fa58_fa50_fa48_fr40_fr38_fr28_fr18_fa10_fa8",
+          "apple_name": "-[Conv12x12Stride4 .cxx_destruct]",
+          "target_entry": "0x2578df660",
+          "target_size": 160,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_fa98_fa58_fa50_fa48_fr40_fr38_fr28_fr18_fa10_fa8",
+          "apple_name": "-[Conv3x3SigmoidD2S .cxx_destruct]",
+          "target_entry": "0x2578e0054",
+          "target_size": 148,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_fac8_fac0_fab8_fab0_faa8_faa0_fa98_fa90_fa88_fa80_fa78_fa70_fa68_fa60_fa58_fr50_fa8",
+          "apple_name": "-[BRNet4_1 .cxx_destruct]",
+          "target_entry": "0x2578e2338",
+          "target_size": 244,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_fa100_faf8_faf0_fae8_fae0_fad8_frb8_frb0_fra0_fr98_fr80_fr78_fr70_fr68_fr60_fr58_fr38_fr20_fa18_fa10_fa8",
+          "apple_name": "-[Conv3x3Stride1 .cxx_destruct]",
+          "target_entry": "0x2578e63d8",
+          "target_size": 248,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "metaltools_cxxd_deep",
+      "source": "objc_cxx_destruct_deep.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-20261217/26B131-arm64e-MetalTools.macho",
+      "image_sha256": "8db4b625111cbdd33942ff56142fa13e02cf1116c7cc6ae086e09424df28f81a",
+      "functions": [
+        {
+          "symbol": "_cd_fw40_fv8",
+          "apple_name": "-[GPUDebugRetainedReportingData .cxx_destruct]",
+          "target_entry": "0x21a359a4c",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nv0_nv1",
+          "apple_name": "-[MTLToolsCommandBuffer .cxx_destruct]",
+          "target_entry": "0x21a35ed4c",
+          "target_size": 112,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nv0_nv1_nv2",
+          "apple_name": "-[MTLLegacySVHeap .cxx_destruct]",
+          "target_entry": "0x21a3607f0",
+          "target_size": 140,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nw0_nt1",
+          "apple_name": "-[MTL4DebugComputeCommandEncoder .cxx_destruct]",
+          "target_entry": "0x21a3987a0",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nv0_nv1_nw2_nw3",
+          "apple_name": "-[MTLGPUDebugAccelerationStructureCommandEncoder .cxx_destruct]",
+          "target_entry": "0x21a39b3ec",
+          "target_size": 132,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nt0_nv1_nv2",
+          "apple_name": "-[MTL4DebugRenderCommandEncoder .cxx_destruct]",
+          "target_entry": "0x21a3a8f80",
+          "target_size": 132,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nt0_nw1",
+          "apple_name": "-[MTLDebugComputeCommandEncoder .cxx_destruct]",
+          "target_entry": "0x21a3fae10",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nv0_nv1_nv2",
+          "apple_name": "-[MTLGPUDebugHeap .cxx_destruct]",
+          "target_entry": "0x21a410520",
+          "target_size": 140,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_fv50_fw10",
+          "apple_name": "-[MTLToolsObjectCache .cxx_destruct]",
+          "target_entry": "0x21a426ab0",
+          "target_size": 68,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nw0_nv1_nv2",
+          "apple_name": "-[MTLDebugRenderCommandEncoder .cxx_destruct]",
+          "target_entry": "0x21a4476f4",
+          "target_size": 128,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nv0_nv1_nv2",
+          "apple_name": "-[MTL4DebugArgumentTable .cxx_destruct]",
+          "target_entry": "0x21a466350",
+          "target_size": 140,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "metal_cxxd_deep",
+      "source": "objc_cxx_destruct_deep.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "26B131-arm64e/Metal.macho",
+      "image_sha256": "5d9ff2af3b403c60606817d851e61cdef555004ca8bd049e731f39761b571cd9",
+      "functions": [
+        {
+          "symbol": "_cd_nv0_nv1",
+          "apple_name": "-[_MTLIOCommandBuffer .cxx_destruct]",
+          "target_entry": "0x193f8ec88",
+          "target_size": 112,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_fw20_fw10",
+          "apple_name": "-[MTLBVHGeometryDescriptor .cxx_destruct]",
+          "target_entry": "0x193fe77d8",
+          "target_size": 60,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_fw78_fw58_fw48",
+          "apple_name": "-[MTLBVHPolygonGeometryDescriptor .cxx_destruct]",
+          "target_entry": "0x193fe78c8",
+          "target_size": 68,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_fw60_fw50_fw40",
+          "apple_name": "-[MTLBVHCurveGeometryDescriptor .cxx_destruct]",
+          "target_entry": "0x193fe7b10",
+          "target_size": 68,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_fw40_fw70_fw40",
+          "apple_name": "-[MTLGPUBVHBuilder .cxx_destruct]",
+          "target_entry": "0x193ff6498",
+          "target_size": 68,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_fv48_fv30_fv18",
+          "apple_name": "-[MTLDebugInstrumentationData .cxx_destruct]",
+          "target_entry": "0x19405bdd4",
+          "target_size": 104,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "metalkit_cxxd_deep",
+      "source": "objc_cxx_destruct_deep.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave3-20261217/26B131-arm64e-MetalKit.macho",
+      "image_sha256": "7595d41f91d007a3f82dd9c63aff3093283ea7ee46ea8a5d37fd9c18f417c12f",
+      "functions": [
+        {
+          "symbol": "_cd_fa48_fa30_fa8",
+          "apple_name": "-[MTKOffscreenDrawable .cxx_destruct]",
+          "target_entry": "0x1d7f6b490",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_fa30_fw28_fa18",
+          "apple_name": "-[MTKSubmesh .cxx_destruct]",
+          "target_entry": "0x1d7f6bcd0",
+          "target_size": 76,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_fa28_fa18_fa10_fa8",
+          "apple_name": "-[MTKMesh .cxx_destruct]",
+          "target_entry": "0x1d7f6c4f0",
+          "target_size": 92,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_fa28_fa18_fa8",
+          "apple_name": "-[MTKMeshBufferZone .cxx_destruct]",
+          "target_entry": "0x1d7f6d7dc",
+          "target_size": 80,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "mtl3on4_cxxd_deep",
+      "source": "objc_cxx_destruct_deep.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave3-20261217/26B131-arm64e-MTL3On4.macho",
+      "image_sha256": "edbafd4c78ca7884d78b9b2f88ca6993599567f1683edcc9b0746f72c1bf22c2",
+      "functions": [
+        {
+          "symbol": "_cd_nw0_nw1_nv2_nw3_nv4_nv5",
+          "apple_name": "-[MTL3On4CommandBuffer .cxx_destruct]",
+          "target_entry": "0x29715d340",
+          "target_size": 188,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nv0_nw1",
+          "apple_name": "-[MTL3On4CommandEncoder .cxx_destruct]",
+          "target_entry": "0x29715e2fc",
+          "target_size": 88,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_fw50_fv38_fv18",
+          "apple_name": "-[MTL3On4Context .cxx_destruct]",
+          "target_entry": "0x29715f26c",
+          "target_size": 96,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg18g_cxxd_deep",
+      "source": "objc_cxx_destruct_deep.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-20261217/26B131-arm64e-AGXMetalG18G.macho",
+      "image_sha256": "7dbf98a18ee18562c3269314cdc6dee9aedd176bc1fa5474df67393876a48189",
+      "functions": [
+        {
+          "symbol": "_cd_nv0_nv1",
+          "apple_name": "-[AGXG18GFamilyCommandQueue_mtlnext .cxx_destruct]",
+          "target_entry": "0x252cabe18",
+          "target_size": 112,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nS0",
+          "apple_name": "-[AGXG18GFamilyDepthStencilState .cxx_destruct]",
+          "target_entry": "0x252cc9f28",
+          "target_size": 32,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nv0_nv1",
+          "apple_name": "-[AGXG18GFamilyThreadedRenderPass .cxx_destruct]",
+          "target_entry": "0x25327fd88",
+          "target_size": 112,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg19p_cxxd_deep",
+      "source": "objc_cxx_destruct_deep.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave5-20261217/26B131-arm64e-AGXMetalG19P.macho",
+      "image_sha256": "d8a30eb34f8fdf6e2083020ebecd1b11da382df1d34607224d07b9ebb23d869b",
+      "functions": [
+        {
+          "symbol": "_cd_nv0_nv1",
+          "apple_name": "-[AGXG19FamilyCommandQueue_mtlnext .cxx_destruct]",
+          "target_entry": "0x253baee64",
+          "target_size": 112,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nS0",
+          "apple_name": "-[AGXG19FamilyDepthStencilState .cxx_destruct]",
+          "target_entry": "0x253bccf88",
+          "target_size": 32,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nv0_nv1",
+          "apple_name": "-[AGXG19FamilyThreadedRenderPass .cxx_destruct]",
+          "target_entry": "0x254182df4",
+          "target_size": 112,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "gputoolsreplay_cxxd_deep",
+      "source": "objc_cxx_destruct_deep.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave4-20261217/26B131-arm64e-GPUToolsReplay.macho",
+      "image_sha256": "653efeb10270c9e42891926e8dfc6ec507ca58b8fc10e4cbd71ee874dbf73c0d",
+      "functions": [
+        {
+          "symbol": "_cd_faa0_fa98_fa90_fa88_fa80_fa78_fa70_fa68_fa60_fa58_fw10_fa8",
+          "apple_name": "-[GTBatchRawCounterAccumulator .cxx_destruct]",
+          "target_entry": "0x28ce364f4",
+          "target_size": 184,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_fw10_fa8",
+          "apple_name": "-[GTMetalDrawable .cxx_destruct]",
+          "target_entry": "0x28ceae340",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_fw20_fr8_fr10",
+          "apple_name": "-[GTMTLReplaySharedBlitBuffer .cxx_destruct]",
+          "target_entry": "0x28cebe9a4",
+          "target_size": 68,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetal13_3_cxxd_deep",
+      "source": "objc_cxx_destruct_deep.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "26B131-arm64e/AGXMetal13_3.macho",
+      "image_sha256": "e8b3e9e86c123e21420cdecb8f8e0432b1469be37436efde7c974673da5fbfda",
+      "functions": [
+        {
+          "symbol": "_cd_nv0_nv1",
+          "apple_name": "-[AGXG13GFamilyCommandQueue_mtlnext .cxx_destruct]",
+          "target_entry": "0x2486054b4",
+          "target_size": 112,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nS0",
+          "apple_name": "-[AGXG13GFamilyDepthStencilState .cxx_destruct]",
+          "target_entry": "0x248627cdc",
+          "target_size": 32,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nv0_nv1",
+          "apple_name": "-[AGXG13GFamilyThreadedRenderPass .cxx_destruct]",
+          "target_entry": "0x2487c4660",
+          "target_size": 112,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg17p_encoder_cxxd_deep",
+      "source": "objc_cxx_destruct_deep.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "26B131-arm64e/lowering/AGXMetalG17P-encoder.macho",
+      "image_sha256": "13cd7a7eccd42a5c84868bec352e50b9410f345ca348c12ced60a56db199610e",
+      "functions": [
+        {
+          "symbol": "_cd_nv0_nv1",
+          "apple_name": "-[AGXG17FamilyCommandQueue_mtlnext .cxx_destruct]",
+          "target_entry": "0x2513bfec8",
+          "target_size": 112,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nS0",
+          "apple_name": "-[AGXG17FamilyDepthStencilState .cxx_destruct]",
+          "target_entry": "0x2513dd110",
+          "target_size": 32,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nv0_nv1",
+          "apple_name": "-[AGXG17FamilyThreadedRenderPass .cxx_destruct]",
+          "target_entry": "0x2518e1c54",
+          "target_size": 112,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg14g_cxxd_deep",
+      "source": "objc_cxx_destruct_deep.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG14G.macho",
+      "image_sha256": "997e9156eadb69aad2f45120b1449c75eddfe9e9178c5d4e63d7f4d618deefb2",
+      "functions": [
+        {
+          "symbol": "_cd_nv0_nv1",
+          "apple_name": "-[AGXG14GFamilyCommandQueue_mtlnext .cxx_destruct]",
+          "target_entry": "0x2496bca84",
+          "target_size": 112,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nS0",
+          "apple_name": "-[AGXG14GFamilyDepthStencilState .cxx_destruct]",
+          "target_entry": "0x2496df35c",
+          "target_size": 32,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nv0_nv1",
+          "apple_name": "-[AGXG14GFamilyThreadedRenderPass .cxx_destruct]",
+          "target_entry": "0x24987b2f8",
+          "target_size": 112,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg15g_b0_cxxd_deep",
+      "source": "objc_cxx_destruct_deep.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG15G_B0.macho",
+      "image_sha256": "7dec30d76e13b32c0a2b01e40d3fe8e6d872911ba7d26fba0406a95f1963db68",
+      "functions": [
+        {
+          "symbol": "_cd_nv0_nv1",
+          "apple_name": "-[AGXG15GFamilyCommandQueue_mtlnext .cxx_destruct]",
+          "target_entry": "0x24a833b64",
+          "target_size": 112,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nS0",
+          "apple_name": "-[AGXG15GFamilyDepthStencilState .cxx_destruct]",
+          "target_entry": "0x24a85a220",
+          "target_size": 32,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nv0_nv1",
+          "apple_name": "-[AGXG15GFamilyThreadedRenderPass .cxx_destruct]",
+          "target_entry": "0x24a9eed20",
+          "target_size": 112,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg16g_b0_cxxd_deep",
+      "source": "objc_cxx_destruct_deep.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG16G_B0.macho",
+      "image_sha256": "e15517185104603d03fddb82179c9faa255d51b6a2800bcd0799080caa957328",
+      "functions": [
+        {
+          "symbol": "_cd_nv0_nv1",
+          "apple_name": "-[AGXG16GFamilyCommandQueue_mtlnext .cxx_destruct]",
+          "target_entry": "0x24e10ceb8",
+          "target_size": 112,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nS0",
+          "apple_name": "-[AGXG16GFamilyDepthStencilState .cxx_destruct]",
+          "target_entry": "0x24e12a100",
+          "target_size": 32,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nv0_nv1",
+          "apple_name": "-[AGXG16GFamilyThreadedRenderPass .cxx_destruct]",
+          "target_entry": "0x24e62ec44",
+          "target_size": 112,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg17g_cxxd_deep",
+      "source": "objc_cxx_destruct_deep.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG17G.macho",
+      "image_sha256": "240002da709a86676804b0528f3d4759394cafd43403b03ae2909225e047c6a1",
+      "functions": [
+        {
+          "symbol": "_cd_nv0_nv1",
+          "apple_name": "-[AGXG17GFamilyCommandQueue_mtlnext .cxx_destruct]",
+          "target_entry": "0x25078a130",
+          "target_size": 112,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nS0",
+          "apple_name": "-[AGXG17GFamilyDepthStencilState .cxx_destruct]",
+          "target_entry": "0x2507ade14",
+          "target_size": 32,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_cd_nv0_nv1",
+          "apple_name": "-[AGXG17GFamilyThreadedRenderPass .cxx_destruct]",
+          "target_entry": "0x250d88aa8",
+          "target_size": 112,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg18g_retblk_os",
+      "source": "objc_block_cpp_helpers.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-20261217/26B131-arm64e-AGXMetalG18G.macho",
+      "image_sha256": "7dbf98a18ee18562c3269314cdc6dee9aedd176bc1fa5474df67393876a48189",
+      "functions": [
+        {
+          "symbol": "_rblk_d_r60_0_d50_8_d48_8_d40_7_d38_3_d30_3_d28_3_d20_3",
+          "apple_name": "___destroy_helper_block_e8_32o40o48o56o64b72r80r96c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x252c55574",
+          "target_size": 136,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_rblk_d_r58_0_d48_8_d40_8_d38_7_d30_3_d28_3_d20_3",
+          "apple_name": "___destroy_helper_block_e8_32o40o48o56b64r72r88c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x252c58c80",
+          "target_size": 124,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg19p_retblk_os",
+      "source": "objc_block_cpp_helpers.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave5-20261217/26B131-arm64e-AGXMetalG19P.macho",
+      "image_sha256": "d8a30eb34f8fdf6e2083020ebecd1b11da382df1d34607224d07b9ebb23d869b",
+      "functions": [
+        {
+          "symbol": "_rblk_d_r60_0_d50_8_d48_8_d40_7_d38_3_d30_3_d28_3_d20_3",
+          "apple_name": "___destroy_helper_block_e8_32o40o48o56o64b72r80r96c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x253b585b4",
+          "target_size": 136,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_rblk_d_r58_0_d48_8_d40_8_d38_7_d30_3_d28_3_d20_3",
+          "apple_name": "___destroy_helper_block_e8_32o40o48o56b64r72r88c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x253b5bcc0",
+          "target_size": 124,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetal13_3_retblk_os",
+      "source": "objc_block_cpp_helpers.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "26B131-arm64e/AGXMetal13_3.macho",
+      "image_sha256": "e8b3e9e86c123e21420cdecb8f8e0432b1469be37436efde7c974673da5fbfda",
+      "functions": [
+        {
+          "symbol": "_rblk_d_r60_0_d50_8_d48_8_d40_7_d38_3_d30_3_d28_3_d20_3",
+          "apple_name": "___destroy_helper_block_e8_32o40o48o56o64b72r80r96c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x24860cec4",
+          "target_size": 136,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_rblk_d_r58_0_d48_8_d40_8_d38_7_d30_3_d28_3_d20_3",
+          "apple_name": "___destroy_helper_block_e8_32o40o48o56b64r72r88c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x24861497c",
+          "target_size": 124,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg17p_encoder_retblk_os",
+      "source": "objc_block_cpp_helpers.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "26B131-arm64e/lowering/AGXMetalG17P-encoder.macho",
+      "image_sha256": "13cd7a7eccd42a5c84868bec352e50b9410f345ca348c12ced60a56db199610e",
+      "functions": [
+        {
+          "symbol": "_rblk_d_r60_0_d50_8_d48_8_d40_7_d38_3_d30_3_d28_3_d20_3",
+          "apple_name": "___destroy_helper_block_e8_32o40o48o56o64b72r80r96c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x25136c100",
+          "target_size": 136,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_rblk_d_r58_0_d48_8_d40_8_d38_7_d30_3_d28_3_d20_3",
+          "apple_name": "___destroy_helper_block_e8_32o40o48o56b64r72r88c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x25136f80c",
+          "target_size": 124,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg14g_retblk_os",
+      "source": "objc_block_cpp_helpers.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG14G.macho",
+      "image_sha256": "997e9156eadb69aad2f45120b1449c75eddfe9e9178c5d4e63d7f4d618deefb2",
+      "functions": [
+        {
+          "symbol": "_rblk_d_r60_0_d50_8_d48_8_d40_7_d38_3_d30_3_d28_3_d20_3",
+          "apple_name": "___destroy_helper_block_e8_32o40o48o56o64b72r80r96c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x2496c44ec",
+          "target_size": 136,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_rblk_d_r58_0_d48_8_d40_8_d38_7_d30_3_d28_3_d20_3",
+          "apple_name": "___destroy_helper_block_e8_32o40o48o56b64r72r88c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x2496cbfa4",
+          "target_size": 124,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg15g_b0_retblk_os",
+      "source": "objc_block_cpp_helpers.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG15G_B0.macho",
+      "image_sha256": "7dec30d76e13b32c0a2b01e40d3fe8e6d872911ba7d26fba0406a95f1963db68",
+      "functions": [
+        {
+          "symbol": "_rblk_d_r60_0_d50_8_d48_8_d40_7_d38_3_d30_3_d28_3_d20_3",
+          "apple_name": "___destroy_helper_block_e8_32o40o48o56o64b72r80r96c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x24a83c480",
+          "target_size": 136,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_rblk_d_r58_0_d48_8_d40_8_d38_7_d30_3_d28_3_d20_3",
+          "apple_name": "___destroy_helper_block_e8_32o40o48o56b64r72r88c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x24a84530c",
+          "target_size": 124,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg16g_b0_retblk_os",
+      "source": "objc_block_cpp_helpers.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG16G_B0.macho",
+      "image_sha256": "e15517185104603d03fddb82179c9faa255d51b6a2800bcd0799080caa957328",
+      "functions": [
+        {
+          "symbol": "_rblk_d_r60_0_d50_8_d48_8_d40_7_d38_3_d30_3_d28_3_d20_3",
+          "apple_name": "___destroy_helper_block_e8_32o40o48o56o64b72r80r96c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x24e0b90f0",
+          "target_size": 136,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_rblk_d_r58_0_d48_8_d40_8_d38_7_d30_3_d28_3_d20_3",
+          "apple_name": "___destroy_helper_block_e8_32o40o48o56b64r72r88c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x24e0bc7fc",
+          "target_size": 124,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg17g_retblk_os",
+      "source": "objc_block_cpp_helpers.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG17G.macho",
+      "image_sha256": "240002da709a86676804b0528f3d4759394cafd43403b03ae2909225e047c6a1",
+      "functions": [
+        {
+          "symbol": "_rblk_d_r60_0_d50_8_d48_8_d40_7_d38_3_d30_3_d28_3_d20_3",
+          "apple_name": "___destroy_helper_block_e8_32o40o48o56o64b72r80r96c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x250732594",
+          "target_size": 136,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_rblk_d_r58_0_d48_8_d40_8_d38_7_d30_3_d28_3_d20_3",
+          "apple_name": "___destroy_helper_block_e8_32o40o48o56b64r72r88c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x250735ca0",
+          "target_size": 124,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg18g_retblk_pbqp",
+      "source": "objc_block_cpp_helpers.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-mllvm",
+        "-regalloc=pbqp"
+      ],
+      "target_image": "expansion-20261217/26B131-arm64e-AGXMetalG18G.macho",
+      "image_sha256": "7dbf98a18ee18562c3269314cdc6dee9aedd176bc1fa5474df67393876a48189",
+      "functions": [
+        {
+          "symbol": "_rblk_c_a20_3_a28_3_a30_3_a38_3_a40_7_a48_8_a50_8_r60_0",
+          "apple_name": "___copy_helper_block_e8_32o40o48o56o64b72r80r96c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x252c55474",
+          "target_size": 160,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_rblk_c_a20_3_a28_3_a30_3_a38_7_a40_8_a48_8_r58_0",
+          "apple_name": "___copy_helper_block_e8_32o40o48o56b64r72r88c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x252c58b9c",
+          "target_size": 144,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg19p_retblk_pbqp",
+      "source": "objc_block_cpp_helpers.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-mllvm",
+        "-regalloc=pbqp"
+      ],
+      "target_image": "expansion-wave5-20261217/26B131-arm64e-AGXMetalG19P.macho",
+      "image_sha256": "d8a30eb34f8fdf6e2083020ebecd1b11da382df1d34607224d07b9ebb23d869b",
+      "functions": [
+        {
+          "symbol": "_rblk_c_a20_3_a28_3_a30_3_a38_3_a40_7_a48_8_a50_8_r60_0",
+          "apple_name": "___copy_helper_block_e8_32o40o48o56o64b72r80r96c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x253b584b4",
+          "target_size": 160,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_rblk_c_a20_3_a28_3_a30_3_a38_7_a40_8_a48_8_r58_0",
+          "apple_name": "___copy_helper_block_e8_32o40o48o56b64r72r88c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x253b5bbdc",
+          "target_size": 144,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetal13_3_retblk_pbqp",
+      "source": "objc_block_cpp_helpers.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-mllvm",
+        "-regalloc=pbqp"
+      ],
+      "target_image": "26B131-arm64e/AGXMetal13_3.macho",
+      "image_sha256": "e8b3e9e86c123e21420cdecb8f8e0432b1469be37436efde7c974673da5fbfda",
+      "functions": [
+        {
+          "symbol": "_rblk_c_a20_3_a28_3_a30_3_a38_3_a40_7_a48_8_a50_8_r60_0",
+          "apple_name": "___copy_helper_block_e8_32o40o48o56o64b72r80r96c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x24860cdc4",
+          "target_size": 160,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_rblk_c_a20_3_a28_3_a30_3_a38_7_a40_8_a48_8_r58_0",
+          "apple_name": "___copy_helper_block_e8_32o40o48o56b64r72r88c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x248614898",
+          "target_size": 144,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg17p_encoder_retblk_pbqp",
+      "source": "objc_block_cpp_helpers.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-mllvm",
+        "-regalloc=pbqp"
+      ],
+      "target_image": "26B131-arm64e/lowering/AGXMetalG17P-encoder.macho",
+      "image_sha256": "13cd7a7eccd42a5c84868bec352e50b9410f345ca348c12ced60a56db199610e",
+      "functions": [
+        {
+          "symbol": "_rblk_c_a20_3_a28_3_a30_3_a38_3_a40_7_a48_8_a50_8_r60_0",
+          "apple_name": "___copy_helper_block_e8_32o40o48o56o64b72r80r96c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x25136c000",
+          "target_size": 160,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_rblk_c_a20_3_a28_3_a30_3_a38_7_a40_8_a48_8_r58_0",
+          "apple_name": "___copy_helper_block_e8_32o40o48o56b64r72r88c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x25136f728",
+          "target_size": 144,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg14g_retblk_pbqp",
+      "source": "objc_block_cpp_helpers.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-mllvm",
+        "-regalloc=pbqp"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG14G.macho",
+      "image_sha256": "997e9156eadb69aad2f45120b1449c75eddfe9e9178c5d4e63d7f4d618deefb2",
+      "functions": [
+        {
+          "symbol": "_rblk_c_a20_3_a28_3_a30_3_a38_3_a40_7_a48_8_a50_8_r60_0",
+          "apple_name": "___copy_helper_block_e8_32o40o48o56o64b72r80r96c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x2496c43ec",
+          "target_size": 160,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_rblk_c_a20_3_a28_3_a30_3_a38_7_a40_8_a48_8_r58_0",
+          "apple_name": "___copy_helper_block_e8_32o40o48o56b64r72r88c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x2496cbec0",
+          "target_size": 144,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg15g_b0_retblk_pbqp",
+      "source": "objc_block_cpp_helpers.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-mllvm",
+        "-regalloc=pbqp"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG15G_B0.macho",
+      "image_sha256": "7dec30d76e13b32c0a2b01e40d3fe8e6d872911ba7d26fba0406a95f1963db68",
+      "functions": [
+        {
+          "symbol": "_rblk_c_a20_3_a28_3_a30_3_a38_3_a40_7_a48_8_a50_8_r60_0",
+          "apple_name": "___copy_helper_block_e8_32o40o48o56o64b72r80r96c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x24a83c380",
+          "target_size": 160,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_rblk_c_a20_3_a28_3_a30_3_a38_7_a40_8_a48_8_r58_0",
+          "apple_name": "___copy_helper_block_e8_32o40o48o56b64r72r88c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x24a845228",
+          "target_size": 144,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg16g_b0_retblk_pbqp",
+      "source": "objc_block_cpp_helpers.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-mllvm",
+        "-regalloc=pbqp"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG16G_B0.macho",
+      "image_sha256": "e15517185104603d03fddb82179c9faa255d51b6a2800bcd0799080caa957328",
+      "functions": [
+        {
+          "symbol": "_rblk_c_a20_3_a28_3_a30_3_a38_3_a40_7_a48_8_a50_8_r60_0",
+          "apple_name": "___copy_helper_block_e8_32o40o48o56o64b72r80r96c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x24e0b8ff0",
+          "target_size": 160,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_rblk_c_a20_3_a28_3_a30_3_a38_7_a40_8_a48_8_r58_0",
+          "apple_name": "___copy_helper_block_e8_32o40o48o56b64r72r88c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x24e0bc718",
+          "target_size": 144,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg17g_retblk_pbqp",
+      "source": "objc_block_cpp_helpers.mm",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-mllvm",
+        "-regalloc=pbqp"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG17G.macho",
+      "image_sha256": "240002da709a86676804b0528f3d4759394cafd43403b03ae2909225e047c6a1",
+      "functions": [
+        {
+          "symbol": "_rblk_c_a20_3_a28_3_a30_3_a38_3_a40_7_a48_8_a50_8_r60_0",
+          "apple_name": "___copy_helper_block_e8_32o40o48o56o64b72r80r96c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x250732494",
+          "target_size": 160,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_rblk_c_a20_3_a28_3_a30_3_a38_7_a40_8_a48_8_r58_0",
+          "apple_name": "___copy_helper_block_e8_32o40o48o56b64r72r88c83_ZTS19RetainedObjCPointerIP7NSArrayIPU28objcproto17MTLDynamicLibrary11objc_objectEE",
+          "target_entry": "0x250735bbc",
+          "target_size": 144,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "metalperformanceshadersgraph_vec_dtors_os",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave8-20261219/26B131-arm64e-MetalPerformanceShadersGraph.macho",
+      "image_sha256": "5b40d661ccf66702783bf75a85071eaf2de3492e780e4070b575d68c5801e7cf",
+      "functions": [
+        {
+          "symbol": "_vt_std_rel_8",
+          "apple_name": "__ZNSt3__16vectorIU8__strongPU28objcproto17OS_dispatch_group8NSObjectNS_9allocatorIS4_EEED1B9nqe220106Ev",
+          "target_entry": "0x2585cf46c",
+          "target_size": 96,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_78",
+          "apple_name": "__ZN6vectorIN3opt15model_based_opt3rowELb1EjED1Ev",
+          "target_entry": "0x259738c88",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_10",
+          "apple_name": "__ZN6vectorI9parameterLb1EjED1Ev",
+          "target_entry": "0x2597a22f4",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_call_dealloc",
+          "apple_name": "__ZN6vectorI10ref_vectorI4expr11ast_managerELb1EjED1Ev",
+          "target_entry": "0x2597a6388",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_40",
+          "apple_name": "__ZN6vectorIN6recfun8case_defELb1EjED1Ev",
+          "target_entry": "0x25982672c",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_call_dealloc",
+          "apple_name": "__ZN6vectorIN9bv_bounds9nintervalELb1EjED1Ev",
+          "target_entry": "0x259887288",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_20",
+          "apple_name": "__ZN6vectorI14dependent_exprLb1EjED1Ev",
+          "target_entry": "0x259a41da0",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_30",
+          "apple_name": "__ZN6vectorINSt3__15tupleIJ7obj_refI9func_decl11ast_managerES2_I4exprS4_ES2_IN18dependency_managerINS4_22expr_dependency_configEE10dependencyES4_EEEELb1EjED1Ev",
+          "target_entry": "0x259a42238",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_call_dealloc",
+          "apple_name": "__ZN6vectorIN2bv10undo_boundELb1EjED1Ev",
+          "target_entry": "0x259a54374",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_call_dealloc",
+          "apple_name": "__ZN6vectorIN3euf21side_condition_solver8solutionELb1EjED1Ev",
+          "target_entry": "0x259a7fc98",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_8",
+          "apple_name": "__ZN6vectorINSt3__16threadELb1EjED1Ev",
+          "target_entry": "0x259abb680",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_call_dealloc",
+          "apple_name": "__ZN6vectorIN3mbp3defELb1EjED1Ev",
+          "target_entry": "0x259ac6248",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_78",
+          "apple_name": "__ZN6vectorIN3sat12local_search8var_infoELb1EjED1Ev",
+          "target_entry": "0x259baa400",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_20",
+          "apple_name": "__ZN6vectorIN15parallel_tactic8cube_varELb1EjED1Ev",
+          "target_entry": "0x259ccd018",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_call_dealloc",
+          "apple_name": "__ZN6vectorIN12slice_solver5fml_tELb1EjED1Ev",
+          "target_entry": "0x259cd6f80",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_call_dealloc",
+          "apple_name": "__ZN6vectorINSt3__14pairI7obj_refI4expr11ast_managerES5_EELb1EjED1Ev",
+          "target_entry": "0x259cfdd00",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_call_dealloc",
+          "apple_name": "__ZN6vectorIN2lp12numeric_pairI8rationalEELb1EjED1Ev",
+          "target_entry": "0x259d5d448",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_48",
+          "apple_name": "__ZN6vectorIZN2lp6gomory15get_gomory_cutsEjE10cut_resultLb1EjED1Ev",
+          "target_entry": "0x259d7e698",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_call_dealloc",
+          "apple_name": "__ZN6vectorIS_I8rationalLb1EjELb1EjED1Ev",
+          "target_entry": "0x259d84050",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_call_dealloc",
+          "apple_name": "__ZN6vectorIN2lp13column_updateELb1EjED1Ev",
+          "target_entry": "0x259db1cd4",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_48",
+          "apple_name": "__ZN6vectorIN2lp14fixed_equalityELb1EjED1Ev",
+          "target_entry": "0x259dd6308",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_48",
+          "apple_name": "__ZN6vectorIN3nla4ineqELb1EjED1Ev",
+          "target_entry": "0x259dd635c",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_28",
+          "apple_name": "__ZN6vectorIN3nla5lemmaELb1EjED1Ev",
+          "target_entry": "0x259dd63b0",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_98",
+          "apple_name": "__ZN6vectorIN3sls10arith_baseI13checked_int64ILb1EEE8var_infoELb1EjED1Ev",
+          "target_entry": "0x259e211c8",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_30",
+          "apple_name": "__ZN6vectorIN3sls10arith_baseI8rationalE7add_defELb1EjED1Ev",
+          "target_entry": "0x259e46818",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_e0",
+          "apple_name": "__ZN6vectorIN3sls10arith_baseI8rationalE8var_infoELb1EjED1Ev",
+          "target_entry": "0x259e468e0",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_38",
+          "apple_name": "__ZN6vectorIN5arith14theory_checker3rowELb1EjED1Ev",
+          "target_entry": "0x259f36f04",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_30",
+          "apple_name": "__ZN6vectorINSt3__15tupleIJN3sat7literalE7obj_refI4expr11ast_managerE10ref_vectorIS5_S6_EjEEELb1EjED1Ev",
+          "target_entry": "0x259f705d0",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_20",
+          "apple_name": "__ZN6vectorINSt3__14pairI10ref_vectorI4expr11ast_managerES5_EELb1EjED1Ev",
+          "target_entry": "0x25a018c5c",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_28",
+          "apple_name": "__ZN6vectorIN3smt12clause_proof4infoELb1EjED1Ev",
+          "target_entry": "0x25a02c158",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_call_dealloc",
+          "apple_name": "__ZN6vectorIN3smt8solutionELb1EjED1Ev",
+          "target_entry": "0x25a06a6f8",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_call_dealloc",
+          "apple_name": "__ZN6vectorI12inf_rationalLb1EjED1Ev",
+          "target_entry": "0x25a0d639c",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_call_dealloc",
+          "apple_name": "__ZN6vectorIN3smt12theory_arithINS0_6mi_extEE3rowELb1EjED1Ev",
+          "target_entry": "0x25a0d6490",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_call_dealloc",
+          "apple_name": "__ZN6vectorIN3smt12theory_arithINS0_5i_extEE3rowELb1EjED1Ev",
+          "target_entry": "0x25a1101d4",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_60",
+          "apple_name": "__ZN6vectorI16inf_eps_rationalI12inf_rationalELb1EjED1Ev",
+          "target_entry": "0x25a149054",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_call_dealloc",
+          "apple_name": "__ZN6vectorIN3smt12theory_arithINS0_7inf_extEE3rowELb1EjED1Ev",
+          "target_entry": "0x25a149158",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_call_dealloc",
+          "apple_name": "__ZN6vectorIN3smt23theory_dense_diff_logicINS0_6mi_extEE8f_targetELb1EjED1Ev",
+          "target_entry": "0x25a195bd0",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_call_dealloc",
+          "apple_name": "__ZN6vectorIS_INSt3__14pairIi8rationalEELb1EjELb1EjED1Ev",
+          "target_entry": "0x25a195c14",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_call_dealloc",
+          "apple_name": "__ZN6vectorIN3smt23theory_dense_diff_logicINS0_6mi_extEE10cell_trailELb1EjED1Ev",
+          "target_entry": "0x25a195c94",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_call_dealloc",
+          "apple_name": "__ZN6vectorIN3smt23theory_dense_diff_logicINS0_6mi_extEE4edgeELb1EjED1Ev",
+          "target_entry": "0x25a195d1c",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_call_dealloc",
+          "apple_name": "__ZN6vectorIN2lp10lar_solver8solutionELb1EjED1Ev",
+          "target_entry": "0x25a20a0e8",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_30",
+          "apple_name": "__ZN6vectorIN3smt22theory_user_propagator9prop_infoELb1EjED1Ev",
+          "target_entry": "0x25a24ab80",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_call_dealloc",
+          "apple_name": "__ZN6vectorI10ref_vectorI3app11ast_managerELb1EjED1Ev",
+          "target_entry": "0x25a2995bc",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_call_dealloc",
+          "apple_name": "__ZN6vectorINSt3__14pairIP9func_declN7datalog13relation_factEEELb1EjED1Ev",
+          "target_entry": "0x25a4018b4",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_38",
+          "apple_name": "__ZN6vectorIN6spacer10derivation7premiseELb1EjED1Ev",
+          "target_entry": "0x25a437f40",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_30",
+          "apple_name": "__ZN6vectorIN6spacer13relation_infoELb1EjED1Ev",
+          "target_entry": "0x25a44bf70",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_48",
+          "apple_name": "__ZN6vectorIN6spacer10iuc_solver11def_managerELb1EjED1Ev",
+          "target_entry": "0x25a466700",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_stride_58",
+          "apple_name": "__ZN6vectorIN6spacer20ground_sat_answer_op5frameELb1EjED1Ev",
+          "target_entry": "0x25a4c7818",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_call_dealloc",
+          "apple_name": "__ZN6vectorIN6solver8solutionELb1EjED1Ev",
+          "target_entry": "0x25a50b0c8",
+          "target_size": 64,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "mtlcompiler_32023_vec_dtors_os",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-20261217/26B131-arm64e-MTLCompiler-32023.macho",
+      "image_sha256": "8f659aac4fe7c70aad3c806127e36cd0af2e0c9947975d7cb354c420c4a24e5c",
+      "functions": [
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEENS4_IS6_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x29717142c",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_tree_wrap",
+          "apple_name": "__ZNSt3__16__treeINS_12__value_typeINS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEE16TextureTokenDataEENS_19__map_value_compareIS7_NS_4pairIKS7_S8_EENS_4lessIS7_EEEENS5_ISD_EEE7destroyEPNS_11__tree_nodeIS9_PvEE",
+          "target_entry": "0x297174350",
+          "target_size": 44,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_tree_wrap",
+          "apple_name": "__ZNSt3__16__treeINS_12__value_typeINS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEE9TokenDataEENS_19__map_value_compareIS7_NS_4pairIKS7_S8_EENS_4lessIS7_EEEENS5_ISD_EEE7destroyEPNS_11__tree_nodeIS9_PvEE",
+          "target_entry": "0x29717b918",
+          "target_size": 44,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_tree_wrap",
+          "apple_name": "__ZNSt3__16__treeINS_12__value_typeINS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEENS_5tupleIJN3Air11PixelFormatES7_19MTLCompilerDataTypeEEEEENS_19__map_value_compareIS7_NS_4pairIKS7_SC_EENS_4lessIS7_EEEENS5_ISH_EEE7destroyEPNS_11__tree_nodeISD_PvEE",
+          "target_entry": "0x29717ca2c",
+          "target_size": 44,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorI28AuxiliaryPlaneReflectionDataNS_9allocatorIS1_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x29717cc20",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_tree_wrap",
+          "apple_name": "__ZNSt3__16__treeINS_12__value_typeIPN4llvm8FunctionEPNS2_5ValueEEENS_19__map_value_compareIS4_NS_4pairIKS4_S6_EENS_4lessIS4_EEEENS_9allocatorISB_EEE7destroyEPNS_11__tree_nodeIS7_PvEE",
+          "target_entry": "0x2971bb2ac",
+          "target_size": 44,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS0_IjNS_9allocatorIjEEEENS1_IS3_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x2971ef504",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorI20FunctionConstantDescNS_9allocatorIS1_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x297209394",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS_10unique_ptrIN4llvm13ErrorInfoBaseENS_14default_deleteIS3_EEEENS_9allocatorIS6_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x29720aea8",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_tree_wrap",
+          "apple_name": "__ZNSt3__16__treeINS_12__value_typeINS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEEjEENS_19__map_value_compareIS7_NS_4pairIKS7_jEENS_4lessIS7_EEEENS5_ISC_EEE7destroyEPNS_11__tree_nodeIS8_PvEE",
+          "target_entry": "0x29720b260",
+          "target_size": 44,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_tree_wrap",
+          "apple_name": "__ZNSt3__16__treeIN11flatbuffers6OffsetINS1_6StringEEENS1_17FlatBufferBuilder19StringOffsetCompareENS_9allocatorIS4_EEE7destroyEPNS_11__tree_nodeIS4_PvEE",
+          "target_entry": "0x29720bd6c",
+          "target_size": 44,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorI26ImageFilterFunctionInfoSPINS_9allocatorIS1_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x297210a5c",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS_10unique_ptrIN4llvm12MemoryBufferENS_14default_deleteIS3_EEEENS_9allocatorIS6_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x297212258",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_tree_wrap",
+          "apple_name": "__ZNSt3__16__treeINS_12__value_typeIPKNS_6vectorI19MTLStructMemberInfoNS_9allocatorIS3_EEEEjEENS_19__map_value_compareIS8_NS_4pairIKS8_jEENS_4lessIS8_EEEENS4_ISD_EEE7destroyEPNS_11__tree_nodeIS9_PvEE",
+          "target_entry": "0x297222db8",
+          "target_size": 44,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "libsrc2module_vec_dtors_os",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-20261217/26B131-arm64e-libsrc2module.macho",
+      "image_sha256": "bde5bebf4e4cdbcdcc44adc7063d40c12012fdcd209f7a68a14efa95c95d198e",
+      "functions": [
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEENS4_IS6_EEE16__destroy_vectorclB9nqn220106Ev",
+          "target_entry": "0x28c6fa740",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS_4pairIPN5clang4StmtEN4llvm12ImmutableMapIPKNS2_9NamedDeclEjNS5_16ImutKeyValueInfoIS9_jEEEEEENS_9allocatorISD_EEE16__destroy_vectorclB9nqn220106Ev",
+          "target_entry": "0x28c71ccb0",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS_4pairIjN4llvm11SmallVectorIN5clang19UniqueVirtualMethodELj4EEEEENS_9allocatorIS7_EEE16__destroy_vectorclB9nqn220106Ev",
+          "target_entry": "0x28c76daf8",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS_4pairIPKN5clang13CXXMethodDeclENS2_17OverridingMethodsEEENS_9allocatorIS7_EEE16__destroy_vectorclB9nqn220106Ev",
+          "target_entry": "0x28c76dba4",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorIN5clang9FixItHintENS_9allocatorIS2_EEE16__destroy_vectorclB9nqn220106Ev",
+          "target_entry": "0x28c819498",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS_4pairIjNS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEEEENS5_IS8_EEE16__destroy_vectorclB9nqn220106Ev",
+          "target_entry": "0x28c81acf0",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorIN4llvm15BitstreamWriter9BlockInfoENS_9allocatorIS3_EEE16__destroy_vectorclB9nqn220106Ev",
+          "target_entry": "0x28c995bf4",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS_4pairINS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEEbEENS5_IS8_EEE16__destroy_vectorclB9nqn220106Ev",
+          "target_entry": "0x28c995ea0",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorIN5clang17FrontendInputFileENS_9allocatorIS2_EEE16__destroy_vectorclB9nqn220106Ev",
+          "target_entry": "0x28c99665c",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorIN4llvm3sys2fs18directory_iteratorENS_9allocatorIS4_EEE16__destroy_vectorclB9nqn220106Ev",
+          "target_entry": "0x28c9b8480",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS0_IN5clang5TokenENS_9allocatorIS2_EEEENS3_IS5_EEE16__destroy_vectorclB9nqn220106Ev",
+          "target_entry": "0x28c9e1838",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS_4pairIPN5clang14IdentifierInfoEN4llvm11SmallVectorIjLj4EEEEENS_9allocatorIS8_EEE16__destroy_vectorclB9nqn220106Ev",
+          "target_entry": "0x28cca8510",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS_4pairIPN5clang14IdentifierInfoEN4llvm11SmallVectorINS2_9ASTReader16PendingMacroInfoELj2EEEEENS_9allocatorISA_EEE16__destroy_vectorclB9nqn220106Ev",
+          "target_entry": "0x28cca85bc",
+          "target_size": 84,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "metal_vec_dtors_os",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "26B131-arm64e/Metal.macho",
+      "image_sha256": "5d9ff2af3b403c60606817d851e61cdef555004ca8bd049e731f39761b571cd9",
+      "functions": [
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS_5tupleIJNS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEEjjEEENS5_IS8_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x193f8a010",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS_4pairINS_5tupleIJNS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEEjjEEEjEENS6_ISA_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x193f8adec",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorI28AuxiliaryPlaneReflectionDataNS_9allocatorIS1_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x193fb680c",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEENS4_IS6_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x193fca82c",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS_4pairIN11flatbuffers5ValueEPNS2_8FieldDefEEENS_9allocatorIS6_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x193fcbf70",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorI10machOEntryNS_9allocatorIS1_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x194016838",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS_10shared_ptrI21MTLCompilerConnectionEENS_9allocatorIS3_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x19402d53c",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS0_INS_4pairIPhmEENS_9allocatorIS3_EEEENS4_IS6_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x19407139c",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorI21stitchedAirDescriptorNS_9allocatorIS1_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x194090c3c",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS_4pairINS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEE12MTLUINT256_tEENS5_IS9_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x1940ad1b4",
+          "target_size": 84,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "mtlcompiler_32024_vec_dtors_os",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "26B131-arm64e/MTLCompiler-32024.macho",
+      "image_sha256": "614b06f415c7814cc9b9b5bb06b9490903f255ad776e3def556b419f5b96f1db",
+      "functions": [
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEENS4_IS6_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x221deac48",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorI28AuxiliaryPlaneReflectionDataNS_9allocatorIS1_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x221df86c4",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS0_IjNS_9allocatorIjEEEENS1_IS3_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x221e65d34",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorI20FunctionConstantDescNS_9allocatorIS1_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x221e7fe44",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS_10unique_ptrIN4llvm13ErrorInfoBaseENS_14default_deleteIS3_EEEENS_9allocatorIS6_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x221e819d0",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorI26ImageFilterFunctionInfoSPINS_9allocatorIS1_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x221e874d4",
+          "target_size": 84,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS_10unique_ptrIN4llvm12MemoryBufferENS_14default_deleteIS3_EEEENS_9allocatorIS6_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x221e88cd0",
+          "target_size": 84,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg18g_vec_dtors_os",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-20261217/26B131-arm64e-AGXMetalG18G.macho",
+      "image_sha256": "7dbf98a18ee18562c3269314cdc6dee9aedd176bc1fa5474df67393876a48189",
+      "functions": [
+        {
+          "symbol": "_vt_std_rel_18",
+          "apple_name": "__ZNSt3__16vectorIN19ADSCommandAllocator5BlockENS_9allocatorIS2_EEED2B9nqe220106Ev",
+          "target_entry": "0x2532d652c",
+          "target_size": 96,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_rel_20",
+          "apple_name": "__ZNSt3__16vectorIZN7Builder13flushCommandsER17ADSCommandEncoderE10BatchEntryNS_9allocatorIS4_EEED1B9nqe220106Ev",
+          "target_entry": "0x2532d9ccc",
+          "target_size": 96,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg19p_vec_dtors_os",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave5-20261217/26B131-arm64e-AGXMetalG19P.macho",
+      "image_sha256": "d8a30eb34f8fdf6e2083020ebecd1b11da382df1d34607224d07b9ebb23d869b",
+      "functions": [
+        {
+          "symbol": "_vt_std_rel_18",
+          "apple_name": "__ZNSt3__16vectorIN19ADSCommandAllocator5BlockENS_9allocatorIS2_EEED2B9nqe220106Ev",
+          "target_entry": "0x2541d9598",
+          "target_size": 96,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_rel_20",
+          "apple_name": "__ZNSt3__16vectorIZN7Builder13flushCommandsER17ADSCommandEncoderE10BatchEntryNS_9allocatorIS4_EEED1B9nqe220106Ev",
+          "target_entry": "0x2541dcd38",
+          "target_size": 96,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "metaltools_vec_dtors_os",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-20261217/26B131-arm64e-MetalTools.macho",
+      "image_sha256": "8db4b625111cbdd33942ff56142fa13e02cf1116c7cc6ae086e09424df28f81a",
+      "functions": [
+        {
+          "symbol": "_vt_std_tree_wrap",
+          "apple_name": "__ZNSt3__16__treeIjNS_4lessIjEENS_9allocatorIjEEE7destroyEPNS_11__tree_nodeIjPvEE",
+          "target_entry": "0x21a3992cc",
+          "target_size": 44,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_tree_wrap",
+          "apple_name": "__ZNSt3__16__treeImNS_4lessImEENS_9allocatorImEEE7destroyEPNS_11__tree_nodeImPvEE",
+          "target_entry": "0x21a3a90c4",
+          "target_size": 44,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetal13_3_vec_dtors_os",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "26B131-arm64e/AGXMetal13_3.macho",
+      "image_sha256": "e8b3e9e86c123e21420cdecb8f8e0432b1469be37436efde7c974673da5fbfda",
+      "functions": [
+        {
+          "symbol": "_vt_std_rel_18",
+          "apple_name": "__ZNSt3__16vectorIN19ADSCommandAllocator5BlockENS_9allocatorIS2_EEED2B9nqe220106Ev",
+          "target_entry": "0x248b7aa00",
+          "target_size": 96,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_rel_20",
+          "apple_name": "__ZNSt3__16vectorIZN7Builder13flushCommandsER17ADSCommandEncoderE10BatchEntryNS_9allocatorIS4_EEED1B9nqe220106Ev",
+          "target_entry": "0x248b7e1a0",
+          "target_size": 96,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg17p_encoder_vec_dtors_os",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "26B131-arm64e/lowering/AGXMetalG17P-encoder.macho",
+      "image_sha256": "13cd7a7eccd42a5c84868bec352e50b9410f345ca348c12ced60a56db199610e",
+      "functions": [
+        {
+          "symbol": "_vt_std_rel_18",
+          "apple_name": "__ZNSt3__16vectorIN19ADSCommandAllocator5BlockENS_9allocatorIS2_EEED2B9nqe220106Ev",
+          "target_entry": "0x251939034",
+          "target_size": 96,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_rel_20",
+          "apple_name": "__ZNSt3__16vectorIZN7Builder13flushCommandsER17ADSCommandEncoderE10BatchEntryNS_9allocatorIS4_EEED1B9nqe220106Ev",
+          "target_entry": "0x25193c7d4",
+          "target_size": 96,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg14g_vec_dtors_os",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG14G.macho",
+      "image_sha256": "997e9156eadb69aad2f45120b1449c75eddfe9e9178c5d4e63d7f4d618deefb2",
+      "functions": [
+        {
+          "symbol": "_vt_std_rel_18",
+          "apple_name": "__ZNSt3__16vectorIN19ADSCommandAllocator5BlockENS_9allocatorIS2_EEED2B9nqe220106Ev",
+          "target_entry": "0x249c1fa60",
+          "target_size": 96,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_rel_20",
+          "apple_name": "__ZNSt3__16vectorIZN7Builder13flushCommandsER17ADSCommandEncoderE10BatchEntryNS_9allocatorIS4_EEED1B9nqe220106Ev",
+          "target_entry": "0x249c23200",
+          "target_size": 96,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg15g_b0_vec_dtors_os",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG15G_B0.macho",
+      "image_sha256": "7dec30d76e13b32c0a2b01e40d3fe8e6d872911ba7d26fba0406a95f1963db68",
+      "functions": [
+        {
+          "symbol": "_vt_std_rel_18",
+          "apple_name": "__ZNSt3__16vectorIN19ADSCommandAllocator5BlockENS_9allocatorIS2_EEED2B9nqe220106Ev",
+          "target_entry": "0x24aded1e0",
+          "target_size": 96,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_rel_20",
+          "apple_name": "__ZNSt3__16vectorIZN7Builder13flushCommandsER17ADSCommandEncoderE10BatchEntryNS_9allocatorIS4_EEED1B9nqe220106Ev",
+          "target_entry": "0x24adf0980",
+          "target_size": 96,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg16g_b0_vec_dtors_os",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG16G_B0.macho",
+      "image_sha256": "e15517185104603d03fddb82179c9faa255d51b6a2800bcd0799080caa957328",
+      "functions": [
+        {
+          "symbol": "_vt_std_rel_18",
+          "apple_name": "__ZNSt3__16vectorIN19ADSCommandAllocator5BlockENS_9allocatorIS2_EEED2B9nqe220106Ev",
+          "target_entry": "0x24e686024",
+          "target_size": 96,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_rel_20",
+          "apple_name": "__ZNSt3__16vectorIZN7Builder13flushCommandsER17ADSCommandEncoderE10BatchEntryNS_9allocatorIS4_EEED1B9nqe220106Ev",
+          "target_entry": "0x24e6897c4",
+          "target_size": 96,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg17g_vec_dtors_os",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG17G.macho",
+      "image_sha256": "240002da709a86676804b0528f3d4759394cafd43403b03ae2909225e047c6a1",
+      "functions": [
+        {
+          "symbol": "_vt_std_rel_18",
+          "apple_name": "__ZNSt3__16vectorIN19ADSCommandAllocator5BlockENS_9allocatorIS2_EEED2B9nqe220106Ev",
+          "target_entry": "0x250ddf24c",
+          "target_size": 96,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_std_rel_20",
+          "apple_name": "__ZNSt3__16vectorIZN7Builder13flushCommandsER17ADSCommandEncoderE10BatchEntryNS_9allocatorIS4_EEED1B9nqe220106Ev",
+          "target_entry": "0x250de29ec",
+          "target_size": 96,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "libmtlcompilerhelper_32023_vec_dtors_os",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave3-20261217/26B131-arm64e-libMTLCompilerHelper-32023.macho",
+      "image_sha256": "d3944f2c99a135b56841ba9fb6be3ba1b9cb73fd7be6cc35431ef6e7cf4ab9ff",
+      "functions": [
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEENS4_IS6_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x297167974",
+          "target_size": 84,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "libmtlcompilerhelper_32024_vec_dtors_os",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave3-20261217/26B131-arm64e-libMTLCompilerHelper-32024.macho",
+      "image_sha256": "534f83acec99e24d4d134b423c58bb35fff1d9c2545976ad9f59945d6179a9b8",
+      "functions": [
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEENS4_IS6_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x29723c974",
+          "target_size": 84,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "metalfx_vec_dtors_os",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-20261217/26B131-arm64e-MetalFX.macho",
+      "image_sha256": "05d7c37e693ace4e1a7e7418b5cb600f5433a5afaef01ca8499c83cb1f22466c",
+      "functions": [
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorI13AppBundleInfoNS_9allocatorIS1_EEE16__destroy_vectorclB9nqe220106Ev",
+          "target_entry": "0x2578aa870",
+          "target_size": 84,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "iogpu_vec_dtors_os",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "26B131-arm64e/IOGPU.macho",
+      "image_sha256": "adeb6eb094542c4950d1f0c4d4ffa44f22758113b58aae4dede395156f8a6c86",
+      "functions": [
+        {
+          "symbol": "_vt_std_tree_wrap",
+          "apple_name": "__ZNSt3__16__treeINS_12__value_typeIjsEENS_19__map_value_compareIjNS_4pairIKjsEENS_4lessIjEEEEN26IOGPUMetalSuballocatorHeap9AllocatorIS6_EEE7destroyEPNS_11__tree_nodeIS2_PvEE",
+          "target_entry": "0x193f3f3ec",
+          "target_size": 44,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "libgldplugin32023_vec_dtors_os",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-Os",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave3-20261217/26B131-arm64e-libGLDPlugin32023.macho",
+      "image_sha256": "4229a7c8515b2a61c87591908ad110e285c1aedea4196a391d950e3a661abbce",
+      "functions": [
+        {
+          "symbol": "_vt_std_vec_destroy_op",
+          "apple_name": "__ZNSt3__16vectorINS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEENS4_IS6_EEE16__destroy_vectorclB9nqn220106Ev",
+          "target_entry": "0x247c6f824",
+          "target_size": 84,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "metalperformanceshadersgraph_vec_dtors_o2",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-O2",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave8-20261219/26B131-arm64e-MetalPerformanceShadersGraph.macho",
+      "image_sha256": "5b40d661ccf66702783bf75a85071eaf2de3492e780e4070b575d68c5801e7cf",
+      "functions": [
+        {
+          "symbol": "_vt_std_uptr_hashnode_vec",
+          "apple_name": "__ZNSt3__110unique_ptrINS_11__hash_nodeINS_17__hash_value_typeIjNS_6vectorIjNS_9allocatorIjEEEEEEPvEENS_22__hash_node_destructorINS4_IS9_EEEEED2B9nqe220106Ev",
+          "target_entry": "0x25845fcf8",
+          "target_size": 104,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI7svectorIN7min_cut4edgeEjELb1EjED1Ev",
+          "target_entry": "0x2596733f4",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI7svectorIjjELb1EjED1Ev",
+          "target_entry": "0x2596d993c",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI7svectorI3mpzjELb1EjED1Ev",
+          "target_entry": "0x2596fdd5c",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorIS_I13checked_int64ILb1EELb1EjELb1EjED1Ev",
+          "target_entry": "0x259727680",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI7svectorIN9subpaving9context_tINS1_10config_hwfEE7watchedEjELb1EjED1Ev",
+          "target_entry": "0x25975babc",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI7svectorIN9subpaving9context_tINS1_10config_mpfEE7watchedEjELb1EjED1Ev",
+          "target_entry": "0x259769218",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI7svectorIN9subpaving9context_tINS1_11config_mpffEE7watchedEjELb1EjED1Ev",
+          "target_entry": "0x259776ecc",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI7svectorIN9subpaving9context_tINS1_11config_mpfxEE7watchedEjELb1EjED1Ev",
+          "target_entry": "0x2597836b4",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI7svectorIN9subpaving9context_tINS1_10config_mpqEE7watchedEjELb1EjED1Ev",
+          "target_entry": "0x259791054",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI10ptr_vectorI3appELb1EjED1Ev",
+          "target_entry": "0x2597d326c",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI10ptr_vectorIN3euf5enodeEELb1EjED1Ev",
+          "target_entry": "0x2599fe4e0",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI10ptr_vectorI9func_declELb1EjED1Ev",
+          "target_entry": "0x259a0cfd4",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI10ptr_vectorI4exprELb1EjED1Ev",
+          "target_entry": "0x259a1d468",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI10ptr_vectorIN3euf7bindingEELb1EjED1Ev",
+          "target_entry": "0x259a78114",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI10ptr_vectorIN3euf10completion16conditional_ruleEELb1EjED1Ev",
+          "target_entry": "0x259a78200",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI10ptr_vectorIN3mbp4termEELb1EjED1Ev",
+          "target_entry": "0x259af2ef8",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI10ptr_vectorIN2dd6solver8equationEELb1EjED1Ev",
+          "target_entry": "0x259b26c38",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI8uint_setLb1EjED1Ev",
+          "target_entry": "0x259b28ff8",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI7svectorIN3sat8aig_cuts4nodeEjELb1EjED1Ev",
+          "target_entry": "0x259b2f68c",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI7svectorIN3sat7literalEjELb1EjED1Ev",
+          "target_entry": "0x259b39610",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI7svectorIbjELb1EjED1Ev",
+          "target_entry": "0x259b3e9d4",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI7svectorIN3sat10xor_finder13clause_filterEjELb1EjED1Ev",
+          "target_entry": "0x259b3ea48",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorIS_IN3sat7watchedELb1EjELb1EjED1Ev",
+          "target_entry": "0x259b9170c",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI7svectorIdjELb1EjED1Ev",
+          "target_entry": "0x259ba9a9c",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI10ptr_vectorIN3sat9lookahead4naryEELb1EjED1Ev",
+          "target_entry": "0x259ba9b10",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI7svectorIN3sat9lookahead6binaryEjELb1EjED1Ev",
+          "target_entry": "0x259ba9b84",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI10ptr_vectorIN5nlsat6clauseEELb1EjED1Ev",
+          "target_entry": "0x259bcc8b4",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI7svectorIN15diff_neq_tactic3imp5diseqEjELb1EjED1Ev",
+          "target_entry": "0x259c71d18",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI10ptr_vectorIN9fm_tactic10constraintEELb1EjED1Ev",
+          "target_entry": "0x259c85698",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI7svectorI6symboljELb1EjED1Ev",
+          "target_entry": "0x259d42ad4",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI7svectorIN3nla7var_eqsINS1_7emonicsEE7eq_edgeEjELb1EjED1Ev",
+          "target_entry": "0x259de0100",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI10ptr_vectorIN6lp_api5boundIN3sat7literalEEEELb1EjED1Ev",
+          "target_entry": "0x259ee7b58",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI7svectorIN2bv6solver12zero_one_bitEjELb1EjED1Ev",
+          "target_entry": "0x259f1a0e4",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI10ptr_vectorIN12_GLOBAL__N_14pathEELb1EjED1Ev",
+          "target_entry": "0x259ff71f4",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI10ptr_vectorIN3smt6clauseEELb1EjED1Ev",
+          "target_entry": "0x25a03e788",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI10ptr_vectorIN3smt5enodeEELb1EjED1Ev",
+          "target_entry": "0x25a03e98c",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI10ptr_vectorIN3smt12theory_arithINS1_6mi_extEE4atomEELb1EjED1Ev",
+          "target_entry": "0x25a0d6328",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI10ptr_vectorIN3smt12theory_arithINS1_5i_extEE4atomEELb1EjED1Ev",
+          "target_entry": "0x25a1100b0",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI10ptr_vectorIN3smt12theory_arithINS1_7inf_extEE4atomEELb1EjED1Ev",
+          "target_entry": "0x25a148fe0",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI7svectorIN3smt9theory_bv12zero_one_bitEjELb1EjED1Ev",
+          "target_entry": "0x25a17f0c0",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI7svectorIijELb1EjED1Ev",
+          "target_entry": "0x25a1dc968",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI7svectorIyjELb1EjED1Ev",
+          "target_entry": "0x25a371254",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorIN7datalog8rel_specELb1EjED1Ev",
+          "target_entry": "0x25a3c67e8",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorI10ptr_vectorIN7datalog17tr_infrastructureINS1_15relation_traitsEE8union_fnEELb1EjED1Ev",
+          "target_entry": "0x25a3cc00c",
+          "target_size": 108,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_svector_dtor",
+          "apple_name": "__ZN6vectorIN7datalog18relation_signatureELb1EjED1Ev",
+          "target_entry": "0x25a407060",
+          "target_size": 108,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg18g_vec_dtors_o2",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-O2",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-20261217/26B131-arm64e-AGXMetalG18G.macho",
+      "image_sha256": "7dbf98a18ee18562c3269314cdc6dee9aedd176bc1fa5474df67393876a48189",
+      "functions": [
+        {
+          "symbol": "_vt_std_uptr_hashnode_vec",
+          "apple_name": "__ZNSt3__110unique_ptrINS_11__hash_nodeINS_17__hash_value_typeIyNS_6vectorIN3AGX24RayTracingGPUBuilderGen1INS4_6HAL4008EncodersENS6_7ClassesENS6_10ObjClassesENS6_19CommandEncodingNextEE13DeferredBatch12BufferAccessENS_9allocatorISD_EEEEEEPvEENS_22__hash_node_destructorINSE_ISJ_EEEEED1B9nqn220106Ev",
+          "target_entry": "0x252e1cb20",
+          "target_size": 104,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg19p_vec_dtors_o2",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-O2",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave5-20261217/26B131-arm64e-AGXMetalG19P.macho",
+      "image_sha256": "d8a30eb34f8fdf6e2083020ebecd1b11da382df1d34607224d07b9ebb23d869b",
+      "functions": [
+        {
+          "symbol": "_vt_std_uptr_hashnode_vec",
+          "apple_name": "__ZNSt3__110unique_ptrINS_11__hash_nodeINS_17__hash_value_typeIyNS_6vectorIN3AGX24RayTracingGPUBuilderGen1INS4_6HAL4008EncodersENS6_7ClassesENS6_10ObjClassesENS6_19CommandEncodingNextEE13DeferredBatch12BufferAccessENS_9allocatorISD_EEEEEEPvEENS_22__hash_node_destructorINSE_ISJ_EEEEED1B9nqn220106Ev",
+          "target_entry": "0x253d1fbac",
+          "target_size": 104,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetal13_3_vec_dtors_o2",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-O2",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "26B131-arm64e/AGXMetal13_3.macho",
+      "image_sha256": "e8b3e9e86c123e21420cdecb8f8e0432b1469be37436efde7c974673da5fbfda",
+      "functions": [
+        {
+          "symbol": "_vt_std_uptr_hashnode_vec",
+          "apple_name": "__ZNSt3__110unique_ptrINS_11__hash_nodeINS_17__hash_value_typeIyNS_6vectorIN3AGX24RayTracingGPUBuilderGen1INS4_3G138EncodersENS6_7ClassesENS6_10ObjClassesENS6_15CommandEncodingEE13DeferredBatch12BufferAccessENS_9allocatorISD_EEEEEEPvEENS_22__hash_node_destructorINSE_ISJ_EEEEED1B9nqn220106Ev",
+          "target_entry": "0x24873b444",
+          "target_size": 104,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg17p_encoder_vec_dtors_o2",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-O2",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "26B131-arm64e/lowering/AGXMetalG17P-encoder.macho",
+      "image_sha256": "13cd7a7eccd42a5c84868bec352e50b9410f345ca348c12ced60a56db199610e",
+      "functions": [
+        {
+          "symbol": "_vt_std_uptr_hashnode_vec",
+          "apple_name": "__ZNSt3__110unique_ptrINS_11__hash_nodeINS_17__hash_value_typeIyNS_6vectorIN3AGX24RayTracingGPUBuilderGen1INS4_6HAL2008EncodersENS6_7ClassesENS6_10ObjClassesENS6_19CommandEncodingNextEE13DeferredBatch12BufferAccessENS_9allocatorISD_EEEEEEPvEENS_22__hash_node_destructorINSE_ISJ_EEEEED1B9nqn220106Ev",
+          "target_entry": "0x25152d8f0",
+          "target_size": 104,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg14g_vec_dtors_o2",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-O2",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG14G.macho",
+      "image_sha256": "997e9156eadb69aad2f45120b1449c75eddfe9e9178c5d4e63d7f4d618deefb2",
+      "functions": [
+        {
+          "symbol": "_vt_std_uptr_hashnode_vec",
+          "apple_name": "__ZNSt3__110unique_ptrINS_11__hash_nodeINS_17__hash_value_typeIyNS_6vectorIN3AGX24RayTracingGPUBuilderGen1INS4_3G148EncodersENS6_7ClassesENS6_10ObjClassesENS6_15CommandEncodingEE13DeferredBatch12BufferAccessENS_9allocatorISD_EEEEEEPvEENS_22__hash_node_destructorINSE_ISJ_EEEEED1B9nqn220106Ev",
+          "target_entry": "0x2497f2988",
+          "target_size": 104,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg15g_b0_vec_dtors_o2",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-O2",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG15G_B0.macho",
+      "image_sha256": "7dec30d76e13b32c0a2b01e40d3fe8e6d872911ba7d26fba0406a95f1963db68",
+      "functions": [
+        {
+          "symbol": "_vt_std_uptr_hashnode_vec",
+          "apple_name": "__ZNSt3__110unique_ptrINS_11__hash_nodeINS_17__hash_value_typeIyNS_6vectorIN3AGX24RayTracingGPUBuilderGen1INS4_3G158EncodersENS6_7ClassesENS6_10ObjClassesENS6_19CommandEncodingNextEE13DeferredBatch12BufferAccessENS_9allocatorISD_EEEEEEPvEENS_22__hash_node_destructorINSE_ISJ_EEEEED1B9nqn220106Ev",
+          "target_entry": "0x24a9b0728",
+          "target_size": 104,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg16g_b0_vec_dtors_o2",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-O2",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG16G_B0.macho",
+      "image_sha256": "e15517185104603d03fddb82179c9faa255d51b6a2800bcd0799080caa957328",
+      "functions": [
+        {
+          "symbol": "_vt_std_uptr_hashnode_vec",
+          "apple_name": "__ZNSt3__110unique_ptrINS_11__hash_nodeINS_17__hash_value_typeIyNS_6vectorIN3AGX24RayTracingGPUBuilderGen1INS4_6HAL2008EncodersENS6_7ClassesENS6_10ObjClassesENS6_19CommandEncodingNextEE13DeferredBatch12BufferAccessENS_9allocatorISD_EEEEEEPvEENS_22__hash_node_destructorINSE_ISJ_EEEEED1B9nqn220106Ev",
+          "target_entry": "0x24e27a8e0",
+          "target_size": 104,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg17g_vec_dtors_o2",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-O2",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG17G.macho",
+      "image_sha256": "240002da709a86676804b0528f3d4759394cafd43403b03ae2909225e047c6a1",
+      "functions": [
+        {
+          "symbol": "_vt_std_uptr_hashnode_vec",
+          "apple_name": "__ZNSt3__110unique_ptrINS_11__hash_nodeINS_17__hash_value_typeIyNS_6vectorIN3AGX24RayTracingGPUBuilderGen1INS4_6HAL3008EncodersENS6_7ClassesENS6_10ObjClassesENS6_19CommandEncodingNextEE13DeferredBatch12BufferAccessENS_9allocatorISD_EEEEEEPvEENS_22__hash_node_destructorINSE_ISJ_EEEEED1B9nqn220106Ev",
+          "target_entry": "0x250926f98",
+          "target_size": 104,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "metalperformanceshadersgraph_vec_dtors_o2_nosw",
+      "source": "vector_and_tree_dtors.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-O2",
+        "-std=c++20",
+        "-mcpu=apple-a12",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-mllvm",
+        "-enable-shrink-wrap=false"
+      ],
+      "target_image": "expansion-wave8-20261219/26B131-arm64e-MetalPerformanceShadersGraph.macho",
+      "image_sha256": "5b40d661ccf66702783bf75a85071eaf2de3492e780e4070b575d68c5801e7cf",
+      "functions": [
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorINSt3__14pairIPK15sexpr_compositejEELb1EjED1Ev",
+          "target_entry": "0x2596ac2e4",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIjLb1EjED1Ev",
+          "target_entry": "0x2596b0ef0",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorI13checked_int64ILb1EELb1EjED1Ev",
+          "target_entry": "0x259727644",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIjLb0EjED1Ev",
+          "target_entry": "0x25974dd48",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorINSt3__14pairIP9func_declP4exprEELb1EjED1Ev",
+          "target_entry": "0x2597c5200",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIbLb1EjED1Ev",
+          "target_entry": "0x25988724c",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorI6symbolLb1EjED1Ev",
+          "target_entry": "0x2599bd354",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIN3euf9ac_plugin2eqELb1EjED1Ev",
+          "target_entry": "0x2599ec8dc",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIN3euf13justificationELb0EjED1Ev",
+          "target_entry": "0x259a03534",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorINSt3__14pairIPN3mbp4termES4_EELb1EjED1Ev",
+          "target_entry": "0x259af2f6c",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIPN3mbp4termELb0EjED1Ev",
+          "target_entry": "0x259af41a4",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIcLb1EjED1Ev",
+          "target_entry": "0x259b1aef4",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN7svectorIZN2dd10simplifier14simplify_exlinERK6vectorI8uint_setLb1EjERKS2_INS0_3pddELb1EjERS8_E3monjED1Ev",
+          "target_entry": "0x259b29850",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIN3sat7cut_setELb1EjED1Ev",
+          "target_entry": "0x259b2f650",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorINSt3__14pairIjPKN3sat3cutEEELb1EjED1Ev",
+          "target_entry": "0x259b4f038",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIN3sat7watchedELb1EjED1Ev",
+          "target_entry": "0x259b6bfe4",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIPvLb0EjED1Ev",
+          "target_entry": "0x259bdc748",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorINSt3__14pairI6symbolP3cmdEELb1EjED1Ev",
+          "target_entry": "0x259cf73b8",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIPKN2lp8lar_termELb1EjED1Ev",
+          "target_entry": "0x259d80c5c",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIPPN3nla3nexELb1EjED1Ev",
+          "target_entry": "0x259d8a0e8",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIPN3nla3nexELb1EjED1Ev",
+          "target_entry": "0x259d8da34",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIiLb1EjED1Ev",
+          "target_entry": "0x259d9d538",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIPN2lp8lar_termELb1EjED1Ev",
+          "target_entry": "0x259db1b94",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIN3nla7nex_powELb1EjED1Ev",
+          "target_entry": "0x259dcb328",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIN3sls10arith_baseI13checked_int64ILb1EEE15nonlinear_coeffELb1EjED1Ev",
+          "target_entry": "0x259e1f40c",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIN3sls10arith_baseI13checked_int64ILb1EEE10var_changeELb1EjED1Ev",
+          "target_entry": "0x259e21068",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIN3sls10arith_baseI13checked_int64ILb1EEE6op_defELb1EjED1Ev",
+          "target_entry": "0x259e210a4",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIN3sls10arith_baseI8rationalE6op_defELb1EjED1Ev",
+          "target_entry": "0x259e467dc",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorINSt3__15tupleIJPN3smt5enodeES4_EEELb1EjED1Ev",
+          "target_entry": "0x259ff98ac",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIN3smt9seq_regex7s_in_reELb1EjED1Ev",
+          "target_entry": "0x25a01a8f4",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIP4exprLb1EjED1Ev",
+          "target_entry": "0x25a01ee1c",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIN8seq_util3rex4infoELb1EjED1Ev",
+          "target_entry": "0x25a01f8f8",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorI13inf_s_integerLb1EjED1Ev",
+          "target_entry": "0x25a1a5e2c",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIN3smt23theory_dense_diff_logicINS0_7smi_extEE8f_targetELb1EjED1Ev",
+          "target_entry": "0x25a1a5e68",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIN3smt23theory_dense_diff_logicINS0_7smi_extEE10cell_trailELb1EjED1Ev",
+          "target_entry": "0x25a1a5ee0",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIN3smt23theory_dense_diff_logicINS0_7smi_extEE4edgeELb1EjED1Ev",
+          "target_entry": "0x25a1a5f1c",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorI9s_integerLb1EjED1Ev",
+          "target_entry": "0x25a1acdd4",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIN3smt23theory_dense_diff_logicINS0_6si_extEE8f_targetELb1EjED1Ev",
+          "target_entry": "0x25a1ace10",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIN3smt23theory_dense_diff_logicINS0_6si_extEE10cell_trailELb1EjED1Ev",
+          "target_entry": "0x25a1ace88",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIN3smt23theory_dense_diff_logicINS0_6si_extEE4edgeELb1EjED1Ev",
+          "target_entry": "0x25a1acec4",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIN7simplex13sparse_matrixINS0_7mpq_extEE3rowELb1EjED1Ev",
+          "target_entry": "0x25a1b57f8",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorI7dl_edgeIN3smt17theory_diff_logicINS1_8sidl_extEE4GExtEELb1EjED1Ev",
+          "target_entry": "0x25a1dcfe8",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIN8dl_graphIN3smt17theory_diff_logicINS1_8sidl_extEE4GExtEE16assignment_trailELb1EjED1Ev",
+          "target_entry": "0x25a1dd024",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIN8dl_graphIN3smt24theory_special_relations7int_extEE16assignment_trailELb1EjED1Ev",
+          "target_entry": "0x25a248c18",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorINSt3__15tupleIJP4exprjbEEELb1EjED1Ev",
+          "target_entry": "0x25a31ac70",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_vt_z3_trivial_dtor",
+          "apple_name": "__ZN6vectorIPN7datalog13relation_baseELb1EjED1Ev",
+          "target_entry": "0x25a39e728",
+          "target_size": 56,
+          "mode": "reloc"
+        }
+      ]
     }
   ]
 }
