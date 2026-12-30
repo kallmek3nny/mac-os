@@ -3205,7 +3205,9 @@ inline bool translateGen11RenderShaderAsm(const std::string &gen11Asm, bool isVe
         const U32 stage4VsConstGrfs = (opts.constGrfs == 0u) ? 2u : ((opts.constGrfs <= 32u) ? opts.constGrfs : 32u);
         if (opts.isHwVertexFetch) {
             const U32 e0Grfs = opts.hwElemMask ? (opts.hwElemMask & 0xFu) : 4u;
-            if ((opts.hwElemCount == 1u || (opts.hwElemCount == 2u && e0Grfs == 4u)) &&
+            const U32 e1Grfs = opts.hwElemMask ? ((opts.hwElemMask >> 4) & 0xFu) : 4u;
+            if (((opts.hwElemCount == 1u && e0Grfs != 5u) ||
+                 (opts.hwElemCount == 2u && e0Grfs == 4u && e1Grfs != 5u)) &&
                 opts.constGrfs >= 1u && opts.constGrfs <= 2u) {
                 // Stage 4's 3DSTATE_CONSTANT_VS delivers exact constGrfs (1..2) and built-in
                 // 3DSTATE_VERTEX_ELEMENTS delivers pos + col immediately after — zero VS prologue needed!
@@ -3232,16 +3234,20 @@ inline bool translateGen11RenderShaderAsm(const std::string &gen11Asm, bool isVe
                 const U32 defMask = (opts.hwElemCount == 3u) ? 0x424u :
                                     ((opts.hwElemCount == 4u) ? 0x4224u : 0x44444444u);
                 const U32 mask = opts.hwElemMask ? opts.hwElemMask : defMask;
+                U32 curSlot = 0u;
                 for (U32 e = 0u; e < opts.hwElemCount; ++e) {
                     const U32 g = (mask >> (e * 4u)) & 0xFu;
+                    if (g == 5u) continue; // 0 packed components (3DSTATE_VF_COMPONENT_PACKING nibble == 0)
                     const U32 grfs = (g >= 1u && g <= 4u) ? g : 4u;
                     const U32 desc = (grfs == 4u) ? 0x044460FFu :
                                      ((grfs == 3u) ? 0x043468FFu :
                                      ((grfs == 2u) ? 0x04246CFFu : 0x04146EFFu));
-                    if (e > 0u) {
+                    if (e > curSlot) {
                         std::snprintf(lineBuf, sizeof(lineBuf),
-                                      "(W) add (8|M0) r%u.0<2>:ud r%u.0<16;8,2>:ud 16:ud\n", pA64, pA64);
+                                      "(W) add (8|M0) r%u.0<2>:ud r%u.0<16;8,2>:ud %u:ud\n",
+                                      pA64, pA64, (e - curSlot) * 16u);
                         out += lineBuf;
+                        curSlot = e;
                     }
                     std::snprintf(lineBuf, sizeof(lineBuf),
                                   "send.dc1 (8|M0) r%u r%u null 0x0 0x%08X\n",

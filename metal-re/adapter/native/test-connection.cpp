@@ -1696,6 +1696,20 @@ static void testGen11Translate() {
                    vs6Out.find("send.dc1 (8|M0) r4 r100 null 0x0 0x043468FF")!=std::string::npos &&
                    vs6Out.find("send.dc1 (8|M0) r16 r100 null 0x0 0x044460FF")!=std::string::npos &&
                    vs6Out.find("send.dc1 (8|M0) r20 r100 null 0x0 0x044460FF")!=std::string::npos);
+
+            // Wave 135: 3DSTATE_VF_COMPONENT_PACKING skipping 0-packed elements (nibble 5u) & shrinking Float3 -> xy (2 GRFs)!
+            RenderTranslateOptions vsPackOpts = {};
+            vsPackOpts.constGrfs = 0u; vsPackOpts.sbeAttrs = 2u;
+            vsPackOpts.vsBufBaseVa = 0x03500000u;
+            vsPackOpts.isHwVertexFetch = true;
+            vsPackOpts.hwElemCount = 5u;
+            vsPackOpts.hwElemMask = 0x44552u; // e0=2 (xy), e1=skip(5), e2=skip(5), e3=4 (c0), e4=4 (c1) -> r2..r3, r4..r7, r8..r11!
+            std::string vsPackOut;
+            assert(translateGen11RenderShaderAsm("L0:\nsend (8|M0) null:ud r124 0x26 0x02000010 {EOT}\n", true, vsPackOpts, vsPackOut));
+            assert(vsPackOut.find("send.dc1 (8|M0) r2 r100 null 0x0 0x04246CFF")!=std::string::npos &&
+                   vsPackOut.find("add (8|M0) r100.0<2>:ud r100.0<16;8,2>:ud 48:ud")!=std::string::npos &&
+                   vsPackOut.find("send.dc1 (8|M0) r4 r100 null 0x0 0x044460FF")!=std::string::npos &&
+                   vsPackOut.find("send.dc1 (8|M0) r8 r100 null 0x0 0x044460FF")!=std::string::npos);
         }
     }
 

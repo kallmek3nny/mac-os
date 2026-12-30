@@ -2698,98 +2698,160 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         }
         if (!plan.clearOnly || !plan.targetID || !plan.width || !plan.height || !plan.pitch)
             return rfail(1u,0u);
-        const U32 bpp=plan.bpp ? plan.bpp : 4u;
-        const U32 rowBytes=plan.width*bpp;
-        if (rowBytes>ExternalScratchBytes || rowBytes>plan.pitch) return rfail(1u,rowBytes);
-        float rgba[4]={0.0f,0.0f,0.0f,0.0f};
-        bcopy(plan.clearRgbaBits,rgba,16u);
-        if (plan.genFormat==GenFmtRGBA16Float) {
-            unsigned short px[4]={
-                static_cast<unsigned short>(f32BitsToF16(plan.clearRgbaBits[0])),
-                static_cast<unsigned short>(f32BitsToF16(plan.clearRgbaBits[1])),
-                static_cast<unsigned short>(f32BitsToF16(plan.clearRgbaBits[2])),
-                static_cast<unsigned short>(f32BitsToF16(plan.clearRgbaBits[3])),
-            };
-            for (U32 x=0;x<plan.width;++x) bcopy(px,externalScratch+U64(x)*8u,8u);
-        } else if (plan.genFormat==GenFmtRGBA16Unorm) {
-            unsigned short px[4]={
-                static_cast<unsigned short>(floatToUnormN(rgba[0],65535u)),
-                static_cast<unsigned short>(floatToUnormN(rgba[1],65535u)),
-                static_cast<unsigned short>(floatToUnormN(rgba[2],65535u)),
-                static_cast<unsigned short>(floatToUnormN(rgba[3],65535u)),
-            };
-            for (U32 x=0;x<plan.width;++x) bcopy(px,externalScratch+U64(x)*8u,8u);
-        } else if (plan.genFormat==GenFmtRG32Float || plan.genFormat==GenFmtRG32Uint || plan.genFormat==GenFmtRG32Sint) {
-            for (U32 x=0;x<plan.width;++x) bcopy(plan.clearRgbaBits,externalScratch+U64(x)*8u,8u);
-        } else if ((plan.genFormat==GenFmtRGBA32Float && bpp==16u) ||
-                   plan.genFormat==GenFmtRGBA32Uint || plan.genFormat==GenFmtRGBA32Sint) {
-            for (U32 x=0;x<plan.width;++x) bcopy(plan.clearRgbaBits,externalScratch+U64(x)*16u,16u);
-        } else {
-            U32 fillDw=plan.clearBgra;
-            packUniformClearDword(rgba[0],rgba[1],rgba[2],rgba[3],
-                                  plan.clearRgbaBits[0],plan.clearRgbaBits[1],
-                                  plan.clearRgbaBits[2],plan.clearRgbaBits[3],
-                                  plan.genFormat,fillDw);
-            for (U32 off=0;off<rowBytes;off+=4u) {
-                const U32 n=(rowBytes-off>=4u) ? 4u : (rowBytes-off);
-                bcopy(&fillDw,externalScratch+off,n);
+        const U32 nClearOps = (plan.clearOnlyCount > 0u && plan.clearOnlyCount <= 4u) ? plan.clearOnlyCount : 1u;
+        for (U32 coi = 0u; coi < nClearOps; ++coi) {
+            RenderPlan::ClearOnlyOp co = {};
+            if (plan.clearOnlyCount > 0u) {
+                co = plan.clearOnlyOps[coi];
+            } else {
+                co.targetID = plan.targetID; co.targetOffset = plan.targetOffset;
+                co.targetSurfMeta = plan.targetSurfMeta;
+                co.width = plan.width; co.height = plan.height;
+                co.pitch = plan.pitch; co.bpp = plan.bpp; co.genFormat = plan.genFormat;
+                co.targetIsTileY = plan.targetIsTileY; co.targetIsHeapBacking = plan.targetIsHeapBacking;
+                co.clearBgra = plan.clearBgra;
+                bcopy(plan.clearRgbaBits, co.clearRgbaBits, 16u);
             }
-        }
-        bool cok=true;
-        if (plan.targetIsTileY) {
-            // Any 16-byte-periodic pattern (1/2/4/8/16 bpp) is invariant under Intel TileY
-            // oword swizzling — fill one full pitch row with the repeated 16-byte oword and
-            // stream sequentially across alignedH rows!
-            const U32 alignedH=(plan.height+31u)&~31u;
-            if ((bpp==1u || bpp==2u || bpp==4u || bpp==8u || bpp==16u) &&
-                plan.pitch<=ExternalScratchBytes && (plan.pitch%16u)==0u) {
-                unsigned char ow[16]={};
-                if (bpp==16u) {
-                    bcopy(externalScratch,ow,16u);
-                } else if (bpp==8u) {
-                    bcopy(externalScratch,ow,8u);
-                    bcopy(externalScratch,ow+8u,8u);
-                } else {
-                    const U32 unit=(rowBytes>=4u) ? 4u : bpp;
-                    for (U32 k=0u;k<16u;k+=unit) bcopy(externalScratch,ow+k,unit);
+            const bool metaOk = co.targetIsTileY && ((co.targetSurfMeta & 0x80000000u) != 0u);
+            const U32 coLod = metaOk ? (co.targetSurfMeta & 0xFu) : 0u;
+            const U32 coMipsM1 = metaOk ? ((co.targetSurfMeta >> 16) & 0xFu) : 0u;
+            const U32 coValign = metaOk ? ((co.targetSurfMeta >> 14) & 3u) : 1u;
+            if (co.targetIsTileY && (coLod > 0u || coMipsM1 > 0u)) {
+                // Wave 135: Mipmapped TileY clear-only pass -> execute 0-draw GPU clear on exact target LOD
+                // so clearing mip 1 NEVER clobbers mip 0!
+                const U32 totMips = (coMipsM1 + 1u > coLod + 1u) ? (coMipsM1 + 1u) : (coLod + 1u);
+                const U32 totRows = planTileYMipTotalRows(co.height, totMips, coValign);
+                const U32 totBytes = U32(U64(totRows) * co.pitch);
+                if (!totBytes || totBytes > IGGT_FULL_TEX_OFFSET) return rfail(1u, totBytes);
+                SInt32 cSlot = -1;
+                IOMemoryDescriptor *cArena = acquirePrivateArena(cSlot);
+                if (!cArena) return rfail(8u, 0u);
+                auto *cBuf = OSDynamicCast(IOBufferMemoryDescriptor, cArena);
+                auto *cBase = cBuf ? static_cast<unsigned char *>(cBuf->getBytesNoCopy()) : nullptr;
+                bool gok = (cBase != nullptr && cBuf->getLength() == IGGT_FULL_ARENA_BYTES);
+                if (gok) {
+                    gok = pool.readData(co.targetID, co.targetOffset, cBase + IGGT_FULL_COLOR_OFFSET,
+                                        totBytes, co.targetIsHeapBacking);
                 }
-                for (U32 off=0u;off<plan.pitch;off+=16u) bcopy(ow,externalScratch+off,16u);
-                const U32 batchRows=(ExternalScratchBytes/plan.pitch>0u) ? (ExternalScratchBytes/plan.pitch) : 1u;
-                for (U32 br=1u;br<batchRows;++br) bcopy(externalScratch,externalScratch+U64(br)*plan.pitch,plan.pitch);
-                for (U32 y=0;y<alignedH && cok;y+=batchRows) {
-                    const U32 nr=(alignedH-y<batchRows) ? (alignedH-y) : batchRows;
-                    cok=pool.writeData(plan.targetID,U64(plan.targetOffset)+U64(y)*plan.pitch,
-                                       externalScratch,nr*plan.pitch,plan.targetIsHeapBacking);
+                if (gok) {
+                    bzero(renderReq, offsetof(IgGtFullRenderRequest, draws));
+                    bzero(&renderReq->rt1Format, sizeof(IgGtFullRenderRequest) - offsetof(IgGtFullRenderRequest, rt1Format));
+                    const U32 coBpp = co.bpp ? co.bpp : 4u;
+                    const bool isF32 = (co.genFormat == GenFmtRGBA32Float && coBpp == 16u);
+                    renderReq->width = co.width;
+                    renderReq->height = co.height;
+                    renderReq->colorFormat = isF32 ? IGGT_SURF_FMT_RGBA32_FLOAT : co.genFormat;
+                    renderReq->loadAction = IGGT_LOAD_ACTION_CLEAR;
+                    renderReq->clearColor = co.clearBgra;
+                    bcopy(co.clearRgbaBits, renderReq->clearColorRgbaBits, 16u);
+                    renderReq->rtPitchBytes = co.pitch;
+                    renderReq->rtSurfMeta = co.targetSurfMeta;
+                    renderReq->flags = IGGT_FULL_FLAG_GPU_CLEAR | IGGT_FULL_FLAG_CLEAR_F32 |
+                                       IGGT_FULL_FLAG_RT_TILEY | IGGT_FULL_FLAG_READBACK_COLOR;
+                    renderReq->drawCount = 0u;
+                    IgGtFullRenderResponse cResp = {};
+                    const IOReturn ckr = gt->runFullRenderPass(*renderReq, cResp, cSlot, false);
+                    gok = (ckr == kIOReturnSuccess && cResp.width == co.width && cResp.height == co.height);
+                    if (gok) {
+                        gok = pool.writeData(co.targetID, co.targetOffset, cBase + IGGT_FULL_COLOR_OFFSET,
+                                             totBytes, co.targetIsHeapBacking);
+                    }
+                }
+                gt->releaseClientArena(cSlot);
+                cArena->release();
+                if (!gok) return rfail(16u, co.targetID);
+                continue;
+            }
+            const U32 bpp=co.bpp ? co.bpp : 4u;
+            const U32 rowBytes=co.width*bpp;
+            if (rowBytes>ExternalScratchBytes || rowBytes>co.pitch) return rfail(1u,rowBytes);
+            float rgba[4]={0.0f,0.0f,0.0f,0.0f};
+            bcopy(co.clearRgbaBits,rgba,16u);
+            if (co.genFormat==GenFmtRGBA16Float) {
+                unsigned short px[4]={
+                    static_cast<unsigned short>(f32BitsToF16(co.clearRgbaBits[0])),
+                    static_cast<unsigned short>(f32BitsToF16(co.clearRgbaBits[1])),
+                    static_cast<unsigned short>(f32BitsToF16(co.clearRgbaBits[2])),
+                    static_cast<unsigned short>(f32BitsToF16(co.clearRgbaBits[3])),
+                };
+                for (U32 x=0;x<co.width;++x) bcopy(px,externalScratch+U64(x)*8u,8u);
+            } else if (co.genFormat==GenFmtRGBA16Unorm) {
+                unsigned short px[4]={
+                    static_cast<unsigned short>(floatToUnormN(rgba[0],65535u)),
+                    static_cast<unsigned short>(floatToUnormN(rgba[1],65535u)),
+                    static_cast<unsigned short>(floatToUnormN(rgba[2],65535u)),
+                    static_cast<unsigned short>(floatToUnormN(rgba[3],65535u)),
+                };
+                for (U32 x=0;x<co.width;++x) bcopy(px,externalScratch+U64(x)*8u,8u);
+            } else if (co.genFormat==GenFmtRG32Float || co.genFormat==GenFmtRG32Uint || co.genFormat==GenFmtRG32Sint) {
+                for (U32 x=0;x<co.width;++x) bcopy(co.clearRgbaBits,externalScratch+U64(x)*8u,8u);
+            } else if ((co.genFormat==GenFmtRGBA32Float && bpp==16u) ||
+                       co.genFormat==GenFmtRGBA32Uint || co.genFormat==GenFmtRGBA32Sint) {
+                for (U32 x=0;x<co.width;++x) bcopy(co.clearRgbaBits,externalScratch+U64(x)*16u,16u);
+            } else {
+                U32 fillDw=co.clearBgra;
+                packUniformClearDword(rgba[0],rgba[1],rgba[2],rgba[3],
+                                      co.clearRgbaBits[0],co.clearRgbaBits[1],
+                                      co.clearRgbaBits[2],co.clearRgbaBits[3],
+                                      co.genFormat,fillDw);
+                for (U32 off=0;off<rowBytes;off+=4u) {
+                    const U32 n=(rowBytes-off>=4u) ? 4u : (rowBytes-off);
+                    bcopy(&fillDw,externalScratch+off,n);
+                }
+            }
+            bool cok=true;
+            if (co.targetIsTileY) {
+                const U32 alignedH=(co.height+31u)&~31u;
+                if ((bpp==1u || bpp==2u || bpp==4u || bpp==8u || bpp==16u) &&
+                    co.pitch<=ExternalScratchBytes && (co.pitch%16u)==0u) {
+                    unsigned char ow[16]={};
+                    if (bpp==16u) {
+                        bcopy(externalScratch,ow,16u);
+                    } else if (bpp==8u) {
+                        bcopy(externalScratch,ow,8u);
+                        bcopy(externalScratch,ow+8u,8u);
+                    } else {
+                        const U32 unit=(rowBytes>=4u) ? 4u : bpp;
+                        for (U32 k=0u;k<16u;k+=unit) bcopy(externalScratch,ow+k,unit);
+                    }
+                    for (U32 off=0u;off<co.pitch;off+=16u) bcopy(ow,externalScratch+off,16u);
+                    const U32 batchRows=(ExternalScratchBytes/co.pitch>0u) ? (ExternalScratchBytes/co.pitch) : 1u;
+                    for (U32 br=1u;br<batchRows;++br) bcopy(externalScratch,externalScratch+U64(br)*co.pitch,co.pitch);
+                    for (U32 y=0;y<alignedH && cok;y+=batchRows) {
+                        const U32 nr=(alignedH-y<batchRows) ? (alignedH-y) : batchRows;
+                        cok=pool.writeData(co.targetID,U64(co.targetOffset)+U64(y)*co.pitch,
+                                           externalScratch,nr*co.pitch,co.targetIsHeapBacking);
+                    }
+                } else {
+                    for (U32 y=0;y<co.height && cok;++y)
+                        cok=pool.writeTileYRect(co.targetID,co.targetOffset,co.pitch,0u,y,
+                                                externalScratch,rowBytes,rowBytes,1u,
+                                                externalScratch+rowBytes,ExternalScratchBytes-rowBytes,
+                                                co.targetIsHeapBacking);
+                }
+            } else if (co.pitch==rowBytes && rowBytes<=ExternalScratchBytes) {
+                const U32 batchRows=(ExternalScratchBytes/rowBytes>0u) ? (ExternalScratchBytes/rowBytes) : 1u;
+                for (U32 br=1u;br<batchRows;++br) bcopy(externalScratch,externalScratch+U64(br)*rowBytes,rowBytes);
+                for (U32 y=0;y<co.height && cok;y+=batchRows) {
+                    const U32 nr=(co.height-y<batchRows) ? (co.height-y) : batchRows;
+                    cok=pool.writeData(co.targetID,U64(co.targetOffset)+U64(y)*co.pitch,
+                                       externalScratch,nr*rowBytes,co.targetIsHeapBacking);
+                }
+            } else if (rowBytes<=ExternalScratchBytes) {
+                const U32 batchRows=(ExternalScratchBytes/rowBytes>0u) ? (ExternalScratchBytes/rowBytes) : 1u;
+                for (U32 br=1u;br<batchRows;++br) bcopy(externalScratch,externalScratch+U64(br)*rowBytes,rowBytes);
+                for (U32 y=0;y<co.height && cok;y+=batchRows) {
+                    const U32 nr=(co.height-y<batchRows) ? (co.height-y) : batchRows;
+                    cok=pool.writeRows(co.targetID,U64(co.targetOffset)+U64(y)*co.pitch,co.pitch,
+                                       externalScratch,rowBytes,rowBytes,nr,co.targetIsHeapBacking);
                 }
             } else {
-                for (U32 y=0;y<plan.height && cok;++y)
-                    cok=pool.writeTileYRect(plan.targetID,plan.targetOffset,plan.pitch,0u,y,
-                                            externalScratch,rowBytes,rowBytes,1u,
-                                            externalScratch+rowBytes,ExternalScratchBytes-rowBytes,
-                                            plan.targetIsHeapBacking);
+                for (U32 y=0;y<co.height && cok;++y)
+                    cok=pool.writeData(co.targetID,U64(co.targetOffset)+U64(y)*co.pitch,
+                                       externalScratch,rowBytes,co.targetIsHeapBacking);
             }
-        } else if (plan.pitch==rowBytes && rowBytes<=ExternalScratchBytes) {
-            const U32 batchRows=(ExternalScratchBytes/rowBytes>0u) ? (ExternalScratchBytes/rowBytes) : 1u;
-            for (U32 br=1u;br<batchRows;++br) bcopy(externalScratch,externalScratch+U64(br)*rowBytes,rowBytes);
-            for (U32 y=0;y<plan.height && cok;y+=batchRows) {
-                const U32 nr=(plan.height-y<batchRows) ? (plan.height-y) : batchRows;
-                cok=pool.writeData(plan.targetID,U64(plan.targetOffset)+U64(y)*plan.pitch,
-                                   externalScratch,nr*rowBytes,plan.targetIsHeapBacking);
-            }
-        } else if (rowBytes<=ExternalScratchBytes) {
-            const U32 batchRows=(ExternalScratchBytes/rowBytes>0u) ? (ExternalScratchBytes/rowBytes) : 1u;
-            for (U32 br=1u;br<batchRows;++br) bcopy(externalScratch,externalScratch+U64(br)*rowBytes,rowBytes);
-            for (U32 y=0;y<plan.height && cok;y+=batchRows) {
-                const U32 nr=(plan.height-y<batchRows) ? (plan.height-y) : batchRows;
-                cok=pool.writeRows(plan.targetID,U64(plan.targetOffset)+U64(y)*plan.pitch,plan.pitch,
-                                   externalScratch,rowBytes,rowBytes,nr,plan.targetIsHeapBacking);
-            }
-        } else {
-            for (U32 y=0;y<plan.height && cok;++y)
-                cok=pool.writeData(plan.targetID,U64(plan.targetOffset)+U64(y)*plan.pitch,
-                                   externalScratch,rowBytes,plan.targetIsHeapBacking);
+            if (!cok) return rfail(16u,co.targetID);
         }
-        if (!cok) return rfail(16u,plan.targetID);
         for (U32 ri=0; ri<plan.resolveCount; ++ri)
             if (!execResolveOp(plan.resolves[ri])) return rfail(19u,ri);
         if (plan.hasPostBlit && plan.postBlit.count) {
@@ -2961,10 +3023,11 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         };
         U32 vsBufVa=0;
         const U32 e0Grfs=src.hwElemMask ? (src.hwElemMask & 0xFu) : 4u;
+        const U32 e1Grfs=src.hwElemMask ? ((src.hwElemMask >> 4) & 0xFu) : 4u;
         const bool needHwA64=(src.isHwVertexFetch &&
                               (src.hwElemCount>=3u ||
-                               (src.hwElemCount==2u && (src.vsConstGrfs==0u || src.vsConstGrfs>2u || e0Grfs!=4u)) ||
-                               (src.hwElemCount==1u && (src.vsConstGrfs==0u || src.vsConstGrfs>2u))));
+                               (src.hwElemCount==2u && (src.vsConstGrfs==0u || src.vsConstGrfs>2u || e0Grfs!=4u || e1Grfs==5u)) ||
+                               (src.hwElemCount==1u && (src.vsConstGrfs==0u || src.vsConstGrfs>2u || e0Grfs==5u))));
         U32 vsExtraBufVa[7]={};
         U32 vsExtraBufBtiArr[7]={};
         U32 vsExtraCnt=0u;
@@ -3271,13 +3334,32 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         const U32 rt1Bpp=passRt1 ? (first.rt1Bpp ? first.rt1Bpp : 4u) : 0u;
         const bool isRt1Rgba32f=(passRt1 && first.rt1GenFormat==GenFmtRGBA32Float && rt1Bpp==16u);
         const U32 rt1Fmt=passRt1 ? (isRt1Rgba32f ? IGGT_SURF_FMT_RGBA32_FLOAT : first.rt1GenFormat) : 0u;
-        const U32 rt1ArenaPitch=passRt1 ? U32((U64(first.targetWidth)*rt1Bpp+127u)&~127u) : 0u;
-        const U32 rt1ArenaBytes=passRt1 ? U32((U64(first.targetHeight)*rt1ArenaPitch+4095u)&~4095u) : 0u;
+        const bool rt1TileY=(passRt1 && first.rt1IsTileY);
+        const U32 rt1SurfMeta=rt1TileY ? (first.rt1SurfMeta ? first.rt1SurfMeta : 0x80005100u) : 0u;
+        const U32 rt1Lod=rt1TileY ? (rt1SurfMeta & 0xFu) : 0u;
+        const U32 rt1MipsM1=rt1TileY ? ((rt1SurfMeta >> 16) & 0xFu) : 0u;
+        const U32 rt1Valign=rt1TileY ? ((rt1SurfMeta >> 14) & 3u) : 1u;
+        const U32 rt1TotalMips=(rt1MipsM1+1u > rt1Lod+1u) ? (rt1MipsM1+1u) : (rt1Lod+1u);
+        const U32 rt1TotalRows=passRt1 ? (rt1TileY ? planTileYMipTotalRows(first.targetHeight,rt1TotalMips,rt1Valign) : first.targetHeight) : 0u;
+        const U32 rt1ArenaPitch=passRt1 ? (rt1TileY ? first.rt1Pitch : U32((U64(first.targetWidth)*rt1Bpp+127u)&~127u)) : 0u;
+        const U32 rt1TotalBytes=passRt1 ? U32(U64(rt1TotalRows)*rt1ArenaPitch) : 0u;
+        const U32 rt1ArenaBytes=passRt1 ? ((rt1TotalBytes+4095u)&~4095u) : 0u;
+
         const U32 rtBpp=first.targetBpp ? first.targetBpp : 4u;
-        const U32 rtArenaPitch=(first.targetWidth<=1920u && U64(first.targetWidth)*rtBpp<=IGGT_FULL_PITCH_BYTES)
-            ? IGGT_FULL_PITCH_BYTES
-            : U32((U64(first.targetWidth)*rtBpp+127u)&~127u);
-        const U32 colorArenaEnd=U32((U64(first.targetHeight)*rtArenaPitch+4095ull)&~4095ull);
+        const bool rtTileY=first.targetIsTileY;
+        const U32 rtSurfMeta=rtTileY ? (first.targetSurfMeta ? first.targetSurfMeta : 0x80005100u) : 0u;
+        const U32 rtLod=rtTileY ? (rtSurfMeta & 0xFu) : 0u;
+        const U32 rtMipsM1=rtTileY ? ((rtSurfMeta >> 16) & 0xFu) : 0u;
+        const U32 rtValign=rtTileY ? ((rtSurfMeta >> 14) & 3u) : 1u;
+        const U32 rtTotalMips=(rtMipsM1+1u > rtLod+1u) ? (rtMipsM1+1u) : (rtLod+1u);
+        const U32 rtTotalRows=rtTileY ? planTileYMipTotalRows(first.targetHeight,rtTotalMips,rtValign) : first.targetHeight;
+        const U32 rtArenaPitch=rtTileY
+            ? first.targetPitch
+            : ((first.targetWidth<=1920u && U64(first.targetWidth)*rtBpp<=IGGT_FULL_PITCH_BYTES)
+                ? IGGT_FULL_PITCH_BYTES
+                : U32((U64(first.targetWidth)*rtBpp+127u)&~127u));
+        const U32 rtTotalBytes=U32(U64(rtTotalRows)*rtArenaPitch);
+        const U32 colorArenaEnd=(rtTotalBytes+4095u)&~4095u;
         const bool colorOverDepth=(!passDepth && !passRt1 && colorArenaEnd>IGGT_FULL_DEPTH_OFFSET);
         U32 depthTail=passDepth ? IGGT_FULL_TEX_OFFSET :
                       (passRt1 ? (IGGT_FULL_DEPTH_OFFSET+rt1ArenaBytes) :
@@ -3300,22 +3382,34 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             auto *seenEst=plan.execEstTex;
             U32 seenEstCnt=0;
             U64 estTex=0;
-            auto accTex=[&](U32 tid, U32 toff, U32 tw, U32 th, U32 tbppIn, U32 tfmt) {
+            auto accTex=[&](U32 tid, U32 toff, U32 tw, U32 th, U32 tpitch, U32 tbppIn, U32 tfmt,
+                            bool tTileY, bool t3d, U32 tSurfMeta, U32 tQPitch) {
                 for (U32 k=0;k<seenEstCnt;++k)
                     if (seenEst[k].tid==tid && seenEst[k].toff==toff &&
-                        seenEst[k].tw==tw && seenEst[k].th==th && seenEst[k].tfmt==tfmt) return;
-                if (seenEstCnt<64u) seenEst[seenEstCnt++]={tid,toff,tw,th,tfmt};
+                        seenEst[k].tw==tw && seenEst[k].th==th && seenEst[k].tfmt==tfmt &&
+                        seenEst[k].tSurfMeta==tSurfMeta) return;
+                if (seenEstCnt<64u) seenEst[seenEstCnt++]={tid,toff,tw,th,tfmt,tSurfMeta};
                 const U32 tbpp=tbppIn ? tbppIn : 4u;
-                const U32 ap=(tw*tbpp+63u)&~63u;
                 if (tw>IGGT_FULL_MAX_TEX_DIM || th>IGGT_FULL_MAX_TEX_DIM) useExtTex=true;
-                estTex+=(U64(ap)*th+63u)&~63u;
+                if (tTileY) {
+                    const U32 em=tSurfMeta ? tSurfMeta : 0x80005100u;
+                    const U32 rows=planSurfTotalRows(th,em,tQPitch,true,t3d);
+                    estTex=(estTex+4095ull)&~4095ull;
+                    estTex+=U64(tpitch)*rows;
+                } else {
+                    const U32 ap=(tw*tbpp+63u)&~63u;
+                    const U32 rows=t3d ? planSurfTotalRows(th,tSurfMeta,tQPitch,false,true) : th;
+                    estTex+=(U64(ap)*rows+63u)&~63u;
+                }
             };
             for (U32 d=pStart;d<pEnd;++d) {
                 const auto &s=plan.draws[d];
-                if (s.psTexID) accTex(s.psTexID,s.psTexOffset,s.psTexWidth,s.psTexHeight,s.psTexBpp,s.psTexGenFormat);
+                if (s.psTexID) accTex(s.psTexID,s.psTexOffset,s.psTexWidth,s.psTexHeight,s.psTexPitch,s.psTexBpp,s.psTexGenFormat,
+                                      s.psTexIsTileY,(s.samplerFlags & IGGT_SAMPLER_FLAG_3D)!=0u,s.psTexSurfMeta,s.psTexQPitch);
                 for (U32 et=0;et<s.psExtraTexCount && et<15u;++et) {
                     const auto &ex=s.psExtraTex[et];
-                    accTex(ex.id,ex.offset,ex.width,ex.height,ex.bpp,ex.genFormat);
+                    accTex(ex.id,ex.offset,ex.width,ex.height,ex.pitch,ex.bpp,ex.genFormat,
+                           ex.isTileY,(ex.samplerFlags & IGGT_SAMPLER_FLAG_3D)!=0u,ex.surfMeta,ex.qpitch);
                 }
             }
             if (estTex>IGGT_FULL_TEX_BYTES) useExtTex=true;
@@ -3342,9 +3436,17 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         if (useClearF32)
             bcopy(first.clearRgbaBits,renderReq->clearColorRgbaBits,16u);
         renderReq->clearDepthBits=first.clearDepthBits;
+        if (rtTileY) {
+            renderReq->rtPitchBytes=rtArenaPitch;
+            renderReq->rtSurfMeta=rtSurfMeta;
+        }
         if (passRt1) {
             renderReq->rt1Format=rt1Fmt;
             if (doClearRt1) bcopy(first.clearRt1RgbaBits,renderReq->clearRt1RgbaBits,16u);
+            if (rt1TileY) {
+                renderReq->rt1PitchBytes=rt1ArenaPitch;
+                renderReq->rt1SurfMeta=rt1SurfMeta;
+            }
         }
         if (passStencil) renderReq->stencilOffset=stencilOff;
         if (customTexPool) {
@@ -3358,25 +3460,24 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                          (passRt1 ? (IGGT_FULL_FLAG_RT1_ENABLE | IGGT_FULL_FLAG_READBACK_RT1) : 0u) |
                          (doClearRt1 ? IGGT_FULL_FLAG_RT1_CLEAR : 0u) |
                          (passStencil ? IGGT_FULL_FLAG_STENCIL_ENABLE : 0u) |
+                         (rtTileY ? IGGT_FULL_FLAG_RT_TILEY : 0u) |
+                         (rt1TileY ? IGGT_FULL_FLAG_RT1_TILEY : 0u) |
                          IGGT_FULL_FLAG_READBACK_COLOR | IGGT_FULL_FLAG_FLUSH_CODE;
-        if (!isCont && !first.doClear) {
-            if (first.targetIsTileY) {
-                if (!pool.readTileYToLinear(first.targetID,first.targetOffset,first.targetPitch,
-                                            base+IGGT_FULL_COLOR_OFFSET,rtArenaPitch,
-                                            first.targetWidth,first.targetHeight,rtBpp,
-                                            externalScratch,ExternalScratchBytes,first.targetIsHeapBacking)) { rfail(11u,first.targetID); ok=false; break; }
+        // Wave 135: Native hardware TileY RT load (raw bcopy, ZERO CPU detiling! Preserves all sibling mips when rtTotalMips > 1 or rtLod > 0!).
+        if (!isCont && (!first.doClear || (rtTileY && (rtTotalMips > 1u || rtLod > 0u)))) {
+            if (rtTileY) {
+                if (!pool.readData(first.targetID,first.targetOffset,
+                                   base+IGGT_FULL_COLOR_OFFSET,rtTotalBytes,first.targetIsHeapBacking)) { rfail(11u,first.targetID); ok=false; break; }
             } else {
                 if (!pool.readRows(first.targetID,first.targetOffset,first.targetPitch,
                                    base+IGGT_FULL_COLOR_OFFSET,rtArenaPitch,
                                    first.targetWidth*rtBpp,first.targetHeight,first.targetIsHeapBacking)) { rfail(11u,first.targetID); ok=false; break; }
             }
         }
-        if (passRt1 && !isCont && !doClearRt1) {
-            if (first.rt1IsTileY) {
-                if (!pool.readTileYToLinear(first.rt1ID,first.rt1Offset,first.rt1Pitch,
-                                            base+IGGT_FULL_DEPTH_OFFSET,rt1ArenaPitch,
-                                            first.targetWidth,first.targetHeight,rt1Bpp,
-                                            externalScratch,ExternalScratchBytes,first.rt1IsHeapBacking)) { rfail(11u,first.rt1ID); ok=false; break; }
+        if (passRt1 && !isCont && (!doClearRt1 || (rt1TileY && (rt1TotalMips > 1u || rt1Lod > 0u)))) {
+            if (rt1TileY) {
+                if (!pool.readData(first.rt1ID,first.rt1Offset,
+                                   base+IGGT_FULL_DEPTH_OFFSET,rt1TotalBytes,first.rt1IsHeapBacking)) { rfail(11u,first.rt1ID); ok=false; break; }
             } else {
                 if (!pool.readRows(first.rt1ID,first.rt1Offset,first.rt1Pitch,
                                    base+IGGT_FULL_DEPTH_OFFSET,rt1ArenaPitch,
@@ -3493,10 +3594,11 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             };
 
             const U32 e0Grfs=src.hwElemMask ? (src.hwElemMask & 0xFu) : 4u;
+            const U32 e1Grfs=src.hwElemMask ? ((src.hwElemMask >> 4) & 0xFu) : 4u;
             const bool useA64=(src.isHwVertexFetch &&
                                (src.hwElemCount>=3u ||
-                                (src.hwElemCount==2u && (src.vsConstGrfs==0u || src.vsConstGrfs>2u || e0Grfs!=4u)) ||
-                                (src.hwElemCount==1u && (src.vsConstGrfs==0u || src.vsConstGrfs>2u))));
+                                (src.hwElemCount==2u && (src.vsConstGrfs==0u || src.vsConstGrfs>2u || e0Grfs!=4u || e1Grfs==5u)) ||
+                                (src.hwElemCount==1u && (src.vsConstGrfs==0u || src.vsConstGrfs>2u || e0Grfs==5u))));
             auto *a64Out=useA64
                 ? reinterpret_cast<U32 *>(base+IGGT_FULL_DATA_OFFSET+vsBufArenaOffs[d])
                 : nullptr;
@@ -3577,6 +3679,16 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                     if (!unpackElemFromVb(idx,inst,src.hwElems[0],packed) ||
                         (src.hwElemCount>=2u && !unpackElemFromVb(idx,inst,src.hwElems[1],packed+4u))) return false;
                     applySgvs(packed,2u,idx,inst);
+                    if (src.hasVfCompPacking) {
+                        for (U32 ei=0u;ei<src.hwElemCount && ei<2u;++ei) {
+                            const U32 pBits=(src.vfCompPacking0 >> (ei*4u)) & 0xFu;
+                            if (pBits!=0xFu) {
+                                U32 tmp[4]={}; U32 okK=0u;
+                                for (U32 k=0u;k<4u;++k) if (pBits & (1u<<k)) tmp[okK++]=packed[ei*4u+k];
+                                bcopy(tmp,packed+ei*4u,16u);
+                            }
+                        }
+                    }
                     bcopy(packed,verts+(vertCursor+outV)*8u,32);
                     return true;
                 }
@@ -3591,6 +3703,16 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                     bcopy(el,rec+ei*4u,16);
                 }
                 applySgvs(rec,RenderDrawPlan::MaxHwElems,idx,inst);
+                if (src.hasVfCompPacking) {
+                    for (U32 ei=0u;ei<src.hwElemCount && ei<8u;++ei) {
+                        const U32 pBits=(src.vfCompPacking0 >> (ei*4u)) & 0xFu;
+                        if (pBits!=0xFu) {
+                            U32 tmp[4]={}; U32 okK=0u;
+                            for (U32 k=0u;k<4u;++k) if (pBits & (1u<<k)) tmp[okK++]=rec[ei*4u+k];
+                            bcopy(tmp,rec+ei*4u,16u);
+                        }
+                    }
+                }
                 return true;
             };
 
@@ -3891,29 +4013,83 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             const U32 savedTexCursor=texCursor;
             const U32 savedStagedTexCnt=stagedTexCnt;
             auto stageTex=[&](U32 tid, U32 toff, U32 tw, U32 th, U32 tpitch, U32 tbppIn, U32 tfmt, bool tTileY,
-                              bool tHeapBacking, bool tIs1dArr, bool tNonNorm, U32 remAfter,
-                              U32 &outOff, U32 &outW, U32 &outH, U32 &outPitch, U32 &outFmt) -> bool {
+                              bool tHeapBacking, bool tIs1dArr, bool tIs3d, bool tNonNorm, U32 tSurfMeta, U32 tQPitch, U32 remAfter,
+                              U32 &outOff, U32 &outW, U32 &outH, U32 &outPitch, U32 &outFmt,
+                              bool &outTileY, U32 &outSurfMeta, U32 &outQPitch) -> bool {
                 stFailSub=0u; stNeedChunkSplit=false;
+                outTileY=false; outSurfMeta=0u; outQPitch=0u;
                 const U32 tbpp=tbppIn ? tbppIn : 4u;
                 const U32 stage4Fmt=(tfmt==GenFmtRGBA32Float && tbpp==16u) ? IGGT_SURF_FMT_RGBA32_FLOAT : tfmt;
                 for (U32 k=0;k<stagedTexCnt;++k) {
                     const auto &st=stagedTex[k];
                     if (st.tid==tid && st.toff==toff && st.tw==tw && st.th==th &&
-                        st.tpitch==tpitch && st.tbpp==tbpp && st.tfmt==tfmt && st.tTileY==tTileY) {
+                        st.tpitch==tpitch && st.tbpp==tbpp && st.tfmt==tfmt &&
+                        st.tTileY==tTileY && st.t3d==tIs3d && st.tSurfMeta==tSurfMeta && st.tQPitch==tQPitch) {
                         outOff=st.outOff; outW=st.outW; outH=st.outH; outPitch=st.outPitch; outFmt=stage4Fmt;
+                        outTileY=st.outTileY; outSurfMeta=st.outSurfMeta; outQPitch=st.outQPitch;
                         return true;
                     }
                 }
                 U32 txLen=pool.sizeOf(tid);
                 if (!txLen && tHeapBacking) pool.driverBytesOf(tid,txLen);
-                const U64 srcNeeded=tTileY
-                    ? U64((th+31u)&~31u)*tpitch
-                    : (U64(th-1u)*tpitch+U64(tw)*tbpp);
-                if (!txLen || toff>=txLen || srcNeeded>txLen-toff) { stFailSub=1u; return false; }
                 const bool extTexDim=(useExtTex || customTexPool);
                 const U32 maxDimW=tIs1dArr ? 16384u : (extTexDim ? IGGT_FULL_MAX_WIDTH : IGGT_FULL_MAX_TEX_DIM);
                 const U32 maxDimH=extTexDim ? IGGT_FULL_MAX_TALL_HEIGHT : IGGT_FULL_MAX_TEX_DIM;
                 const U32 maxPitch=tIs1dArr ? 65536u : 16384u;
+
+                // Wave 135: Native hardware TileY texture staging (ZERO CPU detiling + full hardware mipmaps & 3D LUTs!).
+                if (tTileY && !tIs1dArr && tw<=maxDimW && th<=maxDimH && (tpitch & 127u)==0u && tpitch<=maxPitch) {
+                    const U32 effMeta = tSurfMeta ? tSurfMeta : 0x80005100u;
+                    const U32 tyRows = planSurfTotalRows(th, effMeta, tQPitch, true, tIs3d);
+                    const U64 tyBytes = U64(tyRows) * tpitch;
+                    if (txLen && toff < txLen && tyBytes <= txLen - toff) {
+                        const U32 alignedCursor = (texCursor + 4095u) & ~4095u;
+                        if (alignedCursor <= texArenaCap && tyBytes <= texArenaCap - alignedCursor) {
+                            if (!pool.readData(tid, toff, base + texArenaOff + alignedCursor, U32(tyBytes), tHeapBacking)) {
+                                stFailSub=3u; return false;
+                            }
+                            outOff=alignedCursor; outW=tw; outH=th; outPitch=tpitch; outFmt=stage4Fmt;
+                            outTileY=true; outSurfMeta=effMeta; outQPitch=tQPitch;
+                            if (stagedTexCnt<64u)
+                                stagedTex[stagedTexCnt++]={tid,toff,tw,th,tpitch,tbpp,tfmt,tSurfMeta,tQPitch,tTileY,tIs3d,
+                                                           outOff,outW,outH,outPitch,outSurfMeta,outQPitch,true};
+                            texCursor=(alignedCursor+U32(tyBytes)+63u)&~63u;
+                            return true;
+                        }
+                        if (d>pStart && savedTexCursor>0u && tyBytes<=texArenaCap) {
+                            stNeedChunkSplit=true; stFailSub=2u; return false;
+                        }
+                    }
+                }
+                // Linear 3D texture staging (SURFTYPE_3D slices stacked by QPitch rows)
+                if (!tTileY && tIs3d && tw<=maxDimW && th<=maxDimH) {
+                    const U32 lin3dRows = planSurfTotalRows(th, tSurfMeta, tQPitch, false, true);
+                    const U64 src3dNeed = U64(lin3dRows - 1u) * tpitch + U64(tw) * tbpp;
+                    const U32 alignedPitch = (tw * tbpp + 63u) & ~63u;
+                    const U64 dst3dBytes = U64(alignedPitch) * lin3dRows;
+                    if (txLen && toff < txLen && src3dNeed <= txLen - toff && alignedPitch <= maxPitch) {
+                        if (texCursor <= texArenaCap && dst3dBytes <= texArenaCap - texCursor) {
+                            if (!pool.readRows(tid, toff, tpitch, base + texArenaOff + texCursor, alignedPitch, tw * tbpp, lin3dRows, tHeapBacking)) {
+                                stFailSub=5u; return false;
+                            }
+                            outOff=texCursor; outW=tw; outH=th; outPitch=alignedPitch; outFmt=stage4Fmt;
+                            outTileY=false; outSurfMeta=tSurfMeta; outQPitch=tQPitch;
+                            if (stagedTexCnt<64u)
+                                stagedTex[stagedTexCnt++]={tid,toff,tw,th,tpitch,tbpp,tfmt,tSurfMeta,tQPitch,tTileY,tIs3d,
+                                                           outOff,outW,outH,outPitch,outSurfMeta,outQPitch,false};
+                            texCursor=(texCursor+U32(dst3dBytes)+63u)&~63u;
+                            return true;
+                        }
+                        if (d>pStart && savedTexCursor>0u && dst3dBytes<=texArenaCap) {
+                            stNeedChunkSplit=true; stFailSub=2u; return false;
+                        }
+                    }
+                }
+
+                const U64 srcNeeded=tTileY
+                    ? U64((th+31u)&~31u)*tpitch
+                    : (U64(th-1u)*tpitch+U64(tw)*tbpp);
+                if (!txLen || toff>=txLen || srcNeeded>txLen-toff) { stFailSub=1u; return false; }
                 const U32 texRem=(texCursor<=texArenaCap) ? (texArenaCap-texCursor) : 0u;
                 // Wave 116+119: NEVER silently downsample a late-in-pass texture when d > pStart && savedTexCursor > 0;
                 // and NEVER downsample pixel-addressed (coord::pixel / NON_NORM) textures when ds==1 fits in texArenaCap!
@@ -3963,17 +4139,21 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 }
                 outOff=texCursor; outW=dstW; outH=dstH; outPitch=alignedPitch; outFmt=stage4Fmt;
                 if (stagedTexCnt<64u)
-                    stagedTex[stagedTexCnt++]={tid,toff,tw,th,tpitch,tbpp,tfmt,tTileY,outOff,outW,outH,outPitch};
+                    stagedTex[stagedTexCnt++]={tid,toff,tw,th,tpitch,tbpp,tfmt,tSurfMeta,tQPitch,tTileY,tIs3d,
+                                               outOff,outW,outH,outPitch,0u,0u,false};
                 texCursor=(texCursor+U32(texBytes)+63u)&~63u;
                 return true;
             };
             if (src.psTexID) {
                 const bool t1d=(src.samplerFlags & IGGT_SAMPLER_FLAG_1D_ARRAY)!=0u;
+                const bool t3d=(src.samplerFlags & IGGT_SAMPLER_FLAG_3D)!=0u;
                 const bool tNn=(src.samplerFlags & IGGT_SAMPLER_FLAG_NON_NORM)!=0u;
+                bool outTy=false;
                 if (!stageTex(src.psTexID,src.psTexOffset,src.psTexWidth,src.psTexHeight,src.psTexPitch,
-                              src.psTexBpp,src.psTexGenFormat,src.psTexIsTileY,src.psTexIsHeapBacking,t1d,tNn,
-                              src.psExtraTexCount,
-                              dst.texOffset,dst.texWidth,dst.texHeight,dst.texPitchBytes,dst.texFormat)) {
+                              src.psTexBpp,src.psTexGenFormat,src.psTexIsTileY,src.psTexIsHeapBacking,
+                              t1d,t3d,tNn,src.psTexSurfMeta,src.psTexQPitch,src.psExtraTexCount,
+                              dst.texOffset,dst.texWidth,dst.texHeight,dst.texPitchBytes,dst.texFormat,
+                              outTy,dst.texSurfMeta,dst.texQPitch)) {
                     if (stNeedChunkSplit) {
                         texCursor=savedTexCursor; stagedTexCnt=savedStagedTexCnt;
                         pEnd=d; isLastChunk=false; renderReq->drawCount=pEnd-pStart;
@@ -3985,17 +4165,23 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 dst.drawFlags|=IGGT_FULL_DRAW_USE_TEX;
                 dst.samplerFilter=src.samplerFilter;
                 dst.samplerAddrMode=src.samplerAddrMode;
-                dst.samplerFlags=src.samplerFlags;
+                U32 sfl=src.samplerFlags & ~IGGT_SAMPLER_FLAG_TILEY;
+                if (outTy) sfl|=IGGT_SAMPLER_FLAG_TILEY;
+                if (t3d && !dst.texSurfMeta) sfl&=~IGGT_SAMPLER_FLAG_3D;
+                dst.samplerFlags=sfl;
             }
             for (U32 et=0;et<src.psExtraTexCount && et<15u;++et) {
                 const auto &ex=src.psExtraTex[et];
                 auto &dex=dst.extraTex[et];
                 const bool ex1d=(ex.samplerFlags & IGGT_SAMPLER_FLAG_1D_ARRAY)!=0u;
+                const bool ex3d=(ex.samplerFlags & IGGT_SAMPLER_FLAG_3D)!=0u;
                 const bool exNn=(ex.samplerFlags & IGGT_SAMPLER_FLAG_NON_NORM)!=0u;
                 const U32 remEt=(src.psExtraTexCount > et + 1u) ? (src.psExtraTexCount - et - 1u) : 0u;
-                if (!stageTex(ex.id,ex.offset,ex.width,ex.height,ex.pitch,ex.bpp,ex.genFormat,ex.isTileY,ex.isHeapBacking,ex1d,exNn,
-                              remEt,
-                              dex.texOffset,dex.texWidth,dex.texHeight,dex.texPitchBytes,dex.texFormat)) {
+                bool outTy=false;
+                if (!stageTex(ex.id,ex.offset,ex.width,ex.height,ex.pitch,ex.bpp,ex.genFormat,ex.isTileY,ex.isHeapBacking,
+                              ex1d,ex3d,exNn,ex.surfMeta,ex.qpitch,remEt,
+                              dex.texOffset,dex.texWidth,dex.texHeight,dex.texPitchBytes,dex.texFormat,
+                              outTy,dex.texSurfMeta,dex.texQPitch)) {
                     if (stNeedChunkSplit) {
                         texCursor=savedTexCursor; stagedTexCnt=savedStagedTexCnt;
                         pEnd=d; isLastChunk=false; renderReq->drawCount=pEnd-pStart;
@@ -4007,7 +4193,10 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 dex.enabled=1u;
                 dex.samplerFilter=ex.samplerFilter;
                 dex.samplerAddrMode=ex.samplerAddrMode;
-                dex.samplerFlags=ex.samplerFlags;
+                U32 efl=ex.samplerFlags & ~IGGT_SAMPLER_FLAG_TILEY;
+                if (outTy) efl|=IGGT_SAMPLER_FLAG_TILEY;
+                if (ex3d && !dex.texSurfMeta) efl&=~IGGT_SAMPLER_FLAG_3D;
+                dex.samplerFlags=efl;
             }
             if (stNeedChunkSplit) break;
             for (U32 et=src.psExtraTexCount;et<3u;++et) {
@@ -4063,11 +4252,9 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 rfail(15u,U32(rkr));
             } else {
                 if (isLastChunk) {
-                    if (first.targetIsTileY) {
-                        ok=pool.writeLinearToTileY(first.targetID,first.targetOffset,first.targetPitch,
-                                                   base+IGGT_FULL_COLOR_OFFSET,rtArenaPitch,
-                                                   first.targetWidth,first.targetHeight,rtBpp,
-                                                   externalScratch,ExternalScratchBytes,first.targetIsHeapBacking);
+                    if (rtTileY) {
+                        ok=pool.writeData(first.targetID,first.targetOffset,
+                                          base+IGGT_FULL_COLOR_OFFSET,rtTotalBytes,first.targetIsHeapBacking);
                     } else {
                         ok=pool.writeRows(first.targetID,first.targetOffset,first.targetPitch,
                                           base+IGGT_FULL_COLOR_OFFSET,rtArenaPitch,
@@ -4075,11 +4262,9 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                     }
                     if (!ok) rfail(16u,first.targetID);
                     if (ok && passRt1) {
-                        if (first.rt1IsTileY) {
-                            ok=pool.writeLinearToTileY(first.rt1ID,first.rt1Offset,first.rt1Pitch,
-                                                       base+IGGT_FULL_DEPTH_OFFSET,rt1ArenaPitch,
-                                                       first.targetWidth,first.targetHeight,rt1Bpp,
-                                                       externalScratch,ExternalScratchBytes,first.rt1IsHeapBacking);
+                        if (rt1TileY) {
+                            ok=pool.writeData(first.rt1ID,first.rt1Offset,
+                                              base+IGGT_FULL_DEPTH_OFFSET,rt1TotalBytes,first.rt1IsHeapBacking);
                         } else {
                             ok=pool.writeRows(first.rt1ID,first.rt1Offset,first.rt1Pitch,
                                               base+IGGT_FULL_DEPTH_OFFSET,rt1ArenaPitch,

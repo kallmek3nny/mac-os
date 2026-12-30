@@ -29,6 +29,7 @@ struct RenderDrawPlan {
     enum : U32 { MaxShaderBytes = 8 * 1024, MaxHwElems = 8, MaxA64Bufs = 8, MaxPsBufs = 8 };
     U32 targetID, targetWidth, targetHeight, targetPitch, targetBpp, targetGenFormat;
     U32 targetOffset;
+    U32 targetSurfMeta;
     bool targetIsTileY;
     bool targetIsHeapBacking;
     bool passStart;
@@ -44,6 +45,7 @@ struct RenderDrawPlan {
     U32 depthBiasBits, depthSlopeBiasBits, depthBiasClampBits;
     bool hasRt1;
     U32 rt1ID, rt1Offset, rt1Width, rt1Height, rt1Pitch, rt1Bpp, rt1GenFormat;
+    U32 rt1SurfMeta;
     bool rt1IsTileY, rt1IsHeapBacking;
     bool doClearRt1;
     U32 clearRt1RgbaBits[4];
@@ -101,6 +103,8 @@ struct RenderDrawPlan {
     U32 hwVbCount;
     HwVertexBuf hwVbs[MaxHwElems];
     U32 hwElemCount, hwElemMask;
+    bool hasVfCompPacking;
+    U32 vfCompPacking0;
     HwVertexElem hwElems[MaxHwElems];
     bool sgvsVertEn, sgvsInstEn, sgvsBaseVertEn, sgvsBaseInstEn;
     U32 sgvsVertElem, sgvsVertComp;
@@ -113,9 +117,12 @@ struct RenderDrawPlan {
         U32 id, offset, width, height, pitch, bpp, genFormat, bti;
         bool isTileY;
         U32 samplerFilter, samplerAddrMode, samplerFlags;
+        U32 surfMeta = 0u;
+        U32 qpitch = 0u;
         bool isHeapBacking = false;
     };
     U32 psTexID, psTexOffset, psTexWidth, psTexHeight, psTexPitch, psTexBpp, psTexGenFormat, psTexBti;
+    U32 psTexSurfMeta, psTexQPitch;
     bool psTexIsTileY;
     bool psTexIsHeapBacking;
     U32 missingTexDiag;
@@ -139,11 +146,21 @@ struct RenderPlan {
     struct BufPatch   { U32 batchDw, slot, off, len, entryIdx; };
     U32 targetID;
     U32 targetOffset;
+    U32 targetSurfMeta;
     U32 width, height, pitch, bpp, genFormat;
     bool targetIsTileY;
     bool targetIsHeapBacking;
     bool doClear;
     bool clearOnly;
+    struct ClearOnlyOp {
+        U32 targetID, targetOffset, targetSurfMeta;
+        U32 width, height, pitch, bpp, genFormat;
+        bool targetIsTileY, targetIsHeapBacking;
+        U32 clearBgra;
+        U32 clearRgbaBits[4];
+    };
+    U32 clearOnlyCount;
+    ClearOnlyOp clearOnlyOps[4];
     bool isNoOp;
     U32 clearBgra;
     U32 clearRgbaBits[4];
@@ -166,9 +183,9 @@ struct RenderPlan {
     RenderDrawPlan draws[MaxDraws];
     // Heap-resident parser & execution scratch (keeps kernel stack frames well below 2 KiB):
     struct StagedA64  { U32 bid, boff, blen, arenaOff; };
-    struct StagedTex  { U32 tid, toff, tw, th, tpitch, tbpp, tfmt; bool tTileY; U32 outOff, outW, outH, outPitch; };
+    struct StagedTex  { U32 tid, toff, tw, th, tpitch, tbpp, tfmt, tSurfMeta, tQPitch; bool tTileY, t3d; U32 outOff, outW, outH, outPitch, outSurfMeta, outQPitch; bool outTileY; };
     struct StagedCode { U64 hLo, hHi; U32 stage, localOff, arenaOff, len, rFlags; };
-    struct EstTexKey  { U32 tid, toff, tw, th, tfmt; };
+    struct EstTexKey  { U32 tid, toff, tw, th, tfmt, tSurfMeta; };
     StatePatch statePatches[128];
     RtPatch    rtPatches[512];
     struct RtReloc { U32 batchDw, slot, surfOff, resOff; };
@@ -251,6 +268,36 @@ inline void zeroDrawPlanMeta(RenderDrawPlan &dr) {
     const U32 tailOff   = U32(reinterpret_cast<unsigned char *>(&dr.topology) - base);
     __builtin_memset(base, 0, headBytes);
     __builtin_memset(base + tailOff, 0, sizeof(dr) - tailOff);
+    dr.vfCompPacking0 = 0xFFFFFFFFu;
+}
+
+inline U32 planTileYMipTotalRows(U32 baseH, U32 mipCount, U32 valignCode) {
+    const U32 va = (valignCode == 2u) ? 8u : ((valignCode == 3u) ? 16u : 4u);
+    if (mipCount <= 1u) return (baseH + 31u) & ~31u;
+    const U32 h0 = (baseH + va - 1u) & ~(va - 1u);
+    const U32 m1h = (baseH >> 1) ? (baseH >> 1) : 1u;
+    const U32 h1 = (m1h + va - 1u) & ~(va - 1u);
+    U32 h2Plus = 0u;
+    for (U32 m = 2u; m < mipCount && m < 15u; ++m) {
+        const U32 hm = (baseH >> m) ? (baseH >> m) : 1u;
+        h2Plus += (hm + va - 1u) & ~(va - 1u);
+    }
+    const U32 total = h0 + ((h1 > h2Plus) ? h1 : h2Plus);
+    return (total + 31u) & ~31u;
+}
+
+inline U32 planSurfTotalRows(U32 h, U32 surfMeta, U32 qpitch, bool isTileY, bool is3d) {
+    if (is3d) {
+        const U32 depth = (surfMeta & 0x80000000u) ? (((surfMeta >> 16) & 0x7FFu) + 1u) : 1u;
+        const U32 sliceRows = qpitch ? (qpitch * 4u) : h;
+        const U32 rows = (depth > 1u) ? ((depth - 1u) * sliceRows + h) : h;
+        return isTileY ? ((rows + 31u) & ~31u) : rows;
+    }
+    if (!isTileY) return h;
+    const U32 minLod = (surfMeta & 0x80000000u) ? ((surfMeta >> 4) & 0xFu) : 0u;
+    const U32 mips = (surfMeta & 0x80000000u) ? (minLod + (surfMeta & 0xFu) + 1u) : 1u;
+    const U32 valign = (surfMeta & 0x80000000u) ? ((surfMeta >> 14) & 3u) : 1u;
+    return planTileYMipTotalRows(h, mips, valign);
 }
 
 inline void hashShaderBytesFast(const unsigned char *data, U32 bytes, U64 &outLo, U64 &outHi) {
@@ -687,10 +734,28 @@ bool decodeRtEntryHelper(const Storage<Mapping> &pool, const unsigned char *entr
     if (m.transferable && m.width && m.height) {
         if (rtSurf && rtSsOff != ~0u) {
             const U32 vdw0 = readWord(rtSurf + rtSsOff + 0u);
+            const U32 vdw5 = readWord(rtSurf + rtSsOff + 20u);
             const U32 vFmt = (vdw0 >> 18) & 0x1FFu;
             if ((vdw0 >> 29) == 1u && formatBpp(vFmt) == m.bpp &&
                 isRenderSurfaceFormatSupported(vFmt, m.bpp))
                 m.genFormat = vFmt;
+            if (m.isTileY && (vdw0 >> 29) == 1u) {
+                const U32 lod = vdw5 & 0xFu;
+                const U32 mipTail = (vdw5 >> 8) & 0xFu;
+                const U32 halignRaw = (vdw0 >> 14) & 3u;
+                const U32 valignRaw = (vdw0 >> 16) & 3u;
+                const U32 halign = halignRaw ? halignRaw : 1u;
+                const U32 valign = valignRaw ? valignRaw : 1u;
+                U32 mipsM1 = (m.mips > 1u && m.mips <= 15u) ? (m.mips - 1u) : lod;
+                if (mipsM1 < lod) mipsM1 = lod;
+                if (mipsM1 > 14u) mipsM1 = 14u;
+                if (lod <= 14u) {
+                    const U32 chkRows = planTileYMipTotalRows(m.height, mipsM1 + 1u, valign);
+                    if (U64(chkRows) * m.pitch > m.length - baseOff || U64(chkRows) * m.pitch > maxRtBytes)
+                        mipsM1 = lod;
+                    m.surfMeta = 0x80000000u | (mipsM1 << 16) | (valign << 14) | (halign << 12) | (mipTail << 8) | lod;
+                }
+            }
         }
     } else if (!m.transferable && !m.isIOSurface && rtSurf && rtSsOff != ~0u) {
         const bool isState = (rtID == batchID || rtID == rtInstID || rtID == rtDynID ||
@@ -703,6 +768,7 @@ bool decodeRtEntryHelper(const Storage<Mapping> &pool, const unsigned char *entr
             const U32 sTile = (dw0 >> 12) & 3u;
             const U32 dw2 = readWord(rtSurf + rtSsOff + 8u);
             const U32 dw3 = readWord(rtSurf + rtSsOff + 12u);
+            const U32 dw5 = readWord(rtSurf + rtSsOff + 20u);
             const U32 ssOffLo = readWord(rtSurf + rtSsOff + 32u);
             const U32 ssOffHi = readWord(rtSurf + rtSsOff + 36u);
             const U32 sW = (dw2 & 0x3FFFu) + 1u;
@@ -711,17 +777,26 @@ bool decodeRtEntryHelper(const Storage<Mapping> &pool, const unsigned char *entr
             const U32 sBpp = formatBpp(sFmt);
             const bool isTy = (sTile == 3u);
             const U64 fullOff = U64(ssOffLo);
-            const U32 rtArenaPitch = (btIdx == 0u && sW <= 1920u && U64(sW) * sBpp <= 7680u)
-                ? 7680u : U32((U64(sW) * sBpp + 127u) & ~127u);
+            const U32 sLod = isTy ? (dw5 & 0xFu) : 0u;
+            const U32 sMipTail = isTy ? ((dw5 >> 8) & 0xFu) : 1u;
+            const U32 sHalign = ((dw0 >> 14) & 3u) ? ((dw0 >> 14) & 3u) : 1u;
+            const U32 sValign = ((dw0 >> 16) & 3u) ? ((dw0 >> 16) & 3u) : 1u;
+            const U32 effArenaPitch = isTy ? sPitch
+                : ((btIdx == 0u && sW <= 1920u && U64(sW) * sBpp <= 7680u)
+                    ? 7680u : U32((U64(sW) * sBpp + 127u) & ~127u));
+            const U32 effRows = isTy ? planTileYMipTotalRows(sH, sLod + 1u, sValign) : sH;
             if (st == 1u && (sTile == 0u || isTy) && ssOffHi == 0u && fullOff <= 0xFFFFFFFFull &&
-                sBpp && isRenderSurfaceFormatSupported(sFmt, sBpp) &&
-                sW <= 2048u && sH <= maxRtH && rtArenaPitch <= 16384u &&
-                U64(sH) * rtArenaPitch <= maxRtBytes && fitsStencil(sW, sH, rtArenaPitch) &&
+                sBpp && isRenderSurfaceFormatSupported(sFmt, sBpp) && sLod <= 14u &&
+                sW <= 2048u && sH <= maxRtH && effArenaPitch <= 16384u &&
+                U64(effRows) * effArenaPitch <= maxRtBytes && fitsStencil(sW, sH, effArenaPitch) &&
                 sPitch >= U64(sW) * sBpp && sPitch <= MaxTexturePitch &&
                 (!isTy || ((sPitch & 127u) == 0u && (fullOff & 4095u) == 0u))) {
-                const U64 needed = isTy ? (U64((sH + 31u) & ~31u) * sPitch) : (U64(sH) * sPitch);
+                const U64 needed = U64(effRows) * sPitch;
                 if (fullOff <= backingLen && needed <= backingLen - fullOff) {
-                    m = {backingLen, sW, sH, sPitch, sBpp, sFmt, true, false, isTy};
+                    const U32 sMeta = isTy
+                        ? (0x80000000u | (sLod << 16) | (sValign << 14) | (sHalign << 12) | (sMipTail << 8) | sLod)
+                        : 0u;
+                    m = {backingLen, sW, sH, sPitch, sBpp, sFmt, true, false, isTy, sLod + 1u, 1u, sMeta};
                     baseOff = U32(fullOff);
                     isHeap = true;
                 }
@@ -736,10 +811,18 @@ bool decodeRtEntryHelper(const Storage<Mapping> &pool, const unsigned char *entr
         if (outErrDetail) *outErrDetail = 0x70000u | ((m.width & 0xFF0u) << 4) | ((m.height & 0xFF0u) >> 4);
         return false;
     }
-    const U32 mArenaPitch = (btIdx == 0u && m.width <= 1920u && U64(m.width) * m.bpp <= 7680u)
-        ? 7680u : U32((U64(m.width) * m.bpp + 127u) & ~127u);
+    const bool mMetaOk = m.isTileY && ((m.surfMeta & 0x80000000u) != 0u);
+    const U32 mLod = mMetaOk ? (m.surfMeta & 0xFu) : 0u;
+    const U32 mMipsM1 = mMetaOk ? ((m.surfMeta >> 16) & 0xFu) : 0u;
+    const U32 mValign = mMetaOk ? ((m.surfMeta >> 14) & 3u) : 1u;
+    const U32 mTotalMips = (mMipsM1 + 1u > mLod + 1u) ? (mMipsM1 + 1u) : (mLod + 1u);
+    const U32 mArenaPitch = m.isTileY
+        ? m.pitch
+        : ((btIdx == 0u && m.width <= 1920u && U64(m.width) * m.bpp <= 7680u)
+            ? 7680u : U32((U64(m.width) * m.bpp + 127u) & ~127u));
+    const U32 mArenaRows = m.isTileY ? planTileYMipTotalRows(m.height, mTotalMips, mValign) : m.height;
     if (!isRenderSurfaceFormatSupported(m.genFormat, m.bpp) ||
-        mArenaPitch > 16384u || U64(m.height) * mArenaPitch > maxRtBytes ||
+        mArenaPitch > 16384u || U64(mArenaRows) * mArenaPitch > maxRtBytes ||
         !fitsStencil(m.width, m.height, mArenaPitch) ||
         U64(m.width) * m.bpp > m.pitch) {
         if (outErrDetail) *outErrDetail = 0x40000u | ((m.genFormat & 0x1FFu) << 7) | (m.bpp & 0x7Fu);
@@ -750,7 +833,7 @@ bool decodeRtEntryHelper(const Storage<Mapping> &pool, const unsigned char *entr
         return false;
     }
     if (m.isTileY) {
-        if ((m.pitch & 127u) || baseOff > m.length || U64((m.height + 31u) & ~31u) * m.pitch > m.length - baseOff) {
+        if ((m.pitch & 127u) || baseOff > m.length || U64(mArenaRows) * m.pitch > m.length - baseOff) {
             if (outErrDetail) *outErrDetail = 0x60001u;
             return false;
         }
@@ -823,8 +906,10 @@ static inline void recordPendingClearSlot(RenderPlan::PendingClearEntry *pendCle
                                    U32 cbgra, U32 r0, U32 g0, U32 b0, U32 a0, U32 cdz) {
     U32 slot = 0u;
     bool found = false;
+    const U32 clod = (cmeta.surfMeta & 0x80000000u) ? (cmeta.surfMeta & 0xFu) : 0u;
     for (U32 k = 0u; k < 4u; ++k) {
-        if (pendClears[k].valid && pendClears[k].rtID == cid && pendClears[k].rtOff == coff) {
+        const U32 elod = (pendClears[k].meta.surfMeta & 0x80000000u) ? (pendClears[k].meta.surfMeta & 0xFu) : 0u;
+        if (pendClears[k].valid && pendClears[k].rtID == cid && pendClears[k].rtOff == coff && elod == clod) {
             slot = k; found = true; break;
         }
     }
@@ -1313,21 +1398,39 @@ inline void populatePsSamplersHelper(RenderDrawPlan &dr, const unsigned char *dy
             ex.samplerFlags    = sFlags;
         }
     }
-    // Wave 117/119: Bound raw sampler scan by 3DSTATE_PS DW3[29:27] SamplerCount (maxSamp = enc * 4, clamped to 16)
-    // so we NEVER read unrelated dyn heap bytes (SF_CLIP_VIEWPORT / SCISSOR) past Apple's real sampler table!
-    const U32 maxSamp = (psSamplerCountEnc >= 4u) ? 16u : (psSamplerCountEnc * 4u);
-    if (maxSamp <= 4u) return;
+    // Wave 117/119/135: Bound raw sampler scan by 3DSTATE_PS DW3[29:27] SamplerCount (maxSamp = enc * 4, clamped to 16)
+    // so we NEVER read unrelated dyn heap bytes past Apple's real sampler table!
+    // Wave 135: Also preserve raw SAMPLER_STATE[0..3] when <=4 samplers use mip filtering, non-zero Min/MaxLOD/compare,
+    // LOD bias / base mip level, or when any bound texture is mipmapped or 3D (e.g. Liquid Glass sample_l/sample_b & Maps mips!).
+    const U32 maxSamp = (psSamplerCountEnc >= 4u) ? 16u : (psSamplerCountEnc ? (psSamplerCountEnc * 4u) : (dr.psTexID ? 4u : 0u));
+    if (!maxSamp) return;
+    bool needRawSmall = false;
+    if (dr.psTexID) {
+        if ((dr.psTexSurfMeta & 0x800000FFu) > 0x80000000u || (dr.samplerFlags & 0x800u) != 0u) needRawSmall = true;
+        for (U32 et = 0u; et < dr.psExtraTexCount && et < 15u && !needRawSmall; ++et) {
+            if ((dr.psExtraTex[et].surfMeta & 0x800000FFu) > 0x80000000u ||
+                (dr.psExtraTex[et].samplerFlags & 0x800u) != 0u)
+                needRawSmall = true;
+        }
+    }
     U32 maxValid = 0u;
-    for (U32 si = 4u; si < maxSamp; ++si) {
+    for (U32 si = 0u; si < maxSamp; ++si) {
         const U32 sOff = psSamplerOff + si * 16u;
         if (sOff + 16u > dynBytes) break;
         const U32 sm0 = readWord(dyn + sOff + 0u);
         const U32 sm1 = readWord(dyn + sOff + 4u);
         const U32 sm3 = readWord(dyn + sOff + 12u);
         // Valid Gen11/12 SAMPLER_STATE has SamplerDisable(bit 31)==0 and non-zero DW0/DW3
-        if ((sm0 & (1u << 31)) == 0u && (sm0 != 0u || sm1 != 0u || sm3 != 0u)) maxValid = si + 1u;
+        // (when psSamplerCountEnc==0 no-prefetch mode, also require LodPreClampMode DW0[28:27] >= 1).
+        const bool validEntry = ((sm0 & (1u << 31)) == 0u) && (sm0 != 0u || sm1 != 0u || sm3 != 0u) &&
+                                (psSamplerCountEnc > 0u || ((sm0 >> 27) & 3u) >= 1u);
+        if (validEntry) {
+            maxValid = si + 1u;
+            if (((sm0 >> 20) & 3u) != 0u || sm1 != 0u || (sm0 & 0x07C03FFEu) != 0u)
+                needRawSmall = true;
+        }
     }
-    if (maxValid > 4u) {
+    if (maxValid > 4u || (needRawSmall && maxValid > 0u)) {
         dr.psSamplerRawCount = maxValid;
         for (U32 si = 0u; si < maxValid; ++si) {
             const U32 sOff = psSamplerOff + si * 16u;
@@ -1502,7 +1605,8 @@ inline void bindDrawPsTexHelper(const Storage<Mapping> &pool, const unsigned cha
                     if (!tid) continue;
                     const ResourceMeta tm = pool.metaOf(tid);
                     U32 tw = 0, th = 0, tpitch = 0, tbpp = 0, tfmt = 0, toff = 0, tScs = 0u;
-                    bool tTileY = false, tHeapBacking = false, tIs1dArr = false;
+                    U32 tSurfMeta = 0u, tQPitch = 0u;
+                    bool tTileY = false, tHeapBacking = false, tIs1dArr = false, tIs3d = false;
                     if (tm.transferable && tm.width && tm.height) {
                         if (tm.width > maxTexW || tm.height > maxTexH ||
                             !isRenderSurfaceFormatSupported(tm.genFormat, tm.bpp)) {
@@ -1513,18 +1617,44 @@ inline void bindDrawPsTexHelper(const Storage<Mapping> &pool, const unsigned cha
                         tbpp = tm.bpp; tfmt = tm.genFormat; tTileY = tm.isTileY;
                         // Honor [MTLTexture newTextureViewWithPixelFormat:swizzle:] same-bpp view format
                         // from SSH DW0, Shader Channel Select (SCS) swizzle from SSH DW7 bits [27:16],
-                        // and detect SURFTYPE_1D SurfaceArray=1 (e.g. SkyLight/CoreDisplay RGB gamma LUT)!
+                        // hardware TileY mipmaps from DW0/DW5, SURFTYPE_3D from DW0/DW1/DW3,
+                        // and SURFTYPE_1D SurfaceArray=1 (e.g. SkyLight/CoreDisplay RGB gamma LUT)!
                         if (tb.surfOff + 64u <= surfBytes) {
                             const U32 vdw0 = readWord(surf + tb.surfOff + 0u);
+                            const U32 vdw1 = readWord(surf + tb.surfOff + 4u);
+                            const U32 vdw3 = readWord(surf + tb.surfOff + 12u);
+                            const U32 vdw5 = readWord(surf + tb.surfOff + 20u);
                             const U32 vdw7 = readWord(surf + tb.surfOff + 28u);
                             const U32 vst = vdw0 >> 29;
                             const U32 vFmt = (vdw0 >> 18) & 0x1FFu;
-                            if ((vst == 1u || vst == 0u || vst == 3u) && formatBpp(vFmt) == tm.bpp &&
+                            if ((vst == 1u || vst == 0u || vst == 2u || vst == 3u) && formatBpp(vFmt) == tm.bpp &&
                                 isRenderSurfaceFormatSupported(vFmt, tm.bpp))
                                 tfmt = vFmt;
                             if (vst == 0u && ((vdw0 >> 28) & 1u) != 0u)
                                 tIs1dArr = true;
                             tScs = (vdw7 >> 16) & 0xFFFu;
+                            const U32 vhalign = ((vdw0 >> 14) & 3u) ? ((vdw0 >> 14) & 3u) : 1u;
+                            const U32 vvalign = ((vdw0 >> 16) & 3u) ? ((vdw0 >> 16) & 3u) : 1u;
+                            const U32 vmipTail = (vdw5 >> 8) & 0xFu;
+                            if (vst == 2u) {
+                                const U32 dM1 = (vdw3 >> 21) & 0x7FFu;
+                                const U32 qp = vdw1 & 0x7FFFu;
+                                const U32 sliceR = qp ? (qp * 4u) : th;
+                                const U32 rawR = dM1 ? (dM1 * sliceR + th) : th;
+                                const U32 totR = tTileY ? ((rawR + 31u) & ~31u) : rawR;
+                                if (U64(totR) * tpitch <= tm.length) {
+                                    tIs3d = true;
+                                    tQPitch = qp;
+                                    tSurfMeta = 0x80000000u | (dM1 << 16) | (vvalign << 14) | (vhalign << 12) | (vmipTail << 8);
+                                }
+                            } else if (tTileY && vst == 1u) {
+                                U32 mipCntM1 = vdw5 & 0xFu;
+                                U32 minLod = (vdw5 >> 4) & 0xFu;
+                                if (mipCntM1 > 14u || minLod > 14u || minLod + mipCntM1 > 14u) { mipCntM1 = 0u; minLod = 0u; }
+                                const U32 totR = planTileYMipTotalRows(th, minLod + mipCntM1 + 1u, vvalign);
+                                if (U64(totR) * tpitch > tm.length) { mipCntM1 = 0u; minLod = 0u; }
+                                tSurfMeta = 0x80000000u | (vvalign << 14) | (vhalign << 12) | (vmipTail << 8) | (minLod << 4) | mipCntM1;
+                            }
                         }
                     } else if (tb.surfOff + 64u <= surfBytes && !tm.isIOSurface) {
                         // Buffer-backed linear texture ([MTLBuffer newTextureWithDescriptor:...]) OR
@@ -1545,6 +1675,7 @@ inline void bindDrawPsTexHelper(const Storage<Mapping> &pool, const unsigned cha
                         const U32 st = dw0 >> 29;
                         const U32 dw2 = readWord(surf + tb.surfOff + 8u);
                         const U32 dw3 = readWord(surf + tb.surfOff + 12u);
+                        const U32 dw5 = readWord(surf + tb.surfOff + 20u);
                         const U32 dw7 = readWord(surf + tb.surfOff + 28u);
                         const U32 ssOffLo = readWord(surf + tb.surfOff + 32u);
                         const U32 ssOffHi = readWord(surf + tb.surfOff + 36u);
@@ -1552,6 +1683,7 @@ inline void bindDrawPsTexHelper(const Storage<Mapping> &pool, const unsigned cha
                         const U32 sFmt = (dw0 >> 18) & 0x1FFu;
                         const U32 sTile = (dw0 >> 12) & 3u;
                         tIs1dArr = (st == 0u && ((dw0 >> 28) & 1u) != 0u);
+                        tIs3d = (st == 2u);
                         const U32 sW = (dw2 & 0x3FFFu) + 1u;
                         const U32 sH = tIs1dArr ? (((dw3 >> 21) & 0x7FFu) + 1u)
                                                 : ((st == 0u) ? 1u : (((dw2 >> 16) & 0x3FFFu) + 1u));
@@ -1559,7 +1691,7 @@ inline void bindDrawPsTexHelper(const Storage<Mapping> &pool, const unsigned cha
                         const U32 sPitch = (st == 0u) ? (qp1d >= sW * formatBpp(sFmt) ? qp1d : (sW * formatBpp(sFmt)))
                                                       : ((dw3 & 0x3FFFFu) + 1u);
                         const U32 sBpp = formatBpp(sFmt);
-                        const bool isTy = (sTile == 3u && st == 1u);
+                        const bool isTy = (sTile == 3u && (st == 1u || st == 2u));
                         const U64 ssAddr = (U64(ssOffHi) << 32) | U64(ssOffLo);
                         const U64 resVa  = pool.vaOf(tid);
                         U64 fullOff = 0ull;
@@ -1573,16 +1705,34 @@ inline void bindDrawPsTexHelper(const Storage<Mapping> &pool, const unsigned cha
                                 : (tHeapBacking && ssOffLo ? U64(ssOffLo) : (U64(tb.resOff) + U64(ssOffLo)));
                             offOk = (fullOff <= backingLen);
                         }
-                        const U64 needed = isTy
-                            ? (U64((sH + 31u) & ~31u) * sPitch)
+                        const U32 sHalign = ((dw0 >> 14) & 3u) ? ((dw0 >> 14) & 3u) : 1u;
+                        const U32 sValign = ((dw0 >> 16) & 3u) ? ((dw0 >> 16) & 3u) : 1u;
+                        const U32 sMipTail = (dw5 >> 8) & 0xFu;
+                        U32 sMipCntM1 = (isTy && st == 1u) ? (dw5 & 0xFu) : 0u;
+                        U32 sMinLod = (isTy && st == 1u) ? ((dw5 >> 4) & 0xFu) : 0u;
+                        if (sMipCntM1 > 14u || sMinLod > 14u || sMinLod + sMipCntM1 > 14u) { sMipCntM1 = 0u; sMinLod = 0u; }
+                        const U32 sDepthM1 = tIs3d ? ((dw3 >> 21) & 0x7FFu) : 0u;
+                        const U32 sQp = tIs3d ? (dw1 & 0x7FFFu) : 0u;
+                        U32 effRows = isTy ? planTileYMipTotalRows(sH, sMinLod + sMipCntM1 + 1u, sValign) : sH;
+                        if (tIs3d) {
+                            const U32 sliceR = sQp ? (sQp * 4u) : sH;
+                            const U32 rawR = sDepthM1 ? (sDepthM1 * sliceR + sH) : sH;
+                            effRows = isTy ? ((rawR + 31u) & ~31u) : rawR;
+                        }
+                        if (isTy && st == 1u && (sMinLod > 0u || sMipCntM1 > 0u) && offOk && U64(effRows) * sPitch > backingLen - fullOff) {
+                            sMipCntM1 = 0u; sMinLod = 0u;
+                            effRows = (sH + 31u) & ~31u;
+                        }
+                        const U64 needed = (isTy || tIs3d)
+                            ? (U64(effRows) * sPitch)
                             : (U64(sH - 1u) * sPitch + U64(sW) * sBpp);
-                        if ((st != 1u && st != 0u) || (sTile != 0u && !isTy) || !offOk ||
+                        if ((st != 1u && st != 0u && st != 2u) || (sTile != 0u && !isTy) || !offOk ||
                             fullOff > 0xFFFFFFFFull || !sBpp || !isRenderSurfaceFormatSupported(sFmt, sBpp) ||
                             sW > maxTexW || sH > maxTexH || (isTy && (sPitch & 127u) != 0u) ||
                             sPitch < U64(sW) * sBpp || sPitch > MaxTexturePitch ||
                             fullOff > backingLen || needed > backingLen - fullOff) {
                             if (bti == 0x13u) {
-                                skip13Step = ((st != 1u && st != 0u) || (sTile != 0u && !isTy)) ? 4u :
+                                skip13Step = ((st != 1u && st != 0u && st != 2u) || (sTile != 0u && !isTy)) ? 4u :
                                              (!offOk || fullOff > backingLen) ? 5u :
                                              (!sBpp || !isRenderSurfaceFormatSupported(sFmt, sBpp)) ? 6u :
                                              (sW > maxTexW || sH > maxTexH || sPitch < U64(sW) * sBpp || sPitch > MaxTexturePitch) ? 7u : 8u;
@@ -1591,10 +1741,16 @@ inline void bindDrawPsTexHelper(const Storage<Mapping> &pool, const unsigned cha
                         }
                         tw = sW; th = sH; tpitch = sPitch;
                         tbpp = sBpp; tfmt = sFmt; toff = U32(fullOff); tTileY = isTy;
+                        if (tIs3d) {
+                            tQPitch = sQp;
+                            tSurfMeta = 0x80000000u | (sDepthM1 << 16) | (sValign << 14) | (sHalign << 12) | (sMipTail << 8);
+                        } else if (isTy) {
+                            tSurfMeta = 0x80000000u | (sValign << 14) | (sHalign << 12) | (sMipTail << 8) | (sMinLod << 4) | sMipCntM1;
+                        }
                     } else {
                         continue;
                     }
-                    if (pass == 1 && tw <= 1u && th <= 1u) continue;
+                    if (pass == 1 && tw <= 1u && th <= 1u && !tIs3d) continue;
                     U32 sFilt = 1u, sAddr = 0u, sFlags = 0u;
                     const U32 sOff = (sampBaseOff != ~0u) ? (sampBaseOff + stageTexIdx * 16u) : ~0u;
                     if (dyn && sOff != ~0u && sOff + 16u <= dynBytes) {
@@ -1619,6 +1775,7 @@ inline void bindDrawPsTexHelper(const Storage<Mapping> &pool, const unsigned cha
                         sFlags = dr.samplerFlags & ~0xFFF10200u;
                     }
                     if (tIs1dArr) sFlags |= 0x200u; // IGGT_SAMPLER_FLAG_1D_ARRAY
+                    if (tIs3d)    sFlags |= 0x800u; // IGGT_SAMPLER_FLAG_3D
                     if (tScs != 0u && tScs != ((4u << 9) | (5u << 6) | (6u << 3) | 7u))
                         sFlags |= 0x00010000u | ((tScs & 0xFFFu) << 20u); // IGGT_SAMPLER_FLAG_SCS_SET
                     usedTexBtiMask |= (1ull << bti);
@@ -1632,6 +1789,8 @@ inline void bindDrawPsTexHelper(const Storage<Mapping> &pool, const unsigned cha
                         dr.psTexBpp            = tbpp;
                         dr.psTexGenFormat      = tfmt;
                         dr.psTexBti            = bti;
+                        dr.psTexSurfMeta       = tSurfMeta;
+                        dr.psTexQPitch         = tQPitch;
                         dr.psTexIsTileY        = tTileY;
                         dr.psTexIsHeapBacking  = tHeapBacking;
                         dr.samplerFilter       = sFilt;
@@ -1652,6 +1811,8 @@ inline void bindDrawPsTexHelper(const Storage<Mapping> &pool, const unsigned cha
                         ex.samplerFilter       = sFilt;
                         ex.samplerAddrMode     = sAddr;
                         ex.samplerFlags        = sFlags;
+                        ex.surfMeta            = tSurfMeta;
+                        ex.qpitch              = tQPitch;
                     }
                     ++stageTexIdx;
                     ++totalTexFound;
@@ -1717,12 +1878,18 @@ inline bool processClearDrawHelper(const Storage<Mapping> &pool, const unsigned 
                                    U32 &pendingClearBgra, U32 *pendingClearRgbaBits,
                                    U32 &curClearDepthBits, bool &pendingClearStencil, U32 &pendingClearStencilVal) {
     auto slotID = [&](U32 ref) -> U32 { return resRefID(entries, ref); };
-    auto findPendingClear = [&](U32 cid, U32 coff) -> int {
-        for (U32 k = 0u; k < 4u; ++k)
-            if (pendClears[k].valid && pendClears[k].rtID == cid && pendClears[k].rtOff == coff) return int(k);
+    auto findPendingClear = [&](U32 cid, U32 coff, U32 clod) -> int {
+        for (U32 k = 0u; k < 4u; ++k) {
+            const U32 elod = (pendClears[k].meta.surfMeta & 0x80000000u) ? (pendClears[k].meta.surfMeta & 0xFu) : 0u;
+            if (pendClears[k].valid && pendClears[k].rtID == cid && pendClears[k].rtOff == coff && elod == clod)
+                return int(k);
+        }
         return -1;
     };
-    const float w = float(rtMeta.width), h = float(rtMeta.height);
+    const U32 rtClearLod = (rtMeta.surfMeta & 0x80000000u) ? (rtMeta.surfMeta & 0xFu) : 0u;
+    const U32 rtClearW = (rtMeta.width >> rtClearLod) ? (rtMeta.width >> rtClearLod) : 1u;
+    const U32 rtClearH = (rtMeta.height >> rtClearLod) ? (rtMeta.height >> rtClearLod) : 1u;
+    const float w = float(rtClearW), h = float(rtClearH);
     const float maxClrW = (w < 32.0f) ? 32.0f : w;
     const float maxClrH = (h < 32.0f) ? 32.0f : h;
     U32 cSurfID = curSurfID, cDynID = curDynID;
@@ -1753,7 +1920,8 @@ inline bool processClearDrawHelper(const Storage<Mapping> &pool, const unsigned 
             if (m0 == 0xFu && m1 != 0xFu) isRt1ClearDraw = true;
         }
         if (!isRt1ClearDraw && pendingClear && pendingClearRtID == rtID &&
-            pendingClearRtOff == rtBaseOff && findPendingClear(rt1ID, rt1BaseOff) < 0)
+            pendingClearRtOff == rtBaseOff &&
+            findPendingClear(rt1ID, rt1BaseOff, (rt1Meta.surfMeta & 0x80000000u) ? (rt1Meta.surfMeta & 0xFu) : 0u) < 0)
             isRt1ClearDraw = true;
     }
     bool foundClear = false;
@@ -2005,6 +2173,8 @@ inline bool bindDrawHwVertexHelper(const Storage<Mapping> &pool, const unsigned 
             dr.sgvsBaseInstEn   = curSgvsBaseInstEn;
             dr.sgvsBaseInstElem = curSgvsBaseInstElem;
             dr.sgvsBaseInstComp = curSgvsBaseInstComp;
+            dr.hasVfCompPacking = (curVfCompPacking0 != 0xFFFFFFFFu);
+            dr.vfCompPacking0 = curVfCompPacking0;
             U32 emask = 0u;
             for (U32 ei = 0u; ei < dr.hwElemCount; ++ei) {
                 U32 g = dr.hwElems[ei].isSynthetic
@@ -2012,16 +2182,17 @@ inline bool bindDrawHwVertexHelper(const Storage<Mapping> &pool, const unsigned 
                     : hwElemGrfCount(dr.hwElems[ei].format);
                 if (curVfCompPacking0 != 0xFFFFFFFFu && ei < 8u) {
                     const U32 pBits = (curVfCompPacking0 >> (ei * 4u)) & 0xFu;
-                    if (pBits) {
-                        U32 pCnt = 0u;
-                        for (U32 b = 0u; b < 4u; ++b) if (pBits & (1u << b)) ++pCnt;
-                        if (pCnt > g) g = pCnt;
-                    }
+                    U32 pCnt = 0u;
+                    for (U32 b = 0u; b < 4u; ++b) if (pBits & (1u << b)) ++pCnt;
+                    // Wave 135: 3DSTATE_VF_COMPONENT_PACKING defines the exact packed GRF count (0..4),
+                    // both shrinking (e.g. Maps Float3 -> xy 2 GRFs) and skipping (0 GRFs encoded as nibble 5u).
+                    g = (pCnt == 0u) ? 5u : pCnt;
+                } else {
+                    if (curSgvsVertEn && curSgvsVertElem == ei && curSgvsVertComp + 1u > g) g = curSgvsVertComp + 1u;
+                    if (curSgvsInstEn && curSgvsInstElem == ei && curSgvsInstComp + 1u > g) g = curSgvsInstComp + 1u;
+                    if (curSgvsBaseVertEn && curSgvsBaseVertElem == ei && curSgvsBaseVertComp + 1u > g) g = curSgvsBaseVertComp + 1u;
+                    if (curSgvsBaseInstEn && curSgvsBaseInstElem == ei && curSgvsBaseInstComp + 1u > g) g = curSgvsBaseInstComp + 1u;
                 }
-                if (curSgvsVertEn && curSgvsVertElem == ei && curSgvsVertComp + 1u > g) g = curSgvsVertComp + 1u;
-                if (curSgvsInstEn && curSgvsInstElem == ei && curSgvsInstComp + 1u > g) g = curSgvsInstComp + 1u;
-                if (curSgvsBaseVertEn && curSgvsBaseVertElem == ei && curSgvsBaseVertComp + 1u > g) g = curSgvsBaseVertComp + 1u;
-                if (curSgvsBaseInstEn && curSgvsBaseInstElem == ei && curSgvsBaseInstComp + 1u > g) g = curSgvsBaseInstComp + 1u;
                 emask |= (g & 0xFu) << (ei * 4u);
             }
             dr.hwElemMask = emask;
@@ -2070,11 +2241,13 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
     out.valid = false;
     out.targetID = 0;
     out.targetOffset = 0;
+    out.targetSurfMeta = 0;
     out.bpp = 0;
     out.targetIsTileY = false;
     out.targetIsHeapBacking = false;
     out.doClear = false;
     out.clearOnly = false;
+    out.clearOnlyCount = 0u;
     out.isNoOp = false;
     out.clearBgra = 0;
     __builtin_memset(out.clearRgbaBits, 0, sizeof(out.clearRgbaBits));
@@ -2130,9 +2303,9 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
     // Persistent state carried across consecutive sub-segments (e.g. QuartzCore/WindowServer multi-pass).
     U32 curInstID = 0u, curDynID = 0u, curSurfID = 0u;
     U32 batchCursorDw = 0u, prevBatchID = 0u;
-    U32 prevDrawRtID = 0u, prevDrawRtOff = 0u;
+    U32 prevDrawRtID = 0u, prevDrawRtOff = 0u, prevDrawRtSurfMeta = 0u;
     bool prevDrawHasRt1 = false;
-    U32 prevDrawRt1ID = 0u, prevDrawRt1Off = 0u;
+    U32 prevDrawRt1ID = 0u, prevDrawRt1Off = 0u, prevDrawRt1SurfMeta = 0u;
     U32 prevSubRtID = 0u, prevSubRtOff = 0u;
     bool prevSubRtHeap = false;
     ResourceMeta &prevSubRtMeta = out.parsePrevRtMeta; prevSubRtMeta = {};
@@ -2199,9 +2372,12 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
     __builtin_memset(pendingClearRgbaBits, 0, 16u);
     auto *pendClears = out.parsePendClears;
     __builtin_memset(pendClears, 0, sizeof(out.parsePendClears));
-    auto findPendingClear = [&](U32 cid, U32 coff) -> int {
-        for (U32 k = 0u; k < 4u; ++k)
-            if (pendClears[k].valid && pendClears[k].rtID == cid && pendClears[k].rtOff == coff) return int(k);
+    auto findPendingClear = [&](U32 cid, U32 coff, U32 clod) -> int {
+        for (U32 k = 0u; k < 4u; ++k) {
+            const U32 elod = (pendClears[k].meta.surfMeta & 0x80000000u) ? (pendClears[k].meta.surfMeta & 0xFu) : 0u;
+            if (pendClears[k].valid && pendClears[k].rtID == cid && pendClears[k].rtOff == coff && elod == clod)
+                return int(k);
+        }
         return -1;
     };
     U32 curSubOff = 16u;
@@ -2967,6 +3143,9 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     const unsigned char *surf = pool.driverBytesOf(surfID, surfBytes);
                     if (!inst || !surf) return fail(29u, (inst ? 1u : 0u) | (surf ? 2u : 0u));
 
+                    const U32 curRtLod = (rtMeta.surfMeta & 0x80000000u) ? (rtMeta.surfMeta & 0xFu) : 0u;
+                    const U32 effRtW = (rtMeta.width >> curRtLod) ? (rtMeta.width >> curRtLod) : 1u;
+                    const U32 effRtH = (rtMeta.height >> curRtLod) ? (rtMeta.height >> curRtLod) : 1u;
                     // Empty hardware scissor rect discards 100% of fragments; skip cleanly rather than
                     // letting the draw render unclipped! Preserve pendingClear for any subsequent draw.
                     if (curScissorEn && dyn && scissorOff != ~0u && scissorOff + 8u <= dynBytes) {
@@ -2975,7 +3154,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                         const U32 scMinX = s0 & 0xFFFFu, scMinY = s0 >> 16;
                         const U32 scMaxX = s1 & 0xFFFFu, scMaxY = s1 >> 16;
                         if (scMinX > scMaxX || scMinY > scMaxY ||
-                            scMinX >= rtMeta.width || scMinY >= rtMeta.height) {
+                            scMinX >= effRtW || scMinY >= effRtH) {
                             psConstSetForDraw = false;
                             o += dwords * 4u;
                             continue;
@@ -3024,6 +3203,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     if (usedPsKsp2) dr.psSimd16 = true;
                     dr.targetID            = rtID;
                     dr.targetOffset        = rtBaseOff;
+                    dr.targetSurfMeta      = rtMeta.surfMeta;
                     dr.targetWidth         = rtMeta.width;
                     dr.targetHeight        = rtMeta.height;
                     dr.targetPitch         = rtMeta.pitch;
@@ -3031,11 +3211,15 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     dr.targetGenFormat     = rtMeta.genFormat;
                     dr.targetIsTileY       = rtMeta.isTileY;
                     dr.targetIsHeapBacking = rtIsHeap;
-                    const int rt0ClrIdx = findPendingClear(rtID, rtBaseOff);
-                    const int rt1ClrIdx = hasRt1 ? findPendingClear(rt1ID, rt1BaseOff) : -1;
+                    const U32 rt1Lod = (hasRt1 && (rt1Meta.surfMeta & 0x80000000u)) ? (rt1Meta.surfMeta & 0xFu) : 0u;
+                    const int rt0ClrIdx = findPendingClear(rtID, rtBaseOff, curRtLod);
+                    const int rt1ClrIdx = hasRt1 ? findPendingClear(rt1ID, rt1BaseOff, rt1Lod) : -1;
                     dr.passStart           = (out.drawCount == 0u) || forcePassStartAfterResolve ||
                                              (rtID != prevDrawRtID) || (rtBaseOff != prevDrawRtOff) ||
-                                             (hasRt1 != prevDrawHasRt1) || (hasRt1 && (rt1ID != prevDrawRt1ID || rt1BaseOff != prevDrawRt1Off)) ||
+                                             (rtMeta.surfMeta != prevDrawRtSurfMeta) ||
+                                             (hasRt1 != prevDrawHasRt1) ||
+                                             (hasRt1 && (rt1ID != prevDrawRt1ID || rt1BaseOff != prevDrawRt1Off ||
+                                                         rt1Meta.surfMeta != prevDrawRt1SurfMeta)) ||
                                              (rt0ClrIdx >= 0) || (rt1ClrIdx >= 0);
                     forcePassStartAfterResolve = false;
                     if (rt0ClrIdx >= 0) {
@@ -3046,7 +3230,9 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                         __builtin_memcpy(dr.clearRgbaBits, ce.rgbaBits, 16u);
                         dr.clearDepthBits = subHasDepth ? ce.depthBits : curClearDepthBits;
                         ce.valid          = false;
-                        if (pendingClearRtID == rtID && pendingClearRtOff == rtBaseOff) pendingClear = false;
+                        if (pendingClearRtID == rtID && pendingClearRtOff == rtBaseOff &&
+                            ((pendingClearMeta.surfMeta & 0xFu) == curRtLod))
+                            pendingClear = false;
                     } else {
                         dr.clearDepthBits = curClearDepthBits;
                     }
@@ -3054,6 +3240,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     if (hasRt1) {
                         dr.rt1ID            = rt1ID;
                         dr.rt1Offset        = rt1BaseOff;
+                        dr.rt1SurfMeta      = rt1Meta.surfMeta;
                         dr.rt1Width         = rt1Meta.width;
                         dr.rt1Height        = rt1Meta.height;
                         dr.rt1Pitch         = rt1Meta.pitch;
@@ -3089,9 +3276,11 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     dr.depthBiasClampBits = curDepthBiasClampBits;
                     prevDrawRtID = rtID;
                     prevDrawRtOff = rtBaseOff;
+                    prevDrawRtSurfMeta = rtMeta.surfMeta;
                     prevDrawHasRt1 = hasRt1;
                     prevDrawRt1ID = rt1ID;
                     prevDrawRt1Off = rt1BaseOff;
+                    prevDrawRt1SurfMeta = rt1Meta.surfMeta;
 
                     dr.topology       = topo;
                     dr.vertexStart    = vStart;
@@ -3108,7 +3297,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     dr.srcAlphaFactor = srcAlp;
                     dr.dstAlphaFactor = dstAlp;
                     populateDrawDynStateHelper(dr, dyn, dynBytes, blendStateOff, ccStateOff, sfClipVpOff, ccVpOff,
-                                               scissorOff, curScissorEn, hasRt1, promotedRt1, rtMeta.width, rtMeta.height);
+                                               scissorOff, curScissorEn, hasRt1, promotedRt1, effRtW, effRtH);
                     dr.sbeAttrs            = drawSbeAttrs;
                     if (!noPs) {
                         dr.sbePointSpriteMask  = sbePointSpriteMask;
@@ -3295,9 +3484,48 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
         return fail(28u, 0u);
     }
     if (!out.drawCount) {
+        U32 cCnt = 0u;
+        for (U32 k = 0u; k < 4u; ++k) {
+            if (pendClears[k].valid && pendClears[k].rtID && pendClears[k].meta.width && pendClears[k].meta.height) {
+                auto &op = out.clearOnlyOps[cCnt++];
+                op.targetID            = pendClears[k].rtID;
+                op.targetOffset        = pendClears[k].rtOff;
+                op.targetSurfMeta      = pendClears[k].meta.surfMeta;
+                op.width               = pendClears[k].meta.width;
+                op.height              = pendClears[k].meta.height;
+                op.pitch               = pendClears[k].meta.pitch;
+                op.bpp                 = pendClears[k].meta.bpp;
+                op.genFormat           = pendClears[k].meta.genFormat;
+                op.targetIsTileY       = pendClears[k].meta.isTileY;
+                op.targetIsHeapBacking = pendClears[k].isHeap;
+                op.clearBgra           = pendClears[k].bgra;
+                __builtin_memcpy(op.clearRgbaBits, pendClears[k].rgbaBits, 16u);
+            }
+        }
+        if (cCnt > 0u) {
+            const auto &op0 = out.clearOnlyOps[0];
+            out.targetID            = op0.targetID;
+            out.targetOffset        = op0.targetOffset;
+            out.targetSurfMeta      = op0.targetSurfMeta;
+            out.width               = op0.width;
+            out.height              = op0.height;
+            out.pitch               = op0.pitch;
+            out.bpp                 = op0.bpp;
+            out.genFormat           = op0.genFormat;
+            out.targetIsTileY       = op0.targetIsTileY;
+            out.targetIsHeapBacking = op0.targetIsHeapBacking;
+            out.doClear             = true;
+            out.clearOnly           = true;
+            out.clearOnlyCount      = cCnt;
+            out.clearBgra           = op0.clearBgra;
+            __builtin_memcpy(out.clearRgbaBits, op0.clearRgbaBits, 16u);
+            out.valid               = true;
+            return true;
+        }
         if (pendingClear && pendingClearRtID && pendingClearMeta.width && pendingClearMeta.height) {
             out.targetID            = pendingClearRtID;
             out.targetOffset        = pendingClearRtOff;
+            out.targetSurfMeta      = pendingClearMeta.surfMeta;
             out.width               = pendingClearMeta.width;
             out.height              = pendingClearMeta.height;
             out.pitch               = pendingClearMeta.pitch;
@@ -3307,6 +3535,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
             out.targetIsHeapBacking = pendingClearRtHeap;
             out.doClear             = true;
             out.clearOnly           = true;
+            out.clearOnlyCount      = 0u;
             out.clearBgra           = pendingClearBgra;
             __builtin_memcpy(out.clearRgbaBits, pendingClearRgbaBits, 16u);
             out.valid               = true;
@@ -3319,6 +3548,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
     }
     out.targetID            = out.draws[0].targetID;
     out.targetOffset        = out.draws[0].targetOffset;
+    out.targetSurfMeta      = out.draws[0].targetSurfMeta;
     out.width               = out.draws[0].targetWidth;
     out.height              = out.draws[0].targetHeight;
     out.pitch               = out.draws[0].targetPitch;

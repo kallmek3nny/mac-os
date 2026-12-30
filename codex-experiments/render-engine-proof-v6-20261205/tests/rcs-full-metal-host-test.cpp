@@ -1181,6 +1181,97 @@ int main(int argc, char **argv) {
         check(!igGtRcsFullValidateComputeRequest(&c112, codeHeap), "Reject threadsPerGroup > 128");
     }
 
+    // Wave 135: Native hardware TileY mipmapped RT (LOD=1 of 128x64 mips=2), 0-draw GPU clear on LOD=1,
+    // TileY mipmapped sampled texture, and SURFTYPE_3D sampled texture!
+    {
+        std::unique_ptr<IgGtFullRenderRequest> tyReqPtr(new IgGtFullRenderRequest{});
+        IgGtFullRenderRequest &tyReq = *tyReqPtr;
+        tyReq.width = 128u;
+        tyReq.height = 64u;
+        tyReq.colorFormat = IGGT_SURF_FMT_BGRA8_UNORM;
+        tyReq.loadAction = IGGT_LOAD_ACTION_CLEAR;
+        tyReq.clearColor = 0xFF00FF00u;
+        tyReq.flags = IGGT_FULL_FLAG_GPU_CLEAR | IGGT_FULL_FLAG_RT_TILEY |
+                      IGGT_FULL_FLAG_FLUSH_TEX | IGGT_FULL_FLAG_READBACK_COLOR;
+        tyReq.rtPitchBytes = 512u;
+        // valid=1, mipCount-1=1 (2 mips), valign=1(4), halign=1(4), mipTail=15, lod=1 -> 64x32 active mip!
+        tyReq.rtSurfMeta = 0x80015F01u;
+        tyReq.drawCount = 1u;
+        tyReq.draws[0] = req.draws[0];
+        tyReq.draws[0].depthTestEnable = 0u;
+        tyReq.draws[0].depthWriteEnable = 0u;
+        tyReq.draws[0].customViewport = 0u;
+        tyReq.draws[0].scissorEnable = 1u;
+        tyReq.draws[0].scissorMinX = 0u; tyReq.draws[0].scissorMinY = 0u;
+        tyReq.draws[0].scissorMaxX = 63u; tyReq.draws[0].scissorMaxY = 31u;
+        // Primary tex: TileY 128x64 mips=2 at 4 KiB-aligned offset 0x1000
+        tyReq.draws[0].drawFlags = IGGT_FULL_DRAW_CUSTOM_VS | IGGT_FULL_DRAW_CUSTOM_PS |
+                                   IGGT_FULL_DRAW_USE_TEX | IGGT_FULL_DRAW_PS_NATIVE_BTI;
+        tyReq.draws[0].texOffset = 0x1000u;
+        tyReq.draws[0].texWidth = 128u;
+        tyReq.draws[0].texHeight = 64u;
+        tyReq.draws[0].texPitchBytes = 512u;
+        tyReq.draws[0].texFormat = IGGT_SURF_FMT_BGRA8_UNORM;
+        tyReq.draws[0].samplerFlags = IGGT_SAMPLER_FLAG_TILEY;
+        tyReq.draws[0].texSurfMeta = 0x80005F01u; // mipCount-1=1, minLod=0, mipTail=15, halign=1, valign=1
+        // Extra tex 0: SURFTYPE_3D 16x16x16 linear LUT at offset 0x20000
+        tyReq.draws[0].extraTex[0].enabled = 1u;
+        tyReq.draws[0].extraTex[0].texOffset = 0x20000u;
+        tyReq.draws[0].extraTex[0].texWidth = 16u;
+        tyReq.draws[0].extraTex[0].texHeight = 16u;
+        tyReq.draws[0].extraTex[0].texPitchBytes = 64u;
+        tyReq.draws[0].extraTex[0].texFormat = IGGT_SURF_FMT_BGRA8_UNORM;
+        tyReq.draws[0].extraTex[0].samplerFilter = IGGT_FILTER_LINEAR;
+        tyReq.draws[0].extraTex[0].samplerAddrMode = IGGT_ADDR_CLAMP;
+        tyReq.draws[0].extraTex[0].samplerFlags = IGGT_SAMPLER_FLAG_3D;
+        tyReq.draws[0].extraTex[0].texSurfMeta = 0x800F5100u; // depth-1=15 (16 slices)
+        tyReq.draws[0].extraTex[0].texQPitch = 4u; // 4*4 = 16 rows/slice
+        tyReq.flushTexBytes = 0x30000u;
+        IGU32 tyDw = 0u;
+        check(igGtRcsFullWriteRenderImage(base.data(), IG_GTHR_BASE_BYTES,
+                                          arena.data(), IGGT_FULL_ARENA_BYTES,
+                                          &tyReq, nullptr, 0x52431350u, 0xD0000020u, &tyDw),
+              "Wave 135 TileY mipmapped RT(LOD=1) + TileY mip tex + SURFTYPE_3D LUT accepted");
+        const IGU32 *tySurf = arena.data() + IGGT_FULL_SURF_OFFSET / 4u;
+        const IGU32 *tyBatch = arena.data() + IGGT_FULL_BATCH_OFFSET / 4u;
+        // RT0 SURFACE_STATE at sBase=0: TileMode=3 (bits 13:12), DW2=128x64, DW3=511, DW5=(15<<8)|1
+        check(((tySurf[0] >> 12) & 3u) == 3u && tySurf[2] == ((63u << 16) | 127u) &&
+              tySurf[3] == 511u && tySurf[5] == ((15u << 8) | 1u),
+              "Wave 135 RT0 SURFACE_STATE emits TileY, base 128x64, pitch 512, and DW5 LOD=1");
+        // Primary Tex SURFACE_STATE at sBase+64 (dw 16): TileY + MipCount=1
+        check(((tySurf[16] >> 12) & 3u) == 3u && tySurf[16 + 5] == ((15u << 8) | 1u),
+              "Wave 135 primary tex SURFACE_STATE emits TileY and MipCount=1");
+        // Extra Tex 0 SURFACE_STATE at sBase+192 (dw 48): SURFTYPE_3D (2<<29), Depth-1=15, QPitch=4
+        check((tySurf[48] >> 29) == 2u && (tySurf[48 + 1] & 0x7FFFu) == 4u &&
+              ((tySurf[48 + 3] >> 21) & 0x7FFu) == 15u,
+              "Wave 135 extra tex 0 SURFACE_STATE emits SURFTYPE_3D, Depth=16, QPitch=4");
+        // 3DSTATE_DRAWING_RECTANGLE uses mip-1 dimensions 64x32!
+        bool foundMipDrawRect = false;
+        for (IGU32 i = 0u; i + 3u < tyDw; ++i) {
+            if (tyBatch[i] == 0x79000002u && tyBatch[i + 2u] == ((31u << 16) | 63u))
+                foundMipDrawRect = true;
+        }
+        check(foundMipDrawRect, "Wave 135 3DSTATE_DRAWING_RECTANGLE uses mip-1 dimensions 64x32");
+        // 0-draw GPU clear-only on TileY LOD=1 accepted!
+        tyReq.drawCount = 0u;
+        tyReq.flushTexBytes = 0u;
+        tyReq.flags &= ~IGGT_FULL_FLAG_FLUSH_TEX;
+        check(igGtRcsFullValidateRenderRequest(&tyReq, codeHeap),
+              "Wave 135 0-draw GPU clear-only on TileY LOD=1 accepted");
+        // Negative controls: scissor past mip-1 bounds (64 >= 64) and unaligned TileY texOffset rejected!
+        tyReq.drawCount = 1u;
+        tyReq.draws[0].scissorMaxX = 64u;
+        check(!igGtRcsFullValidateRenderRequest(&tyReq, codeHeap),
+              "Wave 135 reject scissorMaxX=64 outside 64x32 mip-1 bounds");
+        tyReq.draws[0].scissorMaxX = 63u;
+        tyReq.draws[0].texOffset = 0x1040u; // not 4 KiB-aligned for TileY!
+        check(!igGtRcsFullValidateRenderRequest(&tyReq, codeHeap),
+              "Wave 135 reject non-4KiB-aligned TileY texture offset");
+        // Wave 136: VIEW_MIP1 (minLod=1, mipCount-1=0) requires minLod+mipCount-1+1 = 2 mips (96 rows for 128x64)!
+        check(igGtRcsFullSurfTotalRows(64u, 0x80005F10u, 0u, true, false) == 96u,
+              "Wave 136 VIEW_MIP1 (minLod=1, mipCntM1=0) reserves full 96 TileY rows covering mip 0..1");
+    }
+
     if (argc >= 3) {
         if (FILE *fp = std::fopen(argv[2], "wb")) {
             std::fwrite(cb, sizeof(IGU32), compWords, fp);

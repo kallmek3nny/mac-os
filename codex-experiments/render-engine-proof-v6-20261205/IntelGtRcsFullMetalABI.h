@@ -69,6 +69,8 @@
 #define IGGT_FULL_FLAG_STENCIL_ENABLE    0x00010000u /* Bind 3DSTATE_STENCIL_BUFFER (S8) at stencilOffset */
 #define IGGT_FULL_FLAG_STENCIL_CLEAR     0x00020000u /* Clear stencil buffer bytes to (clearStencil & 0xFF) before GPU runs */
 #define IGGT_FULL_FLAG_READBACK_RT1      0x00040000u /* CLFLUSH RT1 buffer after GPU finishes */
+#define IGGT_FULL_FLAG_RT_TILEY          0x00080000u /* RT0 in COLOR arena uses native hardware TileY (YMAJOR) + mipmap layout */
+#define IGGT_FULL_FLAG_RT1_TILEY         0x00100000u /* RT1 in DEPTH arena uses native hardware TileY (YMAJOR) + mipmap layout */
 #define IGGT_FULL_TEX_EXT_OFFSET         IGGT_FULL_DEPTH_OFFSET
 #define IGGT_FULL_TEX_EXT_BYTES          (IGGT_FULL_DEPTH_BYTES + IGGT_FULL_TEX_BYTES)
 
@@ -122,6 +124,8 @@
 #define IGGT_SAMPLER_ADDR_V_MASK         0x00000070u
 #define IGGT_SAMPLER_FLAG_OVERRIDE       0x00000100u /* On extraTex[et]: emit SAMPLER_STATE[1+et] even when extraTex[et].enabled==0 */
 #define IGGT_SAMPLER_FLAG_1D_ARRAY       0x00000200u /* Bind texture as SURFTYPE_1D SurfaceArray=1 (Depth=texHeight-1, QPitch=(pitch/bpp)>>2) */
+#define IGGT_SAMPLER_FLAG_TILEY          0x00000400u /* Sampled texture in TEX arena uses native hardware TileY (4 KiB offset, 128B pitch) */
+#define IGGT_SAMPLER_FLAG_3D             0x00000800u /* Sampled texture is SURFTYPE_3D (depth in texSurfMeta[26:16], qpitch in texQPitch) */
 #define IGGT_SAMPLER_FLAG_SCS_SET        0x00010000u /* Use bits [31:20] as 12-bit RENDER_SURFACE_STATE DW7 SCS (R:27:25 G:24:22 B:21:19 A:18:16) */
 #define IGGT_SAMPLER_SCS_SHIFT           20u
 #define IGGT_SAMPLER_SCS_MASK            0xFFF00000u
@@ -196,6 +200,8 @@ struct IgGtFullExtraTex {
     unsigned int samplerFilter;
     unsigned int samplerAddrMode;
     unsigned int samplerFlags; /* IGGT_SAMPLER_FLAG_* */
+    unsigned int texSurfMeta;  /* Wave 135: [3:0]=mipCount-1, [7:4]=minLod, [11:8]=mipTail, [13:12]=halign, [15:14]=valign, [26:16]=depth-1(3D), [31]=valid */
+    unsigned int texQPitch;    /* Wave 135: optional SURFTYPE_3D/1DArray DW1[14:0] SurfaceQPitch (0 = default) */
 };
 
 struct IgGtFullBufBind {
@@ -294,6 +300,9 @@ struct IgGtFullDrawCmd {
     unsigned int texBti;
     unsigned int extraTexBti[15];
     unsigned int psBufBti[8];
+    /* Wave 135: primary sampled texture hardware TileY/mipmap/3D metadata (0-defaulted = legacy linear single-mip) */
+    unsigned int texSurfMeta;
+    unsigned int texQPitch;
 };
 
 struct IgGtFullRenderRequest {
@@ -323,6 +332,11 @@ struct IgGtFullRenderRequest {
     unsigned int clearStencil;         /* 0..255 byte value when IGGT_FULL_FLAG_STENCIL_CLEAR */
     unsigned int texBaseOffset;        /* Optional 4 KiB-aligned TEX pool base offset inside [DEPTH..DATA) (0 = legacy) */
     unsigned int texPoolBytesOverride; /* Optional TEX pool byte capacity when texBaseOffset != 0 */
+    /* Wave 135: optional native hardware TileY + mipmap RT0/RT1 pitch & surface metadata (0-defaulted) */
+    unsigned int rtPitchBytes;         /* Explicit RT0 pitch when IGGT_FULL_FLAG_RT_TILEY (0 = igGtRcsFullRtPitchBytes) */
+    unsigned int rtSurfMeta;           /* [3:0]=lod, [11:8]=mipTail, [13:12]=halign, [15:14]=valign, [19:16]=mipCount-1, [31]=valid */
+    unsigned int rt1PitchBytes;        /* Explicit RT1 pitch when IGGT_FULL_FLAG_RT1_TILEY (0 = igGtRcsFullRt1PitchBytes) */
+    unsigned int rt1SurfMeta;          /* Same packed layout as rtSurfMeta for RT1 */
 };
 
 struct IgGtFullRenderResponse {

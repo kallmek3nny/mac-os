@@ -316,6 +316,9 @@ struct ResourceMeta {
     bool transferable;
     bool isIOSurface;
     bool isTileY;
+    U32 mips = 0u;
+    U32 depth = 0u;
+    U32 surfMeta = 0u;
 };
 
 // Standard Intel Gen11/Gen12 legacy TileY (128B x 32 rows = 4 KiB per tile, 8 x 16B oword columns).
@@ -832,6 +835,7 @@ template<class Mapping> struct Storage {
         U32 gpuSpan;
         U32 length;
         U32 width, height, pitch, bpp, genFormat;
+        U32 mips, depth;
         U32 purgeable;
         bool transferable;
         bool isDriverBuffer;
@@ -924,7 +928,7 @@ template<class Mapping> struct Storage {
         if (!id || id>bufferCount) return {};
         const auto &b=buffers[id-1];
         if (!b.transferable || !b.map.region.cpu) return {};
-        return {b.length,b.width,b.height,b.pitch,b.bpp,b.genFormat,true,b.isIOSurface,b.isTileY};
+        return {b.length,b.width,b.height,b.pitch,b.bpp,b.genFormat,true,b.isIOSurface,b.isTileY,b.mips,b.depth};
     }
     bool isExternal(U32 id) const {
         if (!id || id>bufferCount) return false;
@@ -1495,6 +1499,7 @@ template<class Mapping> struct Storage {
         const U32 texMips=fmtMip&0xffffu, bpp=fmtMip>>16;
         const bool isBuf=(args.shape==BufferShape && bpp==0u);
         b.width=b.height=b.pitch=b.bpp=b.genFormat=0;
+        b.mips=0; b.depth=0;
         b.transferable=isBuf && baseOpt==ApplicationBuffer;
         b.isDriverBuffer=isBuf && baseOpt==DriverStorage;
         b.isIOSurface=false;
@@ -1514,6 +1519,7 @@ template<class Mapping> struct Storage {
                     const U32 usePitch=(tailPitch>=w*bpp && !(tailPitch&127u)) ? tailPitch : pitch;
                     if (usePitch>=w*bpp && !(usePitch&127u) && U64((h+31u)&~31u)*usePitch<=args.length) {
                         b.width=w; b.height=h; b.pitch=usePitch; b.bpp=bpp; b.genFormat=genFmt;
+                        b.mips=texMips; b.depth=texDepth;
                         b.transferable=true;
                         b.isTileY=true;
                     }
@@ -1525,6 +1531,7 @@ template<class Mapping> struct Storage {
                     const U32 slicePitch=(is1dArr && h>1u && (pitch % h)==0u && (pitch / h)>=w*bpp) ? (pitch / h) : pitch;
                     if (slicePitch>=w*bpp && U64(h)*slicePitch<=args.length) {
                         b.width=w; b.height=h; b.pitch=slicePitch; b.bpp=bpp; b.genFormat=genFmt;
+                        b.mips=texMips; b.depth=texDepth ? texDepth : 1u;
                         b.transferable=true;
                         b.isTileY=false;
                     }
@@ -1572,6 +1579,7 @@ template<class Mapping> struct Storage {
         b.pitch=surf.pitch;
         b.bpp=surf.bpp;
         b.genFormat=surf.genFormat;
+        b.mips=1u; b.depth=1u;
         b.transferable=true;
         b.isDriverBuffer=false;
         b.isIOSurface=true;
@@ -1617,6 +1625,7 @@ template<class Mapping> struct Storage {
         b.pitch=req.pitch;
         b.bpp=req.bpp;
         b.genFormat=req.genFormat;
+        b.mips=1u; b.depth=1u;
         b.transferable=true;
         b.isDriverBuffer=false;
         b.isIOSurface=!req.isBuffer;
@@ -1660,6 +1669,7 @@ template<class Mapping> struct Storage {
             b.length=0;
             b.purgeable=0;
             b.width=b.height=b.pitch=b.bpp=b.genFormat=0;
+            b.mips=0; b.depth=0;
             b.transferable=false;
             b.isDriverBuffer=false;
             b.isIOSurface=false;

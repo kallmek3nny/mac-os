@@ -922,9 +922,9 @@ bool planBlitsSubSegment(const unsigned char *entries, U32 groupCount, U32 total
                     U64(batchBaseBytes)+U64(batchEndDw+1u)*4u>batchBytes)
                     return bfail(34u);
             } else {
-                if (word(8) || word(12)!=56 || word(16)>1u ||
+                if (word(8) || (word(12) && word(12) != 56u && (word(12) & 3u)) || word(16)>1u ||
                     (word(20) && word(20)!=0x800u && word(20)!=0x48u && word(20)!=0x8b8u && (word(20) & 3u)) ||
-                    word(24) || word(28) || (word(36) && word(36)!=0x10000u))
+                    word(24) || word(28) || (word(36) && (word(36) & ~0x100FFu)!=0u))
                     return bfail(34u);
             }
             plan.count=n;
