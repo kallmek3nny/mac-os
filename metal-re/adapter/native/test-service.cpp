@@ -1168,6 +1168,28 @@ void testService(IntelGtNativeTest &test) {
                        captured->draws[0].texOffset==0u && captured->draws[1].texOffset==0u &&
                        captured->flushTexBytes==4096u); // 32x32 BGRA8 staged ONCE, not twice!
 
+                // A sampled image survives a pass boundary until the backing
+                // is written. Every new submission starts with a cold window.
+                drp->draws[1].passStart=true;
+                const auto uploaded=test.uploadedTextureBytes, reused=test.reusedTextureBytes;
+                for (unsigned rep=0;rep<2;++rep) {
+                    *test.renderPlan=*drp;
+                    test.gt->lastRenderReq=captured;
+                    assert(test.executeRender(pool));
+                    test.gt->lastRenderReq=nullptr;
+                    assert(captured->drawCount==1 && captured->flushTexBytes==0u &&
+                           captured->texBaseOffset==IGGT_FULL_LARGE_TEX_OFFSET &&
+                           captured->draws[0].texWidth==32u && captured->draws[0].texOffset==0u);
+                }
+                assert(test.uploadedTextureBytes==uploaded+8192u && test.reusedTextureBytes==reused+8192u);
+                *test.renderPlan=*drp;
+                auto &write=test.renderPlan->draws[0];
+                write.targetID=tex0Id; write.targetPitch=128; write.targetWidth=32;
+                write.targetGenFormat=GenFmtBGRA8Unorm;
+                assert(test.executeRender(pool));
+                assert(test.uploadedTextureBytes==uploaded+16384u && test.reusedTextureBytes==reused+8192u);
+                drp->draws[1].passStart=false;
+
                 // Wave 24b: >64-draw single pass (70 draws) chunks cleanly into 64 (CLEAR) + 6 (LOAD continuation)!
                 drp->drawCount=70u;
                 for (U32 k=2u;k<70u;++k) drp->draws[k]=drp->draws[1];

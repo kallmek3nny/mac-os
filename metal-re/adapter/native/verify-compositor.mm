@@ -7,8 +7,11 @@
 #import <MapKit/MapKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <WebKit/WebKit.h>
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <unistd.h>
+#include <vector>
 
 static void pump(double seconds) {
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
@@ -17,6 +20,45 @@ static void pump(double seconds) {
 static int64_t count(io_service_t service, CFStringRef key) {
     NSNumber *n = CFBridgingRelease(IORegistryEntryCreateCFProperty(service, key, nullptr, 0));
     return n ? n.longLongValue : -1;
+}
+
+// Sample actual presentation counters during an ordinary display wake. This
+// can run over SSH without creating a GUI window or changing the lock state.
+static int observeWake(io_service_t service) {
+    const auto startFrames=count(service,CFSTR("NativeDisplayPipePresented"));
+    const auto startFlips=count(service,CFSTR("NativeDisplayPipeFlips"));
+    const auto failures=count(service,CFSTR("NativeExecFails"));
+    if (startFrames<0 || startFlips<0 || failures<0) return 1;
+    NSTask *task=[NSTask new];
+    task.executableURL=[NSURL fileURLWithPath:@"/usr/bin/caffeinate"];
+    task.arguments=@[@"-u",@"-t",@"3"];
+    std::vector<double> intervals;
+    const double start=CACurrentMediaTime();
+    double previousTime=0;
+    int64_t previous=startFrames;
+    if (![task launchAndReturnError:nil]) return 2;
+    while (CACurrentMediaTime()-start<5.5) {
+        @autoreleasepool {
+            const auto current=count(service,CFSTR("NativeDisplayPipePresented"));
+            if (current>previous) {
+                const double now=CACurrentMediaTime();
+                if (previousTime && current==previous+1) intervals.push_back((now-previousTime)*1000.0);
+                previous=current;
+                previousTime=now;
+            }
+            usleep(2000);
+        }
+    }
+    const auto flips=count(service,CFSTR("NativeDisplayPipeFlips"))-startFlips;
+    const auto errors=count(service,CFSTR("NativeExecFails"))-failures;
+    std::printf("Wake %.3fs: presented=%lld flips=%lld execution failures=%lld\n",
+                CACurrentMediaTime()-start,previous-startFrames,flips,errors);
+    if (intervals.empty()) return 4;
+    std::sort(intervals.begin(),intervals.end());
+    const size_t n=intervals.size();
+    std::printf("Observed intervals=%zu median=%.2f ms p90=%.2f ms\n",n,
+                (intervals[(n-1)/2]+intervals[n/2])/2,intervals[9*n/10]);
+    return errors ? 8 : 0;
 }
 
 static bool saveImage(NSImage *image,NSString *path) {
@@ -153,6 +195,13 @@ static int motion(NSWindow *window, io_service_t service) {
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc<2 || argc>3) return 1;
+        if (argc==2 && !std::strcmp(argv[1],"--wake")) {
+            io_service_t service=IOServiceGetMatchingService(kIOMainPortDefault,IOServiceMatching("IntelGtNativeTest"));
+            if (!service) return 1;
+            const int result=observeWake(service);
+            IOObjectRelease(service);
+            return result;
+        }
         const bool scroll=!std::strcmp(argv[1],"--scroll");
         const bool web=scroll || !std::strcmp(argv[1],"--web");
         const bool map=!std::strcmp(argv[1],"--map");

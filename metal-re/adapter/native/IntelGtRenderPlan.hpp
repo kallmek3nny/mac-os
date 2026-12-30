@@ -239,6 +239,8 @@ struct RenderPlan {
     StagedA64  execStagedA64[128];
     enum : U32 { MaxStagedTex=128u };
     StagedTex  execStagedTex[MaxStagedTex];
+    // Avoid charging a shared image more than once when reporting bytes reused.
+    U32        execLastSamplePass[MaxStagedTex];
     U32        execTexIndices[16];
     StagedCode execStagedCode[512];
     struct CopiedSpan { U32 arenaOff, len; };

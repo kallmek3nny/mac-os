@@ -779,6 +779,7 @@ class IntelGtNativeTest final : public IOService {
     U32 allocFails=0, submitRejects=0, execFails=0;
     U32 scaledTextures=0, clippedLoads=0, skippedDraws=0;
     U32 largeTexturePasses=0, largeComputePasses=0;
+    U64 reusedTextureBytes=0, uploadedTextureBytes=0, renderTimeTicks=0, submitTimeTicks=0;
     U32 lastExecFailSite=0, lastExecFailDetail=0;
     U32 displayPipeFlips=0, displayPipePresented=0, displayPipeVbls=0;
     U32 displayPipeVblReqs=0, displayPipeTxReqs=0, displayPipeTxNotifies=0;
@@ -965,6 +966,10 @@ void IntelGtNativeTest::publishCounts() {
     setProperty("NativeScaledTextures",scaledTextures,32);
     setProperty("NativeLargeTexturePasses",largeTexturePasses,32);
     setProperty("NativeLargeComputePasses",largeComputePasses,32);
+    setProperty("NativeTextureReuseBytes",reusedTextureBytes,64);
+    setProperty("NativeTextureUploadBytes",uploadedTextureBytes,64);
+    setProperty("NativeRenderTicks",renderTimeTicks,64);
+    setProperty("NativeSubmitTicks",submitTimeTicks,64);
     setProperty("NativeClippedLoads",clippedLoads,32);
     setProperty("NativeTotalSkippedDraws",skippedDraws,32);
     setProperty("NativeDisplayPipeFlips",displayPipeFlips,32);
@@ -3428,6 +3433,14 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
     bool groupPassStencil=false;
     U32 copyX=0u, copyY=0u, copyW=0u, copyH=0u;
     U32 nextResolve=0u;
+    // Only the high texture window survives a change of attachments. Keep
+    // immutable images across passes in this one command buffer and slot.
+    // Never carry any entry across submissions, resolves or UAV writes.
+    bool reuseImages=false;
+    if (!plan.resolveCount) {
+        for (U32 i=1;i<plan.drawCount;++i) if (plan.draws[i].passStart) { reuseImages=true; break; }
+    }
+    U32 retainedCount=0,retainedEnd=0;
     while (ok && nextResolve<plan.resolveCount && plan.resolves[nextResolve].afterDrawCount==0u) {
         if (!execResolveOp(plan.resolves[nextResolve])) { ok=false; rfail(19u,nextResolve); }
         ++nextResolve;
@@ -3546,7 +3559,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         // A single draw may need several full-resolution surfaces at once.
         // Choose a disjoint backing region before copying any of its inputs.
         U32 probeCount=0,probeCursor=0;
-        if (first.psTexID && !planDrawTextures(plan,first,texArenaCap,probeCount,probeCursor)) {
+        if (reuseImages || (first.psTexID && !planDrawTextures(plan,first,texArenaCap,probeCount,probeCursor))) {
             texArenaOff=IGGT_FULL_LARGE_TEX_OFFSET;
             texArenaCap=IGGT_FULL_LARGE_TEX_BYTES;
             ++largeTexturePasses;
@@ -3617,9 +3630,10 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         }
         U32 codeCursor=IGGT_FULL_CUSTOM_CODE_MIN;
         for (U32 k=0;k<stagedCodeCnt;++k) stagedCode[k].arenaOff=0u;
-        U32 texCursor=0;
+        U32 texCursor=retainedEnd;
         auto *stagedTex=plan.execStagedTex;
-        U32 stagedTexCnt=0;
+        U32 stagedTexCnt=retainedCount;
+        bool hasUav=false;
         auto *copiedData=plan.execCopiedData;
         U32 copiedDataCnt=0;
         U32 vertCursor=0;
@@ -3655,8 +3669,16 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         for (U32 d=pStart;d<pEnd && ok;++d) {
             const auto &src=plan.draws[d];
             const U32 localIdx=d-pStart;
-            const U32 savedTexCursor=texCursor, savedStagedTexCnt=stagedTexCnt;
-            if (!planDrawTextures(plan,src,texArenaCap,stagedTexCnt,texCursor)) {
+            U32 savedTexCursor=texCursor, savedStagedTexCnt=stagedTexCnt;
+            bool fits=planDrawTextures(plan,src,texArenaCap,stagedTexCnt,texCursor);
+            if (!fits && d==pStart && retainedCount) {
+                // No draws have been emitted yet. Evict everything in one
+                // step, so cached images never displace a required binding.
+                savedTexCursor=texCursor=retainedEnd=0;
+                savedStagedTexCnt=stagedTexCnt=retainedCount=0;
+                fits=planDrawTextures(plan,src,texArenaCap,stagedTexCnt,texCursor);
+            }
+            if (!fits) {
                 if (d>pStart) {
                     pEnd=d; isLastChunk=false; renderReq->drawCount=pEnd-pStart;
                     break;
@@ -4161,8 +4183,10 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                     bcopy(psConstRebased+32,dst.psParamsExtBits,sizeof(dst.psParamsExtBits));
                 }
             }
+            hasUav|=src.psHasUav;
             for (U32 k=savedStagedTexCnt;k<stagedTexCnt;++k) {
                 const auto &img=stagedTex[k];
+                plan.execLastSamplePass[k]=pStart;
                 const auto &s=img.src;
                 auto *pixels=base+texArenaOff+img.offset;
                 if (img.tileY) {
@@ -4182,7 +4206,12 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             }
             if (!ok) break;
             auto bindImage=[&](auto &target,U32 index,U32 format,U32 filter,U32 addr,U32 flags) {
-                const auto &img=stagedTex[plan.execTexIndices[index]];
+                const U32 k=plan.execTexIndices[index];
+                const auto &img=stagedTex[k];
+                if (plan.execLastSamplePass[k]!=pStart) {
+                    reusedTextureBytes+=U64(img.pitch)*img.rows;
+                    plan.execLastSamplePass[k]=pStart;
+                }
                 target.texOffset=img.offset; target.texWidth=img.width; target.texHeight=img.height;
                 target.texPitchBytes=img.pitch;
                 target.texFormat=(format==GenFmtRGBA32Float && img.src.bpp==16u) ? IGGT_SURF_FMT_RGBA32_FLOAT : format;
@@ -4215,10 +4244,11 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         renderReq->flushVertBytes=(maxVsBufEnd>plan.execVertexLimit[pStart])
             ? ((maxVsBufEnd+31u)&~31u)
             : (((vertCursor*32u)+31u)&~31u);
-        if (texCursor) {
+        if (texCursor>retainedEnd) {
             renderReq->flags|=IGGT_FULL_FLAG_FLUSH_TEX;
-            renderReq->flushTexOffset=0;
-            renderReq->flushTexBytes=texCursor;
+            renderReq->flushTexOffset=retainedEnd;
+            renderReq->flushTexBytes=texCursor-retainedEnd;
+            uploadedTextureBytes+=renderReq->flushTexBytes;
         }
         if (ok && codeCursor<IGGT_FULL_CODE_BYTES) {
             const U32 tailAvail=IGGT_FULL_CODE_BYTES-codeCursor;
@@ -4235,11 +4265,12 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
 #ifndef IGGT_NATIVE_HOST_TEST
             U64 rt0=0, rt1=0, rt2=0;
             const bool doRProf=(render3DPasses==100u);
-            if (doRProf) clock_get_uptime(&rt0);
+            clock_get_uptime(&rt0);
 #endif
             const IOReturn rkr=gt->runFullRenderPass(*renderReq,resp,slot,false);
 #ifndef IGGT_NATIVE_HOST_TEST
-            if (doRProf) clock_get_uptime(&rt1);
+            clock_get_uptime(&rt1);
+            renderTimeTicks+=rt1-rt0;
 #endif
             ok=(rkr==kIOReturnSuccess &&
                 resp.width==first.targetWidth && resp.height==first.targetHeight);
@@ -4355,6 +4386,24 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                         setProperty("NativeLastFence",resp.fenceValue,32);
                     }
                 }
+            }
+        }
+        retainedCount=retainedEnd=0;
+        if (reuseImages && ok && !hasUav && pEnd<plan.drawCount) {
+            // Drop an entire backing on any write, including other mip
+            // levels, heap views and aliases. External surfaces can change
+            // ownership or be purged and must be re-read through Mapping.
+            for (U32 k=0;k<stagedTexCnt;++k) {
+                const auto &img=stagedTex[k];
+                const U32 id=img.src.id;
+                if (id==first.targetID || (passRt1 && id==first.rt1ID) ||
+                    pool.isExternal(id) || img.scale!=1u || plan.execLastSamplePass[k]!=pStart) continue;
+                retainedEnd=img.offset+img.pitch*img.rows;
+                if (retainedCount!=k) {
+                    stagedTex[retainedCount]=img;
+                    plan.execLastSamplePass[retainedCount]=pStart;
+                }
+                ++retainedCount;
             }
         }
         pStart=pEnd;
@@ -4625,6 +4674,7 @@ IOReturn IOAccelIntelGtUserClient::submit(const Submission &request) {
         return kIOReturnIOError;
     }
     clock_get_uptime(&end);
+    service->submitTimeTicks+=end-start;
     ++service->submissions;
     for (unsigned i=0;i<2;++i) {
         Notification message(i ? request.completed : request.scheduled,start,end);
