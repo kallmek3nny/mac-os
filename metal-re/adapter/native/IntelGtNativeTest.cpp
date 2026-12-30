@@ -9,6 +9,7 @@
 #include <IOKit/IOLocks.h>
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/IOTimerEventSource.h>
+#include <IOKit/pci/IOPCIDevice.h>
 #include <kern/clock.h>
 #include <kern/task.h>
 #include <kern/task_ref.h>

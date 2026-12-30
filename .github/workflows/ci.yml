@@ -218,9 +218,9 @@ jobs:
             -Wframe-larger-than=2048 \
             -c metal-re/adapter/native/IntelGtNativeTest.cpp \
             -o build/ci-native-stub/IntelGtNativeTest.o
-          nm -ju build/ci-native-stub/IntelGtNativeTest.o | head -n 40
+          nm -ju build/ci-native-stub/IntelGtNativeTest.o | sed -n '1,40p'
 
-      - name: build verify-w73-live Metal silicon test harness with Apple Clang
+      - name: compile Metal, WebKit and MapKit device probes with Apple Clang
         shell: bash
         run: |
           set -euo pipefail
@@ -228,3 +228,10 @@ jobs:
             -framework Metal -framework Foundation \
             metal-re/adapter/native/verify-w73-live.mm \
             -o build/verify-w73-live
+          xcrun clang++ -std=c++17 -O2 -fobjc-arc -Wall -Wextra -Werror \
+            -framework Metal -framework Foundation \
+            metal-re/adapter/native/verify-atlas.mm -o build/verify-atlas
+          xcrun clang++ -std=c++17 -O2 -fobjc-arc -Wall -Wextra -Werror \
+            -framework AppKit -framework Metal -framework QuartzCore -framework WebKit \
+            -framework IOKit -framework MapKit -framework CoreLocation \
+            metal-re/adapter/native/verify-compositor.mm -o build/verify-compositor

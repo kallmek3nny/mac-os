@@ -100,7 +100,12 @@ typedef unsigned int IODirection;
 typedef unsigned int       IOItemCount;
 typedef unsigned int       IOSelect;
 typedef unsigned int       IOPixelAperture;
+#if (defined(__APPLE__) || defined(__linux__)) && __STDC_HOSTED__ && !defined(KERNEL)
+// Executable tests include the host C library, whose LP64 type is unsigned long.
+#include <stdint.h>
+#else
 typedef unsigned long long uintptr_t;
+#endif
 
 #define kIOReturnSuccess     0
 #define kIOReturnError       0x2bc

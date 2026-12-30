@@ -29,6 +29,11 @@ extern "C" void IOSleep(unsigned int milliseconds);
 // argument order there would hand the GPU uninitialised kernel memory -- which
 // is precisely the class of mistake this shim exists to diagnose.
 //
+#if (defined(__APPLE__) || defined(__linux__)) && __STDC_HOSTED__ && !defined(KERNEL)
+// Hosted tests must use the system size_t, linkage and exception specifications.
+#include <string.h>
+#include <strings.h>
+#else
 extern "C" void *memset(void *dst, int c, unsigned long long len);
 extern "C" void *memcpy(void *dst, const void *src, unsigned long long len);
 
@@ -49,7 +54,6 @@ extern "C" void *memcpy(void *dst, const void *src, unsigned long long len);
 // wants the check can have it.
 extern "C" void bzero(void *dst, unsigned long long len);
 extern "C" unsigned long strlcpy(char *dst, const char *src, unsigned long len);
-extern "C" void IODelay(unsigned int microseconds);
 
 // Added for t-fccff1. NVGspWprBootUcodeStageService.cpp:183 and
 // NVGspWprMetaStageService.cpp:270 stage firmware bytes with bcopy, reaching it
@@ -65,6 +69,8 @@ extern "C" void IODelay(unsigned int microseconds);
 // __sized_by annotations and its always_inline overload that forwards to
 // memmove are omitted: they change bounds checking, not the signature.
 extern "C" void bcopy(const void *src, void *dst, unsigned long long len);
+#endif
+extern "C" void IODelay(unsigned int microseconds);
 
 // Added for t-fccff1. IntelSinkCandidateService.cpp:97/99/120 fence MMIO with
 // OSSynchronizeIO(). Apple defines it in <libkern/OSAtomic.h> (which IOLib.h
