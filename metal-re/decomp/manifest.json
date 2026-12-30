@@ -478166,6 +478166,4304 @@
           "mode": "raw"
         }
       ]
+    },
+    {
+      "name": "agxmetalg18g_agx3_rev_packers_hi",
+      "source": "agx3_isa_reverse_packers_hi.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-O2",
+        "-std=c++20",
+        "-mcpu=apple-m1",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-mllvm",
+        "-misched-prera-direction=bottomup"
+      ],
+      "target_image": "expansion-20261217/26B131-arm64e-AGXMetalG18G.macho",
+      "image_sha256": "7dbf98a18ee18562c3269314cdc6dee9aedd176bc1fa5474df67393876a48189",
+      "functions": [
+        {
+          "symbol": "_agx3_hi_atomicdev",
+          "apple_name": "__ZN4llvm4AGX3L30unmapInstrSpecFields_atomicdevENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x2528e0e88",
+          "target_size": 4704,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_f32fma",
+          "apple_name": "__ZN4llvm4AGX3L27unmapInstrSpecFields_f32fmaENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x2528fb45c",
+          "target_size": 4444,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_fsel",
+          "apple_name": "__ZN4llvm4AGX3L25unmapInstrSpecFields_fselENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x252909a3c",
+          "target_size": 4716,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_fself16",
+          "apple_name": "__ZN4llvm4AGX3L28unmapInstrSpecFields_fself16ENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25290aca8",
+          "target_size": 4076,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_fself16",
+          "apple_name": "__ZN4llvm4AGX3L28unmapInstrSpecFields_fself32ENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25290bc94",
+          "target_size": 4076,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_fseli16",
+          "apple_name": "__ZN4llvm4AGX3L28unmapInstrSpecFields_fseli16ENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25290cc80",
+          "target_size": 3732,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_fseli16",
+          "apple_name": "__ZN4llvm4AGX3L28unmapInstrSpecFields_fseli32ENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25290db14",
+          "target_size": 3732,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_imgwblk",
+          "apple_name": "__ZN4llvm4AGX3L28unmapInstrSpecFields_imgwblkENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25291685c",
+          "target_size": 3292,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_intersect_ray",
+          "apple_name": "__ZN4llvm4AGX3L34unmapInstrSpecFields_intersect_rayENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25291b614",
+          "target_size": 4016,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_isel",
+          "apple_name": "__ZN4llvm4AGX3L25unmapInstrSpecFields_iselENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25291cc78",
+          "target_size": 4436,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_iself16",
+          "apple_name": "__ZN4llvm4AGX3L28unmapInstrSpecFields_iself16ENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25291e72c",
+          "target_size": 3776,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_iself16",
+          "apple_name": "__ZN4llvm4AGX3L28unmapInstrSpecFields_iself32ENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25291f5ec",
+          "target_size": 3776,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_ldscs",
+          "apple_name": "__ZN4llvm4AGX3L26unmapInstrSpecFields_ldscsENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x252928504",
+          "target_size": 3812,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_ldtg",
+          "apple_name": "__ZN4llvm4AGX3L25unmapInstrSpecFields_ldtgENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x252929758",
+          "target_size": 3776,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_pack",
+          "apple_name": "__ZN4llvm4AGX3L25unmapInstrSpecFields_packENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25292f5d4",
+          "target_size": 3948,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_pixinfo",
+          "apple_name": "__ZN4llvm4AGX3L28unmapInstrSpecFields_pixinfoENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x252930fa8",
+          "target_size": 3680,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_sel",
+          "apple_name": "__ZN4llvm4AGX3L24unmapInstrSpecFields_selENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x2529473f4",
+          "target_size": 3304,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_st",
+          "apple_name": "__ZN4llvm4AGX3L23unmapInstrSpecFields_stENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x252957fd0",
+          "target_size": 3808,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_st",
+          "apple_name": "__ZN4llvm4AGX3L26unmapInstrSpecFields_stdevENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x252958eb0",
+          "target_size": 3808,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_stscs",
+          "apple_name": "__ZN4llvm4AGX3L26unmapInstrSpecFields_stscsENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x252959d90",
+          "target_size": 3644,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_stscs",
+          "apple_name": "__ZN4llvm4AGX3L25unmapInstrSpecFields_sttgENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25295abcc",
+          "target_size": 3644,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_vseli32",
+          "apple_name": "__ZN4llvm4AGX3L28unmapInstrSpecFields_vseli32ENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25295e77c",
+          "target_size": 2892,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_atomicdev",
+          "apple_name": "__ZN4llvm4AGX3L27unmapInstrSpecFields_atomicENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x252965948",
+          "target_size": 4704,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_fgemm_sg",
+          "apple_name": "__ZN4llvm4AGX3L29unmapInstrSpecFields_fgemm_sgENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25297f814",
+          "target_size": 2988,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg19p_agx3_rev_packers_hi",
+      "source": "agx3_isa_reverse_packers_hi.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-O2",
+        "-std=c++20",
+        "-mcpu=apple-m1",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-mllvm",
+        "-misched-prera-direction=bottomup"
+      ],
+      "target_image": "expansion-wave5-20261217/26B131-arm64e-AGXMetalG19P.macho",
+      "image_sha256": "d8a30eb34f8fdf6e2083020ebecd1b11da382df1d34607224d07b9ebb23d869b",
+      "functions": [
+        {
+          "symbol": "_agx3_hi_atomicdev",
+          "apple_name": "__ZN4llvm4AGX3L30unmapInstrSpecFields_atomicdevENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x2537e3e88",
+          "target_size": 4704,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_f32fma",
+          "apple_name": "__ZN4llvm4AGX3L27unmapInstrSpecFields_f32fmaENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x2537fe45c",
+          "target_size": 4444,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_fsel",
+          "apple_name": "__ZN4llvm4AGX3L25unmapInstrSpecFields_fselENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25380ca3c",
+          "target_size": 4716,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_fself16",
+          "apple_name": "__ZN4llvm4AGX3L28unmapInstrSpecFields_fself16ENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25380dca8",
+          "target_size": 4076,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_fself16",
+          "apple_name": "__ZN4llvm4AGX3L28unmapInstrSpecFields_fself32ENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25380ec94",
+          "target_size": 4076,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_fseli16",
+          "apple_name": "__ZN4llvm4AGX3L28unmapInstrSpecFields_fseli16ENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25380fc80",
+          "target_size": 3732,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_fseli16",
+          "apple_name": "__ZN4llvm4AGX3L28unmapInstrSpecFields_fseli32ENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x253810b14",
+          "target_size": 3732,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_imgwblk",
+          "apple_name": "__ZN4llvm4AGX3L28unmapInstrSpecFields_imgwblkENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25381985c",
+          "target_size": 3292,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_intersect_ray",
+          "apple_name": "__ZN4llvm4AGX3L34unmapInstrSpecFields_intersect_rayENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25381e614",
+          "target_size": 4016,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_isel",
+          "apple_name": "__ZN4llvm4AGX3L25unmapInstrSpecFields_iselENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25381fc78",
+          "target_size": 4436,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_iself16",
+          "apple_name": "__ZN4llvm4AGX3L28unmapInstrSpecFields_iself16ENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25382172c",
+          "target_size": 3776,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_iself16",
+          "apple_name": "__ZN4llvm4AGX3L28unmapInstrSpecFields_iself32ENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x2538225ec",
+          "target_size": 3776,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_ldscs",
+          "apple_name": "__ZN4llvm4AGX3L26unmapInstrSpecFields_ldscsENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25382b504",
+          "target_size": 3812,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_ldtg",
+          "apple_name": "__ZN4llvm4AGX3L25unmapInstrSpecFields_ldtgENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25382c758",
+          "target_size": 3776,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_pack",
+          "apple_name": "__ZN4llvm4AGX3L25unmapInstrSpecFields_packENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x2538325d4",
+          "target_size": 3948,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_pixinfo",
+          "apple_name": "__ZN4llvm4AGX3L28unmapInstrSpecFields_pixinfoENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x253833fa8",
+          "target_size": 3680,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_sel",
+          "apple_name": "__ZN4llvm4AGX3L24unmapInstrSpecFields_selENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25384a3f4",
+          "target_size": 3304,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_st",
+          "apple_name": "__ZN4llvm4AGX3L23unmapInstrSpecFields_stENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25385afd0",
+          "target_size": 3808,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_st",
+          "apple_name": "__ZN4llvm4AGX3L26unmapInstrSpecFields_stdevENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25385beb0",
+          "target_size": 3808,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_stscs",
+          "apple_name": "__ZN4llvm4AGX3L26unmapInstrSpecFields_stscsENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25385cd90",
+          "target_size": 3644,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_stscs",
+          "apple_name": "__ZN4llvm4AGX3L25unmapInstrSpecFields_sttgENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25385dbcc",
+          "target_size": 3644,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_vseli32",
+          "apple_name": "__ZN4llvm4AGX3L28unmapInstrSpecFields_vseli32ENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x25386177c",
+          "target_size": 2892,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_atomicdev",
+          "apple_name": "__ZN4llvm4AGX3L27unmapInstrSpecFields_atomicENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x253868948",
+          "target_size": 4704,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_agx3_hi_fgemm_sg",
+          "apple_name": "__ZN4llvm4AGX3L29unmapInstrSpecFields_fgemm_sgENS0_14llvm_agx_gpu_eERKNS0_21USCInstrFieldValueMapERNS0_10USCInstr_uE",
+          "target_entry": "0x253882814",
+          "target_size": 2988,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg18g_lx_raw_o2",
+      "source": "libcxx_tree_and_sort_raw.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-20261217/26B131-arm64e-AGXMetalG18G.macho",
+      "image_sha256": "7dbf98a18ee18562c3269314cdc6dee9aedd176bc1fa5474df67393876a48189",
+      "functions": [
+        {
+          "symbol": "_lx_tree_balance_after_insert",
+          "apple_name": "__ZNSt3__127__tree_balance_after_insertB9nqn220106IPNS_16__tree_node_baseIPvEEEEvT_S5_",
+          "target_entry": "0x252becef0",
+          "target_size": 460,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_lx_s5_s16u0_lt",
+          "apple_name": "__ZNSt3__17__sort5B9nqn220106INS_17_ClassicAlgPolicyERZN3AGX17LegacyBlitContextINS2_6HAL4008EncodersENS4_7ClassesENS4_10ObjClassesEE20copyTextureToTextureEP20AGXG18GFamilyTexturejjSA_jjjjEUlZNS8_20copyTextureToTextureESA_jjSA_jjjjE8MemRangeSB_E_PSB_Li0EEEvT1_SF_SF_SF_SF_T0_",
+          "target_entry": "0x252c80f00",
+          "target_size": 388,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_lx_s5_s24u0_lt",
+          "apple_name": "__ZNSt3__17__sort5B9nqn220106INS_17_ClassicAlgPolicyERZN3AGX17LegacyBlitContextINS2_6HAL4008EncodersENS4_7ClassesENS4_10ObjClassesEE20copyTextureToTextureEP20AGXG18GFamilyTexturejjSA_jjjjEUlNS8_9CopyRangeESB_E_PSB_Li0EEEvT1_SF_SF_SF_SF_T0_",
+          "target_entry": "0x252c82458",
+          "target_size": 584,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg19p_lx_raw_o2",
+      "source": "libcxx_tree_and_sort_raw.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-wave5-20261217/26B131-arm64e-AGXMetalG19P.macho",
+      "image_sha256": "d8a30eb34f8fdf6e2083020ebecd1b11da382df1d34607224d07b9ebb23d869b",
+      "functions": [
+        {
+          "symbol": "_lx_tree_balance_after_insert",
+          "apple_name": "__ZNSt3__127__tree_balance_after_insertB9nqn220106IPNS_16__tree_node_baseIPvEEEEvT_S5_",
+          "target_entry": "0x253aefef0",
+          "target_size": 460,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_lx_s5_s16u0_lt",
+          "apple_name": "__ZNSt3__17__sort5B9nqn220106INS_17_ClassicAlgPolicyERZN3AGX17LegacyBlitContextINS2_6HAL4008EncodersENS4_7ClassesENS4_10ObjClassesEE20copyTextureToTextureEP19AGXG19FamilyTexturejjSA_jjjjEUlZNS8_20copyTextureToTextureESA_jjSA_jjjjE8MemRangeSB_E_PSB_Li0EEEvT1_SF_SF_SF_SF_T0_",
+          "target_entry": "0x253b83f40",
+          "target_size": 388,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_lx_s5_s24u0_lt",
+          "apple_name": "__ZNSt3__17__sort5B9nqn220106INS_17_ClassicAlgPolicyERZN3AGX17LegacyBlitContextINS2_6HAL4008EncodersENS4_7ClassesENS4_10ObjClassesEE20copyTextureToTextureEP19AGXG19FamilyTexturejjSA_jjjjEUlNS8_9CopyRangeESB_E_PSB_Li0EEEvT1_SF_SF_SF_SF_T0_",
+          "target_entry": "0x253b85498",
+          "target_size": 584,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "agxmetal13_3_lx_raw_o2",
+      "source": "libcxx_tree_and_sort_raw.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "26B131-arm64e/AGXMetal13_3.macho",
+      "image_sha256": "e8b3e9e86c123e21420cdecb8f8e0432b1469be37436efde7c974673da5fbfda",
+      "functions": [
+        {
+          "symbol": "_lx_tree_balance_after_insert",
+          "apple_name": "__ZNSt3__127__tree_balance_after_insertB9nqn220106IPNS_16__tree_node_baseIPvEEEEvT_S5_",
+          "target_entry": "0x248590974",
+          "target_size": 460,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_lx_s5_s16u0_lt",
+          "apple_name": "__ZNSt3__17__sort5B9nqn220106INS_17_ClassicAlgPolicyERZN3AGX17LegacyBlitContextINS2_3G138EncodersENS4_7ClassesENS4_10ObjClassesEE20copyTextureToTextureEP20AGXG13GFamilyTexturejjSA_jjjjEUlZNS8_20copyTextureToTextureESA_jjSA_jjjjE8MemRangeSB_E_PSB_Li0EEEvT1_SF_SF_SF_SF_T0_",
+          "target_entry": "0x2485dd6a4",
+          "target_size": 388,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_lx_s5_s24u0_lt",
+          "apple_name": "__ZNSt3__17__sort5B9nqn220106INS_17_ClassicAlgPolicyERZN3AGX17LegacyBlitContextINS2_3G138EncodersENS4_7ClassesENS4_10ObjClassesEE20copyTextureToTextureEP20AGXG13GFamilyTexturejjSA_jjjjEUlNS8_9CopyRangeESB_E_PSB_Li0EEEvT1_SF_SF_SF_SF_T0_",
+          "target_entry": "0x2485debfc",
+          "target_size": 584,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg17p_encoder_lx_raw_o2",
+      "source": "libcxx_tree_and_sort_raw.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "26B131-arm64e/lowering/AGXMetalG17P-encoder.macho",
+      "image_sha256": "13cd7a7eccd42a5c84868bec352e50b9410f345ca348c12ced60a56db199610e",
+      "functions": [
+        {
+          "symbol": "_lx_tree_balance_after_insert",
+          "apple_name": "__ZNSt3__127__tree_balance_after_insertB9nqn220106IPNS_16__tree_node_baseIPvEEEEvT_S5_",
+          "target_entry": "0x2513041b4",
+          "target_size": 460,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_lx_s5_s16u0_lt",
+          "apple_name": "__ZNSt3__17__sort5B9nqn220106INS_17_ClassicAlgPolicyERZN3AGX17LegacyBlitContextINS2_6HAL2008EncodersENS4_7ClassesENS4_10ObjClassesEE20copyTextureToTextureEP19AGXG17FamilyTexturejjSA_jjjjEUlZNS8_20copyTextureToTextureESA_jjSA_jjjjE8MemRangeSB_E_PSB_Li0EEEvT1_SF_SF_SF_SF_T0_",
+          "target_entry": "0x2513968a0",
+          "target_size": 388,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_lx_s5_s24u0_lt",
+          "apple_name": "__ZNSt3__17__sort5B9nqn220106INS_17_ClassicAlgPolicyERZN3AGX17LegacyBlitContextINS2_6HAL2008EncodersENS4_7ClassesENS4_10ObjClassesEE20copyTextureToTextureEP19AGXG17FamilyTexturejjSA_jjjjEUlNS8_9CopyRangeESB_E_PSB_Li0EEEvT1_SF_SF_SF_SF_T0_",
+          "target_entry": "0x251397df8",
+          "target_size": 584,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg14g_lx_raw_o2",
+      "source": "libcxx_tree_and_sort_raw.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG14G.macho",
+      "image_sha256": "997e9156eadb69aad2f45120b1449c75eddfe9e9178c5d4e63d7f4d618deefb2",
+      "functions": [
+        {
+          "symbol": "_lx_tree_balance_after_insert",
+          "apple_name": "__ZNSt3__127__tree_balance_after_insertB9nqn220106IPNS_16__tree_node_baseIPvEEEEvT_S5_",
+          "target_entry": "0x249648560",
+          "target_size": 460,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_lx_s5_s16u0_lt",
+          "apple_name": "__ZNSt3__17__sort5B9nqn220106INS_17_ClassicAlgPolicyERZN3AGX17LegacyBlitContextINS2_3G148EncodersENS4_7ClassesENS4_10ObjClassesEE20copyTextureToTextureEP20AGXG14GFamilyTexturejjSA_jjjjEUlZNS8_20copyTextureToTextureESA_jjSA_jjjjE8MemRangeSB_E_PSB_Li0EEEvT1_SF_SF_SF_SF_T0_",
+          "target_entry": "0x249694f58",
+          "target_size": 388,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_lx_s5_s24u0_lt",
+          "apple_name": "__ZNSt3__17__sort5B9nqn220106INS_17_ClassicAlgPolicyERZN3AGX17LegacyBlitContextINS2_3G148EncodersENS4_7ClassesENS4_10ObjClassesEE20copyTextureToTextureEP20AGXG14GFamilyTexturejjSA_jjjjEUlNS8_9CopyRangeESB_E_PSB_Li0EEEvT1_SF_SF_SF_SF_T0_",
+          "target_entry": "0x2496964b0",
+          "target_size": 584,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg15g_b0_lx_raw_o2",
+      "source": "libcxx_tree_and_sort_raw.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG15G_B0.macho",
+      "image_sha256": "7dec30d76e13b32c0a2b01e40d3fe8e6d872911ba7d26fba0406a95f1963db68",
+      "functions": [
+        {
+          "symbol": "_lx_tree_balance_after_insert",
+          "apple_name": "__ZNSt3__127__tree_balance_after_insertB9nqn220106IPNS_16__tree_node_baseIPvEEEEvT_S5_",
+          "target_entry": "0x24a7b81bc",
+          "target_size": 460,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_lx_s5_s16u0_lt",
+          "apple_name": "__ZNSt3__17__sort5B9nqn220106INS_17_ClassicAlgPolicyERZN3AGX17LegacyBlitContextINS2_3G158EncodersENS4_7ClassesENS4_10ObjClassesEE20copyTextureToTextureEP20AGXG15GFamilyTexturejjSA_jjjjEUlZNS8_20copyTextureToTextureESA_jjSA_jjjjE8MemRangeSB_E_PSB_Li0EEEvT1_SF_SF_SF_SF_T0_",
+          "target_entry": "0x24a80b6f8",
+          "target_size": 388,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_lx_s5_s24u0_lt",
+          "apple_name": "__ZNSt3__17__sort5B9nqn220106INS_17_ClassicAlgPolicyERZN3AGX17LegacyBlitContextINS2_3G158EncodersENS4_7ClassesENS4_10ObjClassesEE20copyTextureToTextureEP20AGXG15GFamilyTexturejjSA_jjjjEUlNS8_9CopyRangeESB_E_PSB_Li0EEEvT1_SF_SF_SF_SF_T0_",
+          "target_entry": "0x24a80cc50",
+          "target_size": 584,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg16g_b0_lx_raw_o2",
+      "source": "libcxx_tree_and_sort_raw.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG16G_B0.macho",
+      "image_sha256": "e15517185104603d03fddb82179c9faa255d51b6a2800bcd0799080caa957328",
+      "functions": [
+        {
+          "symbol": "_lx_tree_balance_after_insert",
+          "apple_name": "__ZNSt3__127__tree_balance_after_insertB9nqn220106IPNS_16__tree_node_baseIPvEEEEvT_S5_",
+          "target_entry": "0x24e0511bc",
+          "target_size": 460,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_lx_s5_s16u0_lt",
+          "apple_name": "__ZNSt3__17__sort5B9nqn220106INS_17_ClassicAlgPolicyERZN3AGX17LegacyBlitContextINS2_6HAL2008EncodersENS4_7ClassesENS4_10ObjClassesEE20copyTextureToTextureEP20AGXG16GFamilyTexturejjSA_jjjjEUlZNS8_20copyTextureToTextureESA_jjSA_jjjjE8MemRangeSB_E_PSB_Li0EEEvT1_SF_SF_SF_SF_T0_",
+          "target_entry": "0x24e0e3890",
+          "target_size": 388,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_lx_s5_s24u0_lt",
+          "apple_name": "__ZNSt3__17__sort5B9nqn220106INS_17_ClassicAlgPolicyERZN3AGX17LegacyBlitContextINS2_6HAL2008EncodersENS4_7ClassesENS4_10ObjClassesEE20copyTextureToTextureEP20AGXG16GFamilyTexturejjSA_jjjjEUlNS8_9CopyRangeESB_E_PSB_Li0EEEvT1_SF_SF_SF_SF_T0_",
+          "target_entry": "0x24e0e4de8",
+          "target_size": 584,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg17g_lx_raw_o2",
+      "source": "libcxx_tree_and_sort_raw.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG17G.macho",
+      "image_sha256": "240002da709a86676804b0528f3d4759394cafd43403b03ae2909225e047c6a1",
+      "functions": [
+        {
+          "symbol": "_lx_tree_balance_after_insert",
+          "apple_name": "__ZNSt3__127__tree_balance_after_insertB9nqn220106IPNS_16__tree_node_baseIPvEEEEvT_S5_",
+          "target_entry": "0x2506c5ddc",
+          "target_size": 460,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_lx_s5_s16u0_lt",
+          "apple_name": "__ZNSt3__17__sort5B9nqn220106INS_17_ClassicAlgPolicyERZN3AGX17LegacyBlitContextINS2_6HAL3008EncodersENS4_7ClassesENS4_10ObjClassesEE20copyTextureToTextureEP20AGXG17GFamilyTexturejjSA_jjjjEUlZNS8_20copyTextureToTextureESA_jjSA_jjjjE8MemRangeSB_E_PSB_Li0EEEvT1_SF_SF_SF_SF_T0_",
+          "target_entry": "0x25075dc90",
+          "target_size": 388,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_lx_s5_s24u0_lt",
+          "apple_name": "__ZNSt3__17__sort5B9nqn220106INS_17_ClassicAlgPolicyERZN3AGX17LegacyBlitContextINS2_6HAL3008EncodersENS4_7ClassesENS4_10ObjClassesEE20copyTextureToTextureEP20AGXG17GFamilyTexturejjSA_jjjjEUlNS8_9CopyRangeESB_E_PSB_Li0EEEvT1_SF_SF_SF_SF_T0_",
+          "target_entry": "0x25075f1e8",
+          "target_size": 584,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "libsrc2module_lx_raw_o2",
+      "source": "libcxx_tree_and_sort_raw.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-20261217/26B131-arm64e-libsrc2module.macho",
+      "image_sha256": "bde5bebf4e4cdbcdcc44adc7063d40c12012fdcd209f7a68a14efa95c95d198e",
+      "functions": [
+        {
+          "symbol": "_lx_s5_s8u0_lt",
+          "apple_name": "__ZNSt3__17__sort5B9nqn220106INS_17_ClassicAlgPolicyERNS_6__lessIvvEEPN12_GLOBAL__N_115CGObjCCommonMac7GC_IVARELi0EEEvT1_S9_S9_S9_S9_T0_",
+          "target_entry": "0x28c8db630",
+          "target_size": 372,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_lx_s5_s16u8_lt",
+          "apple_name": "__ZNSt3__17__sort5B9nqn220106INS_17_ClassicAlgPolicyERN12_GLOBAL__N_116UnqualUsingEntry10ComparatorEPS3_Li0EEEvT1_S7_S7_S7_S7_T0_",
+          "target_entry": "0x28cbd3fa4",
+          "target_size": 388,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "libllvmcontainer_lx_raw_o2",
+      "source": "libcxx_tree_and_sort_raw.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-wave5-20261217/26B131-arm64e-libLLVMContainer.macho",
+      "image_sha256": "58dbfddd48608a1c3f63f21a5220030df8bc2d36165abca1fb0c85949b72eab9",
+      "functions": [
+        {
+          "symbol": "_lx_s5_s24i0_lt",
+          "apple_name": "__ZNSt3__17__sort5B9nqn220106INS_17_ClassicAlgPolicyERNS_6__lessIvvEEPN12_GLOBAL__N_17UseMemoELi0EEEvT1_S8_S8_S8_S8_T0_",
+          "target_entry": "0x28bc65f40",
+          "target_size": 584,
+          "mode": "raw"
+        },
+        {
+          "symbol": "_lx_s5_s16u0_lt",
+          "apple_name": "__ZNSt3__17__sort5B9nqn220106INS_17_ClassicAlgPolicyERNS_6__lessIvvEEPN4llvm16NonLocalDepEntryELi0EEEvT1_S8_S8_S8_S8_T0_",
+          "target_entry": "0x28c01bba0",
+          "target_size": 388,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "webgpu_lx_raw_o2",
+      "source": "libcxx_tree_and_sort_raw.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-wave4-20261217/26B131-arm64e-WebGPU.macho",
+      "image_sha256": "917931aacc3de7bbbadc40b32048eca67f82c73ca8d5da0839df763eac8493f0",
+      "functions": [
+        {
+          "symbol": "_lx_s5_s8u0_lt",
+          "apple_name": "__ZNSt3__17__sort5B9sqn220106INS_15_RangeAlgPolicyERZN3WTF8RangeSetINS2_5RangeIjEEE7compactEvEUlRKS5_S8_E_PS5_Li0EEEvT1_SC_SC_SC_SC_T0_",
+          "target_entry": "0x2b4aaa7b8",
+          "target_size": 372,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "gputoolsreplay_lx_raw_o2",
+      "source": "libcxx_tree_and_sort_raw.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-wave4-20261217/26B131-arm64e-GPUToolsReplay.macho",
+      "image_sha256": "653efeb10270c9e42891926e8dfc6ec507ca58b8fc10e4cbd71ee874dbf73c0d",
+      "functions": [
+        {
+          "symbol": "_lx_s5_s24u0_lt",
+          "apple_name": "__ZNSt3__17__sort5B9nqn220106INS_17_ClassicAlgPolicyERZL32PopulateResourceTrackingBufferV2PU19objcproto9MTLBuffer11objc_objectRK22GTMTLIndirectResourcesP10apr_pool_tE3$_0P47GTMTLReplayResourceTrackingTracingBufferEntryV2Li0EEEvT1_SD_SD_SD_SD_T0_",
+          "target_entry": "0x28ceabd1c",
+          "target_size": 584,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "libcomposefilters_a_lx_raw_os",
+      "source": "libcxx_tree_and_sort_raw.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-Os",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-wave4-20261217/26B131-arm64e-libComposeFilters-A.macho",
+      "image_sha256": "56726e29ccce019e36058e5ca26a4b7eb6fc28d3d00e961a10ec60fe06ae1bcd",
+      "functions": [
+        {
+          "symbol": "_lx_tree_balance_after_insert",
+          "apple_name": "__ZNSt3__127__tree_balance_after_insertB9nqn220106IPNS_16__tree_node_baseIPvEEEEvT_S5_",
+          "target_entry": "0x28b82b72c",
+          "target_size": 456,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "libmetallinker_lx_raw_os",
+      "source": "libcxx_tree_and_sort_raw.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-Os",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-wave3-20261217/26B131-arm64e-libmetallinker.macho",
+      "image_sha256": "db1fb271083d71d0ed1d9f000db6120732b04f70a1f6460a01eae3db5deb9bad",
+      "functions": [
+        {
+          "symbol": "_lx_tree_balance_after_insert",
+          "apple_name": "__ZNSt3__127__tree_balance_after_insertB9nqn220106IPNS_16__tree_node_baseIPvEEEEvT_S5_",
+          "target_entry": "0x28c6e1ac8",
+          "target_size": 456,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "libairutility_lx_raw_os",
+      "source": "libcxx_tree_and_sort_raw.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-Os",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-20261217/26B131-arm64e-libairutility.macho",
+      "image_sha256": "6fd30118beb3d0be8096ec825cbe4c3b81de981d0af5ba2d84687d9eed346972",
+      "functions": [
+        {
+          "symbol": "_lx_tree_balance_after_insert",
+          "apple_name": "__ZNSt3__127__tree_balance_after_insertB9nqn220106IPNS_16__tree_node_baseIPvEEEEvT_S5_",
+          "target_entry": "0x28c6b5364",
+          "target_size": 456,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "metal_lx_raw_os",
+      "source": "libcxx_tree_and_sort_raw.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-Os",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "26B131-arm64e/Metal.macho",
+      "image_sha256": "5d9ff2af3b403c60606817d851e61cdef555004ca8bd049e731f39761b571cd9",
+      "functions": [
+        {
+          "symbol": "_lx_tree_balance_after_insert",
+          "apple_name": "__ZNSt3__127__tree_balance_after_insertB9nqe220106IPNS_16__tree_node_baseIPvEEEEvT_S5_",
+          "target_entry": "0x193fcbda8",
+          "target_size": 456,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "iogpu_lx_raw_os",
+      "source": "libcxx_tree_and_sort_raw.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-Os",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "26B131-arm64e/IOGPU.macho",
+      "image_sha256": "adeb6eb094542c4950d1f0c4d4ffa44f22758113b58aae4dede395156f8a6c86",
+      "functions": [
+        {
+          "symbol": "_lx_tree_balance_after_insert",
+          "apple_name": "__ZNSt3__127__tree_balance_after_insertB9nqe220106IPNS_16__tree_node_baseIPvEEEEvT_S5_",
+          "target_entry": "0x193f3f9f4",
+          "target_size": 456,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "metaltools_lx_raw_os",
+      "source": "libcxx_tree_and_sort_raw.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-Os",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-20261217/26B131-arm64e-MetalTools.macho",
+      "image_sha256": "8db4b625111cbdd33942ff56142fa13e02cf1116c7cc6ae086e09424df28f81a",
+      "functions": [
+        {
+          "symbol": "_lx_tree_balance_after_insert",
+          "apple_name": "__ZNSt3__127__tree_balance_after_insertB9nqe220106IPNS_16__tree_node_baseIPvEEEEvT_S5_",
+          "target_entry": "0x21a3989b0",
+          "target_size": 456,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "mtlcompiler_32023_lx_raw_os",
+      "source": "libcxx_tree_and_sort_raw.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-Os",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-20261217/26B131-arm64e-MTLCompiler-32023.macho",
+      "image_sha256": "8f659aac4fe7c70aad3c806127e36cd0af2e0c9947975d7cb354c420c4a24e5c",
+      "functions": [
+        {
+          "symbol": "_lx_tree_balance_after_insert",
+          "apple_name": "__ZNSt3__127__tree_balance_after_insertB9nqe220106IPNS_16__tree_node_baseIPvEEEEvT_S5_",
+          "target_entry": "0x297173ec8",
+          "target_size": 456,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "gputoolsreplay_lx_raw_os",
+      "source": "libcxx_tree_and_sort_raw.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-Os",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-wave4-20261217/26B131-arm64e-GPUToolsReplay.macho",
+      "image_sha256": "653efeb10270c9e42891926e8dfc6ec507ca58b8fc10e4cbd71ee874dbf73c0d",
+      "functions": [
+        {
+          "symbol": "_lx_tree_balance_after_insert",
+          "apple_name": "__ZNSt3__127__tree_balance_after_insertB9nqn220106IPNS_16__tree_node_baseIPvEEEEvT_S5_",
+          "target_entry": "0x28cdbedf8",
+          "target_size": 456,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "libsrc2module_lx_raw_os",
+      "source": "libcxx_tree_and_sort_raw.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-Os",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-20261217/26B131-arm64e-libsrc2module.macho",
+      "image_sha256": "bde5bebf4e4cdbcdcc44adc7063d40c12012fdcd209f7a68a14efa95c95d198e",
+      "functions": [
+        {
+          "symbol": "_lx_tree_balance_after_insert",
+          "apple_name": "__ZNSt3__127__tree_balance_after_insertB9nqn220106IPNS_16__tree_node_baseIPvEEEEvT_S5_",
+          "target_entry": "0x28c74574c",
+          "target_size": 456,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "agxcompilercore_lx_raw_os",
+      "source": "libcxx_tree_and_sort_raw.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-Os",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "26B131-arm64e/lowering/AGXCompilerCore.macho",
+      "image_sha256": "4efaea768df879f22735f41257d1028dec95a3da2cb30ab243ac99f60222d5c7",
+      "functions": [
+        {
+          "symbol": "_lx_tree_balance_after_insert",
+          "apple_name": "__ZNSt3__127__tree_balance_after_insertB9nqn220106IPNS_16__tree_node_baseIPvEEEEvT_S5_",
+          "target_entry": "0x229260618",
+          "target_size": 456,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "mtlcompiler_32024_lx_raw_os",
+      "source": "libcxx_tree_and_sort_raw.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-Os",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "26B131-arm64e/MTLCompiler-32024.macho",
+      "image_sha256": "614b06f415c7814cc9b9b5bb06b9490903f255ad776e3def556b419f5b96f1db",
+      "functions": [
+        {
+          "symbol": "_lx_tree_balance_after_insert",
+          "apple_name": "__ZNSt3__127__tree_balance_after_insertB9nqe220106IPNS_16__tree_node_baseIPvEEEEvT_S5_",
+          "target_entry": "0x221def96c",
+          "target_size": 456,
+          "mode": "raw"
+        }
+      ]
+    },
+    {
+      "name": "metalperformanceshadersgraph_sh_o2",
+      "source": "small_highyield_pack.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-wave8-20261219/26B131-arm64e-MetalPerformanceShadersGraph.macho",
+      "image_sha256": "5b40d661ccf66702783bf75a85071eaf2de3492e780e4070b575d68c5801e7cf",
+      "functions": [
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "__ZN4mlir14BuiltinDialect18registerAttributesEv",
+          "target_entry": "0x2589f0038",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "__ZNSt3__119__async_assoc_stateIvNS_12__async_funcINS_8functionIFvvEEEJEEEE16__on_zero_sharedEv",
+          "target_entry": "0x258c97530",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_2",
+          "apple_name": "__ZN19preprocessor_params11updt_paramsERK10params_ref",
+          "target_entry": "0x2598402b8",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_2",
+          "apple_name": "__ZN14arith_rewriter11updt_paramsERK10params_ref",
+          "target_entry": "0x2598421f0",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_2",
+          "apple_name": "__ZN11bv_rewriter11updt_paramsERK10params_ref",
+          "target_entry": "0x25988f614",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "__ZN3euf8mam_impl9propagateEv",
+          "target_entry": "0x259a0d5fc",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "__ZN2bv5slice6reduceEv",
+          "target_entry": "0x259a5a94c",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "__ZN5nlsat6solver20collect_param_descrsER12param_descrs",
+          "target_entry": "0x259bc95a0",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "__ZN5array6solver10init_modelEv",
+          "target_entry": "0x259f037d4",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "__ZN3smt7context9pop_scopeEj",
+          "target_entry": "0x25a047138",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "__ZN3smt15theory_intblast9propagateEv",
+          "target_entry": "0x25a1ed900",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "__ZN14inc_sat_solver4pushEv",
+          "target_entry": "0x25a4d98f8",
+          "target_size": 56,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "libllvm_32023_sh_o2",
+      "source": "small_highyield_pack.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-wave6-20261217/26B131-arm64e-libLLVM-32023.macho",
+      "image_sha256": "8628d143043432c676e0c451eb02270bd04077dd5672e31c27ec05a67b96a956",
+      "functions": [
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "__ZN4llvm13LiveRangeCalc15calculateValuesEv",
+          "target_entry": "0x22284bcfc",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "__ZN4llvm6MDNode12makeDistinctEv",
+          "target_entry": "0x222b0e5e8",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "__ZN4llvm17MCWinCOFFStreamer10finishImplEv",
+          "target_entry": "0x22304dd28",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_2",
+          "apple_name": "__ZN4llvm16MachObjectWriter24executePostLayoutBindingERNS_11MCAssemblerERKNS_11MCAsmLayoutE",
+          "target_entry": "0x223050c04",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "__ZN4llvm16initializeTargetERNS_12PassRegistryE",
+          "target_entry": "0x223480018",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "_LLVMInitializeTarget",
+          "target_entry": "0x223480050",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_2",
+          "apple_name": "__ZN4llvm15SCCPInstVisitor13visitCallBaseERNS_8CallBaseE",
+          "target_entry": "0x223570d6c",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_2",
+          "apple_name": "__ZN4llvm22MustBeExecutedIterator5resetEPKNS_11InstructionE",
+          "target_entry": "0x2238a6164",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_2",
+          "apple_name": "__ZN4llvm12LivePhysRegs12stepBackwardERKNS_12MachineInstrE",
+          "target_entry": "0x22391e59c",
+          "target_size": 64,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_3",
+          "apple_name": "__ZN4llvm14RecordStreamer14emitAssignmentEPNS_8MCSymbolEPKNS_6MCExprE",
+          "target_entry": "0x223b5c2fc",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "__ZN4llvm15setDbgsRedirectENSt3__18functionIFPNS_11raw_ostreamEjEEE",
+          "target_entry": "0x223ced1c8",
+          "target_size": 56,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "libllvmcontainer_sh_o2",
+      "source": "small_highyield_pack.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-wave5-20261217/26B131-arm64e-libLLVMContainer.macho",
+      "image_sha256": "58dbfddd48608a1c3f63f21a5220030df8bc2d36165abca1fb0c85949b72eab9",
+      "functions": [
+        {
+          "symbol": "_sh_call_tail_3",
+          "apple_name": "__ZNK4llvm6SDNode6printrERNS_11raw_ostreamEPKNS_12SelectionDAGE",
+          "target_entry": "0x28bc98fe0",
+          "target_size": 80,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "__ZN4llvm13LiveRangeCalc15calculateValuesEv",
+          "target_entry": "0x28bd4d60c",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "__ZN4llvm16initializeTargetERNS_12PassRegistryE",
+          "target_entry": "0x28c078b24",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "_LLVMInitializeTarget",
+          "target_entry": "0x28c078b5c",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_2",
+          "apple_name": "__ZN4llvm3sys6Memory26InvalidateInstructionCacheEPKvm",
+          "target_entry": "0x28c2d62b4",
+          "target_size": 64,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "metal_sh_o2",
+      "source": "small_highyield_pack.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "26B131-arm64e/Metal.macho",
+      "image_sha256": "5d9ff2af3b403c60606817d851e61cdef555004ca8bd049e731f39761b571cd9",
+      "functions": [
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "_MTLCopyDeviceForRegistryID",
+          "target_entry": "0x19407aa24",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "__submitAvailableCommandBuffers",
+          "target_entry": "0x194137bfc",
+          "target_size": 56,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "gputoolsreplay_sh_o2",
+      "source": "small_highyield_pack.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-wave4-20261217/26B131-arm64e-GPUToolsReplay.macho",
+      "image_sha256": "653efeb10270c9e42891926e8dfc6ec507ca58b8fc10e4cbd71ee874dbf73c0d",
+      "functions": [
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "-[GTFuture requestResult:]",
+          "target_entry": "0x28ce2442c",
+          "target_size": 56,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "-[GTResourceBindingProvider bindingsForEncoderRange:]",
+          "target_entry": "0x28d0b8144",
+          "target_size": 56,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg18g_sh_o2",
+      "source": "small_highyield_pack.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-20261217/26B131-arm64e-AGXMetalG18G.macho",
+      "image_sha256": "7dbf98a18ee18562c3269314cdc6dee9aedd176bc1fa5474df67393876a48189",
+      "functions": [
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "-[AGXG18GFamilyComputeContext_mtlnext endEncoding]",
+          "target_entry": "0x252ce7514",
+          "target_size": 56,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg19p_sh_o2",
+      "source": "small_highyield_pack.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-wave5-20261217/26B131-arm64e-AGXMetalG19P.macho",
+      "image_sha256": "d8a30eb34f8fdf6e2083020ebecd1b11da382df1d34607224d07b9ebb23d869b",
+      "functions": [
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "-[AGXG19FamilyComputeContext_mtlnext endEncoding]",
+          "target_entry": "0x253bea574",
+          "target_size": 56,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetal13_3_sh_o2",
+      "source": "small_highyield_pack.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "26B131-arm64e/AGXMetal13_3.macho",
+      "image_sha256": "e8b3e9e86c123e21420cdecb8f8e0432b1469be37436efde7c974673da5fbfda",
+      "functions": [
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "-[AGXG13GFamilyComputeContext_mtlnext endEncoding]",
+          "target_entry": "0x248643b84",
+          "target_size": 56,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "libsrc2module_sh_o2",
+      "source": "small_highyield_pack.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-20261217/26B131-arm64e-libsrc2module.macho",
+      "image_sha256": "bde5bebf4e4cdbcdcc44adc7063d40c12012fdcd209f7a68a14efa95c95d198e",
+      "functions": [
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "__ZN5clang22LocationContextManagerD2Ev",
+          "target_entry": "0x28c701740",
+          "target_size": 56,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg17p_encoder_sh_o2",
+      "source": "small_highyield_pack.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "26B131-arm64e/lowering/AGXMetalG17P-encoder.macho",
+      "image_sha256": "13cd7a7eccd42a5c84868bec352e50b9410f345ca348c12ced60a56db199610e",
+      "functions": [
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "-[AGXG17FamilyComputeContext_mtlnext endEncoding]",
+          "target_entry": "0x2513f9dc8",
+          "target_size": 56,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg14g_sh_o2",
+      "source": "small_highyield_pack.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG14G.macho",
+      "image_sha256": "997e9156eadb69aad2f45120b1449c75eddfe9e9178c5d4e63d7f4d618deefb2",
+      "functions": [
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "-[AGXG14GFamilyComputeContext_mtlnext endEncoding]",
+          "target_entry": "0x2496faea8",
+          "target_size": 56,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg15g_b0_sh_o2",
+      "source": "small_highyield_pack.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG15G_B0.macho",
+      "image_sha256": "7dec30d76e13b32c0a2b01e40d3fe8e6d872911ba7d26fba0406a95f1963db68",
+      "functions": [
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "-[AGXG15GFamilyComputeContext_mtlnext endEncoding]",
+          "target_entry": "0x24a876e90",
+          "target_size": 56,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg16g_b0_sh_o2",
+      "source": "small_highyield_pack.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG16G_B0.macho",
+      "image_sha256": "e15517185104603d03fddb82179c9faa255d51b6a2800bcd0799080caa957328",
+      "functions": [
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "-[AGXG16GFamilyComputeContext_mtlnext endEncoding]",
+          "target_entry": "0x24e146db8",
+          "target_size": 56,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "agxmetalg17g_sh_o2",
+      "source": "small_highyield_pack.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-m1"
+      ],
+      "target_image": "expansion-wave9-20261219/26B131-arm64e-AGXMetalG17G.macho",
+      "image_sha256": "240002da709a86676804b0528f3d4759394cafd43403b03ae2909225e047c6a1",
+      "functions": [
+        {
+          "symbol": "_sh_call_tail_1",
+          "apple_name": "-[AGXG17GFamilyComputeContext_mtlnext endEncoding]",
+          "target_entry": "0x2507ce728",
+          "target_size": 56,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "metalperformanceshadersgraph_sh_a12_td8",
+      "source": "small_highyield_pack.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-std=c++20",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-O2",
+        "-mcpu=apple-a12",
+        "-mllvm",
+        "-tail-dup-placement-threshold=8"
+      ],
+      "target_image": "expansion-wave8-20261219/26B131-arm64e-MetalPerformanceShadersGraph.macho",
+      "image_sha256": "5b40d661ccf66702783bf75a85071eaf2de3492e780e4070b575d68c5801e7cf",
+      "functions": [
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_5arith6AddFOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x2588c1e48",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_5arith6AddIOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x2588c3c40",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_5arith6DivFOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x2588cf648",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_5arith9MaxNumFOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x2588da4e0",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_5arith10MaximumFOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x2588dd854",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_5arith9MinNumFOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x2588de65c",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_5arith10MinimumFOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x2588e12cc",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_5arith6MulFOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x2588e20dc",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_5arith6MulIOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x2588e2eec",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_5arith6NegFOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x2588e6c48",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_5arith6RemFOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x2588e9150",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_5arith6ShLIOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x2588eedbc",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_5arith6SubFOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x2588f2270",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_5arith6SubIOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x2588f3030",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_5arith8TruncIOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x2588f5428",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_7complex5AbsOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x25896ff6c",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_7complex5AddOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x258971098",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_7complex7AngleOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x258972350",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_7complex7Atan2OpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x258973010",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_7complex6ConjOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x258974a50",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_7complex5CosOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x258976c3c",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_7complex5DivOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x258978668",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_7complex5ExpOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x25897a440",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_7complex7Expm1OpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x25897b184",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_7complex4ImOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x25897bde0",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_7complex7Log1pOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x25897cb90",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_7complex5LogOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x25897d7e4",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_7complex5MulOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x25897e528",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_7complex5NegOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x25897f26c",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_7complex5PowOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x258980c98",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_7complex4ReOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x2589818f4",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_7complex7RsqrtOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x2589826a4",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_7complex6SignOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x2589832f8",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_7complex5SinOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x258983f4c",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_7complex6SqrtOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x258984ba0",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_7complex5SubOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x2589857f4",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_7complex5TanOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x258986538",
+          "target_size": 40,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_sh_null_copy64",
+          "apple_name": "__ZN4mlir23RegisteredOperationName5ModelINS_7complex6TanhOpEE14initPropertiesENS_13OperationNameENS_16OpaquePropertiesES6_",
+          "target_entry": "0x25898718c",
+          "target_size": 40,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "metalperformanceshadersgraph_wm_t33_top",
+      "source": "mlir_llvm_wave_m.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-O2",
+        "-std=c++20",
+        "-mcpu=apple-m1",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-Xclang",
+        "-target-feature",
+        "-Xclang",
+        "-pauth",
+        "-mllvm",
+        "-misched-prera-direction=topdown"
+      ],
+      "target_image": "expansion-wave8-20261219/26B131-arm64e-MetalPerformanceShadersGraph.macho",
+      "image_sha256": "5b40d661ccf66702783bf75a85071eaf2de3492e780e4070b575d68c5801e7cf",
+      "functions": [
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith6AddFOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588c2410",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith6AddIOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588c4180",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith6AndIOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588c6b68",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith11CeilDivSIOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588c97d8",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith11CeilDivUIOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588cad68",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith6CmpFOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588cbb3c",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith6CmpIOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588cd104",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith10ConstantOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588ce714",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith6DivFOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588cfa20",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith7DivSIOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588d1028",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith7DivUIOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588d1f2c",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith12FloorDivSIOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588d7a7c",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith9MaxNumFOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588da8b8",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith7MaxSIOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588db7ec",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith7MaxUIOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588dce24",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith10MaximumFOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588ddc2c",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith9MinNumFOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588dea34",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith7MinSIOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588df968",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith7MinUIOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588e089c",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith10MinimumFOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588e16a4",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith6MulFOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588e24b4",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith6MulIOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588e34f0",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith15MulSIExtendedOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588e4cfc",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith15MulUIExtendedOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588e61dc",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith6NegFOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588e7020",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith5OrIOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588e86a4",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith6RemFOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588e9528",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith7RemSIOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588ea40c",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith7RemUIOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588eb2f0",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith6ShLIOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588ef2fc",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith7ShRSIOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588f09ac",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith7ShRUIOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588f1890",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith6SubFOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588f2648",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith6SubIOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588f3570",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith6XOrIOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588f7a98",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_5arith8SelectOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2588f8a64",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex5AbsOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2589702d0",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex5AddOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2589713fc",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex7AngleOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2589726b4",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex7Atan2OpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258973374",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex6ConjOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258974db4",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex5CosOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258976fa0",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex5DivOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2589789cc",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex7EqualOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258979734",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex5ExpOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x25897a7a4",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex7Expm1OpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x25897b4e8",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex4ImOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x25897c144",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex7Log1pOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x25897cef4",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex5LogOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x25897db48",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex5MulOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x25897e88c",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex5NegOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x25897f5d0",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex10NotEqualOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258980338",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex5PowOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258980ffc",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex4ReOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258981c58",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex7RsqrtOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258982a08",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex6SignOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x25898365c",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex5SinOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2589842b0",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex6SqrtOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258984f04",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex5SubOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258985b58",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex5TanOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x25898689c",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7complex6TanhOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x2589874f0",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_6memref17AssumeAlignmentOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258a800ec",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_6memref11AtomicRMWOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258a8126c",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_6memref18GenericAtomicRMWOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258a843b0",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_6memref6LoadOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258a85e48",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_6memref5DimOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258a8e538",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_6memref30ExtractAlignedPointerAsIndexOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258a91ee4",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_6memref24ExtractStridedMetadataOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258a93084",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_6memref6RankOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258a97df0",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_3scf4IfOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258d8a864",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_6tensor5DimOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258db2c98",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_6tensor9ExtractOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258db5c10",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_6tensor8InsertOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258dbb9e8",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_6tensor13InsertSliceOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258dbd6c4",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_6tensor6RankOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258dc1368",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_6affine13AffineApplyOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258f540c0",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_6affine22AffineLinearizeIndexOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258f58c90",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_6affine11AffineMaxOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258f5b154",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_6affine11AffineMinOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258f5c074",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7mps_spi21CopyWithConstraintsOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258ff6474",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_7mps_spi17IFPConstantHintOpEE23isCompatibleReturnTypesENS_9TypeRangeES6_",
+          "target_entry": "0x258ffad30",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_3mps13serialization4IfOpEE23isCompatibleReturnTypesENS_9TypeRangeES7_",
+          "target_entry": "0x25932714c",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t33_infer_compat_36",
+          "apple_name": "__ZN4mlir6detail35InferTypeOpInterfaceInterfaceTraits5ModelINS_3mps13serialization9ExtractOpEE23isCompatibleReturnTypesENS_9TypeRangeES7_",
+          "target_entry": "0x2593282ec",
+          "target_size": 144,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "libllvmcontainer_wm_t41_td8",
+      "source": "mlir_llvm_wave_m.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-O2",
+        "-std=c++20",
+        "-mcpu=apple-m1",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-fno-slp-vectorize",
+        "-mllvm",
+        "-tail-dup-placement-threshold=8"
+      ],
+      "target_image": "expansion-wave5-20261217/26B131-arm64e-libLLVMContainer.macho",
+      "image_sha256": "58dbfddd48608a1c3f63f21a5220030df8bc2d36165abca1fb0c85949b72eab9",
+      "functions": [
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm27initializeObjCARCExpandPassERNS_12PassRegistryE",
+          "target_entry": "0x28b840b4c",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm27initializeObjCARCAPElimPassERNS_12PassRegistryE",
+          "target_entry": "0x28b8411fc",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm30initializeAddressSanitizerPassERNS_12PassRegistryE",
+          "target_entry": "0x28b850048",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm28initializeBoundsCheckingPassERNS_12PassRegistryE",
+          "target_entry": "0x28b85b8dc",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm31initializeDataFlowSanitizerPassERNS_12PassRegistryE",
+          "target_entry": "0x28b85ca04",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm26initializeGCOVProfilerPassERNS_12PassRegistryE",
+          "target_entry": "0x28b87091c",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm29initializeMemorySanitizerPassERNS_12PassRegistryE",
+          "target_entry": "0x28b87a458",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm29initializeThreadSanitizerPassERNS_12PassRegistryE",
+          "target_entry": "0x28b88be78",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm25initializeBarrierNoopPassERNS_12PassRegistryE",
+          "target_entry": "0x28b8b88b0",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm27initializeConstantMergePassERNS_12PassRegistryE",
+          "target_entry": "0x28b8b8a34",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm17initializeDAEPassERNS_12PassRegistryE",
+          "target_entry": "0x28b8b99c8",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm23initializeGlobalDCEPassERNS_12PassRegistryE",
+          "target_entry": "0x28b8c3900",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm18initializeIPCPPassERNS_12PassRegistryE",
+          "target_entry": "0x28b8cf4a8",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm29initializeInternalizePassPassERNS_12PassRegistryE",
+          "target_entry": "0x28b8d2b7c",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm28initializeMergeFunctionsPassERNS_12PassRegistryE",
+          "target_entry": "0x28b8d6774",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm28initializePartialInlinerPassERNS_12PassRegistryE",
+          "target_entry": "0x28b8da118",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm37initializeStripDeadPrototypesPassPassERNS_12PassRegistryE",
+          "target_entry": "0x28b8de7e8",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm26initializeStripSymbolsPassERNS_12PassRegistryE",
+          "target_entry": "0x28b8deacc",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm30initializeBranchFolderPassPassERNS_12PassRegistryE",
+          "target_entry": "0x28bcfa614",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm40initializeDeadMachineInstructionElimPassERNS_12PassRegistryE",
+          "target_entry": "0x28bd11438",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm31initializeExpandISelPseudosPassERNS_12PassRegistryE",
+          "target_entry": "0x28bd19de4",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm26initializeExpandPostRAPassERNS_12PassRegistryE",
+          "target_entry": "0x28bd1a064",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm36initializeMachineCopyPropagationPassERNS_12PassRegistryE",
+          "target_entry": "0x28bd6d7e8",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm40initializeMachineFunctionPrinterPassPassERNS_12PassRegistryE",
+          "target_entry": "0x28bd7f130",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm34initializeUnpackMachineBundlesPassERNS_12PassRegistryE",
+          "target_entry": "0x28bd89f00",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm33initializeMachineVerifierPassPassERNS_12PassRegistryE",
+          "target_entry": "0x28bdbae08",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm26initializeOptimizePHIsPassERNS_12PassRegistryE",
+          "target_entry": "0x28bdc9520",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm29initializePostRASchedulerPassERNS_12PassRegistryE",
+          "target_entry": "0x28bdd5598",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm33initializeProcessImplicitDefsPassERNS_12PassRegistryE",
+          "target_entry": "0x28bdd7448",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm31initializeTailDuplicatePassPassERNS_12PassRegistryE",
+          "target_entry": "0x28be30350",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm18initializeADCEPassERNS_12PassRegistryE",
+          "target_entry": "0x28be4ade4",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm33initializeDeadInstEliminationPassERNS_12PassRegistryE",
+          "target_entry": "0x28be52390",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm24initializeScalarizerPassERNS_12PassRegistryE",
+          "target_entry": "0x28be55874",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm25initializeGlobalMergePassERNS_12PassRegistryE",
+          "target_entry": "0x28be5d40c",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm25initializeLowerAtomicPassERNS_12PassRegistryE",
+          "target_entry": "0x28bea3318",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm37initializePartiallyInlineLibCallsPassERNS_12PassRegistryE",
+          "target_entry": "0x28bea67f4",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm25initializeReassociatePassERNS_12PassRegistryE",
+          "target_entry": "0x28bea7044",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm18initializeSCCPPassERNS_12PassRegistryE",
+          "target_entry": "0x28bebabb4",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm32initializeBreakCriticalEdgesPassERNS_12PassRegistryE",
+          "target_entry": "0x28bf3b940",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm23initializeInstNamerPassERNS_12PassRegistryE",
+          "target_entry": "0x28bf4e2d0",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm34initializeLowerExpectIntrinsicPassERNS_12PassRegistryE",
+          "target_entry": "0x28bf60cb4",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm25initializeLowerInvokePassERNS_12PassRegistryE",
+          "target_entry": "0x28bf616b0",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm25initializeLowerSwitchPassERNS_12PassRegistryE",
+          "target_entry": "0x28bf638c4",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm25initializeMetaRenamerPassERNS_12PassRegistryE",
+          "target_entry": "0x28bf66734",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm29initializeCallGraphViewerPassERNS_12PassRegistryE",
+          "target_entry": "0x28bf9bfc0",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm36initializePrintModulePassWrapperPassERNS_12PassRegistryE",
+          "target_entry": "0x28c13b010",
+          "target_size": 204,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t41_init_pass_51",
+          "apple_name": "__ZN4llvm32initializeVerifierLegacyPassPassERNS_12PassRegistryE",
+          "target_entry": "0x28c180fe0",
+          "target_size": 204,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "metalperformanceshadersgraph_wm_t15_m1",
+      "source": "mlir_llvm_wave_m.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-O2",
+        "-std=c++20",
+        "-mcpu=apple-m1",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps"
+      ],
+      "target_image": "expansion-wave8-20261219/26B131-arm64e-MetalPerformanceShadersGraph.macho",
+      "image_sha256": "5b40d661ccf66702783bf75a85071eaf2de3492e780e4070b575d68c5801e7cf",
+      "functions": [
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps9BiasAddOpEE32matchAndRewriteWithDynamicShapesES3_NS2_16BiasAddOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e5c1ac",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps10ConstantOpEE32matchAndRewriteWithDynamicShapesES3_NS2_17ConstantOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e5da14",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps18ReadDataFromFileOpEE32matchAndRewriteWithDynamicShapesES3_NS2_25ReadDataFromFileOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e605ec",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps12CropResizeOpEE32matchAndRewriteWithDynamicShapesES3_NS2_19CropResizeOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e61c38",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps17DepthwiseConv3DOpEE32matchAndRewriteWithDynamicShapesES3_NS2_24DepthwiseConv3DOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e62ea0",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps20VariableFromTensorOpEE32matchAndRewriteWithDynamicShapesES3_NS2_27VariableFromTensorOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e64d8c",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps14ReadVariableOpEE32matchAndRewriteWithDynamicShapesES3_NS2_21ReadVariableOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e6555c",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3scf4IfOpEE32matchAndRewriteWithDynamicShapesES3_NS2_11IfOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e65d24",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3scf7YieldOpEE32matchAndRewriteWithDynamicShapesES3_NS2_14YieldOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e663cc",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_6tensor9ExtractOpEE32matchAndRewriteWithDynamicShapesES3_NS2_16ExtractOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e66aac",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps5AndOpEE32matchAndRewriteWithDynamicShapesES3_NS2_12AndOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e67190",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps4OrOpEE32matchAndRewriteWithDynamicShapesES3_NS2_11OrOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e6809c",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps5AddOpEE32matchAndRewriteWithDynamicShapesES3_NS2_12AddOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e68e60",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps10MultiplyOpEE32matchAndRewriteWithDynamicShapesES3_NS2_17MultiplyOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e6a0f4",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps10SubtractOpEE32matchAndRewriteWithDynamicShapesES3_NS2_17SubtractOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e6aa74",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps9MaximumOpEE32matchAndRewriteWithDynamicShapesES3_NS2_16MaximumOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e6b20c",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps9MinimumOpEE32matchAndRewriteWithDynamicShapesES3_NS2_16MinimumOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e6b8a4",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps7PowerOpEE32matchAndRewriteWithDynamicShapesES3_NS2_14PowerOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e6bf3c",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps10AbsoluteOpEE32matchAndRewriteWithDynamicShapesES3_NS2_17AbsoluteOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e6f0e8",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps10NegativeOpEE32matchAndRewriteWithDynamicShapesES3_NS2_17NegativeOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e70074",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps10ExponentOpEE32matchAndRewriteWithDynamicShapesES3_NS2_17ExponentOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e70784",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps11LogarithmOpEE32matchAndRewriteWithDynamicShapesES3_NS2_18LogarithmOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e710b8",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps8SelectOpEE32matchAndRewriteWithDynamicShapesES3_NS2_15SelectOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e71960",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps11Flatten2DOpEE32matchAndRewriteWithDynamicShapesES3_NS2_18Flatten2DOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e727ac",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps8DivideOpEE32matchAndRewriteWithDynamicShapesES3_NS2_15DivideOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e72e98",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps13FloorDivideOpEE32matchAndRewriteWithDynamicShapesES3_NS2_20FloorDivideOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e74118",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps8MatMulOpEE32matchAndRewriteWithDynamicShapesES3_NS2_15MatMulOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e75fcc",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps9DegammaOpEE32matchAndRewriteWithDynamicShapesES3_NS2_16DegammaOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e80134",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps7DiracOpEE32matchAndRewriteWithDynamicShapesES3_NS2_14DiracOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e80d4c",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps6GeluOpEE32matchAndRewriteWithDynamicShapesES3_NS2_13GeluOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e81964",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps6ReluOpEE32matchAndRewriteWithDynamicShapesES3_NS2_13ReluOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e8257c",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps7RoundOpEE32matchAndRewriteWithDynamicShapesES3_NS2_14RoundOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e83194",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps8SquareOpEE32matchAndRewriteWithDynamicShapesES3_NS2_15SquareOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e83dac",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps12SquareRootOpEE32matchAndRewriteWithDynamicShapesES3_NS2_19SquareRootOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e84fec",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps7SwishOpEE32matchAndRewriteWithDynamicShapesES3_NS2_14SwishOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e85c04",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps6TanhOpEE32matchAndRewriteWithDynamicShapesES3_NS2_13TanhOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e8681c",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps9EqualToOpEE32matchAndRewriteWithDynamicShapesES3_NS2_16EqualToOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e870b4",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps12NotEqualToOpEE32matchAndRewriteWithDynamicShapesES3_NS2_19NotEqualToOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e87e14",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps13GreaterThanOpEE32matchAndRewriteWithDynamicShapesES3_NS2_20GreaterThanOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e889b8",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps22GreaterThanOrEqualToOpEE32matchAndRewriteWithDynamicShapesES3_NS2_29GreaterThanOrEqualToOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e89644",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps10LessThanOpEE32matchAndRewriteWithDynamicShapesES3_NS2_17LessThanOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e8a2d0",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps19LessThanOrEqualToOpEE32matchAndRewriteWithDynamicShapesES3_NS2_26LessThanOrEqualToOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e8af5c",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps5NotOpEE32matchAndRewriteWithDynamicShapesES3_NS2_12NotOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e8bf68",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps9PoolAvgOpEE32matchAndRewriteWithDynamicShapesES3_NS2_16PoolAvgOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e8d568",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps12PoolL2NormOpEE32matchAndRewriteWithDynamicShapesES3_NS2_19PoolL2NormOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e8ede0",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps9PoolMaxOpEE32matchAndRewriteWithDynamicShapesES3_NS2_16PoolMaxOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e903b0",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps9StencilOpEE32matchAndRewriteWithDynamicShapesES3_NS2_16StencilOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e91780",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps6CeilOpEE32matchAndRewriteWithDynamicShapesES3_NS2_13CeilOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e92450",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps5ErfOpEE32matchAndRewriteWithDynamicShapesES3_NS2_12ErfOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e93068",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps15ExponentBase2OpEE32matchAndRewriteWithDynamicShapesES3_NS2_22ExponentBase2OpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e93c80",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps7FloorOpEE32matchAndRewriteWithDynamicShapesES3_NS2_14FloorOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e94898",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps6SignOpEE32matchAndRewriteWithDynamicShapesES3_NS2_13SignOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e954b0",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps10TruncateOpEE32matchAndRewriteWithDynamicShapesES3_NS2_17TruncateOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e960c8",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps14ReductionMaxOpEE32matchAndRewriteWithDynamicShapesES3_NS2_21ReductionMaxOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e96930",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps15ReductionMeanOpEE32matchAndRewriteWithDynamicShapesES3_NS2_22ReductionMeanOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e9723c",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps14ReductionMinOpEE32matchAndRewriteWithDynamicShapesES3_NS2_21ReductionMinOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e97a90",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps14ReductionSumOpEE32matchAndRewriteWithDynamicShapesES3_NS2_21ReductionSumOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e982c8",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps13ReductionOrOpEE32matchAndRewriteWithDynamicShapesES3_NS2_20ReductionOrOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e9dfec",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps14ReductionAndOpEE32matchAndRewriteWithDynamicShapesES3_NS2_21ReductionAndOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258e9eff0",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps9ReshapeOpEE32matchAndRewriteWithDynamicShapesES3_NS2_16ReshapeOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ea046c",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps12ExpandDimsOpEE32matchAndRewriteWithDynamicShapesES3_NS2_19ExpandDimsOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ea2ed0",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps9SqueezeOpEE32matchAndRewriteWithDynamicShapesES3_NS2_16SqueezeOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ea53e4",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps6CastOpEE32matchAndRewriteWithDynamicShapesES3_NS2_13CastOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ea767c",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps9SoftmaxOpEE32matchAndRewriteWithDynamicShapesES3_NS2_16SoftmaxOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ea7f90",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps12LogSoftmaxOpEE32matchAndRewriteWithDynamicShapesES3_NS2_19LogSoftmaxOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ea85a0",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps10SoftsignOpEE32matchAndRewriteWithDynamicShapesES3_NS2_17SoftsignOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ea90c8",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps10SoftplusOpEE32matchAndRewriteWithDynamicShapesES3_NS2_17SoftplusOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ea9740",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps20SoftplusParametricOpEE32matchAndRewriteWithDynamicShapesES3_NS2_27SoftplusParametricOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258eaa46c",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps20ReductionLogSumExpOpEE32matchAndRewriteWithDynamicShapesES3_NS2_27ReductionLogSumExpOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258eaac04",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps8ConcatOpEE32matchAndRewriteWithDynamicShapesES3_NS2_15ConcatOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258eab860",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps7SplitOpEE32matchAndRewriteWithDynamicShapesES3_NS2_14SplitOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258eac694",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps8ResizeOpEE32matchAndRewriteWithDynamicShapesES3_NS2_15ResizeOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258eae0a8",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps14InstanceNormOpEE32matchAndRewriteWithDynamicShapesES3_NS2_21InstanceNormOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258eb8f78",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps11LayerNormOpEE32matchAndRewriteWithDynamicShapesES3_NS2_18LayerNormOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258eb9ff4",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps11GroupNormOpEE32matchAndRewriteWithDynamicShapesES3_NS2_18GroupNormOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ebaf48",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps9PermuteOpEE32matchAndRewriteWithDynamicShapesES3_NS2_16PermuteOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ebb9ec",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps10GatherNDOpEE32matchAndRewriteWithDynamicShapesES3_NS2_17GatherNDOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ebd1c0",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps8GatherOpEE32matchAndRewriteWithDynamicShapesES3_NS2_15GatherOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ebe6ac",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps17GatherAlongAxisOpEE32matchAndRewriteWithDynamicShapesES3_NS2_24GatherAlongAxisOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ebf320",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps12SampleGridOpEE32matchAndRewriteWithDynamicShapesES3_NS2_19SampleGridOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ec0630",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_7mps_spi27ScaledDotProductAttentionOpEE32matchAndRewriteWithDynamicShapesES3_NS2_34ScaledDotProductAttentionOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ec1598",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps16DepthToSpace2DOpEE32matchAndRewriteWithDynamicShapesES3_NS2_23DepthToSpace2DOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ec1e2c",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps16SpaceToDepth2DOpEE32matchAndRewriteWithDynamicShapesES3_NS2_23SpaceToDepth2DOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ec30e8",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps14BatchToSpaceOpEE32matchAndRewriteWithDynamicShapesES3_NS2_21BatchToSpaceOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ec4348",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps14SpaceToBatchOpEE32matchAndRewriteWithDynamicShapesES3_NS2_21SpaceToBatchOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ec50a8",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps11TransposeOpEE32matchAndRewriteWithDynamicShapesES3_NS2_18TransposeOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ec5af8",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps13BroadcastToOpEE32matchAndRewriteWithDynamicShapesES3_NS2_20BroadcastToOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ec8d28",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps5PadOpEE32matchAndRewriteWithDynamicShapesES3_NS2_12PadOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ecbb7c",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps7SliceOpEE32matchAndRewriteWithDynamicShapesES3_NS2_14SliceOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ed3874",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps14StridedSliceOpEE32matchAndRewriteWithDynamicShapesES3_NS2_21StridedSliceOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ed736c",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps9ReverseOpEE32matchAndRewriteWithDynamicShapesES3_NS2_16ReverseOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ede6c4",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps6CropOpEE32matchAndRewriteWithDynamicShapesES3_NS2_13CropOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258edf4c4",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps15RandomUniformOpEE32matchAndRewriteWithDynamicShapesES3_NS2_22RandomUniformOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ee218c",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps5CosOpEE32matchAndRewriteWithDynamicShapesES3_NS2_12CosOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ee2da8",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps5SinOpEE32matchAndRewriteWithDynamicShapesES3_NS2_12SinOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ee39c0",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps6ATanOpEE32matchAndRewriteWithDynamicShapesES3_NS2_13ATanOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ee45d8",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps13SigmoidHardOpEE32matchAndRewriteWithDynamicShapesES3_NS2_20SigmoidHardOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ee5168",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps10IdentityOpEE32matchAndRewriteWithDynamicShapesES3_NS2_17IdentityOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ee580c",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps15NormalizationOpEE32matchAndRewriteWithDynamicShapesES3_NS2_22NormalizationOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ee639c",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps8LPNormOpEE32matchAndRewriteWithDynamicShapesES3_NS2_15LPNormOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ee6e70",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_7mps_spi9RMSNormOpEE32matchAndRewriteWithDynamicShapesES3_NS2_16RMSNormOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ee8650",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps6TopKOpEE32matchAndRewriteWithDynamicShapesES3_NS2_13TopKOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ee9740",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps19ReductionVarianceOpEE32matchAndRewriteWithDynamicShapesES3_NS2_26ReductionVarianceOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258eea1c4",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps17ReductionArgMinOpEE32matchAndRewriteWithDynamicShapesES3_NS2_24ReductionArgMinOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258eeb2d8",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps17ReductionArgMaxOpEE32matchAndRewriteWithDynamicShapesES3_NS2_24ReductionArgMaxOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ef1bb0",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps9SignbitOpEE32matchAndRewriteWithDynamicShapesES3_NS2_16SignbitOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ef77a4",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps6SortOpEE32matchAndRewriteWithDynamicShapesES3_NS2_13SortOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ef86b0",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps6TileOpEE32matchAndRewriteWithDynamicShapesES3_NS2_13TileOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258ef8fe4",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps9SigmoidOpEE32matchAndRewriteWithDynamicShapesES3_NS2_16SigmoidOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258f074c8",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps11LeakyReluOpEE32matchAndRewriteWithDynamicShapesES3_NS2_18LeakyReluOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258f08ca8",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps7ClampOpEE32matchAndRewriteWithDynamicShapesES3_NS2_14ClampOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258f09434",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps7NReluOpEE32matchAndRewriteWithDynamicShapesES3_NS2_14NReluOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258f0a8c4",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps7PReluOpEE32matchAndRewriteWithDynamicShapesES3_NS2_14PReluOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258f0b4dc",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps7Relu6OpEE32matchAndRewriteWithDynamicShapesES3_NS2_14Relu6OpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258f0bff0",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps12ReciprocalOpEE32matchAndRewriteWithDynamicShapesES3_NS2_19ReciprocalOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258f0cb04",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps22ReciprocalSquareRootOpEE32matchAndRewriteWithDynamicShapesES3_NS2_29ReciprocalSquareRootOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258f0d71c",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps16LogarithmBase2OpEE32matchAndRewriteWithDynamicShapesES3_NS2_23LogarithmBase2OpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258f0e334",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps5EluOpEE32matchAndRewriteWithDynamicShapesES3_NS2_12EluOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258f0ef4c",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps12DequantizeOpEE32matchAndRewriteWithDynamicShapesES3_NS2_19DequantizeOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258f0fe90",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps10QuantizeOpEE32matchAndRewriteWithDynamicShapesES3_NS2_17QuantizeOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258f11adc",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps20Conv2DDataGradientOpEE32matchAndRewriteWithDynamicShapesES3_NS2_27Conv2DDataGradientOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258f12c40",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps8Conv2DOpEE32matchAndRewriteWithDynamicShapesES3_NS2_15Conv2DOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258f16090",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps20Conv3DDataGradientOpEE32matchAndRewriteWithDynamicShapesES3_NS2_27Conv3DDataGradientOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258f17b60",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps8Conv3DOpEE32matchAndRewriteWithDynamicShapesES3_NS2_15Conv3DOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258f19128",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_3mps17DepthwiseConv2DOpEE32matchAndRewriteWithDynamicShapesES3_NS2_24DepthwiseConv2DOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258f1972c",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_4silc14SilcAllSliceOpEE32matchAndRewriteWithDynamicShapesES3_NS2_21SilcAllSliceOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258f1c868",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_4silc15SilcAllGatherOpEE32matchAndRewriteWithDynamicShapesES3_NS2_22SilcAllGatherOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258f1d064",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_4silc15SilcAllReduceOpEE32matchAndRewriteWithDynamicShapesES3_NS2_22SilcAllReduceOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258f1d97c",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_4silc10SilcCallOpEE32matchAndRewriteWithDynamicShapesES3_NS2_17SilcCallOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258f1e798",
+          "target_size": 156,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_t15_mps2anec_39",
+          "apple_name": "__ZNK4mlir12_GLOBAL__N_128OpConversionPatternMPSToANECINS_4silc12SilcInsertOpEE32matchAndRewriteWithDynamicShapesES3_NS2_19SilcInsertOpAdaptorERNS_25ConversionPatternRewriterE",
+          "target_entry": "0x258f1f280",
+          "target_size": 156,
+          "mode": "reloc"
+        }
+      ]
+    },
+    {
+      "name": "metalperformanceshadersgraph_wm_im_v83",
+      "source": "mlir_llvm_wave_m.cpp",
+      "flags": [
+        "--target=arm64e-apple-macos15",
+        "-O2",
+        "-std=c++20",
+        "-mcpu=apple-m1",
+        "-fvisibility=hidden",
+        "-Wno-uninitialized",
+        "-fno-exceptions",
+        "-fptrauth-returns",
+        "-fptrauth-calls",
+        "-fptrauth-auth-traps",
+        "-march=armv8.3-a"
+      ],
+      "target_image": "expansion-wave8-20261219/26B131-arm64e-MetalPerformanceShadersGraph.macho",
+      "image_sha256": "5b40d661ccf66702783bf75a85071eaf2de3492e780e4070b575d68c5801e7cf",
+      "functions": [
+        {
+          "symbol": "_wm_im_12",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_30CallOpInterfaceInterfaceTraits5ModelINS_4func14CallIndirectOpEEEEEvv",
+          "target_entry": "0x2589b0318",
+          "target_size": 304,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_12",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_30CallOpInterfaceInterfaceTraits5ModelINS_4func6CallOpEEEEEvv",
+          "target_entry": "0x2589b1164",
+          "target_size": 304,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_16",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_32SymbolOpInterfaceInterfaceTraits5ModelINS_4func6FuncOpEEEEEvv",
+          "target_entry": "0x2589b342c",
+          "target_size": 368,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_16",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_32SymbolOpInterfaceInterfaceTraits5ModelINS_8ModuleOpEEEEEvv",
+          "target_entry": "0x258a27dd0",
+          "target_size": 368,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_16",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_32SymbolOpInterfaceInterfaceTraits5ModelINS_6memref8GlobalOpEEEEEvv",
+          "target_entry": "0x258a94dfc",
+          "target_size": 368,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_26",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_45OffsetSizeAndStrideOpInterfaceInterfaceTraits5ModelINS_6memref17ReinterpretCastOpEEEEEvv",
+          "target_entry": "0x258a99ac8",
+          "target_size": 528,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_26",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_45OffsetSizeAndStrideOpInterfaceInterfaceTraits5ModelINS_6memref9SubViewOpEEEEEvv",
+          "target_entry": "0x258a9f4f8",
+          "target_size": 528,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_16",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_32SymbolOpInterfaceInterfaceTraits5ModelINS_3pdl9PatternOpEEEEEvv",
+          "target_entry": "0x258cba4a8",
+          "target_size": 368,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_16",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_32SymbolOpInterfaceInterfaceTraits5ModelINS_10pdl_interp6FuncOpEEEEEvv",
+          "target_entry": "0x258cf90bc",
+          "target_size": 368,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_16",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_32SymbolOpInterfaceInterfaceTraits5ModelINS_9placement11ReplacedOpsEEEEEvv",
+          "target_entry": "0x258d62ccc",
+          "target_size": 368,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_9",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_34CallableOpInterfaceInterfaceTraits5ModelINS_9placement11ReplacedOpsEEEEEvv",
+          "target_entry": "0x258d62fa8",
+          "target_size": 256,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_13",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_34LoopLikeOpInterfaceInterfaceTraits5ModelINS_3scf5ForOpEEEEEvv",
+          "target_entry": "0x258d876ac",
+          "target_size": 320,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_13",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_34LoopLikeOpInterfaceInterfaceTraits5ModelINS_3scf8ForallOpEEEEEvv",
+          "target_entry": "0x258d88dc0",
+          "target_size": 320,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_13",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_34LoopLikeOpInterfaceInterfaceTraits5ModelINS_3scf10ParallelOpEEEEEvv",
+          "target_entry": "0x258d8e06c",
+          "target_size": 320,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_13",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_34LoopLikeOpInterfaceInterfaceTraits5ModelINS_3scf7WhileOpEEEEEvv",
+          "target_entry": "0x258d91adc",
+          "target_size": 320,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_26",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_45OffsetSizeAndStrideOpInterfaceInterfaceTraits5ModelINS_6tensor14ExtractSliceOpEEEEEvv",
+          "target_entry": "0x258db6e08",
+          "target_size": 528,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_26",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_45OffsetSizeAndStrideOpInterfaceInterfaceTraits5ModelINS_6tensor13InsertSliceOpEEEEEvv",
+          "target_entry": "0x258dbcd90",
+          "target_size": 528,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_26",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_45OffsetSizeAndStrideOpInterfaceInterfaceTraits5ModelINS_6tensor21ParallelInsertSliceOpEEEEEvv",
+          "target_entry": "0x258dbfbdc",
+          "target_size": 528,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_13",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_34LoopLikeOpInterfaceInterfaceTraits5ModelINS_6affine11AffineForOpEEEEEvv",
+          "target_entry": "0x258f55f70",
+          "target_size": 320,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_13",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_34LoopLikeOpInterfaceInterfaceTraits5ModelINS_6affine16AffineParallelOpEEEEEvv",
+          "target_entry": "0x258f5ce10",
+          "target_size": 320,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_16",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_32SymbolOpInterfaceInterfaceTraits5ModelINS_4mpsx5ANEOpEEEEEvv",
+          "target_entry": "0x258faca40",
+          "target_size": 368,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_9",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_34CallableOpInterfaceInterfaceTraits5ModelINS_4mpsx5ANEOpEEEEEvv",
+          "target_entry": "0x258facd1c",
+          "target_size": 256,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_1",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap24insertPotentialInterfaceINS_25ConditionallySpeculatable5TraitINS_4mpsx14BroadcastDimOpEEEEEvv",
+          "target_entry": "0x258faf4c4",
+          "target_size": 128,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_1",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap24insertPotentialInterfaceINS_23MemoryEffectOpInterface5TraitINS_4mpsx14BroadcastDimOpEEEEEvv",
+          "target_entry": "0x258faf544",
+          "target_size": 128,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_16",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_32SymbolOpInterfaceInterfaceTraits5ModelINS_4mpsx5CPUOpEEEEEvv",
+          "target_entry": "0x258fb17fc",
+          "target_size": 368,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_9",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_34CallableOpInterfaceInterfaceTraits5ModelINS_4mpsx5CPUOpEEEEEvv",
+          "target_entry": "0x258fb1ad8",
+          "target_size": 256,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_1",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap24insertPotentialInterfaceINS_25ConditionallySpeculatable5TraitINS_4mpsx8CstrEqOpEEEEEvv",
+          "target_entry": "0x258fb3d74",
+          "target_size": 128,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_1",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap24insertPotentialInterfaceINS_23MemoryEffectOpInterface5TraitINS_4mpsx16FPToIntClampedOpEEEEEvv",
+          "target_entry": "0x258fb5a1c",
+          "target_size": 128,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_16",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_32SymbolOpInterfaceInterfaceTraits5ModelINS_4mpsx5GPUOpEEEEEvv",
+          "target_entry": "0x258fb6afc",
+          "target_size": 368,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_9",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_34CallableOpInterfaceInterfaceTraits5ModelINS_4mpsx5GPUOpEEEEEvv",
+          "target_entry": "0x258fb6dd8",
+          "target_size": 256,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_2",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap24insertPotentialInterfaceINS_19BytecodeOpInterface5TraitINS_7mps_spi8FusionOpEEEEEvv",
+          "target_entry": "0x258ff85ec",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_2",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap24insertPotentialInterfaceINS_19BytecodeOpInterface5TraitINS_7mps_spi17IFPConstantHintOpEEEEEvv",
+          "target_entry": "0x258ffaac0",
+          "target_size": 144,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_1",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap24insertPotentialInterfaceINS_23MemoryEffectOpInterface5TraitINS_7mps_spi17IFPConstantHintOpEEEEEvv",
+          "target_entry": "0x258ffab50",
+          "target_size": 128,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_26",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_45OffsetSizeAndStrideOpInterfaceInterfaceTraits5ModelINS_7mps_spi18StridedArrayViewOpEEEEEvv",
+          "target_entry": "0x2590004ec",
+          "target_size": 528,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_1",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap24insertPotentialInterfaceINS_23MemoryEffectOpInterface5TraitINS_7mps_spi13WritePlanarOpEEEEEvv",
+          "target_entry": "0x2590031c0",
+          "target_size": 128,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_1",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap24insertPotentialInterfaceINS_19DowngraderInterface5TraitINS_7mps_spi13WritePlanarOpEEEEEvv",
+          "target_entry": "0x259003240",
+          "target_size": 128,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_12",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_30CallOpInterfaceInterfaceTraits5ModelINS_3mps6CallOpEEEEEvv",
+          "target_entry": "0x259247344",
+          "target_size": 304,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_16",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_32SymbolOpInterfaceInterfaceTraits5ModelINS_3mps13serialization6FuncOpEEEEEvv",
+          "target_entry": "0x259329ba4",
+          "target_size": 368,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_16",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_32SymbolOpInterfaceInterfaceTraits5ModelINS_3mps13serialization8ModuleOpEEEEEvv",
+          "target_entry": "0x25932ce8c",
+          "target_size": 368,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_16",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_32SymbolOpInterfaceInterfaceTraits5ModelINS_4anec14A11Legacy_2026EEEEEvv",
+          "target_entry": "0x25940cd24",
+          "target_size": 368,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_9",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_34CallableOpInterfaceInterfaceTraits5ModelINS_4anec14A11Legacy_2026EEEEEvv",
+          "target_entry": "0x25940d000",
+          "target_size": 256,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_16",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_32SymbolOpInterfaceInterfaceTraits5ModelINS_4anec3A12EEEEEvv",
+          "target_entry": "0x25940f5a0",
+          "target_size": 368,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_9",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_34CallableOpInterfaceInterfaceTraits5ModelINS_4anec3A12EEEEEvv",
+          "target_entry": "0x25940f87c",
+          "target_size": 256,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_16",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_32SymbolOpInterfaceInterfaceTraits5ModelINS_4anec3A13EEEEEvv",
+          "target_entry": "0x259410fa4",
+          "target_size": 368,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_9",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_34CallableOpInterfaceInterfaceTraits5ModelINS_4anec3A13EEEEEvv",
+          "target_entry": "0x259411280",
+          "target_size": 256,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_16",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_32SymbolOpInterfaceInterfaceTraits5ModelINS_4anec3A14EEEEEvv",
+          "target_entry": "0x2594129f8",
+          "target_size": 368,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_9",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_34CallableOpInterfaceInterfaceTraits5ModelINS_4anec3A14EEEEEvv",
+          "target_entry": "0x259412cd4",
+          "target_size": 256,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_16",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_32SymbolOpInterfaceInterfaceTraits5ModelINS_4anec3A15EEEEEvv",
+          "target_entry": "0x2594144fc",
+          "target_size": 368,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_9",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_34CallableOpInterfaceInterfaceTraits5ModelINS_4anec3A15EEEEEvv",
+          "target_entry": "0x2594147d8",
+          "target_size": 256,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_16",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_32SymbolOpInterfaceInterfaceTraits5ModelINS_4anec3A16EEEEEvv",
+          "target_entry": "0x2594160c0",
+          "target_size": 368,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_9",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_34CallableOpInterfaceInterfaceTraits5ModelINS_4anec3A16EEEEEvv",
+          "target_entry": "0x25941639c",
+          "target_size": 256,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_16",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_32SymbolOpInterfaceInterfaceTraits5ModelINS_4anec3A17EEEEEvv",
+          "target_entry": "0x259417d24",
+          "target_size": 368,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_9",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_34CallableOpInterfaceInterfaceTraits5ModelINS_4anec3A17EEEEEvv",
+          "target_entry": "0x259418000",
+          "target_size": 256,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_16",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_32SymbolOpInterfaceInterfaceTraits5ModelINS_4anec3A18EEEEEvv",
+          "target_entry": "0x259419a68",
+          "target_size": 368,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_9",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_34CallableOpInterfaceInterfaceTraits5ModelINS_4anec3A18EEEEEvv",
+          "target_entry": "0x259419d44",
+          "target_size": 256,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_16",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_32SymbolOpInterfaceInterfaceTraits5ModelINS_4anec3A19EEEEEvv",
+          "target_entry": "0x25941b89c",
+          "target_size": 368,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_9",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap11insertModelINS0_34CallableOpInterfaceInterfaceTraits5ModelINS_4anec3A19EEEEEvv",
+          "target_entry": "0x25941bb78",
+          "target_size": 256,
+          "mode": "reloc"
+        },
+        {
+          "symbol": "_wm_im_1",
+          "apple_name": "__ZN4mlir6detail12InterfaceMap24insertPotentialInterfaceINS_23MemoryEffectOpInterface5TraitINS_4anec4CastEEEEEvv",
+          "target_entry": "0x2594258d8",
+          "target_size": 128,
+          "mode": "reloc"
+        }
+      ]
     }
   ]
 }
