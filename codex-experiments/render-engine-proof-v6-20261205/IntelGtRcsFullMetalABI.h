@@ -263,7 +263,7 @@ struct IgGtFullDrawCmd {
     unsigned int sbeAttrs;            /* 0 defaults to 4, else 1..16 SBE interpolated attributes */
     unsigned int vsConstGrfs;         /* 0 uses legacy flag length (2/4), else 1..32 VS push constant GRFs */
     unsigned int psConstGrfs;         /* 0 uses legacy flag length (2/4), else 1..16 PS push constant GRFs */
-    struct IgGtFullExtraTex extraTex[5]; /* Optional extra sampled textures bound at BTI 3, 4, 5, 6, 7 (samplers 1..3 for [0..2]) */
+    struct IgGtFullExtraTex extraTex[15]; /* Optional extra sampled textures (BTI 3..7 legacy, or up to 16 total via bti64!) */
     /* Optional SBE interpolation & PS extra depth/UAV controls (Wave 70, 0-defaulted): */
     unsigned int sbePointSpriteMask;  /* 3DSTATE_SBE DW2 PointSpriteTextureCoordinateEnable ([[point_coord]]) */
     unsigned int sbeConstInterpMask;  /* 3DSTATE_SBE DW3 ConstantInterpolationEnable ([[flat]]) */
@@ -292,7 +292,7 @@ struct IgGtFullDrawCmd {
     unsigned int psScratchExp;        /* 0 = disabled, else (exp+1) in [1..4] (1=1KB, 2=2KB, 3=4KB, 4=8KB/thread) */
     /* Wave 118/119: optional identity Apple BTI indices [1..62] inside 64-entry BTI table (0 = legacy slot, 63 = SURFTYPE_NULL) */
     unsigned int texBti;
-    unsigned int extraTexBti[5];
+    unsigned int extraTexBti[15];
     unsigned int psBufBti[8];
 };
 

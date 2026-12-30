@@ -3127,16 +3127,16 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
 #endif
         const bool rt1Active = (rt1Allowed && !src.hasDepth && src.hasRt1);
         bool hasHighBti = (src.psTexBti >= 32u);
-        for (U32 et = 0u; et < src.psExtraTexCount && et < 5u; ++et)
+        for (U32 et = 0u; et < src.psExtraTexCount && et < 15u; ++et)
             if (src.psExtraTex[et].bti >= 32u) hasHighBti = true;
         for (U32 pb = 0u; pb < RenderDrawPlan::MaxPsBufs && pb < 8u; ++pb)
             if (src.psBufID[pb] && src.psBufBytes[pb] && src.psBufBti[pb] >= 32u) hasHighBti = true;
-        const bool wantNativePsBti = (src.psBytes > 32768u) || hasHighBti;
+        const bool wantNativePsBti = (src.psBytes > 32768u) || hasHighBti || src.hasVsTex || (src.psExtraTexCount > 5u);
         const bool want16Samplers  = (src.psSamplerRawCount > 4u);
         auto checkCanIdentityBti = [&]() -> bool {
             if (src.psTexID && (!src.psTexBti || src.psTexBti >= 63u || (rt1Active && src.psTexBti == 2u)))
                 return false;
-            for (U32 et = 0u; et < src.psExtraTexCount && et < 5u; ++et) {
+            for (U32 et = 0u; et < src.psExtraTexCount && et < 15u; ++et) {
                 const U32 eb = src.psExtraTex[et].bti;
                 if (!eb || eb >= 63u || (rt1Active && eb == 2u)) return false;
             }
@@ -3313,7 +3313,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             for (U32 d=pStart;d<pEnd;++d) {
                 const auto &s=plan.draws[d];
                 if (s.psTexID) accTex(s.psTexID,s.psTexOffset,s.psTexWidth,s.psTexHeight,s.psTexBpp,s.psTexGenFormat);
-                for (U32 et=0;et<s.psExtraTexCount && et<5u;++et) {
+                for (U32 et=0;et<s.psExtraTexCount && et<15u;++et) {
                     const auto &ex=s.psExtraTex[et];
                     accTex(ex.id,ex.offset,ex.width,ex.height,ex.bpp,ex.genFormat);
                 }
@@ -3826,7 +3826,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 }
                 if (useIdBti) {
                     if (src.psTexID) dst.texBti = src.psTexBti;
-                    for (U32 et = 0u; et < src.psExtraTexCount && et < 5u; ++et)
+                    for (U32 et = 0u; et < src.psExtraTexCount && et < 15u; ++et)
                         dst.extraTexBti[et] = src.psExtraTex[et].bti;
                 }
             }
@@ -3987,7 +3987,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 dst.samplerAddrMode=src.samplerAddrMode;
                 dst.samplerFlags=src.samplerFlags;
             }
-            for (U32 et=0;et<src.psExtraTexCount && et<5u;++et) {
+            for (U32 et=0;et<src.psExtraTexCount && et<15u;++et) {
                 const auto &ex=src.psExtraTex[et];
                 auto &dex=dst.extraTex[et];
                 const bool ex1d=(ex.samplerFlags & IGGT_SAMPLER_FLAG_1D_ARRAY)!=0u;

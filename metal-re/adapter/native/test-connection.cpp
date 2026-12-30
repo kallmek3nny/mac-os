@@ -1122,6 +1122,40 @@ static void testGen11Translate() {
         assert(hwBtiOut.find("0x03500000:ud")!=std::string::npos);
         assert(hwBtiOut.find("0x03600000:ud")!=std::string::npos);
 
+        // Wave 132: (a) Compute 64-bit add :uq with non-zero aligned word subreg (WindowServer 1184B Liquid Glass compute);
+        // (b) Predicated PS sendc.rc {EOT} split into predicated LastRT=0 write + unpredicated BTI 63 SURFTYPE_NULL {EOT}!
+        const std::string wsGlassComp=
+            "L0:\n"
+            "(W) add (8|M0) r47.0<1>:uq r4.2<0;1,0>:uq r8.8<8;8,1>:w\n"
+            "send (8|M0) null:ud r127:f 0x27 0x02000010 {EOT}\n";
+        std::string wsGlassOut;
+        assert(translateGen11ToGen12Asm(wsGlassComp,nullptr,0u,64u,1u,wsGlassOut,false,nullptr,nullptr,8u,true));
+        assert(wsGlassOut.find("r8.8<4;4,1>:uw")!=std::string::npos &&
+               wsGlassOut.find("r8.12<4;4,1>:uw")!=std::string::npos &&
+               wsGlassOut.find(":uq")==std::string::npos);
+
+        const std::string predEotPs=
+            "L0:\n"
+            "(W) mov (1|M0) f1.0<1>:uw 0x0:uw\n"
+            "(f1.0) sendsc (8|M0) null:ud r124 null 0x25 0x48031400 {EOT}\n";
+        std::string predEotOut;
+        assert(translateGen11RenderShaderAsm(predEotPs,false,lrOpts,predEotOut));
+        assert(predEotOut.find("(f1.0) sendc.rc (8|M0) null r124 null 0x0 0x48030400\n")!=std::string::npos);
+        assert(predEotOut.find("(W) sendc.rc (8|M0) null r124 null 0x0 0x4803143f {EOT}\n")!=std::string::npos);
+        assert(predEotOut.find("(f1.0) sendc.rc (8|M0) null r124 null 0x0 0x48031400 {EOT}")==std::string::npos);
+
+        // Wave 133: VS hardware texture sampler (send.smpl) preserves BTI 1..62 + sampler 0..3 and sinks out-of-range BTI -> 63!
+        const std::string vsSmplSrc=
+            "L0:\n"
+            "sends (8|M0) r24:f r23 r112 0x42 0x02438103\n"
+            "sends (8|M0) r17:w r16 r115 0x42 0x42438540\n"
+            "sends (8|M0) null:ud r127 r119 0x226 0x02080027 {EOT}\n";
+        std::string vsSmplOut;
+        RenderTranslateOptions vsSmplOpts={2u,1u,0u,0u,0u,false,0u,0u};
+        assert(translateGen11RenderShaderAsm(vsSmplSrc,true,vsSmplOpts,vsSmplOut));
+        assert(vsSmplOut.find("send.smpl (8|M0) r24 r23 r112 0x40 0x02438103")!=std::string::npos);
+        assert(vsSmplOut.find("send.smpl (8|M0) r17 r16 r115 0x40 0x4243803f")!=std::string::npos);
+
         // Wave 14e: shared :q/:uq pointer ops (in-place sign-extend mov :q :d, zero-extend mov :uq :ud,
         // conditional sel :uq, small shl :uq, and 3D Render 64-bit add :q :q :q + negative control)!
         const std::string qOpsPs=

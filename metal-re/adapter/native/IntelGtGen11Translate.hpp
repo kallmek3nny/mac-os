@@ -487,8 +487,10 @@ inline bool lowerSharedQOp(const std::string &prefix, const std::string &op,
     auto narrowChunkOp = [](int baseReg, int sub, const std::string &ty, bool bc, U32 c) -> std::string {
         if (bc) return "r" + std::to_string(baseReg) + "." + std::to_string(sub) + "<0;1,0>:" + ty;
         const bool isWord = (ty == "w" || ty == "uw");
-        const U32 rOff = isWord ? (c / 4u) : (c / 2u);
-        const U32 sOff = isWord ? ((c & 3u) * 4u) : ((c & 1u) * 4u);
+        const U32 elemsPerReg = isWord ? 16u : 8u;
+        const U32 elemIdx = static_cast<U32>(sub) + c * 4u;
+        const U32 rOff = elemIdx / elemsPerReg;
+        const U32 sOff = elemIdx % elemsPerReg;
         return "r" + std::to_string(baseReg + static_cast<int>(rOff)) + "." + std::to_string(sOff) + "<4;4,1>:" + ty;
     };
 
@@ -833,7 +835,9 @@ inline bool lowerSharedQOp(const std::string &prefix, const std::string &op,
         }
         if (d.sub != 0) return false;
         const bool s0Bcast = (ops[1].find("<0;1,0>") != std::string::npos);
-        const bool s0Vec = (!s0Bcast && s0.sub == 0);
+        const bool s0IsWord = (s0.type == "w" || s0.type == "uw");
+        const bool s0SubOk  = (s0.sub >= 0 && (s0.sub & 3) == 0 && s0.sub < (s0IsWord ? 16 : 8));
+        const bool s0Vec = (!s0Bcast && s0SubOk);
         if (!s0Vec && !s0Bcast) return false;
         const U32 srcRegs = s0Bcast ? 1u : ((s0.type == "w" || s0.type == "uw") ? 1u : (w == 16u ? 2u : 1u));
         int srcReg = s0.reg;
@@ -854,11 +858,12 @@ inline bool lowerSharedQOp(const std::string &prefix, const std::string &op,
                 sTy = tmpTy;
             } else {
                 std::snprintf(lineBuf, sizeof(lineBuf),
-                              "%smov %s r%u.0<1>:%s r%d.0<%s>:%s\n",
-                              prefix.c_str(), execSize.c_str(), sc, tmpTy, s0.reg,
+                              "%smov %s r%u.0<1>:%s r%d.%d<%s>:%s\n",
+                              prefix.c_str(), execSize.c_str(), sc, tmpTy, s0.reg, s0.sub,
                               execStrideForMath(execSize), s0.type.c_str());
                 out += lineBuf;
                 srcReg = static_cast<int>(sc);
+                s0.sub = 0;
                 sTy = tmpTy;
             }
         }
@@ -1806,8 +1811,10 @@ inline bool lowerSharedQOp(const std::string &prefix, const std::string &op,
         const bool s0Vec = qIsVec(s0, ops[1]);
         const bool s0Bc  = qIsBc(s0, ops[1]);
         if (!s0Vec && !s0Bc) return false;
+        const bool s1IsWord = (s1.type == "w" || s1.type == "uw");
+        const bool s1SubOk  = (s1.sub >= 0 && (s1.sub & 3) == 0 && s1.sub < (s1IsWord ? 16 : 8));
         const bool s1Vec = s1IsQ ? qIsVec(s1, ops[2])
-                                 : (s1IsNarrow && ops[2].find("<0;1,0>") == std::string::npos && s1.sub == 0);
+                                 : (s1IsNarrow && ops[2].find("<0;1,0>") == std::string::npos && s1SubOk);
         const bool s1Bc  = s1IsQ ? qIsBc(s1, ops[2])
                                  : (s1IsNarrow && ops[2].find("<0;1,0>") != std::string::npos);
         if (s1IsReg && !s1Vec && !s1Bc) return false;
@@ -4236,12 +4243,38 @@ inline bool translateGen11RenderShaderAsm(const std::string &gen11Asm, bool isVe
                 } else {
                     descVal = (descVal & ~0xFFu) | mappedBti;
                 }
+            } else if (isVertexShader && sfidCode == 0x2u) {
+                // Wave 133: Hardware VS sampler message (smpl, e.g. Apple Maps 3D globe/label matrix palette):
+                // identity-map BTIs [1..62] into Stage 4 bti64 (with BTI 63 SURFTYPE_NULL sink) and clamp sampler to 0..3.
+                const U32 bti = descVal & 0xFFu;
+                const U32 sampIdx = (descVal >> 8) & 0xFu;
+                const U32 mappedBti = (bti >= 1u && bti < 63u) ? bti : 63u;
+                const U32 mappedSamp = (sampIdx < 4u) ? sampIdx : 0u;
+                descVal = (descVal & ~0xFFFu) | (mappedSamp << 8) | mappedBti;
             }
 
-            std::snprintf(lineBuf, sizeof(lineBuf), "%s%s.%s %s %s %s %s 0x%x 0x%08x%s\n",
-                          prefix.c_str(), isCond ? "sendc" : "send", sfid,
-                          execSize.c_str(), dst.c_str(), src0.c_str(), src1.c_str(),
-                          gen12Ex, descVal, isEot ? " {EOT}" : "");
+            // Wave 132: Gen12 (Tiger Lake 12p1) forbids predicated {EOT} on sendc.rc: when all lanes
+            // of (fX.Y) are 0 (all 8/16 pixels discarded by discard_fragment(), e.g. Apple Maps 368B/2976B PS),
+            // a predicated sendc.rc {EOT} is skipped and falls off the shader end -> permanent RCS0 GPU hang!
+            // Split into predicated RT write (LastRT=0, no EOT) + unpredicated SURFTYPE_NULL (BTI 63, LastRT=1, EOT).
+            if (!isVertexShader && sfidCode == 0x5u && isEot && prefix.find('f') != std::string::npos) {
+                const U32 noLastDesc  = descVal & ~0x1000u;
+                const U32 nullEotDesc = (descVal & ~0xFFu) | 63u | 0x1000u;
+                std::snprintf(lineBuf, sizeof(lineBuf),
+                              "%s%s.%s %s %s %s %s 0x%x 0x%08x\n"
+                              "(W) %s.%s %s %s %s %s 0x%x 0x%08x {EOT}\n",
+                              prefix.c_str(), isCond ? "sendc" : "send", sfid,
+                              execSize.c_str(), dst.c_str(), src0.c_str(), src1.c_str(),
+                              gen12Ex, noLastDesc,
+                              isCond ? "sendc" : "send", sfid,
+                              execSize.c_str(), dst.c_str(), src0.c_str(), src1.c_str(),
+                              gen12Ex, nullEotDesc);
+            } else {
+                std::snprintf(lineBuf, sizeof(lineBuf), "%s%s.%s %s %s %s %s 0x%x 0x%08x%s\n",
+                              prefix.c_str(), isCond ? "sendc" : "send", sfid,
+                              execSize.c_str(), dst.c_str(), src0.c_str(), src1.c_str(),
+                              gen12Ex, descVal, isEot ? " {EOT}" : "");
+            }
             out += lineBuf;
             if (isEot) sawEot = true;
             continue;

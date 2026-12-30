@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <vector>
 
 static int gChecks = 0, gFails = 0;
@@ -387,7 +388,8 @@ int main(int argc, char **argv) {
 
     // Wide SBE (sbeAttrs=6) + wide PS push constants (psConstGrfs=11, CATextLayer / 1080p shadow uber-shader!)
     {
-        IgGtFullRenderRequest wideReq = req;
+        auto wideReqP = std::make_unique<IgGtFullRenderRequest>(req);
+        IgGtFullRenderRequest &wideReq = *wideReqP;
         wideReq.flags &= ~IGGT_HIGHRES_FLAG_PRESENT_SCANOUT;
         wideReq.drawCount = 1u;
         wideReq.draws[0].sbeAttrs = 6u;
@@ -491,7 +493,8 @@ int main(int argc, char **argv) {
     // Wave 14c: exact f32 GPU clear (IGGT_FULL_FLAG_CLEAR_F32), extended topologies (POINT/LINE/TRIFAN),
     // and texIn-only compute (BISECT 3 k_tex: texWidth==0, texInWidth>0)!
     {
-        IgGtFullRenderRequest cReq = req;
+        auto cReqP = std::make_unique<IgGtFullRenderRequest>(req);
+        IgGtFullRenderRequest &cReq = *cReqP;
         cReq.width = 960u; cReq.height = 540u;
         cReq.flags = (cReq.flags & ~IGGT_HIGHRES_FLAG_PRESENT_SCANOUT) | IGGT_FULL_FLAG_GPU_CLEAR | IGGT_FULL_FLAG_CLEAR_F32;
         cReq.loadAction = IGGT_LOAD_ACTION_CLEAR;
@@ -671,7 +674,8 @@ int main(int argc, char **argv) {
               "Reject mutually-exclusive Compute SAMPLER_WRAP | SAMPLER_MIRROR");
 
         // Wave 22: Custom PS SIMD16 (3DSTATE_PS DW6 bit 1, StartGRF0=7) + PixelShaderKillsPixel (3DSTATE_PS_EXTRA bit 25)!
-        IgGtFullRenderRequest s16Req = cReq;
+        auto s16ReqP = std::make_unique<IgGtFullRenderRequest>(cReq);
+        IgGtFullRenderRequest &s16Req = *s16ReqP;
         s16Req.draws[0].drawFlags = IGGT_FULL_DRAW_CUSTOM_VS | IGGT_FULL_DRAW_CUSTOM_PS |
                                     IGGT_FULL_DRAW_PS_SIMD16 | IGGT_FULL_DRAW_PS_KILLS;
         s16Req.draws[0].vsCodeOffset = 0x10000u; s16Req.draws[0].vsCodeBytes = sizeof(IG_GTR3D_MVP_VS);
@@ -715,7 +719,8 @@ int main(int argc, char **argv) {
               igGtRcsFullSurfaceBpp(IGGT_SURF_FMT_R8_SINT) == 1u,
               "2-bpp & 1-bpp packed/integer formats (B5G6R5, B5G5R5A1, B4G4R4A4, RG8_SINT/UINT, R16_UINT/SINT, R8_SINT) report exact bpp");
         check(igGtRcsFullSurfaceBpp(0x1FFu) == 0u, "Unknown surface format 0x1FF rejected (bpp=0)");
-        IgGtFullRenderRequest fmt53Req = req;
+        auto fmt53ReqP = std::make_unique<IgGtFullRenderRequest>(req);
+        IgGtFullRenderRequest &fmt53Req = *fmt53ReqP;
         fmt53Req.flags &= ~IGGT_HIGHRES_FLAG_PRESENT_SCANOUT;
         fmt53Req.width = 64u; fmt53Req.height = 64u;
         fmt53Req.colorFormat = IGGT_SURF_FMT_RGBA32_FLOAT;
@@ -764,7 +769,8 @@ int main(int argc, char **argv) {
 
         // Wave 100: MRT1 (RT1 at BTI 2 + RT1 GPU clear + BLEND_STATE entries 0/1/2) + Stencil + 1920x1152!
         {
-            IgGtFullRenderRequest mrtReq = {};
+            auto mrtReqP = std::make_unique<IgGtFullRenderRequest>();
+            IgGtFullRenderRequest &mrtReq = *mrtReqP;
             mrtReq.width = 128u; mrtReq.height = 128u;
             mrtReq.colorFormat = IGGT_SURF_FMT_BGRA8_UNORM;
             mrtReq.loadAction = IGGT_LOAD_ACTION_CLEAR;
@@ -817,7 +823,8 @@ int main(int argc, char **argv) {
             check(countStencilClears(mrtWords, 0xA5u) == 1u, "STENCIL_CLEAR emits one GPU stencil REPLACE draw");
             {
                 // Per-draw clear with the request-level flag off, e.g. a second encoder on the same target.
-                IgGtFullRenderRequest dcReq = mrtReq;
+                auto dcReqP = std::make_unique<IgGtFullRenderRequest>(mrtReq);
+                IgGtFullRenderRequest &dcReq = *dcReqP;
                 dcReq.flags &= ~IGGT_FULL_FLAG_STENCIL_CLEAR;
                 dcReq.drawCount = 2u;
                 dcReq.draws[1] = dcReq.draws[0];
@@ -876,7 +883,8 @@ int main(int argc, char **argv) {
             mrtReq.draws[0].drawFlags = IGGT_FULL_DRAW_CUSTOM_VS | IGGT_FULL_DRAW_NO_PS | IGGT_FULL_DRAW_PS_KILLS;
             check(!igGtRcsFullValidateRenderRequest(&mrtReq, codeHeap), "Reject NO_PS combined with PS_KILLS");
             // 1920x1152 color-only WindowServer tall RT validates (and rejects when DEPTH enabled!)
-            IgGtFullRenderRequest tallReq = {};
+            auto tallReqP = std::make_unique<IgGtFullRenderRequest>();
+            IgGtFullRenderRequest &tallReq = *tallReqP;
             tallReq.width = 1920u; tallReq.height = 1152u;
             tallReq.colorFormat = IGGT_SURF_FMT_BGRA8_UNORM;
             tallReq.loadAction = IGGT_LOAD_ACTION_CLEAR;
@@ -924,7 +932,8 @@ int main(int argc, char **argv) {
         }
 
         // Wave 78: SURFTYPE_1D SurfaceArray=1 (SkyLight/CoreDisplay 256x3 R16_UNORM ColorSync gamma LUT)
-        IgGtFullRenderRequest lutReq = req;
+        auto lutReqP = std::make_unique<IgGtFullRenderRequest>(req);
+        IgGtFullRenderRequest &lutReq = *lutReqP;
         lutReq.flags &= ~IGGT_HIGHRES_FLAG_PRESENT_SCANOUT;
         lutReq.drawCount = 1u;
         lutReq.draws[0].drawFlags = IGGT_FULL_DRAW_CUSTOM_VS | IGGT_FULL_DRAW_CUSTOM_PS | IGGT_FULL_DRAW_USE_TEX;
@@ -978,7 +987,8 @@ int main(int argc, char **argv) {
         check(!igGtRcsFullValidateComputeRequest(&c69, codeHeap), "Reject groupCountZ > 256");
 
         // Wave 70: 3DSTATE_SBE [[flat]] (DW3) + [[point_coord]] (DW2) + 3DSTATE_PS_EXTRA oDepth (DW1[27:26]) & HasUAV (DW1[12])!
-        IgGtFullRenderRequest w70Req = cReq;
+        auto w70ReqP = std::make_unique<IgGtFullRenderRequest>(cReq);
+        IgGtFullRenderRequest &w70Req = *w70ReqP;
         w70Req.flags = (w70Req.flags & ~(IGGT_FULL_FLAG_TEX_EXTENDED | IGGT_FULL_FLAG_FLUSH_TEX)) | IGGT_RENDER_FLAG_DEPTH_ENABLE;
         w70Req.flushTexOffset = 0u; w70Req.flushTexBytes = 0u;
         w70Req.clearDepthBits = 0x3F800000u;
@@ -1105,6 +1115,35 @@ int main(int argc, char **argv) {
             const IGU32 *bt = w118Surf + draw0BtiPtr / 4u;
             check(bt[0] == 0u && bt[25] == 64u && bt[31] == 192u && bt[20] >= IG_GTFM_PSBUF_SURF_BASE && bt[63] == 128u,
                   "Wave 119 bti64 maps RT0@0, TEX0@25, TEX1@31, PSBUF0@20, SURFTYPE_NULL@63");
+        }
+        // Wave 134: 12-texture QuartzCore Liquid Glass draw (BTI[25..36] incl. extraTex[5..10] deduplicated 1x1 states!)
+        for (IGU32 et = 1u; et < 11u; ++et) {
+            w118Req->draws[0].extraTex[et].enabled = 1u;
+            w118Req->draws[0].extraTex[et].texOffset = 32768u;
+            w118Req->draws[0].extraTex[et].texWidth = 1u;
+            w118Req->draws[0].extraTex[et].texHeight = 1u;
+            w118Req->draws[0].extraTex[et].texPitchBytes = 64u;
+            w118Req->draws[0].extraTex[et].texFormat = IGGT_SURF_FMT_BGRA8_UNORM;
+            w118Req->draws[0].extraTex[et].samplerFilter = IGGT_FILTER_LINEAR;
+            w118Req->draws[0].extraTex[et].samplerAddrMode = IGGT_ADDR_CLAMP;
+            w118Req->draws[0].extraTexBti[et] = (et < 6u) ? (25u + et) : (26u + et); // 26..30, 32..36
+        }
+        check(igGtRcsFullValidateRenderRequest(w118Req, codeHeap), "Wave 134 12-texture Liquid Glass BTI[25..36] validates");
+        IGU32 w134Dw = 0u;
+        check(igGtRcsFullWriteRenderImage(base.data(), IG_GTHR_BASE_BYTES,
+                                          arena.data(), IGGT_FULL_ARENA_BYTES,
+                                          w118Req, nullptr, 0x52451340u, 0xD0000020u, &w134Dw),
+              "Wave 134 12-texture Liquid Glass BTI[25..36] builds");
+        IGU32 w134BtiPtr = 0u;
+        for (IGU32 i = 0u; i + 1u < w134Dw; ++i)
+            if (w118B[i] == 0x782A0000u && w118B[i + 1u] >= IG_GTFM_PSBUF_SURF_BASE) w134BtiPtr = w118B[i + 1u];
+        check(w134BtiPtr >= IG_GTFM_PSBUF_SURF_BASE && w134BtiPtr + 256u <= IG_GTFM_PSBUF_SURF_LIMIT,
+              "Wave 134 12-texture bti64 fits < 64 KiB");
+        if (w134BtiPtr >= IG_GTFM_PSBUF_SURF_BASE) {
+            const IGU32 *bt = w118Surf + w134BtiPtr / 4u;
+            check(bt[25] == 64u && bt[31] == 192u && bt[26] == 256u &&
+                  bt[32] >= IG_GTFM_PSBUF_SURF_BASE && bt[32] == bt[36] && bt[63] == 128u,
+                  "Wave 134 bti64 maps BTI[25..36] and deduplicates identical extraTex[5..10] SURFACE_STATEs");
         }
         w118Req->draws[0].texBti = 63u;
         check(!igGtRcsFullValidateRenderRequest(w118Req, codeHeap), "Reject texBti >= 63");

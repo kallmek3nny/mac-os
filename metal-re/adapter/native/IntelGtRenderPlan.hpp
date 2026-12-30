@@ -121,12 +121,14 @@ struct RenderDrawPlan {
     U32 missingTexDiag;
     U32 samplerFilter, samplerAddrMode, samplerFlags;
     U32 psExtraTexCount;
-    ExtraTex psExtraTex[5];
+    ExtraTex psExtraTex[15];
     // Wave 117: raw Apple SAMPLER_STATE[0..15] when draw uses >4 PS samplers (e.g. RenderBox uber_fragment samp 0..12)
     U32 psSamplerRaw[16][4];
     U32 psSamplerRawCount;
     // Wave 119: Apple 3DSTATE_PS DW4[3:0] PerThreadScratchSpace (0 = none, else 1 + enc: 1=1KB, 2=2KB, 3=4KB, 4=8KB/thread)
     unsigned char psScratchEnc;
+    // Wave 133: Draw binds >=1 VS sampled texture via 3DSTATE_BINDING_TABLE_POINTERS_VS (e.g. Apple Maps 3D globe/labels!)
+    bool hasVsTex;
 };
 
 struct RenderPlan {
@@ -1468,7 +1470,7 @@ __attribute__((noinline))
 inline void bindDrawPsTexHelper(const Storage<Mapping> &pool, const unsigned char *entries,
                                 const unsigned char *surf, U32 surfBytes,
                                 const unsigned char *dyn, U32 dynBytes,
-                                U32 psBtOff, U32 psSamplerOff, U32 drawDw,
+                                U32 psBtOff, U32 psSamplerOff, U32 vsBtOff, U32 vsSamplerOff, U32 drawDw,
                                 U32 batchID, U32 instID, U32 dynID, U32 surfID,
                                 const RenderPlan::SurfBind *psTexBinds, U32 psTexBindCount,
                                 const RenderPlan::SurfBind *psConstBinds, U32 psConstBindCount,
@@ -1480,15 +1482,22 @@ inline void bindDrawPsTexHelper(const Storage<Mapping> &pool, const unsigned cha
     U64 usedTexBtiMask = 0ull;
     U32 totalTexFound = 0u;
     U32 skip13Step = 0u;
-    if (surf && psBtOff < surfBytes) {
-        for (int pass = 0; pass < 2 && totalTexFound < 6u; ++pass) {
-            for (U32 ti = psTexBindCount; ti > 0 && totalTexFound < 6u; --ti) {
+    auto scanTexBt = [&](U32 btOff, U32 sampBaseOff, bool isVsStage) {
+        if (!surf || btOff >= surfBytes) return;
+        U32 stageTexIdx = 0u;
+        // Wave 134: 3-pass priority up to 16 textures per draw (matching SAMPLER_STATE[0..15] and
+        // QuartzCore/WindowServer Liquid Glass 12-texture BTI[25..36] draws):
+        //   pass 0: priority BTIs (1, 2, 3, 0x11, 0x12, 0x13)
+        //   pass 1: all non-1x1 real textures (e.g. BTI[25] blurred backdrop, BTI[31] glass SDF mask)
+        //   pass 2: remaining 1x1 textures (dummy white/black slots)
+        for (int pass = 0; pass < 3 && totalTexFound < 16u; ++pass) {
+            for (U32 ti = psTexBindCount; ti > 0 && totalTexFound < 16u; --ti) {
                 const auto &tb = psTexBinds[ti - 1];
                 if (tb.batchDw > drawDw || !tb.surfOff) continue;
-                for (U32 bti = 1u; bti < 63u && psBtOff + bti * 4u + 4u <= surfBytes && totalTexFound < 6u; ++bti) {
-                    if (readWord(surf + psBtOff + bti * 4u) != tb.surfOff) continue;
+                for (U32 bti = 1u; bti < 63u && btOff + bti * 4u + 4u <= surfBytes && totalTexFound < 16u; ++bti) {
+                    if (readWord(surf + btOff + bti * 4u) != tb.surfOff) continue;
                     if (usedTexBtiMask & (1ull << bti)) continue;
-                    if (pass == 0 && bti != 0x01u && bti != 0x02u && bti != 0x11u && bti != 0x12u && bti != 0x13u) continue;
+                    if (pass == 0 && bti != 0x01u && bti != 0x02u && bti != 0x03u && bti != 0x11u && bti != 0x12u && bti != 0x13u) continue;
                     const U32 tid = slotID(tb.slot);
                     if (!tid) continue;
                     const ResourceMeta tm = pool.metaOf(tid);
@@ -1585,8 +1594,9 @@ inline void bindDrawPsTexHelper(const Storage<Mapping> &pool, const unsigned cha
                     } else {
                         continue;
                     }
+                    if (pass == 1 && tw <= 1u && th <= 1u) continue;
                     U32 sFilt = 1u, sAddr = 0u, sFlags = 0u;
-                    const U32 sOff = (psSamplerOff != ~0u) ? (psSamplerOff + totalTexFound * 16u) : ~0u;
+                    const U32 sOff = (sampBaseOff != ~0u) ? (sampBaseOff + stageTexIdx * 16u) : ~0u;
                     if (dyn && sOff != ~0u && sOff + 16u <= dynBytes) {
                         const U32 sm0 = readWord(dyn + sOff + 0u);
                         const U32 sm3 = readWord(dyn + sOff + 12u);
@@ -1612,6 +1622,7 @@ inline void bindDrawPsTexHelper(const Storage<Mapping> &pool, const unsigned cha
                     if (tScs != 0u && tScs != ((4u << 9) | (5u << 6) | (6u << 3) | 7u))
                         sFlags |= 0x00010000u | ((tScs & 0xFFFu) << 20u); // IGGT_SAMPLER_FLAG_SCS_SET
                     usedTexBtiMask |= (1ull << bti);
+                    if (isVsStage) dr.hasVsTex = true;
                     if (totalTexFound == 0u) {
                         dr.psTexID             = tid;
                         dr.psTexOffset         = toff;
@@ -1642,11 +1653,15 @@ inline void bindDrawPsTexHelper(const Storage<Mapping> &pool, const unsigned cha
                         ex.samplerAddrMode     = sAddr;
                         ex.samplerFlags        = sFlags;
                     }
+                    ++stageTexIdx;
                     ++totalTexFound;
                 }
             }
         }
-    }
+    };
+    scanTexBt(psBtOff, psSamplerOff, false);
+    if (vsBtOff < surfBytes && vsBtOff != psBtOff)
+        scanTexBt(vsBtOff, (vsSamplerOff != ~0u) ? vsSamplerOff : psSamplerOff, true);
     // Diagnostic for any unbound non-null BTI 0x13 in psBtOff (e.g. SkyLight 272B PS)
     if (surf && psBtOff + 0x13u * 4u + 4u <= surfBytes && !(usedTexBtiMask & (1ull << 0x13u))) {
         const U32 s13 = readWord(surf + psBtOff + 0x13u * 4u);
@@ -2125,7 +2140,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
     U32 prevSubRt1ID = 0u, prevSubRt1Off = 0u;
     ResourceMeta &prevSubRt1Meta = out.parsePrevRt1Meta; prevSubRt1Meta = {};
     U32 vsKsp = 0, psKsp = 0, psKsp2 = 0, psDw6Raw = 0, topo = 0, vsBtOff = 0, psBtOff = 0;
-    U32 sfClipVpOff = ~0u, ccVpOff = ~0u, scissorOff = ~0u, blendStateOff = ~0u, ccStateOff = ~0u, psSamplerOff = ~0u;
+    U32 sfClipVpOff = ~0u, ccVpOff = ~0u, scissorOff = ~0u, blendStateOff = ~0u, ccStateOff = ~0u, psSamplerOff = ~0u, vsSamplerOff = ~0u;
     bool vsEn = false, psSimd8 = false, psSimd16 = false, psKillsPixel = false, psHasUav = false, psFastClearEn = false;
     bool psPushConstEn = false, psConstSetForDraw = false;
     bool wmForceOff = false, psValid = true;
@@ -2839,6 +2854,8 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                 ccStateOff = readWord(batch + o + 4) & ~0x3Fu;
             } else if (hdr == 0x78240000u && dwords >= 2u) {
                 blendStateOff = readWord(batch + o + 4) & ~0x3Fu;
+            } else if (hdr == 0x782b0000u && dwords >= 2u) {
+                vsSamplerOff = readWord(batch + o + 4) & ~0x1Fu;
             } else if (hdr == 0x782f0000u && dwords >= 2u) {
                 psSamplerOff = readWord(batch + o + 4) & ~0x1Fu;
             } else if (hdr == 0x78260000u && dwords >= 2u) {
@@ -3137,11 +3154,13 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                             dr.psBufID[pb] = dr.psBufOffset[pb] = dr.psBufBytes[pb] = dr.psBufBti[pb] = 0u;
                     } else {
                         bindDrawPsTexHelper(pool, entries, surf, surfBytes, dyn, dynBytes,
-                                            psBtOff, psSamplerOff, drawDw,
+                                            psBtOff, psSamplerOff, vsBtOff, vsSamplerOff, drawDw,
                                             batchID, instID, dynID, surfID,
                                             psTexBinds, psTexBindCount, psConstBinds, psConstBindCount,
                                             vsBufBinds, vsBufBindCount, dr);
-                        populatePsSamplersHelper(dr, dyn, dynBytes, psSamplerOff, psSamplerCountEnc);
+                        populatePsSamplersHelper(dr, dyn, dynBytes,
+                                                 (psSamplerOff != ~0u) ? psSamplerOff : vsSamplerOff,
+                                                 psSamplerCountEnc);
                     }
                     psConstSetForDraw = false;
                     const U32 firstSliceIdx = out.drawCount;

@@ -502,7 +502,7 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
                 static_cast<IGU64>(cmd.texPitchBytes) * cmd.texHeight > texPoolBytes - cmd.texOffset)
                 return false;
         }
-        for (IGU32 et = 0u; et < 5u; ++et) {
+        for (IGU32 et = 0u; et < 15u; ++et) {
             const IgGtFullExtraTex &ex = cmd.extraTex[et];
             if (ex.enabled > 1u) return false;
             if (!igGtRcsFullSamplerFlagsValid(ex.samplerFlags, true)) return false;
@@ -533,7 +533,7 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
                 return false;
         }
         if (cmd.psSamplerRawCount > 16u || cmd.psScratchExp > 4u || cmd.texBti >= 63u) return false;
-        for (IGU32 et = 0u; et < 5u; ++et) if (cmd.extraTexBti[et] >= 63u) return false;
+        for (IGU32 et = 0u; et < 15u; ++et) if (cmd.extraTexBti[et] >= 63u) return false;
         for (IGU32 pb = 0u; pb < 8u; ++pb) {
             if (cmd.psBufBti[pb] >= 63u) return false;
             if (!cmd.psBufs[pb].gpuVa && !cmd.psBufs[pb].bytes) continue;
@@ -727,6 +727,9 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
     struct PsBufSurfCacheEnt { IGU32 va; IGU32 bytes; IGU32 off; };
     PsBufSurfCacheEnt psBufCache[32] = {};
     IGU32 psBufCacheCnt = 0u;
+    struct ExtraTexSurfCacheEnt { IGU32 dw0, dw1, dw2, dw3, dw7, dw8, off; };
+    ExtraTexSurfCacheEnt extraTexCache[32] = {};
+    IGU32 extraTexCacheCnt = 0u;
     IGU32 drawBtiPtr[IGGT_FULL_MAX_DRAWS] = {};
     for (IGU32 d = 0u; d < req->drawCount; ++d) {
         const IgGtFullDrawCmd &cmd = req->draws[d];
@@ -775,7 +778,9 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
             sBase + 128u,
             sBase + 128u,
         };
-        for (IGU32 et = 0u; et < 5u; ++et) {
+        IGU32 extraTexSurfOffs[15] = {};
+        bool hasHighExtraTex = false;
+        for (IGU32 et = 0u; et < 15u; ++et) {
             if (!cmd.extraTex[et].enabled) continue;
             const IgGtFullExtraTex &ex = cmd.extraTex[et];
             const IGU32 exFmt = igGtRcsFullResolveSurfaceFormat(ex.texFormat);
@@ -796,13 +801,35 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
                 exScs,
                 drawTexBaseVa + ex.texOffset, 0u,
             };
-            const IGU32 exOff = (et < 3u) ? (sBase + 192u + et * 64u) : (sBase + 512u + (et - 3u) * 64u);
-            igGtRcsTriangleCopyRecord(surfPtr, exOff, exSurf);
-            bti[3u + et] = exOff;
+            IGU32 exOff = 0u;
+            if (et < 5u) {
+                exOff = (et < 3u) ? (sBase + 192u + et * 64u) : (sBase + 512u + (et - 3u) * 64u);
+                igGtRcsTriangleCopyRecord(surfPtr, exOff, exSurf);
+                bti[3u + et] = exOff;
+            } else {
+                hasHighExtraTex = true;
+                for (IGU32 ci = 0u; ci < extraTexCacheCnt; ++ci) {
+                    const auto &ce = extraTexCache[ci];
+                    if (ce.dw0 == exSurf[0] && ce.dw1 == exSurf[1] && ce.dw2 == exSurf[2] &&
+                        ce.dw3 == exSurf[3] && ce.dw7 == exSurf[7] && ce.dw8 == exSurf[8]) {
+                        exOff = ce.off;
+                        break;
+                    }
+                }
+                if (!exOff) {
+                    if (psBufSurfCursor + 64u > IG_GTFM_PSBUF_SURF_LIMIT) return false;
+                    exOff = psBufSurfCursor;
+                    psBufSurfCursor += 64u;
+                    igGtRcsTriangleCopyRecord(surfPtr, exOff, exSurf);
+                    if (extraTexCacheCnt < 32u)
+                        extraTexCache[extraTexCacheCnt++] = {exSurf[0], exSurf[1], exSurf[2], exSurf[3], exSurf[7], exSurf[8], exOff};
+                }
+            }
+            extraTexSurfOffs[et] = exOff;
         }
         bool hasAnyPsBuf = false;
-        bool hasCustomBti = (cmd.texBti != 0u);
-        for (IGU32 et = 0u; et < 5u; ++et) if (cmd.extraTexBti[et] != 0u) hasCustomBti = true;
+        bool hasCustomBti = (cmd.texBti != 0u) || hasHighExtraTex;
+        for (IGU32 et = 0u; et < 15u; ++et) if (cmd.extraTexBti[et] != 0u) hasCustomBti = true;
         IGU32 psBufSurfOffs[8] = {};
         for (IGU32 pb = 0u; pb < 8u; ++pb) {
             if (cmd.psBufBti[pb] != 0u) hasCustomBti = true;
@@ -828,8 +855,9 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
             psBufSurfOffs[pb] = bOff;
             bti[8u + pb] = bOff;
         }
+        const bool psKillsBti  = (cmd.drawFlags & IGGT_FULL_DRAW_PS_KILLS) != 0u;
         const bool psNativeBti = (cmd.drawFlags & IGGT_FULL_DRAW_PS_NATIVE_BTI) != 0u;
-        const bool needBti64 = psNativeBti || hasAnyPsBuf || hasCustomBti || (cmd.psCodeBytes > 32768u) ||
+        const bool needBti64 = psNativeBti || psKillsBti || hasAnyPsBuf || hasCustomBti || (cmd.psCodeBytes > 32768u) ||
                                (cmd.psSamplerRawCount > 0u) || (cmd.psScratchExp > 0u);
         if (needBti64) {
             if (psBufSurfCursor + 256u > IG_GTFM_PSBUF_SURF_LIMIT) return false;
@@ -844,11 +872,10 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
                 const IGU32 tBti = cmd.texBti ? cmd.texBti : 1u;
                 if (!(rt1Enabled && tBti == 2u)) bti64[tBti] = sBase + 64u;
             }
-            for (IGU32 et = 0u; et < 5u; ++et) {
-                if (!cmd.extraTex[et].enabled) continue;
-                const IGU32 exOff = (et < 3u) ? (sBase + 192u + et * 64u) : (sBase + 512u + (et - 3u) * 64u);
+            for (IGU32 et = 0u; et < 15u; ++et) {
+                if (!cmd.extraTex[et].enabled || !extraTexSurfOffs[et]) continue;
                 const IGU32 eBti = cmd.extraTexBti[et] ? cmd.extraTexBti[et] : (3u + et);
-                if (!(rt1Enabled && eBti == 2u)) bti64[eBti] = exOff;
+                if (eBti < 63u && !(rt1Enabled && eBti == 2u)) bti64[eBti] = extraTexSurfOffs[et];
             }
             for (IGU32 pb = 0u; pb < 8u; ++pb) {
                 if (!psBufSurfOffs[pb]) continue;
@@ -1292,8 +1319,14 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
         const bool vsExtra = (cmd.drawFlags & IGGT_FULL_DRAW_VS_EXTRA_UNIFORMS) != 0u;
         const bool psPush = (cmd.drawFlags & IGGT_FULL_DRAW_PS_PUSH_CONSTANTS) != 0u;
         const bool useTex = (cmd.drawFlags & IGGT_FULL_DRAW_USE_TEX) != 0u;
-        const bool anyExtraTex = (cmd.extraTex[0].enabled | cmd.extraTex[1].enabled | cmd.extraTex[2].enabled |
-                                  cmd.extraTex[3].enabled | cmd.extraTex[4].enabled) != 0u;
+        bool anyExtraTex = false;
+        bool anyHighExtraTex = false;
+        for (IGU32 et = 0u; et < 15u; ++et) {
+            if (cmd.extraTex[et].enabled) {
+                anyExtraTex = true;
+                if (et >= 5u) anyHighExtraTex = true;
+            }
+        }
         const bool needRtReadSync = (cmd.drawFlags & IGGT_FULL_DRAW_RT_READ) != 0u;
         if (needRtReadSync) {
             // Coherent inter-draw Gen12 TileCache + RT + DC + Depth flush (Wa_1409600907:tgl) + L3 RO invalidate!
@@ -1310,6 +1343,29 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
                : ((cmd.psMode == IGGT_PS_MODE_LIT_TEXTURE_2D) ? IG_GTR3D_LIT_TEX_PS_OFFSET : IG_GTR3D_RGB_PS_OFFSET));
 
         const IGU32 btiPkt[] = {0x782A0000u, drawBtiPtr[d]};
+        const bool psSimd16 = customPs && ((cmd.drawFlags & IGGT_FULL_DRAW_PS_SIMD16) != 0u);
+        const bool psKills  = customPs && ((cmd.drawFlags & IGGT_FULL_DRAW_PS_KILLS) != 0u);
+        const bool psHasUav = customPs && ((cmd.drawFlags & IGGT_FULL_DRAW_PS_HAS_UAV) != 0u);
+        bool anyPsBuf = false;
+        bool anyCustomBti = (cmd.texBti != 0u) || anyHighExtraTex;
+        for (IGU32 et = 0u; et < 15u; ++et) if (cmd.extraTexBti[et] != 0u) anyCustomBti = true;
+        for (IGU32 pb = 0u; pb < 8u; ++pb) {
+            if (cmd.psBufBti[pb] != 0u) anyCustomBti = true;
+            if (cmd.psBufs[pb].gpuVa && cmd.psBufs[pb].bytes) anyPsBuf = true;
+        }
+        const bool psNativeBti = customPs && ((cmd.drawFlags & IGGT_FULL_DRAW_PS_NATIVE_BTI) != 0u);
+        const IGU32 psSampEnc = (cmd.psSamplerRawCount > 4u) ? 4u
+                              : ((useTex || anyExtraTex || cmd.psSamplerRawCount > 0u) ? 1u : 0u);
+        const bool needBti64 = psNativeBti || psKills || anyPsBuf || anyCustomBti || (cmd.psCodeBytes > 32768u) ||
+                               (cmd.psSamplerRawCount > 0u) || (cmd.psScratchExp > 0u);
+        const IGU32 psBtiCnt = needBti64 ? 64u : 8u;
+        const IGU32 psSamplerPtr = cmd.psSamplerRawCount
+            ? (IG_GTFM_SAMPLER16_BASE + d * 256u)
+            : (IG_GTFM_SAMPLER4_BASE + d * 64u);
+        const IGU32 vsBtiSampPkt[] = {
+            0x78260000u, drawBtiPtr[d], // 3DSTATE_BINDING_TABLE_POINTERS_VS (Wave 133: hardware VS texture sampling!)
+            0x782B0000u, psSamplerPtr,  // 3DSTATE_SAMPLER_STATE_POINTERS_VS
+        };
         const IGU32 vsConstLen = cmd.vsConstGrfs ? cmd.vsConstGrfs : (vsExtra ? 4u : 2u);
         const IGU32 constVs[] = {
             0x78150009u | (IG_GTRT_WB_MOCS << 8),
@@ -1319,9 +1375,10 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
         const IGU32 sbeAttrs = cmd.sbeAttrs ? cmd.sbeAttrs : 4u;
         const IGU32 sbeReadLen = (sbeAttrs + 1u) / 2u;
         const IGU32 vsOutLen = (sbeReadLen < 2u) ? 2u : sbeReadLen;
+        const IGU32 vsDw3 = customVs ? (((psSampEnc ? psSampEnc : 1u) << 27) | (psBtiCnt << 18)) : 0u;
         const IGU32 vsDw8 = customVs ? ((1u << 21) | (vsOutLen << 16)) : 0u;
         const IGU32 vsPkt[] = {
-            0x78100007u, vsKernel, 0u, 0u, 0u, 0u,
+            0x78100007u, vsKernel, 0u, vsDw3, 0u, 0u,
             (2u << 20) | (1u << 11),
             (545u << 22) | (1u << 2) | 1u,
             vsDw8,
@@ -1331,6 +1388,7 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
             cmd.sbePointSpriteMask, cmd.sbeConstInterpMask, 0xFFFFFFFFu, 0xFFFFFFFFu,
         };
         w.append(btiPkt);
+        w.append(vsBtiSampPkt);
         w.append(constVs);
         w.append(vsPkt);
         w.append(sbePkt);
@@ -1372,22 +1430,6 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
             (cmd.blendEnable ? ((1u << 29) | (cmd.srcAlphaFactor << 24) |
                                 (cmd.dstAlphaFactor << 19) | (cmd.srcColorFactor << 14) |
                                 (cmd.dstColorFactor << 9)) : 0u);
-        const bool psSimd16 = customPs && ((cmd.drawFlags & IGGT_FULL_DRAW_PS_SIMD16) != 0u);
-        const bool psKills  = customPs && ((cmd.drawFlags & IGGT_FULL_DRAW_PS_KILLS) != 0u);
-        const bool psHasUav = customPs && ((cmd.drawFlags & IGGT_FULL_DRAW_PS_HAS_UAV) != 0u);
-        bool anyPsBuf = false;
-        bool anyCustomBti = (cmd.texBti != 0u);
-        for (IGU32 et = 0u; et < 5u; ++et) if (cmd.extraTexBti[et] != 0u) anyCustomBti = true;
-        for (IGU32 pb = 0u; pb < 8u; ++pb) {
-            if (cmd.psBufBti[pb] != 0u) anyCustomBti = true;
-            if (cmd.psBufs[pb].gpuVa && cmd.psBufs[pb].bytes) anyPsBuf = true;
-        }
-        const bool psNativeBti = customPs && ((cmd.drawFlags & IGGT_FULL_DRAW_PS_NATIVE_BTI) != 0u);
-        const IGU32 psSampEnc = (cmd.psSamplerRawCount > 4u) ? 4u
-                              : ((useTex || anyExtraTex || cmd.psSamplerRawCount > 0u) ? 1u : 0u);
-        const bool needBti64 = psNativeBti || anyPsBuf || anyCustomBti || (cmd.psCodeBytes > 32768u) ||
-                               (cmd.psSamplerRawCount > 0u) || (cmd.psScratchExp > 0u);
-        const IGU32 psBtiCnt = needBti64 ? 64u : 8u;
         const IGU32 psScratchBits = cmd.psScratchExp ? ((cmd.psScratchExp - 1u) & 0xFu) : 0u;
         const IGU32 psDw3 = (1u << 30) | (psSampEnc << 27) | (psBtiCnt << 18);
         // Gen12 3DSTATE_PS DW4[3:0] = PerThreadScratchSpace (1024 << enc); DW4[31:10]/DW5 = ScratchSpaceBasePointer (0 -> GeneralStateBase = IG_GTFM_SCRATCH_VA).
@@ -1409,9 +1451,6 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
                                  ((cmd.psComputedDepthMode & 3u) << 26) |
                                  (1u << 8) | (psHasUav ? (1u << 2) : 0u);
 
-        const IGU32 psSamplerPtr = cmd.psSamplerRawCount
-            ? (IG_GTFM_SAMPLER16_BASE + d * 256u)
-            : (IG_GTFM_SAMPLER4_BASE + d * 64u);
         const IGU32 drawState[] = {
             0x78210000u, IG_GTHR_SFCLIP_BASE_OFFSET + d * 64u,
             0x78230000u, IG_GTHR_CCVP_BASE_OFFSET + d * 32u,
