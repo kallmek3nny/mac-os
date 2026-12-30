@@ -2789,7 +2789,7 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
 // byte images, so multiple views/samplers of the same image pay for it once.
 // When a later draw runs out of room, retry it in an empty continuation pass.
 static bool planDrawTextures(RenderPlan &plan, const RenderDrawPlan &draw, U32 capacity,
-                             U32 &count, U32 &cursor) {
+                             U32 &count, U32 &cursor,const Storage<Mapping> *pool=nullptr) {
     if (!draw.psTexID) return !draw.psExtraTexCount;
     if (draw.psExtraTexCount>15u) return false;
     const U32 start=count;
@@ -2809,7 +2809,14 @@ static bool planDrawTextures(RenderPlan &plan, const RenderDrawPlan &draw, U32 c
         U32 k=0;
         for (;k<end;++k) {
             const auto &t=images[k].src;
-            if (s.id==t.id && s.offset==t.offset && s.width==t.width && s.height==t.height &&
+            bool same=s.id==t.id;
+            if (!same && pool && k<plan.residentCount && s.id && t.id && s.id<=pool->bufferCount && t.id<=pool->bufferCount) {
+                const auto &a=pool->buffers[s.id-1u].map;
+                const auto &b=pool->buffers[t.id-1u].map;
+                same=a.surface && a.surface==b.surface && a.surfacePlaneOffset==b.surfacePlaneOffset &&
+                     a.surfacePlaneSize==b.surfacePlaneSize;
+            }
+            if (same && s.offset==t.offset && s.width==t.width && s.height==t.height &&
                 s.pitch==t.pitch && bpp==t.bpp && s.isTileY==t.isTileY && s.isHeapBacking==t.isHeapBacking &&
                 s.surfMeta==t.surfMeta && s.qpitch==t.qpitch && !((s.samplerFlags^t.samplerFlags)&shape)) break;
         }
@@ -2904,7 +2911,7 @@ static bool planSampledOutput(RenderPlan &plan,const RenderDrawPlan &rt,U32 next
 #ifndef _MSC_VER
 __attribute__((noinline))
 #endif
-static bool residentLifetime(const Storage<Mapping> &pool,const RenderPlan &plan,U32 first,U32 &last,U32 &reason,bool &writeThrough) {
+static bool residentLifetime(const Storage<Mapping> &pool,RenderPlan &plan,U32 first,U32 &last,U32 &reason) {
     const auto &rt=plan.draws[first];
     const U32 id=rt.targetID;
     const auto &backing=pool.buffers[id-1u];
@@ -2917,7 +2924,9 @@ static bool residentLifetime(const Storage<Mapping> &pool,const RenderPlan &plan
     };
     auto buf=[&](U32 other) { return other && (other==id || alias(other)); };
     last=first;
-    writeThrough=false;
+    const auto bit=static_cast<unsigned char>(1u<<plan.residentCount);
+    U32 previousWriter=~0u;
+    for (U32 i=first;i<plan.drawCount;++i) plan.residentStores[i]&=~bit;
     bool repeated=false;
     reason=1u;
     for (U32 i=0;i<plan.drawCount;++i) {
@@ -2930,20 +2939,20 @@ static bool residentLifetime(const Storage<Mapping> &pool,const RenderPlan &plan
                 q.targetWidth!=rt.targetWidth || q.targetHeight!=rt.targetHeight || q.targetPitch!=rt.targetPitch ||
                 q.targetBpp!=rt.targetBpp || q.targetGenFormat!=rt.targetGenFormat) return false;
             if (q.passStart && i>first) repeated=true;
-            last=i;
         } else if (alias(q.targetID)) { reason=4u; return false; }
         reason=5u;
         auto image=[&](U32 resource,U32 off,U32 w,U32 h,U32 pitch,U32 bpp,bool tile,bool heap,U32 meta,U32 qp,U32 flags) {
-            if (resource!=id) {
-                if (!alias(resource)) return true;
-                // A separate sampled view may alias the resource. It cannot
-                // modify a render-only attachment. Preserve every owner store
-                // and stage the view normally, including read-before-write.
-                reason=pool.buffers[resource-1u].map.surface ? 12u : 13u;
-                writeThrough=true;
+            if (resource!=id && !alias(resource)) return true;
+            if (i<first) return true; // original backing, no prior writer
+            const auto &s=pool.buffers[resource-1u].map;
+            const bool sameView=resource==id || (s.surface && s.surface==backing.map.surface &&
+                s.surfacePlaneOffset==backing.map.surfacePlaneOffset && s.surfacePlaneSize==backing.map.surfacePlaneSize);
+            if (q.targetID==id || !sameView) {
+                // Stage a pre-pass snapshot through the owner only when the
+                // sampler itself aliases the writer or a view is ambiguous.
+                if (previousWriter!=~0u) plan.residentStores[previousWriter]|=bit;
                 return true;
             }
-            if (i<first || q.targetID==id) { writeThrough=true; return true; }
             return off==rt.targetOffset && w==rt.targetWidth && h==rt.targetHeight &&
                    pitch==rt.targetPitch && bpp==rt.targetBpp && !tile && !heap && !meta && !qp &&
                    !(flags&(IGGT_SAMPLER_FLAG_1D_ARRAY|IGGT_SAMPLER_FLAG_3D));
@@ -2961,7 +2970,9 @@ static bool residentLifetime(const Storage<Mapping> &pool,const RenderPlan &plan
         for (U32 k=0;k<RenderDrawPlan::MaxPsBufs;++k) if (buf(q.psBufID[k])) return false;
         for (U32 k=0;k<RenderDrawPlan::MaxA64Bufs;++k)
             if ((k<q.psA64Count && buf(q.psA64BufID[k])) || (k<q.vsA64Count && buf(q.vsA64BufID[k]))) return false;
+        if (q.targetID==id && (i+1u==plan.drawCount || plan.draws[i+1u].passStart)) previousWriter=last=i;
     }
+    plan.residentStores[last]|=bit;
     reason=repeated ? 0u : 7u;
     return repeated;
 }
@@ -2997,9 +3008,9 @@ static void planResidentColors(const Storage<Mapping> &pool,RenderPlan &plan) {
                 plan.residentReasons|=1u<<10; continue;
             }
         }
-        U32 last=0, reason=0; bool writeThrough=false;
-        if (!residentLifetime(pool,plan,i,last,reason,writeThrough)) { plan.residentReasons|=1u<<reason; continue; }
-        plan.resident[plan.residentCount++]={rt.targetID,i,last,plan.residentEnd,pitch,bytes,writeThrough};
+        U32 last=0, reason=0;
+        if (!residentLifetime(pool,plan,i,last,reason)) { plan.residentReasons|=1u<<reason; continue; }
+        plan.resident[plan.residentCount++]={rt.targetID,i,last,plan.residentEnd,pitch,bytes};
         plan.residentEnd+=(bytes+4095u)&~4095u;
     }
     if (!plan.residentCount) return;
@@ -3016,7 +3027,7 @@ static void planResidentColors(const Storage<Mapping> &pool,RenderPlan &plan) {
         const auto &c=plan.resident[k]; const auto &rt=plan.draws[c.firstDraw];
         // A zero ID keeps the reserved pages out of the sampler lookup. All
         // real texture handles are nonzero, so such reads use their own copy.
-        plan.execStagedTex[k]={{c.writeThrough ? 0u : c.id,rt.targetOffset,rt.targetWidth,rt.targetHeight,rt.targetPitch,rt.targetBpp,
+        plan.execStagedTex[k]={{0u,rt.targetOffset,rt.targetWidth,rt.targetHeight,rt.targetPitch,rt.targetBpp,
                                 rt.targetGenFormat,0u,false,0u,0u,0u},1u,c.offset,rt.targetWidth,rt.targetHeight,
                                c.pitch,rt.targetHeight,false,true,true};
         plan.execLastSamplePass[k]=~0u;
@@ -3775,8 +3786,15 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         bool isLastChunk=(pEnd==groupEnd);
         const auto &first=plan.draws[pStart];
         const RenderPlan::Resident *resident=nullptr;
-        for (U32 k=0;k<plan.residentCount;++k)
-            if (first.targetID==plan.resident[k].id) resident=&plan.resident[k];
+        U32 residentBit=0u;
+        for (U32 k=0;k<plan.residentCount;++k) {
+            const auto &c=plan.resident[k];
+            const bool writing=first.targetID==c.id;
+            if (writing) { resident=&c; residentBit=1u<<k; }
+            // Reserve the image unconditionally but expose it to samplers
+            // only after its first writer and never while it is the target.
+            plan.execStagedTex[k].src.id=(!writing && pStart>c.firstDraw) ? c.id : 0u;
+        }
         U32 rtBackingLen=pool.sizeOf(first.targetID);
         if (!rtBackingLen && first.targetIsHeapBacking) pool.driverBytesOf(first.targetID,rtBackingLen);
         if (!rtBackingLen) { ok=false; break; }
@@ -3970,13 +3988,13 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             const auto &src=plan.draws[d];
             const U32 localIdx=d-pStart;
             U32 savedTexCursor=texCursor, savedStagedTexCnt=stagedTexCnt;
-            bool fits=planDrawTextures(plan,src,texArenaCap,stagedTexCnt,texCursor);
+            bool fits=planDrawTextures(plan,src,texArenaCap,stagedTexCnt,texCursor,&pool);
             if (!fits && d==pStart && retainedCount) {
                 // No draws have been emitted yet. Evict everything in one
                 // step, so cached images never displace a required binding.
                 savedTexCursor=texCursor=retainedEnd=plan.residentEnd;
                 savedStagedTexCnt=stagedTexCnt=retainedCount=plan.residentCount;
-                fits=planDrawTextures(plan,src,texArenaCap,stagedTexCnt,texCursor);
+                fits=planDrawTextures(plan,src,texArenaCap,stagedTexCnt,texCursor,&pool);
             }
             if (!fits) {
                 if (d>pStart) {
@@ -4585,7 +4603,8 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             arenaOffset=igGtFullColorOffset(renderReq);
             if (!rtTileY) arenaPitch=out.pitch;
         }
-        const bool storeColor=isLastChunk && (!resident || resident->writeThrough || resident->lastDraw<pEnd);
+        const bool storeColor=isLastChunk && (!resident || resident->lastDraw<pEnd ||
+                                               (plan.residentStores[pEnd-1u]&residentBit));
         bool loadColor=!isCont && (!first.doClear || (rtTileY && (rtTotalMips>1u || rtLod>0u)));
         if (resident) {
             if (texArenaOff!=IGGT_FULL_LARGE_TEX_OFFSET || resident->offset+resident->bytes>texArenaCap ||

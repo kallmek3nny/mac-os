@@ -272,9 +272,11 @@ struct RenderPlan {
     enum : U32 { MaxResident=4u };
     struct Resident {
         U32 id, firstDraw, lastDraw, offset, pitch, bytes;
-        bool writeThrough;
     };
     Resident resident[MaxResident];
+    // One bit per candidate per draw. The mask is indexed by the last draw
+    // of a pass and proves when the owning backing must already be current.
+    unsigned char residentStores[MaxDraws];
     U32 residentCount, residentEnd, residentReasons;
     // Last large pass sequence: dimensions, counts, byte totals and times
     // only. Neither client handles nor command contents leave the plan.
