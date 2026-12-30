@@ -20,6 +20,7 @@ COUNTERS = (
     'TranslatorConnected',
     'PooledColors', 'RenderedSampleBytes', 'AttachmentLoadBytes', 'AttachmentStoreBytes', 'ConcurrentArenaUses',
     'ResidentPasses', 'ResidentLoadSaved', 'ResidentStoreSaved',
+    'BulkMappedBytes', 'ResidentReasons',
 )
 
 

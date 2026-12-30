@@ -274,7 +274,7 @@ struct RenderPlan {
         U32 id, firstDraw, lastDraw, offset, pitch, bytes;
     };
     Resident resident[MaxResident];
-    U32 residentCount, residentEnd;
+    U32 residentCount, residentEnd, residentReasons;
     // Last large pass sequence: dimensions, counts, byte totals and times
     // only. Neither client handles nor command contents leave the plan.
     struct PassTiming {
@@ -282,6 +282,9 @@ struct RenderPlan {
     };
     enum : U32 { MaxTimings=64u };
     PassTiming timings[MaxTimings];
+    struct InputTiming {
+        U32 pass, draw, width, height, sourcePitch, pitch, bpp, storage, readUs, format;
+    } inputs[MaxTimings];
     // Avoid charging a shared image more than once when reporting bytes reused.
     U32        execLastSamplePass[MaxStagedTex];
     U32        execTexIndices[16];
