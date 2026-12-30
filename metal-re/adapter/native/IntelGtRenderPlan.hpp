@@ -269,6 +269,12 @@ struct RenderPlan {
     enum : U32 { MaxStagedTex=128u };
     StagedTex  execStagedTex[MaxStagedTex];
     StagedTex  execOutput;
+    enum : U32 { MaxResident=4u };
+    struct Resident {
+        U32 id, firstDraw, lastDraw, offset, pitch, bytes;
+    };
+    Resident resident[MaxResident];
+    U32 residentCount, residentEnd;
     // Last large pass sequence: dimensions, counts, byte totals and times
     // only. Neither client handles nor command contents leave the plan.
     struct PassTiming {

@@ -292,6 +292,24 @@ int main(int argc, char **argv) {
             pool->flags|=IGGT_HIGHRES_FLAG_PRESENT_SCANOUT;
             pool->presentWidth=1920u; pool->presentHeight=128u;
             check(!igGtRcsFullValidateRenderRequest(pool.get(),codeHeap),"display never uses a pooled offscreen attachment");
+            pool->flags&=~IGGT_HIGHRES_FLAG_PRESENT_SCANOUT;
+            pool->flags|=IGGT_FULL_FLAG_RESIDENT_COLOR;
+            pool->residentColorOffset=0u;
+            pool->texPoolBytesOverride=IGGT_FULL_LARGE_TEX_BYTES;
+            check(!igGtRcsFullValidateRenderRequest(pool.get(),codeHeap),"resident target cannot sample itself");
+            auto &sample=pool->draws[0];
+            sample.texOffset=pool->height*pool->rtPitchBytes;
+            check(igGtRcsFullWriteRenderImage(base.data(),IG_GTHR_BASE_BYTES,arena.data(),IGGT_FULL_ARENA_BYTES,
+                  pool.get(),nullptr,0x52435347u,0xD0000020u,&fmtWords) && surf[8]==IGGT_FULL_LARGE_TEX_VA &&
+                  surf[16+8]==surf[8]+sample.texOffset,"resident color region ends immediately before input");
+            sample.texOffset-=64u;
+            check(!igGtRcsFullValidateRenderRequest(pool.get(),codeHeap),"resident load prevents one-line overlap");
+            sample.texOffset=0u;
+            pool->residentColorOffset=8192u*8192u;
+            check(igGtRcsFullValidateRenderRequest(pool.get(),codeHeap),"sampled image can precede the resident attachment");
+            pool->flushTexOffset=pool->residentColorOffset;
+            pool->flushTexBytes=64u;
+            check(!igGtRcsFullValidateRenderRequest(pool.get(),codeHeap),"reject CPU texture flush into a resident image");
         }
         fmtReq.texBaseOffset=IGGT_FULL_CODE_OFFSET;
         check(!igGtRcsFullValidateRenderRequest(&fmtReq,codeHeap),"reject texture base in code");

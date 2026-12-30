@@ -87,6 +87,9 @@
  * pool. texPoolBytesOverride is then both the exclusive input limit and the
  * page-aligned start of RT0, relative to the large texture window. */
 #define IGGT_FULL_FLAG_POOL_COLOR        0x08000000u
+/* Keep a repeated, non-presenting attachment inside a reserved page range.
+ * The sampled region can surround, but never intersect, this image. */
+#define IGGT_FULL_FLAG_RESIDENT_COLOR    0x10000000u
 #define IGGT_FULL_HIGH_AUX_BYTES         (20u * 1024u * 1024u)
 #define IGGT_FULL_HIGH_STENCIL_BYTES     (4u * 1024u * 1024u)
 #define IGGT_FULL_HIGH_TEX_BYTES         (IGGT_FULL_LARGE_TEX_BYTES - IGGT_FULL_HIGH_AUX_BYTES - IGGT_FULL_HIGH_STENCIL_BYTES)
@@ -341,7 +344,10 @@ struct IgGtFullRenderRequest {
     unsigned int clearColorRgbaBits[4];/* Exact linear IEEE-754 binary32 {r,g,b,a} when IGGT_FULL_FLAG_CLEAR_F32 */
     unsigned int clearDepthBits;       /* binary32 [0.0..1.0] */
     unsigned int flags;          /* IGGT_RENDER_FLAG_* | IGGT_HIGHRES_FLAG_* | IGGT_FULL_FLAG_* */
-    unsigned int presentX;       /* Multiple of 16 */
+    union {
+        unsigned int presentX;       /* Multiple of 16 */
+        unsigned int residentColorOffset; /* Offscreen only, relative to LARGE_TEX */
+    };
     unsigned int presentY;
     unsigned int presentWidth;   /* 1..1920 */
     unsigned int presentHeight;  /* 1..1080 */
@@ -367,6 +373,8 @@ struct IgGtFullRenderRequest {
 };
 
 static inline unsigned int igGtFullColorOffset(const struct IgGtFullRenderRequest *req) {
+    if (req->flags & IGGT_FULL_FLAG_RESIDENT_COLOR)
+        return IGGT_FULL_LARGE_TEX_OFFSET + req->residentColorOffset;
     return (req->flags & IGGT_FULL_FLAG_POOL_COLOR)
         ? IGGT_FULL_LARGE_TEX_OFFSET + req->texPoolBytesOverride : IGGT_FULL_COLOR_OFFSET;
 }

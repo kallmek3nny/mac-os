@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // clang++ -std=c++17 -fobjc-arc -O2 verify-web-surfaces.mm -framework Foundation -framework IOSurface -framework Metal -o verify-web-surfaces
-// A scrolling texture with changing clipped regions, padded rows and a second
-// pass sampling the first target. Compare the entire frame after each commit.
+// A scrolling texture with changing clipped regions and padded rows. Sample
+// before a second partial update, then compare both versions after commit.
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurface.h>
 #import <Metal/Metal.h>
@@ -42,18 +42,24 @@ static bool exercise(id<MTLCommandQueue> q,id<MTLRenderPipelineState> pipe,bool 
         const unsigned shift=(f*7u+19u)%h;
         for (unsigned y=top;y<bottom;++y) for (unsigned x=left;x<right;++x)
             expected[y*w+x]=src[((y+shift)%h)*w+x];
+        const auto intermediate=expected;
+        const unsigned stampX=(f*11u)%(w-63u),stampY=(f*3u)%(h-47u);
+        const unsigned stampShift=(shift+79u)%h;
+        for (unsigned y=stampY;y<stampY+47;++y) for (unsigned x=stampX;x<stampX+63;++x)
+            expected[y*w+x]=src[((y+stampShift)%h)*w+x];
         id<MTLCommandBuffer> cb=[q commandBuffer];
-        for (unsigned pass=0;pass<2;++pass) {
+        for (unsigned pass=0;pass<3;++pass) {
             MTLRenderPassDescriptor *rp=[MTLRenderPassDescriptor renderPassDescriptor];
-            rp.colorAttachments[0].texture=pass ? output : page;
-            rp.colorAttachments[0].loadAction=(pass || (full && f%2u)) ? MTLLoadActionClear : MTLLoadActionLoad;
+            rp.colorAttachments[0].texture=pass==1 ? output : page;
+            rp.colorAttachments[0].loadAction=(pass==1 || (!pass && full && f%2u)) ? MTLLoadActionClear : MTLLoadActionLoad;
             rp.colorAttachments[0].storeAction=MTLStoreActionStore;
             id<MTLRenderCommandEncoder> enc=[cb renderCommandEncoderWithDescriptor:rp];
             [enc setRenderPipelineState:pipe];
-            [enc setFragmentTexture:pass ? page : source atIndex:0];
-            const unsigned off=pass ? 0u : shift;
+            [enc setFragmentTexture:pass==1 ? page : source atIndex:0];
+            const unsigned off=pass==1 ? 0u : (pass==2 ? stampShift : shift);
             [enc setFragmentBytes:&off length:sizeof(off) atIndex:0];
             if (!pass) [enc setScissorRect:MTLScissorRect{left,top,right-left,bottom-top}];
+            if (pass==2) [enc setScissorRect:MTLScissorRect{stampX,stampY,63,47}];
             [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             [enc endEncoding];
         }
@@ -64,10 +70,11 @@ static bool exercise(id<MTLCommandQueue> q,id<MTLRenderPipelineState> pipe,bool 
         for (id<MTLTexture> t in @[page,output]) {
             [t getBytes:actual.data() bytesPerRow:w*4 fromRegion:whole mipmapLevel:0];
             unsigned wrong=0,first=w*h;
-            for (unsigned i=0;i<w*h;++i) if (actual[i]!=expected[i]) { if (!wrong) first=i; ++wrong; }
+            const auto &reference=t==page ? expected : intermediate;
+            for (unsigned i=0;i<w*h;++i) if (actual[i]!=reference[i]) { if (!wrong) first=i; ++wrong; }
             if (wrong) {
                 std::fprintf(stderr,"%s frame %u %s: %u wrong; first at (%u,%u) got %#x expected %#x\n",
-                    name,f,t==page?"LOAD":"sample",wrong,first%w,first/w,actual[first],expected[first]);
+                    name,f,t==page?"LOAD":"sample",wrong,first%w,first/w,actual[first],reference[first]);
                 return false;
             }
         }

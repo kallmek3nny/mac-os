@@ -1265,6 +1265,42 @@ void testService(IntelGtNativeTest &test) {
                     reader.psTexOffset=4096u;
                     assert(!planSampledOutput(*test.renderPlan,producer,1u,4096u,IGGT_FULL_LARGE_TEX_BYTES));
                 }
+                {
+                    // A -> sample A into B -> A: leave A in the GPU arena
+                    // across both passes and publish only the last version.
+                    const U32 n=512u*512u*4u;
+                    const U32 repeated=allocBuf(ColorShape,DriverStorage,n,512,512,2048,4,GenFmtBGRA8Unorm,0u);
+                    *test.renderPlan=*drp;
+                    auto &t=*test.renderPlan;
+                    t.drawCount=3u;
+                    auto &p=t.draws[0]; auto &sample=t.draws[1];
+                    p.targetID=repeated; p.targetWidth=p.targetHeight=512u; p.targetPitch=2048u;
+                    p.doClear=false;
+                    sample.psTexID=repeated; sample.psTexWidth=sample.psTexHeight=512u; sample.psTexPitch=2048u;
+                    t.draws[2]=p;
+                    const U32 passes=test.residentPasses;
+                    const U64 loads=test.residentLoadSaved, stores=test.residentStoreSaved;
+                    assert(test.executeRender(pool) && test.residentPasses==passes+2u);
+                    assert(test.residentLoadSaved==loads+n && test.residentStoreSaved==stores+n && t.residentCount==1u);
+                    U32 check=0u;
+                    assert(pool.readData(repeated,0u,&check,4u) && check==0xff112233u);
+                    sample.psTexOffset=64u; planResidentColors(pool,t); assert(!t.residentCount);
+                    sample.psTexOffset=0u; sample.psHasUav=true; planResidentColors(pool,t); assert(!t.residentCount);
+                    sample.psHasUav=false; sample.psBufID[2]=repeated; planResidentColors(pool,t); assert(!t.residentCount);
+                    sample.psBufID[2]=0u; sample.targetID=repeated; planResidentColors(pool,t); assert(!t.residentCount);
+                    sample.targetID=rtId; t.resolveCount=1u; planResidentColors(pool,t); assert(!t.residentCount);
+                    t.resolveCount=0u; planResidentColors(pool,t); assert(t.residentCount==1u);
+                    auto &res=pool.buffers[repeated-1u]; auto &other=pool.buffers[rtId-1u];
+                    res.isExternal=res.isIOSurface=true;
+                    res.map.surface=new IOSurface(512,512,2048,4,n,caller);
+                    planResidentColors(pool,t); assert(t.residentCount==1u);
+                    other.isExternal=other.isIOSurface=true; other.map.surface=res.map.surface;
+                    planResidentColors(pool,t); assert(!t.residentCount);
+                    other.map.surface=nullptr; other.isExternal=other.isIOSurface=false;
+                    res.map.surface->md->purgeState=kIOMemoryPurgeableVolatile;
+                    planResidentColors(pool,t); assert(!t.residentCount);
+                    OSSafeReleaseNULL(res.map.surface); res.isExternal=res.isIOSurface=false;
+                }
                 drp->draws[1].passStart=false;
 
                 // Wave 24b: >64-draw single pass (70 draws) chunks cleanly into 64 (CLEAR) + 6 (LOAD continuation)!

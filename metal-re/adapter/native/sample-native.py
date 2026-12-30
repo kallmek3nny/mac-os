@@ -19,6 +19,7 @@ COUNTERS = (
     'TextureReadTicks', 'WritebackTicks', 'SubmitTicks', 'RenderTicks', 'ShaderCacheMisses',
     'TranslatorConnected',
     'PooledColors', 'RenderedSampleBytes', 'AttachmentLoadBytes', 'AttachmentStoreBytes', 'ConcurrentArenaUses',
+    'ResidentPasses', 'ResidentLoadSaved', 'ResidentStoreSaved',
 )
 
 

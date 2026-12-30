@@ -374,7 +374,8 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
                                IGGT_FULL_FLAG_RT1_ENABLE | IGGT_FULL_FLAG_RT1_CLEAR |
                                IGGT_FULL_FLAG_STENCIL_ENABLE | IGGT_FULL_FLAG_STENCIL_CLEAR |
                                IGGT_FULL_FLAG_READBACK_RT1 | IGGT_FULL_FLAG_RT_TILEY |
-                               IGGT_FULL_FLAG_RT1_TILEY | IGGT_FULL_FLAG_HIGH_AUX | IGGT_FULL_FLAG_POOL_COLOR;
+                               IGGT_FULL_FLAG_RT1_TILEY | IGGT_FULL_FLAG_HIGH_AUX | IGGT_FULL_FLAG_POOL_COLOR |
+                               IGGT_FULL_FLAG_RESIDENT_COLOR;
     if ((req->flags & ~allowedFlags) != 0u) return false;
     if ((req->flags & IGGT_FULL_FLAG_CLEAR_F32) != 0u) {
         for (IGU32 c = 0u; c < 4u; ++c)
@@ -400,7 +401,9 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
     if (rt1TileY && !rt1Enabled) return false;
     if (stencilClear && !stencilEnabled) return false;
     if ((rt1Enabled || stencilEnabled) && texExtended && !req->texBaseOffset) return false;
+    const bool residentColor=(req->flags&IGGT_FULL_FLAG_RESIDENT_COLOR)!=0u;
     const bool poolColor=(req->flags & IGGT_FULL_FLAG_POOL_COLOR)!=0u;
+    if (residentColor && !poolColor) return false;
     if (poolColor && (wantPresent || texExtended || !req->drawCount ||
                       req->texBaseOffset!=IGGT_FULL_LARGE_TEX_OFFSET || (req->texPoolBytesOverride&4095u) ||
                       !req->rtPitchBytes || (req->rtPitchBytes&127u) ||
@@ -446,9 +449,16 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
     if (colorBytesRaw > colorLimit) return false;
     if (poolColor) {
         const IGU32 cap=highAux ? IGGT_FULL_HIGH_TEX_BYTES : IGGT_FULL_LARGE_TEX_BYTES;
-        if (rtLod || rtMipCntM1 || req->texPoolBytesOverride>=cap ||
-            colorBytesRaw>cap-req->texPoolBytesOverride) return false;
+        const IGU32 begin=residentColor ? req->residentColorOffset : req->texPoolBytesOverride;
+        if (rtLod || rtMipCntM1 || (begin&4095u) || begin>=cap || colorBytesRaw>cap-begin) return false;
+        if (residentColor && (rtTileY || begin+colorBytesRaw>req->texPoolBytesOverride ||
+            (req->flushTexBytes && req->flushTexOffset<begin+colorBytesRaw &&
+             static_cast<IGU64>(req->flushTexOffset)+req->flushTexBytes>begin))) return false;
     }
+    auto overlapsColor=[&](IGU32 off,IGU32 pitch,IGU32 rows) {
+        return residentColor && off<req->residentColorOffset+colorBytesRaw &&
+               off+static_cast<IGU64>(pitch)*rows>req->residentColorOffset;
+    };
 
     const IGU32 colorAlignedEnd = static_cast<IGU32>((colorBytesRaw + 4095ull) & ~4095ull);
     // With no depth/RT1 the unused pages between RT0 and DEPTH are available
@@ -658,7 +668,7 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
                 cmd.texHeight == 0u || cmd.texHeight > maxTexH ||
                 cmd.texPitchBytes < cmd.texWidth * texBpp || (cmd.texPitchBytes & pitchMask) != 0u ||
                 cmd.texPitchBytes > limTexP || (cmd.texOffset & offMask) != 0u ||
-                cmd.texOffset > texPoolBytes ||
+                cmd.texOffset > texPoolBytes || overlapsColor(cmd.texOffset,cmd.texPitchBytes,texRows) ||
                 static_cast<IGU64>(cmd.texPitchBytes) * texRows > texPoolBytes - cmd.texOffset)
                 return false;
         }
@@ -693,7 +703,7 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
                 ex.texHeight == 0u || ex.texHeight > maxTexH ||
                 ex.texPitchBytes < ex.texWidth * exBpp || (ex.texPitchBytes & exPitchMask) != 0u ||
                 ex.texPitchBytes > limExP || (ex.texOffset & exOffMask) != 0u ||
-                ex.texOffset > texPoolBytes ||
+                ex.texOffset > texPoolBytes || overlapsColor(ex.texOffset,ex.texPitchBytes,exRows) ||
                 static_cast<IGU64>(ex.texPitchBytes) * exRows > texPoolBytes - ex.texOffset)
                 return false;
         }
@@ -775,7 +785,7 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
     const bool highAux=(req->flags & IGGT_FULL_FLAG_HIGH_AUX)!=0u;
     const IGU32 auxVa=highAux ? IGGT_FULL_HIGH_AUX_VA : IG_GTFM_DEPTH_VA;
     const bool poolColor=(req->flags & IGGT_FULL_FLAG_POOL_COLOR)!=0u;
-    const IGU32 colorVa=poolColor ? IGGT_FULL_LARGE_TEX_VA+req->texPoolBytesOverride : IG_GTFM_COLOR_VA;
+    const IGU32 colorVa=poolColor ? IGGT_FULL_LARGE_TEX_VA+(igGtFullColorOffset(req)-IGGT_FULL_LARGE_TEX_OFFSET) : IG_GTFM_COLOR_VA;
 
     const IGU32 rtPitch = ((rtTileY || poolColor) && req->rtPitchBytes)
         ? req->rtPitchBytes
