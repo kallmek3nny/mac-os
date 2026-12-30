@@ -113,12 +113,21 @@ static void testTransfers() {
     tcmd[33]=32; tcmd[24]=512; assert(!planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),metaOf,noDriver,plan));
     tcmd[24]=256; tcmd[25]=0x999; assert(!planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),metaOf,noDriver,plan));
     tcmd[25]=GenFmtBGRA8Unorm;
-    // surf->surf (mode=0x30000)
+    // surf->surf (mode=0x30000) + Wave 121-123 word(12)=0x40 / 0x7fe4 / 0x10007 cache-flush bits!
     tlist[54]=8; tlist[60]=8192; tlist[76]=9; tlist[82]=8192;
+    tcmd[10]=0x10007u;
     tcmd[17]=0; tcmd[18]=64; tcmd[19]=32; tcmd[20]=256;
     tcmd[27]=0x30000; tcmd[29]=8; tcmd[30]=4; tcmd[31]=16; tcmd[32]=8; tcmd[33]=32; tcmd[34]=16;
     assert(planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),metaOf,noDriver,plan) && plan.count==1);
     assert(plan.ops[0].src.offset==4*256+8*4 && plan.ops[0].dst.offset==8*256+16*4);
+    tcmd[10]=0x3998014du; // Wave 131: 32-bit opaque sync/tag word at +12 (Maps) passes cleanly!
+    assert(planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),metaOf,noDriver,plan) && plan.count==1);
+    tcmd[11]=1u; // non-zero reserved word(16) must still reject at step 41!
+    U32 bFailStep=0u;
+    auto noVa=[](U32)->U64 { return 0ull; };
+    assert(!planBlitsExVa(tlist,sizeof(tlist),tcmd,sizeof(tcmd),metaOf,noDriver,noVa,plan,&bFailStep) && bFailStep==41u);
+    tcmd[11]=0u;
+    tcmd[10]=0u;
     // Wave 16: small 16B buffer fill, 13B unaligned buffer copy, and odd-width 13x7 R8Unorm glyph atlas subrect blit!
     {
         U32 sFillCmd[]={
@@ -399,6 +408,14 @@ static void testTransfers() {
                plan.isNoOp && plan.count==0u);
         syncFenceCmd[15]=0u; // 0 fences with 44B token must reject!
         assert(!planBlitsEx(syncFenceList,sizeof(syncFenceList),syncFenceCmd,sizeof(syncFenceCmd),metaBT,drvTB,plan));
+
+        // Wave 130+131: 0x30003 word(80) byte +83 padding (0x2e030303) and 32-bit word(12) tag (0x3998014d) pass cleanly!
+        U32 btCmdPad[48]={}; std::memcpy(btCmdPad,btCmd,sizeof(btCmd));
+        btCmdPad[10] = 0x3998014du; // 32-bit opaque sync/tag at +12 inside 0x30003 (offset +28 => dword 10)
+        btCmdPad[27] |= 0x2e000000u; // non-zero garbage in top byte of mode word (+80 inside 0x30003 => dword 27)
+        btList[7]=sizeof(btCmd);
+        assert(planBlitsEx(btList,sizeof(btList),btCmdPad,sizeof(btCmd),metaBT,drvTB,plan) &&
+               plan.count==1u && plan.ops[0].dst.id==30);
     }
 
     // Wave 21: TileY 2D blit copies (0x30001 TileY->Linear, 0x30003 Linear->TileY & TileY->TileY subrect,
@@ -444,8 +461,44 @@ static void testTransfers() {
         tcmd[29]=0; tcmd[30]=0; tcmd[31]=20; tcmd[32]=0; tcmd[33]=16; tcmd[34]=16;
         assert(planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),metaTy,noDrv,plan) &&
                plan.ops[0].srcIsTileY && plan.ops[0].dstIsTileY);
-        tcmd[31]=10; // overlaps [0..16)
-        assert(!planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),metaTy,noDrv,plan));
+        // Wave 123: Exact identity self-copy (0,0 -> 0,0 on same TileY texture, Maps/VectorKit cache-sync blit) is a no-op!
+        tcmd[29]=0; tcmd[30]=0; tcmd[31]=0; tcmd[32]=0; tcmd[33]=16; tcmd[34]=1;
+        assert(planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),metaTy,noDrv,plan) && plan.count==0u && plan.isNoOp);
+        // Wave 125: Small overlapping same-TileY copy (<= BlitPlan::MaxBytes, e.g. Maps 39x1 shift) succeeds atomically!
+        tcmd[29]=0; tcmd[30]=0; tcmd[31]=10; tcmd[32]=0; tcmd[33]=16; tcmd[34]=16;
+        assert(planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),metaTy,noDrv,plan) && plan.count==1u &&
+               plan.ops[0].src.id==4u && plan.ops[0].dst.id==4u && plan.ops[0].dstTileX==10u*4u);
+        // Large overlapping same-TileY copy (> BlitPlan::MaxBytes = 512 KiB) still refuses!
+        {
+            auto metaBigTy=[](U32 id) -> ResourceMeta {
+                if (id==4) return {2u*1024u*1024u,512,512,2048,4,GenFmtBGRA8Unorm,true,false,true};
+                return {};
+            };
+            tlist[10+3*22+6]=2u*1024u*1024u;
+            tcmd[18]=512; tcmd[19]=512; tcmd[20]=2048; tcmd[22]=512; tcmd[23]=512; tcmd[24]=2048;
+            tcmd[29]=0; tcmd[30]=0; tcmd[31]=16; tcmd[32]=0; tcmd[33]=400; tcmd[34]=400; // 640 KiB > 512 KiB!
+            assert(!planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),metaBigTy,noDrv,plan));
+            tlist[10+3*22+6]=64u*256u;
+            tcmd[18]=64; tcmd[19]=64; tcmd[20]=256; tcmd[22]=64; tcmd[23]=64; tcmd[24]=256;
+        }
+        // Wave 123: Same-TileY disjoint slice offsets (srcOff=0 vs dstOff=16384) succeed even with identical (x,y)=(0,0)!
+        {
+            auto metaTyArr=[](U32 id) -> ResourceMeta {
+                if (id==4) return {32768,64,64,256,4,GenFmtBGRA8Unorm,true,false,true}; // 2 slices of 64x64 TileY (16384B each)
+                return {};
+            };
+            tlist[10+3*22+6]=32768;
+            tcmd[17]=0; tcmd[21]=16384; // srcOff=0, dstOff=16384 (slice 0 -> slice 1)
+            tcmd[29]=0; tcmd[30]=0; tcmd[31]=0; tcmd[32]=0; tcmd[33]=16; tcmd[34]=16;
+            assert(planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),metaTyArr,noDrv,plan) &&
+                   plan.ops[0].src.id==4u && plan.ops[0].dst.id==4u &&
+                   plan.ops[0].src.offset==0u && plan.ops[0].dst.offset==16384u);
+            // Overlapping slice byte range (dstOff=8192 inside [0..16384)) still refuses!
+            tcmd[21]=8192;
+            assert(!planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),metaTyArr,noDrv,plan));
+            tlist[10+3*22+6]=64u*256u;
+            tcmd[21]=0;
+        }
 
         // Disjoint same-buffer 1D copy succeeds, overlapping same-buffer 1D copy refuses!
         U32 s1Cmd[45]={};
@@ -528,6 +581,30 @@ static void testTransfers() {
                    plan.count==1u && !plan.ops[0].srcIsTileY && plan.ops[0].dstIsTileY &&
                    plan.ops[0].src.offset==0x8000u && plan.ops[0].dst.offset==0x4000u &&
                    plan.ops[0].srcIsHeapBacking && plan.ops[0].dstIsHeapBacking);
+            // Wave 123: Mixed 0x30003 + 0x10003 + (0x30001 + 0x10005) in one sub-segment (Maps R#6..R#15)!
+            {
+                U32 mCmd[7+28+8+14+7+10]={};
+                U32 p=0;
+                mCmd[p++]=0x10000; mCmd[p++]=28; mCmd[p++]=0; mCmd[p++]=0; mCmd[p++]=0; mCmd[p++]=0; mCmd[p++]=0;
+                // 0x30003: linear heap buf @0x8000 -> @0xA000 (64x1 = 64B)
+                mCmd[p++]=0x30003; mCmd[p++]=112; mCmd[p++]=0; mCmd[p++]=0x10007u; mCmd[p++]=0; mCmd[p++]=0; mCmd[p++]=0; mCmd[p++]=0;
+                mCmd[p++]=48; mCmd[p++]=48;
+                mCmd[p++]=0x8000u; mCmd[p++]=64; mCmd[p++]=2; mCmd[p++]=64;
+                mCmd[p++]=0xA000u; mCmd[p++]=64; mCmd[p++]=2; mCmd[p++]=64;
+                mCmd[p++]=GenFmtR8Uint; mCmd[p++]=(1u<<16); mCmd[p++]=0; mCmd[p++]=0;
+                mCmd[p++]=0; mCmd[p++]=0; mCmd[p++]=0; mCmd[p++]=0; mCmd[p++]=64; mCmd[p++]=1;
+                // 0x10003 + 0x30001 + 0x10005 (opType=1 heap buf @0x8000 -> TileY @0x4000)
+                mCmd[p++]=0x10003; mCmd[p++]=32; mCmd[p++]=5; mCmd[p++]=16; mCmd[p++]=32; mCmd[p++]=24; mCmd[p++]=40; mCmd[p++]=0;
+                mCmd[p++]=0x30001; mCmd[p++]=56; mCmd[p++]=8; mCmd[p++]=24; mCmd[p++]=0; mCmd[p++]=0; mCmd[p++]=0; mCmd[p++]=0;
+                mCmd[p++]=48; mCmd[p++]=48; mCmd[p++]=0x80u; mCmd[p++]=0x40u; mCmd[p++]=0; mCmd[p++]=0x10000u;
+                mCmd[p++]=0x10005; mCmd[p++]=28; mCmd[p++]=10; mCmd[p++]=1; mCmd[p++]=8; mCmd[p++]=0; mCmd[p++]=96;
+                mCmd[p++]=0x10001; mCmd[p++]=40; mCmd[p++]=51; mCmd[p++]=60; mCmd[p++]=1;
+                hList[7]=sizeof(mCmd);
+                assert(planBlitsEx(hList,sizeof(hList),mCmd,sizeof(mCmd),metaNone,drvHeap,plan) &&
+                       plan.count==2u && plan.ops[0].dst.offset==0xA000u &&
+                       !plan.ops[1].srcIsTileY && plan.ops[1].dstIsTileY && plan.ops[1].dst.offset==0x4000u);
+                hList[7]=sizeof(hCmd);
+            }
             // 0x30002 fill + 0x30003 linear copy on MTLHeap DriverStorage buffer (id=40)!
             U32 hbList[10+4*22]={2,0,1,0x80000000u|(40+4*88),3,0,0,228,4,4};
             hbList[10+0*22]=11; hbList[10+1*22]=12;
@@ -802,6 +879,27 @@ static void testGen11Translate() {
         // Negative control: 32x32 mul with flagMod must still be rejected cleanly
         const std::string vsBadMul="L0:\nmul (8|M0) (lt)f0.0 r10.0<1>:d r11.0<8;8,1>:d r12.0<8;8,1>:d\nsends (8|M0) null:ud r127 r119 0x226 0x02080027 {EOT}\n";
         assert(!translateGen11RenderShaderAsm(vsBadMul,true,vs6Opts,out));
+        // Wave 123: 17-GRF / 32-GRF VS push constants (Maps VectorKit) deliver vidReg=r19/r34; 33 GRFs rejects!
+        RenderTranslateOptions vs17Opts={17u,1u,0x03500000u,0u,0u,true,2u,0u};
+        assert(translateGen11RenderShaderAsm(vsMul32,true,vs17Opts,out));
+        assert(out.find("shl (8|M0) r102.0<1>:ud r19.0<8;8,1>:ud 6:ud")!=std::string::npos);
+        RenderTranslateOptions vs33Opts={33u,1u,0x03500000u,0u,0u,true,2u,0u};
+        assert(!translateGen11RenderShaderAsm(vsMul32,true,vs33Opts,out));
+        // Wave 123: Gen11 -> Gen12p1 PS [[front_facing]] (r0.0<0;1,0>:w -> r1.2<0;1,0>:w before r0 clobber,
+        // preserved after r0 clobber, and never touched in VS!)
+        {
+            const std::string psFf=
+                "L0:\n"
+                "(W) mov (1|M0) r2.0<1>:f r0.0<0;1,0>:w\n"
+                "(W) cmp (8|M0) (ge)f0.0 null<1>:f r2.0<0;1,0>:f 0.0:f\n"
+                "(W) add (8|M0) r0.0<1>:w r1.4<2;4,0>:uw 0x10101010:v\n"
+                "(W) mov (1|M0) r3.0<1>:f r0.0<0;1,0>:w\n"
+                "sendc (8|M0) null:ud r124 0x5 0x08031400 {EOT}\n";
+            RenderTranslateOptions psOpts={};
+            assert(translateGen11RenderShaderAsm(psFf,false,psOpts,out));
+            assert(out.find("mov (1|M0) r2.0<1>:f r1.2<0;1,0>:w")!=std::string::npos);
+            assert(out.find("mov (1|M0) r3.0<1>:f r0.0<0;1,0>:w")!=std::string::npos);
+        }
 
         // Single-RT PS writing ONLY BTI 1 (456B/904B shape) -> remapped to RT0 (BTI 0)
         const std::string psOnlyRt1=
@@ -1008,6 +1106,21 @@ static void testGen11Translate() {
         assert(vcOut.find("L_IGGT_VS_HW_A64_PROLOGUE:")!=std::string::npos);
         assert(vcOut.find("shl (8|M0) r102") == std::string::npos);
         assert(vcOut.find("mov (8|M0) r100.0<2>:ud") == std::string::npos);
+
+        // Wave 131: VS HW A64 prologue (vsBufBaseVa + sentinel vsBufBti=0xFFFFFFFF) must keep
+        // vertex fetch at vsBufBaseVa while routing BTI 1 storage reads to vsBuf1Va (Apple Maps VectorKit)!
+        const std::string vsHwPlusBti=
+            "L0:\n"
+            "send (8|M0) r54:f r92:f 0xC 0x02406001\n"
+            "sends (8|M0) null:ud r127 r119 0x226 0x02080027 {EOT}\n";
+        RenderTranslateOptions hwBtiOpts={17u,4u,0x03500000u,0xFFFFFFFFu,0u,true,3u,0u};
+        hwBtiOpts.vsBuf1Va = 0x03600000u;
+        hwBtiOpts.vsBuf1Bti = 1u;
+        std::string hwBtiOut;
+        assert(translateGen11RenderShaderAsm(vsHwPlusBti,true,hwBtiOpts,hwBtiOut));
+        assert(hwBtiOut.find("L_IGGT_VS_HW_A64_PROLOGUE:")!=std::string::npos);
+        assert(hwBtiOut.find("0x03500000:ud")!=std::string::npos);
+        assert(hwBtiOut.find("0x03600000:ud")!=std::string::npos);
 
         // Wave 14e: shared :q/:uq pointer ops (in-place sign-extend mov :q :d, zero-extend mov :uq :ud,
         // conditional sel :uq, small shl :uq, and 3D Render 64-bit add :q :q :q + negative control)!
@@ -1868,6 +1981,18 @@ int main() {
                    cplan->totalWalkers==2u && cplan->threadsPerGroup==64u &&
                    cplan->groupCountX==8u && cplan->groupCountY==2u && cplan->simd16 && cplan->hasPostBlit);
             assert(!planCompute(pbSub,*pool,*cplan,2u)); // out-of-range walkerIndex must refuse
+            // Wave 121: WindowServer 2-walker compute where Walker 1 is a pure A64/SLM reduction
+            // whose BTI[0..2] all point back to btOff (0x80) and carries no 0x40004 of its own.
+            {
+                writeU32(ciDyn,0x2100+16,0x80u|3u); // btOff=0x80, btCount=3
+                writeU32(ciSurf,0x80u+0u,0x80u); writeU32(ciSurf,0x80u+4u,0x80u); writeU32(ciSurf,0x80u+8u,0x80u);
+                writeU32(ciDyn,0x2200+0,U32(uniVa)); writeU32(ciDyn,0x2200+4,U32(uniVa>>32));
+                writeU32(ciBatch,116+12,0x2200u); // Walker 1 CURBE -> ciUniID
+                assert(planCompute(pbSub,*pool,*cplan,1u) && cplan->valid &&
+                       cplan->bindingCount==1u && !cplan->texOut.resID && !cplan->texIn.resID);
+                writeU32(ciSurf,0x80u+0u,0u); writeU32(ciSurf,0x80u+4u,0u); writeU32(ciSurf,0x80u+8u,0u);
+                std::memset(ciDyn+0x2200,0,64u);
+            }
             // Restore ciBatch & pbc
             std::memset(ciBatch+100,0,80u);
             writeU32(pbc,120+12,origEndDw);
@@ -3612,6 +3737,33 @@ int main() {
                                rplan->draws[0].vpTransXBits==readWord(rDynPtr+0x480u+12u) &&
                                rplan->draws[0].vpTransYBits==readWord(rDynPtr+0x480u+16u) &&
                                rplan->draws[0].vpScaleZBits==0xBF800000u && rplan->draws[0].vpTransZBits==0x3F800000u);
+
+                        // Wave 130: 0x10001 sCommandBufferEnd with Apple kernel MSAA color resolve pair (dw6=0x201, dw9=0x10003, 116B)!
+                        const ResourceMeta cm130=pool->metaOf(ciTexID);
+                        const U32 rResDstID=addBuf(cm130.length,false,true,cm130.isTileY,cm130.width,cm130.height,
+                                                   cm130.pitch,cm130.bpp,cm130.genFormat);
+                        writeU32(gs,40+6*88,rResDstID);
+                        writeU32(gs,40+6*88+24,pool->buffers[rResDstID-1].length);
+                        gcp=0;
+                        gtok({0x10000u,28u, 0,0,512u,0,0});
+                        gtok({0x10003u,32u, 0, 2*8, 3*8, 4*8, 0, 0});
+                        gtok({0x10004u,48u, 0, 0, 1u, 0,0,0, 5*8, 0x500u, 0u, 0});
+                        gtok({0x10001u,116u, b73Len, b73Len, 0u, 2u, 0x201u, 0u, 0x10000u, 0x10003u,
+                              0u,0u, 5*8, 0u, cm130.genFormat, 0u,
+                              0u,0u, 6*8, 0u, cm130.genFormat, 0u,
+                              0u,0u, 5*8, 0u, 0xd8u, 0u,
+                              1u});
+                        writeU32(gs,28,gcp);
+                        assert(planRender(gSub,*pool,*rplan) && rplan->valid && rplan->drawCount==1u &&
+                               rplan->resolveCount==1u && rplan->resolves[0].afterDrawCount==1u &&
+                               rplan->resolves[0].srcID==ciTexID && rplan->resolves[0].dstID==rResDstID &&
+                               rplan->resolves[0].width==cm130.width && rplan->resolves[0].height==cm130.height &&
+                               rplan->resolves[0].bpp==cm130.bpp);
+                        // Negative control: mismatched format in 0x10001 resolve pair produces 0 resolves (safe no-op)!
+                        writeU32(gc,gcp-4u-24u-8u,cm130.genFormat ^ 1u);
+                        assert(planRender(gSub,*pool,*rplan) && rplan->valid && rplan->resolveCount==0u);
+                        writeU32(gs,40+6*88,rTexID);
+                        writeU32(gs,40+6*88+24,pool->buffers[rTexID-1].length);
                     }
                 }
             }

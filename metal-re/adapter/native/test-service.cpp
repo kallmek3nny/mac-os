@@ -505,6 +505,20 @@ void testService(IntelGtNativeTest &test) {
         assert(!std::memcmp(dst+1024+(4+y)*256+8*4,src+512+y*192,128));
         assert(dst[1024+(4+y)*256+8*4-1]==0x44 && dst[1024+(4+y)*256+8*4+128]==0x44);
     }
+    // Wave 121: Admin-only BAR2 scanout capture client ('SCAP') privilege check, capture reply & teardown.
+    {
+        IOUserClient *cap=nullptr;
+        isAdmin=false;
+        assert(test.newUserClient(caller,nullptr,IGGT_SCANOUT_CAPTURE_CLIENT_TYPE,nullptr,&cap)==kIOReturnNotPrivileged && !cap);
+        isAdmin=true;
+        assert(test.newUserClient(caller,nullptr,IGGT_SCANOUT_CAPTURE_CLIENT_TYPE,nullptr,&cap)==kIOReturnSuccess && cap);
+        ScanoutCaptureReply rep={};
+        assert(method(cap,0,nullptr,0,&rep,sizeof(rep))==kIOReturnSuccess);
+        assert(rep.userAddress && rep.width==1920u && rep.height==1080u && rep.pitch==7680u && rep.bytes==1920u*1080u*4u);
+        assert(method(cap,1,nullptr,0,&rep,sizeof(rep))==kIOReturnBadArgument);
+        assert(method(cap,0,nullptr,0,&rep,sizeof(rep)-4)==kIOReturnBadArgument);
+        closeClient(cap);
+    }
     // Third submission: empty synchronizeResource: (seq=6/7, 0 GPU passes).
     U32 syncEntries[54]={6,0,1,0x800000d8,7,0,0,68,2,2};
     syncEntries[10]=13; syncEntries[32]=14;

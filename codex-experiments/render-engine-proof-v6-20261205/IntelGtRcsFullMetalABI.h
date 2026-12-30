@@ -256,12 +256,12 @@ struct IgGtFullDrawCmd {
     unsigned int texFormat;    /* 0 or IGGT_SURF_FMT_* (0 defaults to BGRA8_UNORM) */
     unsigned int vsMvpBits[16];
     unsigned int vsParamsBits[16];
-    unsigned int vsParamsExtBits[32]; /* Optional VS GRFs 4..7 (128B) when vsConstGrfs > 4 (up to 8 GRFs / 256B total) */
+    unsigned int vsParamsExtBits[224]; /* Optional VS GRFs 4..31 (896B) when vsConstGrfs > 4 (up to 32 GRFs / 1024B total) */
     unsigned int psParamsBits[16];
     unsigned int psParamsExtraBits[16];
     unsigned int psParamsExtBits[96]; /* Optional GRFs 4..15 (384B) when psConstGrfs > 4 (up to 16 GRFs / 512B total) */
     unsigned int sbeAttrs;            /* 0 defaults to 4, else 1..16 SBE interpolated attributes */
-    unsigned int vsConstGrfs;         /* 0 uses legacy flag length (2/4), else 1..8 VS push constant GRFs */
+    unsigned int vsConstGrfs;         /* 0 uses legacy flag length (2/4), else 1..32 VS push constant GRFs */
     unsigned int psConstGrfs;         /* 0 uses legacy flag length (2/4), else 1..16 PS push constant GRFs */
     struct IgGtFullExtraTex extraTex[5]; /* Optional extra sampled textures bound at BTI 3, 4, 5, 6, 7 (samplers 1..3 for [0..2]) */
     /* Optional SBE interpolation & PS extra depth/UAV controls (Wave 70, 0-defaulted): */

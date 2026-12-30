@@ -3195,14 +3195,14 @@ inline bool translateGen11RenderShaderAsm(const std::string &gen11Asm, bool isVe
     const bool effectiveSimd16 = (psSimdOverride == 8u) ? false
                                : ((psSimdOverride == 16u) ? true : opts.psSimd16);
     if (isVertexShader) {
-        const U32 stage4VsConstGrfs = (opts.constGrfs == 0u) ? 2u : ((opts.constGrfs <= 8u) ? opts.constGrfs : 8u);
+        const U32 stage4VsConstGrfs = (opts.constGrfs == 0u) ? 2u : ((opts.constGrfs <= 32u) ? opts.constGrfs : 32u);
         if (opts.isHwVertexFetch) {
             const U32 e0Grfs = opts.hwElemMask ? (opts.hwElemMask & 0xFu) : 4u;
             if ((opts.hwElemCount == 1u || (opts.hwElemCount == 2u && e0Grfs == 4u)) &&
                 opts.constGrfs >= 1u && opts.constGrfs <= 2u) {
                 // Stage 4's 3DSTATE_CONSTANT_VS delivers exact constGrfs (1..2) and built-in
                 // 3DSTATE_VERTEX_ELEMENTS delivers pos + col immediately after — zero VS prologue needed!
-            } else if ((opts.hwElemCount >= 1u && opts.hwElemCount <= 8u) && opts.constGrfs <= 8u) {
+            } else if ((opts.hwElemCount >= 1u && opts.hwElemCount <= 8u) && opts.constGrfs <= 32u) {
                 // 1..4 vertex elements unpacked into 64B A64 records (e0@0..e3@48),
                 // 5..8 vertex elements unpacked into 128B A64 records (e0@0..e7@112) at opts.vsBufBaseVa!
                 const U32 pA64 = scratchA64;
@@ -3255,8 +3255,8 @@ inline bool translateGen11RenderShaderAsm(const std::string &gen11Asm, bool isVe
                               2u + k, 4u + k);
                 out += lineBuf;
             }
-        } else if (opts.constGrfs > 8u) {
-            if (outReason) *outReason = "VS constGrfs > 8";
+        } else if (opts.constGrfs > 32u) {
+            if (outReason) *outReason = "VS constGrfs > 32";
             return false;
         }
     } else {
@@ -3319,6 +3319,7 @@ inline bool translateGen11RenderShaderAsm(const std::string &gen11Asm, bool isVe
     bool hasAccMul = false;
     bool accMulBIsImm = false;
     bool sawInvm = false;
+    bool psR0Clobbered = false;
     std::string accMulExec;
     GenReg accMulA = {}, accMulB = {};
 
@@ -3428,6 +3429,26 @@ inline bool translateGen11RenderShaderAsm(const std::string &gen11Asm, bool isVe
         }
         for (auto &operand : ops) {
             if (operand.rfind("sr0.2", 0) == 0) operand.replace(0, 5u, "ce0.0");
+        }
+        // Gen11 -> Gen12p1 PS Front/Back Facing bit ([[front_facing]]) lowering:
+        // On Gen11 (Ice Lake), R0.0[15] (signed r0.0:w) is 0 for front-facing and 1 for back-facing.
+        // On Gen12 (Tiger Lake), Front/Back Facing moved to R1.1[15] (word subreg 2: r1.2<0;1,0>:w).
+        // Remap before r0 is overwritten as a scratch register so RenderBox triangle-fan winding cancels.
+        if (!isVertexShader && !psR0Clobbered) {
+            for (size_t k = 1u; k < ops.size(); ++k) {
+                const size_t pW = ops[k].find("r0.0<0;1,0>:w");
+                if (pW != std::string::npos &&
+                    (pW == 0u || (!std::isalnum(static_cast<unsigned char>(ops[k][pW - 1u])) && ops[k][pW - 1u] != '_')))
+                    ops[k].replace(pW, 13u, "r1.2<0;1,0>:w");
+                const size_t pU = ops[k].find("r0.0<0;1,0>:uw");
+                if (pU != std::string::npos &&
+                    (pU == 0u || (!std::isalnum(static_cast<unsigned char>(ops[k][pU - 1u])) && ops[k][pU - 1u] != '_')))
+                    ops[k].replace(pU, 14u, "r1.2<0;1,0>:uw");
+            }
+        }
+        if (!isVertexShader && !ops.empty()) {
+            const std::string dstClean = (ops[0].rfind("(sat)", 0) == 0) ? ops[0].substr(5u) : ops[0];
+            if (dstClean == "r0" || dstClean.rfind("r0.", 0) == 0) psR0Clobbered = true;
         }
         if ((op == "math.fdiv" || op == "math.fdiv.sat") && ops.size() == 3u) {
             const bool isSat = (op == "math.fdiv.sat");

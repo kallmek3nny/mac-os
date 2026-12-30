@@ -217,7 +217,7 @@ int main(int argc, char **argv) {
         fmtReq.stencilOffset = IGGT_FULL_DEPTH_OFFSET; // overlaps 10.70 MiB color tail (0xAB2000) -> must reject!
         check(!igGtRcsFullValidateRenderRequest(&fmtReq, codeHeap), "Wave 120: reject 1184x1184 RGBA16F when stencil overlaps color tail");
         fmtReq.stencilOffset = 0xAB2000u; // page-aligned end of 1184 * 9472 = 11,214,848
-        fmtReq.texBaseOffset = 0xC1B000u; // after 1216 * 1216 = 0x169000 W-tiled stencil
+        fmtReq.texBaseOffset = 0xC24000u; // after 1280 * 1184 = 0x172000 Gen12 TileY stencil
         fmtReq.texPoolBytesOverride = IGGT_FULL_DATA_OFFSET - fmtReq.texBaseOffset;
         check(igGtRcsFullValidateRenderRequest(&fmtReq, codeHeap), "Wave 120: accept 1184x1184 RGBA16F + stencil + custom tex pool");
         IgGtFullRenderRequest badFix = req;
@@ -391,8 +391,9 @@ int main(int argc, char **argv) {
         wideReq.flags &= ~IGGT_HIGHRES_FLAG_PRESENT_SCANOUT;
         wideReq.drawCount = 1u;
         wideReq.draws[0].sbeAttrs = 6u;
-        wideReq.draws[0].vsConstGrfs = 6u;
+        wideReq.draws[0].vsConstGrfs = 17u;
         wideReq.draws[0].vsParamsExtBits[15] = 0x40400000u; // VS GRF 5 DW7!
+        wideReq.draws[0].vsParamsExtBits[103] = 0x41200000u; // VS GRF 16 DW7!
         wideReq.draws[0].psConstGrfs = 11u;
         wideReq.draws[0].drawFlags = IGGT_FULL_DRAW_CUSTOM_VS | IGGT_FULL_DRAW_CUSTOM_PS |
                                      IGGT_FULL_DRAW_VS_EXTRA_UNIFORMS |
@@ -401,9 +402,10 @@ int main(int argc, char **argv) {
         IGU32 wideWords = 0u;
         check(igGtRcsFullWriteRenderImage(base.data(), IG_GTHR_BASE_BYTES, arena.data(), IGGT_FULL_ARENA_BYTES,
                                           &wideReq, nullptr, 0x52435337u, 0xD0000020u, &wideWords),
-              "wide sbeAttrs=6 + vsConstGrfs=6 + psConstGrfs=11 draw validates and composes");
+              "wide sbeAttrs=6 + vsConstGrfs=17 + psConstGrfs=11 draw validates and composes");
         const IGU32 *uni = arena.data() + IGGT_FULL_UNI_OFFSET / 4u;
-        check(uni[128u / 4u + 15u] == 0x40400000u, "wide vsParamsExtBits lands at UNI+128");
+        check(uni[128u / 4u + 15u] == 0x40400000u && uni[128u / 4u + 103u] == 0x41200000u,
+              "wide vsParamsExtBits lands at UNI+128..+1023");
         check(uni[(IG_GTFM_PS_UNI_OFF + 128u) / 4u + 55u] == 0x3F800000u, "wide psParamsExtBits lands at UNI+PS_UNI_OFF+128");
         // Verify BTI[6] at +384 points BTI 2..5 -> SURFTYPE_NULL at +128 (and BTI 1 -> SURFTYPE_NULL when !useTex)
         const IGU32 *surfW = arena.data() + IGGT_FULL_SURF_OFFSET / 4u;
@@ -417,8 +419,8 @@ int main(int argc, char **argv) {
         wideReq.draws[0].psConstGrfs = 17u;
         check(!igGtRcsFullValidateRenderRequest(&wideReq, codeHeap), "reject psConstGrfs > 16");
         wideReq.draws[0].psConstGrfs = 11u;
-        wideReq.draws[0].vsConstGrfs = 9u;
-        check(!igGtRcsFullValidateRenderRequest(&wideReq, codeHeap), "reject vsConstGrfs > 8");
+        wideReq.draws[0].vsConstGrfs = 33u;
+        check(!igGtRcsFullValidateRenderRequest(&wideReq, codeHeap), "reject vsConstGrfs > 32");
         wideReq.draws[0].vsConstGrfs = 6u;
 
         // Multi-texture (4 textures: BTI 1, 3, 4, 5 + 4 samplers) & programmable-blend RT Read inter-draw flush!
@@ -842,12 +844,14 @@ int main(int argc, char **argv) {
                     sawStDs = true;
             }
             check(sawStBuf && sawStDs, "Wave 100 emits 3DSTATE_STENCIL_BUFFER (SURFTYPE_2D) and 3DSTATE_WM_DEPTH_STENCIL stencil words");
-            // Pitches Apple's encoder emits on 25G342 for widths 64/128/200/640/1920 (W-tiled S8).
-            check(igGtRcsFullStencilPitchBytes(64u) == 128u && igGtRcsFullStencilPitchBytes(128u) == 256u &&
-                  igGtRcsFullStencilPitchBytes(200u) == 512u && igGtRcsFullStencilPitchBytes(640u) == 1280u &&
-                  igGtRcsFullStencilPitchBytes(1920u) == 3840u, "Stencil pitch matches Apple's W-tiled layout");
-            check(igGtRcsFullStencilBytes(64u, 64u) == 4096u && igGtRcsFullStencilBytes(1920u, 1080u) == 1920u * 1088u,
-                  "Stencil size is one 4 KiB page per 64x64 texels");
+            // Gen12 (Tiger Lake) TileY S8 stencil pitches (128B x 32 rows per 4 KiB tile, 1 Bpp).
+            check(igGtRcsFullStencilPitchBytes(64u) == 128u && igGtRcsFullStencilPitchBytes(128u) == 128u &&
+                  igGtRcsFullStencilPitchBytes(200u) == 256u && igGtRcsFullStencilPitchBytes(288u) == 384u &&
+                  igGtRcsFullStencilPitchBytes(640u) == 640u && igGtRcsFullStencilPitchBytes(1920u) == 1920u,
+                  "Stencil pitch matches Gen12 TileY S8 layout");
+            check(igGtRcsFullStencilBytes(64u, 32u) == 4096u && igGtRcsFullStencilBytes(288u, 128u) == 384u * 128u &&
+                  igGtRcsFullStencilBytes(1920u, 1080u) == 1920u * 1088u,
+                  "Stencil size is 128x32 TileY pages (4 KiB per tile)");
             // Stencil-only draw without a fragment shader: nothing dispatches, stencil state still emitted.
             mrtReq.draws[0].drawFlags = IGGT_FULL_DRAW_CUSTOM_VS | IGGT_FULL_DRAW_NO_PS;
             mrtReq.draws[0].psCodeOffset = 0u; mrtReq.draws[0].psCodeBytes = 0u;

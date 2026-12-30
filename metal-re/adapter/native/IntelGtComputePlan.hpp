@@ -322,9 +322,9 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     out.rejectDumpWords = 0u;
     out.totalWalkers = 0u;
     out.hasPreBlit = false;
-    out.preBlit = {};
+    __builtin_memset(static_cast<void *>(&out.preBlit), 0, sizeof(out.preBlit));
     out.hasPostBlit = false;
-    out.postBlit = {};
+    __builtin_memset(static_cast<void *>(&out.postBlit), 0, sizeof(out.postBlit));
     out.isNoOp = false;
     auto cfail = [&](U32 reason, U32 detail = 0u) -> bool {
         out.rejectReason = reason;
@@ -896,6 +896,22 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
         // when IDD DW4 explicitly declares btCount in 9..31!
         const U32 lowMaxBti  = (btCount && btCount < 8u) ? btCount : 8u;
         const U32 wideMaxBti = (btCount > 8u && btCount <= 31u) ? btCount : lowMaxBti;
+        // Multi-walker compute sub-segments (e.g. WindowServer 64x64 backdrop luminance pass followed
+        // by a pure A64+SLM reduction walker): if Walker 1+ has no 0x40004 token in (prevWalkerDw..walkerDw]
+        // and every declared BTI entry points back to btOff itself (Apple's empty-BTI marker) or SURFTYPE_NULL,
+        // it uses no textures — do NOT inherit Walker 0's 0x40004 texture binds.
+        bool skipStalePriorTex = false;
+        if (subWalkerCount > 1u && subWalkerIdx > 0u && !hasWindow && btCount > 0u) {
+            bool allNonTex = true;
+            for (U32 b = 0u; b < wideMaxBti && btOff + b * 4u + 4u <= surfBytes; ++b) {
+                const U32 so = readWord(surf + btOff + b * 4u);
+                if (so == btOff) continue;
+                if ((so & 63u) == 0u && so + 64u <= surfBytes && (readWord(surf + so) >> 29) == 7u) continue;
+                allNonTex = false;
+                break;
+            }
+            if (allNonTex) skipStalePriorTex = true;
+        }
         U32 usedBtiMask = 0u;
         auto matchSurf2d = [&](U32 bti, const ResourceMeta &tm, bool exactFmt, U32 &outFmt) -> bool {
             if (bti >= wideMaxBti || (usedBtiMask & (1u << bti)) || btOff + bti * 4u + 4u > surfBytes)
@@ -914,7 +930,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
             outFmt = fmt;
             return true;
         };
-        for (U32 ti = 0u; ti < texTokCount; ++ti) {
+        for (U32 ti = 0u; !skipStalePriorTex && ti < texTokCount; ++ti) {
             const U32 dw = texToks[ti].batchDw;
             if (hasPrior) {
                 if (subWalkerCount > 1u) {

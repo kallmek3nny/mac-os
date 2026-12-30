@@ -57,15 +57,15 @@ static const IGU32 IG_GTFM_CC_BASE          = 0x6000u; // 64 draws x 64B (per-dr
 static const IGU32 IG_GTFM_SAMPLER16_BASE   = 0x8000u; // 64 draws x 256B (16 x 16B SAMPLER_STATE each)
 
 // Uniform layout inside IG_GTFM_UNI_VA (128 KiB):
-//   draw d (0..63): offset d * 1024:
-//     +0..+63:    vsMvpBits[16]
-//     +64..+127:  vsParamsBits[16]
-//     +128..+255: vsParamsExtBits[32] (up to 8 VS GRFs / 256B)
-//     +256..+767: psParamsBits[16] + psParamsExtraBits[16] + psParamsExtBits[96] (up to 16 PS GRFs / 512B)
-//   0x10000: identity MVP (64B, shared by Sub-pass 0 clear & Sub-pass 2 present)
-static const IGU32 IG_GTFM_UNI_STRIDE       = 1024u;
-static const IGU32 IG_GTFM_PS_UNI_OFF       = 256u;
-static const IGU32 IG_GTFM_IDENT_MVP_OFF    = 0x10000u;
+//   draw d (0..63): offset d * 1536 (0x00000..0x17FFF = 96 KiB):
+//     +0..+63:      vsMvpBits[16]
+//     +64..+127:    vsParamsBits[16]
+//     +128..+1023:  vsParamsExtBits[224] (up to 32 VS GRFs / 1024B)
+//     +1024..+1535: psParamsBits[16] + psParamsExtraBits[16] + psParamsExtBits[96] (up to 16 PS GRFs / 512B)
+//   0x1F000: identity MVP (64B, shared by Sub-pass 0 clear & Sub-pass 2 present)
+static const IGU32 IG_GTFM_UNI_STRIDE       = 1536u;
+static const IGU32 IG_GTFM_PS_UNI_OFF       = 1024u;
+static const IGU32 IG_GTFM_IDENT_MVP_OFF    = 0x1F000u;
 
 // Surface state layout inside IG_GTFM_SURF_VA (128 KiB):
 //   draw d (0..63): offset d * 640:
@@ -250,12 +250,12 @@ static inline IGU32 igGtRcsFullRt1PitchBytes(IGU32 width, IGU32 rt1Fmt) {
 
 static inline IGU32 igGtRcsFullStencilPitchBytes(IGU32 width) {
     if (!width) return 0u;
-    // Stencil is W-tiled: a 4 KiB tile covers 64x64 texels but is 128 bytes x 32 rows for pitch purposes.
-    return ((width + 63u) & ~63u) * 2u;
+    // Gen12 (Tiger Lake) removed W-tiling: S8 stencil is TileY (128 bytes x 32 rows, 1 Bpp).
+    return (width + 127u) & ~127u;
 }
 
 static inline IGU32 igGtRcsFullStencilBytes(IGU32 width, IGU32 height) {
-    return igGtRcsFullStencilPitchBytes(width) * (((height + 63u) & ~63u) / 2u);
+    return igGtRcsFullStencilPitchBytes(width) * ((height + 31u) & ~31u);
 }
 
 static inline bool igGtRcsFullAnyStencilClear(const IgGtFullRenderRequest *req) {
@@ -429,7 +429,7 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
                 cmd.rt1ColorBlendOp > 4u || cmd.rt1AlphaBlendOp > 4u)
                 return false;
         }
-        if (cmd.sbeAttrs > 16u || cmd.vsConstGrfs > 8u || cmd.psConstGrfs > 16u ||
+        if (cmd.sbeAttrs > 16u || cmd.vsConstGrfs > 32u || cmd.psConstGrfs > 16u ||
             cmd.psComputedDepthMode > 3u) return false;
         if (cmd.psComputedDepthMode != 0u && !depthEnabled) return false;
         if ((cmd.drawFlags & IGGT_FULL_DRAW_PS_PUSH_CONSTANTS) == 0u && cmd.psConstGrfs != 0u) return false;
@@ -1276,6 +1276,7 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
             0x784F0000u, 0u,
             0x784B0000u, IGGT_TOPO_TRISTRIP,
             0x7B000005u, IGGT_TOPO_TRISTRIP, 4u, IG_GTFM_CLEAR_QUAD_VERT, 1u, 0u, 0u,
+            pc | hdc, (1u << 28) | stall | depthStall | depthFlush, 0u, 0u, 0u, 0u,
         };
         w.append(stClear);
     };

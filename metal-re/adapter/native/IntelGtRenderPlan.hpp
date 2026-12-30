@@ -60,7 +60,7 @@ struct RenderDrawPlan {
     unsigned char ps[MaxShaderBytes];
     U32 topology;
     U32 vertexStart, vertexCount;
-    U32 instanceCount, startInstance;
+    U32 instanceCount, startInstance, instSliceBase;
     int baseVertex;
     U32 cullMode, frontWinding, fillMode;
     bool blendEnable;
@@ -84,7 +84,7 @@ struct RenderDrawPlan {
     bool noPs; // No fragment function: stencil/depth side effects only, every ps* field is unused
     U32 psComputedDepthMode;
     U32 vsConstGrfs, psConstGrfs;
-    U32 vsConstBits[64];
+    U32 vsConstBits[256];
     U32 psConstBits[128];
     U32 vsBufID, vsBufOffset, vsBufBytes, vsBufBti;
     U32 vsExtraBufID[7], vsExtraBufOffset[7], vsExtraBufBytes[7], vsExtraBufBti[7];
@@ -130,7 +130,7 @@ struct RenderDrawPlan {
 };
 
 struct RenderPlan {
-    enum : U32 { MaxDraws = 512 };
+    enum : U32 { MaxDraws = 1536 };
     struct StatePatch { U32 batchDw, instID, dynID, surfID; };
     struct RtPatch    { U32 batchDw, rtSlot, surfOff, resOff, rt1Slot, rt1SurfOff, rt1ResOff; };
     struct SurfBind   { U32 batchDw, slot, surfOff, resOff; };
@@ -149,6 +149,17 @@ struct RenderPlan {
     BlitPlan preBlit;
     bool hasPostBlit;
     BlitPlan postBlit;
+    struct MsaaResolveOp {
+        U32 afterDrawCount;
+        U32 srcID, srcOffset;
+        U32 dstID, dstOffset;
+        U32 width, height, srcPitch, dstPitch, bpp, genFormat;
+        bool srcIsTileY, dstIsTileY;
+        bool srcIsHeapBacking, dstIsHeapBacking;
+    };
+    enum : U32 { MaxResolves = 32 };
+    U32 resolveCount;
+    MsaaResolveOp resolves[MaxResolves];
     U32 drawCount;
     RenderDrawPlan draws[MaxDraws];
     // Heap-resident parser & execution scratch (keeps kernel stack frames well below 2 KiB):
@@ -157,16 +168,16 @@ struct RenderPlan {
     struct StagedCode { U64 hLo, hHi; U32 stage, localOff, arenaOff, len, rFlags; };
     struct EstTexKey  { U32 tid, toff, tw, th, tfmt; };
     StatePatch statePatches[128];
-    RtPatch    rtPatches[256];
+    RtPatch    rtPatches[512];
     struct RtReloc { U32 batchDw, slot, surfOff, resOff; };
-    RtReloc    rtRelocs[512];
-    SurfBind   vsBufBinds[512];
-    SurfBind   psConstBinds[512];
-    SurfBind   psTexBinds[512];
-    BufPatch   hwVbPatches[128];
-    BufPatch   ibPatches[128];
+    RtReloc    rtRelocs[2048];
+    SurfBind   vsBufBinds[2048];
+    SurfBind   psConstBinds[2048];
+    SurfBind   psTexBinds[2048];
+    BufPatch   hwVbPatches[1024];
+    BufPatch   ibPatches[1024];
     BufPatch   clearVbs[128];
-    U32        parseVsConst[64];
+    U32        parseVsConst[256];
     U32        parsePsConst[128];
     U32        parseVbStrides[32];
     U32        parseVbPatchSlot[32];
@@ -204,11 +215,11 @@ struct RenderPlan {
     U32        execPsReplyFlags[MaxDraws];
     StagedA64  execStagedA64[128];
     StagedTex  execStagedTex[64];
-    StagedCode execStagedCode[256];
+    StagedCode execStagedCode[512];
     EstTexKey  execEstTex[64];
     struct CopiedSpan { U32 arenaOff, len; };
     CopiedSpan execCopiedData[128];
-    U32        execVsConstRebased[64];
+    U32        execVsConstRebased[256];
     U32        execPsConstRebased[128];
     unsigned char execVtxLocal[256];
     U32        rejectReason;
@@ -668,7 +679,7 @@ bool decodeRtEntryHelper(const Storage<Mapping> &pool, const unsigned char *entr
         if (!hasStencil || !allowLargeColor) return true;
         const U64 colorEnd = (U64(h) * arenaPitch + 4095ull) & ~4095ull;
         const U64 baseEnd = (colorEnd > 0x0800000ull) ? colorEnd : 0x0800000ull;
-        const U64 sBytes = U64((w + 63u) & ~63u) * U64((h + 63u) & ~63u);
+        const U64 sBytes = U64((w + 127u) & ~127u) * U64((h + 31u) & ~31u);
         return baseEnd <= 0x1300000ull && sBytes <= 0x1300000ull - baseEnd;
     };
     if (m.transferable && m.width && m.height) {
@@ -756,15 +767,20 @@ template<class Mapping>
 __attribute__((noinline))
 #endif
 bool readPushConstantsHelper(const Storage<Mapping> &pool, const unsigned char *entries, U32 groupCount,
-                             const unsigned char *pkt, U32 maxGrfs, U32 *dstWords, U32 &outGrfs) {
+                             const unsigned char *pkt, U32 maxGrfs, U32 *dstWords, U32 &outGrfs,
+                             U32 *outErr = nullptr) {
     outGrfs = 0;
+    if (outErr) *outErr = 0u;
     __builtin_memset(dstWords, 0, maxGrfs * 32u);
     const U32 dw1 = readWord(pkt + 4), dw2 = readWord(pkt + 8);
     const U32 lens[4] = {dw1 & 0xFFFFu, dw1 >> 16, dw2 & 0xFFFFu, dw2 >> 16};
     U32 grfCursor = 0;
     for (U32 k = 0; k < 4u; ++k) {
         if (!lens[k]) continue;
-        if (grfCursor + lens[k] > maxGrfs) return false;
+        if (grfCursor + lens[k] > maxGrfs) {
+            if (outErr) *outErr = 0x10000u | ((k & 3u) << 12) | ((grfCursor + lens[k]) & 0xFFFu);
+            return false;
+        }
         const U64 va = U64(readWord(pkt + 12 + k * 8)) | (U64(readWord(pkt + 16 + k * 8)) << 32);
         const U32 copyBytes = lens[k] * 32u;
         bool found = false;
@@ -787,7 +803,10 @@ bool readPushConstantsHelper(const Storage<Mapping> &pool, const unsigned char *
                 }
             }
         }
-        if (!found) return false;
+        if (!found) {
+            if (outErr) *outErr = 0x20000u | ((k & 3u) << 12) | (lens[k] & 0xFFFu);
+            return false;
+        }
         grfCursor += lens[k];
     }
     outGrfs = grfCursor;
@@ -2048,6 +2067,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
     __builtin_memset(static_cast<void *>(&out.preBlit), 0, sizeof(out.preBlit));
     out.hasPostBlit = false;
     __builtin_memset(static_cast<void *>(&out.postBlit), 0, sizeof(out.postBlit));
+    out.resolveCount = 0u;
     out.drawCount = 0;
     out.rejectReason = 0u;
     out.rejectDetail = 0u;
@@ -2156,6 +2176,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
     U32  curVfCompPacking0 = 0xFFFFFFFFu;
     bool pendingClear = false;
     bool sawRenderSub = false, sawNonEmptyPostBlit = false;
+    bool forcePassStartAfterResolve = false;
     U32 pendingClearRtID = 0u, pendingClearRtOff = 0u, pendingClearBgra = 0u;
     bool pendingClearRtHeap = false;
     ResourceMeta &pendingClearMeta = out.parsePendClrMeta; pendingClearMeta = {};
@@ -2252,6 +2273,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                 isExplicitBlitSub = (hasBlitTok && !hasRtTok);
             }
             if (isSyncHint116) {
+                scanSubSegmentStateBase(entries, groupCount, cmd, end, curInstID, curDynID, curSurfID);
                 const U32 bRef = readWord(cmd + 12u);
                 const U32 bBase = readWord(cmd + 16u);
                 const U32 bID = validRef(bRef) ? slotID(bRef) : 0u;
@@ -2266,12 +2288,13 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                 bool &hasBlitFlag = sawRenderSub ? out.hasPostBlit : out.hasPreBlit;
                 const U32 savedCount = dstBlit.count;
                 const bool savedNoOp = dstBlit.isNoOp;
-                U32 bStep = 0u;
+                U32 bStep = 0u, bFailPos = 0u;
                 if (planBlitsSubSegment(entries, groupCount, totalRes, cmd, end,
                                         [&](U32 id) { return pool.metaOf(id); },
                                         [&](U32 id, U32 &len) { return pool.driverBytesOf(id, len); },
                                         [&](U32 id) { return pool.vaOf(id); },
-                                        dstBlit, &bStep, hasBlitFlag, curInstID, curDynID, curSurfID)) {
+                                        dstBlit, &bStep, hasBlitFlag, curInstID, curDynID, curSurfID, &bFailPos)) {
+                    scanSubSegmentStateBase(entries, groupCount, cmd, end, curInstID, curDynID, curSurfID);
                     if (!dstBlit.isNoOp && dstBlit.count > 0u) {
                         hasBlitFlag = true;
                         if (sawRenderSub) sawNonEmptyPostBlit = true;
@@ -2281,8 +2304,17 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                 }
                 dstBlit.count = savedCount;
                 dstBlit.isNoOp = savedNoOp;
-                if (isExplicitBlitSub)
+                if (isExplicitBlitSub) {
+                    out.badSubInfo = ((sub & 0xFFu) << 24) | ((bStep & 0xFFFu) << 12) | (bFailPos & 0xFFFu);
+                    const U32 dOff = (bFailPos < end) ? bFailPos : 0u;
+                    const U32 dRem = end - dOff;
+                    const U32 dLen = (dRem < sizeof(out.badSubCmdDump)) ? dRem : U32(sizeof(out.badSubCmdDump));
+                    if (dLen) {
+                        __builtin_memcpy(out.badSubCmdDump, cmd + dOff, dLen);
+                        out.badSubCmdLen = dLen;
+                    }
                     return fail(28u, (sawRenderSub ? 0x20000u : 0x10000u) | ((bStep & 0xFFu) << 8) | (sub & 0xFFu));
+                }
             }
         }
         if (sawNonEmptyPostBlit) return fail(28u, 0x31000u | (sub & 0xFFFu));
@@ -2304,6 +2336,9 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
         auto *clearVbs     = out.clearVbs;     U32 clearVbCount    = 0;
 
         bool subHasDepth = false, subHasStencil = false;
+        struct PendingResolveRef { U32 srcRef, srcLvlSlc, dstRef, dstLvlSlc, genFmt; };
+        PendingResolveRef subResolves[8] = {};
+        U32 subResolveCount = 0u;
         U32 pos = 28u;
         bool chainDone = false;
         U32 chainSegIdx = 0u;
@@ -2354,9 +2389,9 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                         rt1Off  = readWord(cmd + pos + 64);
                     }
                 }
-                if (rtPatchCount < 256u)
+                if (rtPatchCount < 512u)
                     rtPatches[rtPatchCount++] = {batchDw, rtRef, rtSurf, rtOff, rt1Ref, rt1Surf, rt1Off};
-                for (U32 rk = 0u; rk < rtCount && rtRelocCount < 512u; ++rk) {
+                for (U32 rk = 0u; rk < rtCount && rtRelocCount < 2048u; ++rk) {
                     const U32 eRef  = readWord(cmd + pos + 32u + rk * 24u);
                     const U32 eSurf = readWord(cmd + pos + 36u + rk * 24u);
                     const U32 eOff  = readWord(cmd + pos + 40u + rk * 24u);
@@ -2373,7 +2408,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     if (!validRef(vbRef)) return fail(3u, 0x1005u);
                     if (vbLen >= vbOff && ((vbLen - vbOff) == 96u || (vbLen - vbOff) == 192u) && clearVbCount < 128u)
                         clearVbs[clearVbCount++] = {batchDw, vbRef, vbOff, vbLen, k};
-                    if (hwVbPatchCount < 128u)
+                    if (hwVbPatchCount < 1024u)
                         hwVbPatches[hwVbPatchCount++] = {batchDw, vbRef, vbOff, vbLen, k};
                 }
             } else if (tok == 0x10007u && sz == 24u) {
@@ -2381,7 +2416,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                 const U32 ibLen = readWord(cmd + pos + 16);
                 const U32 ibOff = readWord(cmd + pos + 20);
                 if (!validRef(ibRef)) return fail(3u, 0x1007u);
-                if (ibPatchCount < 128u)
+                if (ibPatchCount < 1024u)
                     ibPatches[ibPatchCount++] = {batchDw, ibRef, ibOff, ibLen, 0u};
             } else if (tok == 0x1000du && sz >= 32u) {
                 const U32 cnt = readWord(cmd + pos + 16) & 0xFFFFu;
@@ -2391,7 +2426,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     const U32 surfOff = readWord(cmd + pos + 24u + k * 12u);
                     const U32 resOff  = readWord(cmd + pos + 28u + k * 12u);
                     if (!validRef(ref)) return fail(3u, 0x100du);
-                    if (vsBufBindCount < 512u)
+                    if (vsBufBindCount < 2048u)
                         vsBufBinds[vsBufBindCount++] = {batchDw, ref, surfOff, resOff};
                 }
             } else if (tok == 0x1000cu && sz >= 32u) {
@@ -2402,7 +2437,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     const U32 surfOff = readWord(cmd + pos + 24u + k * 12u);
                     const U32 resOff  = readWord(cmd + pos + 28u + k * 12u);
                     if (!validRef(ref)) return fail(3u, 0x100cu);
-                    if (psConstBindCount < 512u)
+                    if (psConstBindCount < 2048u)
                         psConstBinds[psConstBindCount++] = {batchDw, ref, surfOff, resOff};
                 }
             } else if (tok == 0x10009u && sz >= 48u) {
@@ -2415,7 +2450,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     const U32 surfOff = readWord(cmd + pos + 36u + k * stride);
                     const U32 resOff  = readWord(cmd + pos + 40u + k * stride);
                     if (!validRef(ref)) return fail(3u, 0x1009u);
-                    if (psTexBindCount < 512u)
+                    if (psTexBindCount < 2048u)
                         psTexBinds[psTexBindCount++] = {batchDw, ref, surfOff, resOff};
                 }
             } else if (tok == 0x1000au && sz == 32u) {
@@ -2453,6 +2488,34 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
             } else if (tok == 0x10001u && sz >= 40u && sz <= 512u && !(sz & 3u)) {
                 if (pos + sz != end) return fail(3u, tok);
                 batchLenDw = readWord(cmd + pos + 12);
+                // Wave 130: Parse AppleIntelICLGraphicsMTLDriver kernel MSAA resolve descriptors
+                // embedded in 0x10001 (sCommandBufferEnd):
+                //   +24 (dw[6]): resolve mask (bits 0..7 = color0..7 resolves, bit 8 = depth resolve)
+                //   +36 (dw[9]): high16 = 0x1 when extended, low16 = count of 24-byte descriptors at +40
+                const U32 endMask = readWord(cmd + pos + 24u);
+                const U32 endDescHdr = readWord(cmd + pos + 36u);
+                const U32 colorResolveMask = endMask & 0xFFu;
+                const U32 numDesc = endDescHdr & 0xFFFFu;
+                if (colorResolveMask && (endDescHdr >> 16) == 1u && numDesc >= 2u &&
+                    40u + numDesc * 24u <= sz) {
+                    U32 colorPairs = 0u;
+                    for (U32 b = 0u; b < 8u; ++b)
+                        if ((colorResolveMask & (1u << b)) != 0u) ++colorPairs;
+                    if (colorPairs * 2u <= numDesc) {
+                        for (U32 pi = 0u; pi < colorPairs && subResolveCount < 8u; ++pi) {
+                            const U32 sOff = pos + 40u + (pi * 2u) * 24u;
+                            const U32 dOff = sOff + 24u;
+                            const U32 sRef = readWord(cmd + sOff + 8u);
+                            const U32 sLS  = readWord(cmd + sOff + 12u);
+                            const U32 sFmt = readWord(cmd + sOff + 16u);
+                            const U32 dRef = readWord(cmd + dOff + 8u);
+                            const U32 dLS  = readWord(cmd + dOff + 12u);
+                            const U32 dFmt = readWord(cmd + dOff + 16u);
+                            if (sRef != dRef && validRef(sRef) && validRef(dRef) && sFmt == dFmt)
+                                subResolves[subResolveCount++] = {sRef, sLS, dRef, dLS, sFmt};
+                        }
+                    }
+                }
                 sawEnd = true;
                 chainDone = true;
             } else {
@@ -2578,8 +2641,9 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
             return true;
         };
 
-        auto readPushConstants = [&](const unsigned char *pkt, U32 maxGrfs, U32 *dstWords, U32 &outGrfs) -> bool {
-            return readPushConstantsHelper(pool, entries, groupCount, pkt, maxGrfs, dstWords, outGrfs);
+        auto readPushConstants = [&](const unsigned char *pkt, U32 maxGrfs, U32 *dstWords, U32 &outGrfs,
+                                     U32 *outErr = nullptr) -> bool {
+            return readPushConstantsHelper(pool, entries, groupCount, pkt, maxGrfs, dstWords, outGrfs, outErr);
         };
 
         bool subResolvedRt = false;
@@ -2633,7 +2697,8 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                 // function Apple sets only this and leaves the previous draw's 3DSTATE_PS KSP in place.
                 wmForceOff = ((readWord(batch + o + 4) >> 19) & 3u) == 1u;
             } else if ((hdr & 0xFFFF00FFu) == 0x78150009u && dwords >= 11u) {
-                if (!readPushConstants(batch + o, 8u, curVsConst, curVsConstGrfs)) return fail(7u, 0u);
+                U32 pcErr = 0u;
+                if (!readPushConstants(batch + o, 32u, curVsConst, curVsConstGrfs, &pcErr)) return fail(7u, pcErr);
             } else if ((hdr & 0xFFFF00FFu) == 0x78170009u && dwords >= 11u) {
                 if (!readPushConstants(batch + o, 16u, curPsConst, curPsConstGrfs)) {
                     if (nSub == 1u) return fail(8u, 0u);
@@ -2951,9 +3016,11 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     dr.targetIsHeapBacking = rtIsHeap;
                     const int rt0ClrIdx = findPendingClear(rtID, rtBaseOff);
                     const int rt1ClrIdx = hasRt1 ? findPendingClear(rt1ID, rt1BaseOff) : -1;
-                    dr.passStart           = (out.drawCount == 0u) || (rtID != prevDrawRtID) || (rtBaseOff != prevDrawRtOff) ||
+                    dr.passStart           = (out.drawCount == 0u) || forcePassStartAfterResolve ||
+                                             (rtID != prevDrawRtID) || (rtBaseOff != prevDrawRtOff) ||
                                              (hasRt1 != prevDrawHasRt1) || (hasRt1 && (rt1ID != prevDrawRt1ID || rt1BaseOff != prevDrawRt1Off)) ||
                                              (rt0ClrIdx >= 0) || (rt1ClrIdx >= 0);
+                    forcePassStartAfterResolve = false;
                     if (rt0ClrIdx >= 0) {
                         auto &ce = pendClears[rt0ClrIdx];
                         dr.doClear        = true;
@@ -3038,7 +3105,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     }
                     dr.vsConstGrfs    = curVsConstGrfs;
                     dr.psConstGrfs    = drawPsConstGrfs;
-                    if (curVsConstGrfs && curVsConstGrfs <= 8u)
+                    if (curVsConstGrfs && curVsConstGrfs <= 32u)
                         __builtin_memcpy(dr.vsConstBits, curVsConst, curVsConstGrfs * 32u);
                     if (drawPsConstGrfs && drawPsConstGrfs <= 16u)
                         __builtin_memcpy(dr.psConstBits, curPsConst, drawPsConstGrfs * 32u);
@@ -3077,7 +3144,57 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                         populatePsSamplersHelper(dr, dyn, dynBytes, psSamplerOff, psSamplerCountEnc);
                     }
                     psConstSetForDraw = false;
+                    const U32 firstSliceIdx = out.drawCount;
                     ++out.drawCount;
+                    // Wave 124: Split large HW-vertex-fetch draws (e.g. Maps 22k-vert meshes) into <= 768 KiB A64 slices!
+                    if (dr.isHwVertexFetch) {
+                        const U32 maxSliceVerts = (dr.hwElemCount > 4u) ? 6144u : 12288u;
+                        const U32 effInstCnt = dr.instanceCount ? dr.instanceCount : 1u;
+                        if (effInstCnt <= 1u && (dr.topology == 4u || dr.topology == 2u || dr.topology == 1u) &&
+                            dr.vertexCount > maxSliceVerts) {
+                            const U32 totalV = dr.vertexCount;
+                            const U32 baseStart = dr.vertexStart;
+                            out.draws[firstSliceIdx].vertexCount = maxSliceVerts;
+                            for (U32 done = maxSliceVerts; done < totalV; ) {
+                                if (out.drawCount >= RenderPlan::MaxDraws) return fail(16u, out.drawCount);
+                                const U32 rem = totalV - done;
+                                const U32 take = (rem > maxSliceVerts) ? maxSliceVerts : rem;
+                                auto &sd = out.draws[out.drawCount++];
+                                sd = out.draws[firstSliceIdx];
+                                sd.passStart = false;
+                                sd.doClear = false;
+                                sd.doClearRt1 = false;
+                                sd.doClearStencil = false;
+                                sd.vertexStart = baseStart + done;
+                                sd.vertexCount = take;
+                                done += take;
+                            }
+                        } else if (effInstCnt > 1u) {
+                            const U32 perInstEst = (dr.topology == 5u || dr.topology == 6u)
+                                ? ((dr.vertexCount >= 3u) ? (dr.vertexCount - 2u) * 3u : dr.vertexCount)
+                                : dr.vertexCount;
+                            if (perInstEst > 0u && perInstEst <= maxSliceVerts &&
+                                U64(perInstEst) * effInstCnt > maxSliceVerts) {
+                                const U32 maxInst = maxSliceVerts / perInstEst;
+                                out.draws[firstSliceIdx].instanceCount = maxInst;
+                                out.draws[firstSliceIdx].instSliceBase = 0u;
+                                for (U32 doneI = maxInst; doneI < effInstCnt; ) {
+                                    if (out.drawCount >= RenderPlan::MaxDraws) return fail(16u, out.drawCount);
+                                    const U32 remI = effInstCnt - doneI;
+                                    const U32 takeI = (remI > maxInst) ? maxInst : remI;
+                                    auto &sd = out.draws[out.drawCount++];
+                                    sd = out.draws[firstSliceIdx];
+                                    sd.passStart = false;
+                                    sd.doClear = false;
+                                    sd.doClearRt1 = false;
+                                    sd.doClearStencil = false;
+                                    sd.instanceCount = takeI;
+                                    sd.instSliceBase = doneI;
+                                    doneI += takeI;
+                                }
+                            }
+                        }
+                    }
                 } else {
                     return fail(12u, (vsEn?1u:0u) | (psSimd8?2u:0u) | (psSimd16?4u:0u) |
                                 ((topo & 0xFFu) << 8) | ((vCount & 0xFFFFu) << 16));
@@ -3122,6 +3239,30 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
             batchBaseBytes = nextBatchBaseBytes;
         }
         } // while (!chainDone)
+        for (U32 ri = 0u; ri < subResolveCount && out.resolveCount < RenderPlan::MaxResolves; ++ri) {
+            const auto &sr = subResolves[ri];
+            if (sr.srcLvlSlc != 0u || sr.dstLvlSlc != 0u) continue;
+            const U32 sID = slotID(sr.srcRef);
+            const U32 dID = slotID(sr.dstRef);
+            if (!sID || !dID || sID == dID) continue;
+            const ResourceMeta sMeta = pool.metaOf(sID);
+            const ResourceMeta dMeta = pool.metaOf(dID);
+            if (!sMeta.transferable || !dMeta.transferable || !sMeta.width || !sMeta.height || !sMeta.pitch ||
+                !dMeta.pitch || !sMeta.bpp || sMeta.width != dMeta.width ||
+                sMeta.height != dMeta.height || sMeta.bpp != dMeta.bpp) continue;
+            const U64 sNeed = sMeta.isTileY ? (U64((sMeta.height + 31u) & ~31u) * sMeta.pitch)
+                                            : (U64(sMeta.height - 1u) * sMeta.pitch + U64(sMeta.width) * sMeta.bpp);
+            const U64 dNeed = dMeta.isTileY ? (U64((dMeta.height + 31u) & ~31u) * dMeta.pitch)
+                                            : (U64(dMeta.height - 1u) * dMeta.pitch + U64(dMeta.width) * dMeta.bpp);
+            if (sNeed > sMeta.length || dNeed > dMeta.length) continue;
+            out.resolves[out.resolveCount++] = {
+                out.drawCount,
+                sID, 0u, dID, 0u,
+                sMeta.width, sMeta.height, sMeta.pitch, dMeta.pitch, sMeta.bpp, sr.genFmt,
+                sMeta.isTileY, dMeta.isTileY, false, false
+            };
+            forcePassStartAfterResolve = true;
+        }
         curSubOff += subBytes;
     }
 
