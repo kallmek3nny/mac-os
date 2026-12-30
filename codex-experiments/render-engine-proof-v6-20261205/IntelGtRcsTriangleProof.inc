@@ -32,7 +32,7 @@ static inline bool igGtUseFastRcs() {
     return cached != 0;
 }
 
-// Keep slots 0..3 (4 persistent 24 MiB arenas) allocated and PPGTT-mapped across
+// Keep the first four arenas allocated and ready for remapping across
 // submissions; slots >= 4 free on release; all 0..15 free in releaseFullArena().
 static const UInt32 IG_GTFM_CACHED_ARENA_SLOTS = 4u;
 
@@ -616,6 +616,9 @@ void IntelGtBringup::releaseHighResPool() {
 bool IntelGtBringup::allocateClientArenaSlot(UInt32 idx) {
     if (!fCPU || idx>=IGGT_FULL_MAX_CLIENTS) return false;
     IntelGtClientArena &a=fClientArenas[idx];
+    static_assert(sizeof(a.pdEntries)/sizeof(a.pdEntries[0])==IGGT_FULL_ARENA_PT_COUNT,"regenerate IntelGtClientArena");
+    static_assert((IGGT_FULL_LARGE_TEX_VA>>21)>=IG_GTPR_FIRST_PD_INDEX_POLICY_33+IG_GTPR_MAX_PTS_POLICY_32,
+                  "texture pages must not alias scanout or presentation");
     if (a.ready) return true;
     const UInt32 ptBytes=IGGT_FULL_ARENA_PT_COUNT*4096u;
     a.ptPool=IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
@@ -658,7 +661,7 @@ bool IntelGtBringup::allocateClientArenaSlot(UInt32 idx) {
     }
     a.ptBus=ptSeg.fIOVMAddr;
 
-    // 24 MiB non-contiguous user-mappable shared GPU arena (1920x1080 color + TileY depth + textures + shaders).
+    // The command and texture windows share one non-contiguous allocation.
     a.pool=IOBufferMemoryDescriptor::inTaskWithOptions(
         kernel_task,kIODirectionInOut|kIOMemoryKernelUserShared,
         (vm_size_t)IGGT_FULL_ARENA_BYTES,(vm_offset_t)4096u);
@@ -774,14 +777,14 @@ bool IntelGtBringup::allocateFullArena() {
     if (!fCPU || fFullArenaReady) return false;
     volatile UInt64 *pd=reinterpret_cast<volatile UInt64 *>(fCPU+Pd);
     for (UInt32 k=0u; k<IGGT_FULL_ARENA_PT_COUNT; ++k) {
-        if (pd[IGGT_FULL_ARENA_FIRST_PD+k]!=0ull) {
+        if (pd[igGtFullArenaPdIndex(k)]!=0ull) {
             setProperty("GTRcsFullArenaFailStage","pd-occupied");
             return false;
         }
     }
     if (!allocateClientArenaSlot(0u)) return false;
     for (UInt32 k=0u; k<IGGT_FULL_ARENA_PT_COUNT; ++k)
-        pd[IGGT_FULL_ARENA_FIRST_PD+k]=fClientArenas[0].pdEntries[k];
+        pd[igGtFullArenaPdIndex(k)]=fClientArenas[0].pdEntries[k];
     barrier();
     fFullArenaInstalled=true;
     fFullArenaReady=true;
@@ -820,7 +823,7 @@ void IntelGtBringup::releaseFullArena() {
     if (fFullArenaInstalled && fCPU) {
         volatile UInt64 *pd=reinterpret_cast<volatile UInt64 *>(fCPU+Pd);
         for (UInt32 k=0u; k<IGGT_FULL_ARENA_PT_COUNT; ++k)
-            pd[IGGT_FULL_ARENA_FIRST_PD+k]=0ull;
+            pd[igGtFullArenaPdIndex(k)]=0ull;
         barrier();
         fFullArenaInstalled=false;
     }
@@ -862,7 +865,7 @@ void IntelGtBringup::releaseClientArena(SInt32 slot) {
     IOLockLock(fQueueLock);
     if (fFullMetalMultiClient) {
         fClientArenas[slot].inUse=false;
-        // Keep slots 0..3 (4 persistent 24 MiB arenas) allocated and mapped in PPGTT
+        // Keep slots 0..3 allocated and ready for the next submission
         // across submissions; only free slots >= 4 on release (all free in releaseFullArena).
         if (static_cast<UInt32>(slot)>=IG_GTFM_CACHED_ARENA_SLOTS && !fFaulted)
             freeClientArenaSlot((UInt32)slot);
@@ -1275,11 +1278,11 @@ IOReturn IntelGtBringup::runFullRenderPass(const IgGtFullRenderRequest &request,
         scanH=target.height;
     }
 
-    // Swap per-client isolated PPGTT PD entries pd[16..27] only when switching client slots!
+    // Switch both PPGTT windows together on a client change.
     if (gIgGtFullFast.installedArenaOwner!=this || gIgGtFullFast.installedArenaSlot!=(SInt32)slot) {
         volatile UInt64 *pd=reinterpret_cast<volatile UInt64 *>(fCPU+Pd);
         for (UInt32 k=0u; k<IGGT_FULL_ARENA_PT_COUNT; ++k)
-            pd[IGGT_FULL_ARENA_FIRST_PD+k]=fClientArenas[slot].pdEntries[k];
+            pd[igGtFullArenaPdIndex(k)]=fClientArenas[slot].pdEntries[k];
         barrier();
         gIgGtFullFast.installedArenaOwner=this;
         gIgGtFullFast.installedArenaSlot=(SInt32)slot;
@@ -1490,7 +1493,7 @@ IOReturn IntelGtBringup::runFullCompute(const IgGtFullComputeRequest &request,
     if (gIgGtFullFast.installedArenaOwner!=this || gIgGtFullFast.installedArenaSlot!=(SInt32)slot) {
         volatile UInt64 *pd=reinterpret_cast<volatile UInt64 *>(fCPU+Pd);
         for (UInt32 k=0u; k<IGGT_FULL_ARENA_PT_COUNT; ++k)
-            pd[IGGT_FULL_ARENA_FIRST_PD+k]=fClientArenas[slot].pdEntries[k];
+            pd[igGtFullArenaPdIndex(k)]=fClientArenas[slot].pdEntries[k];
         barrier();
         gIgGtFullFast.installedArenaOwner=this;
         gIgGtFullFast.installedArenaSlot=(SInt32)slot;
@@ -1675,8 +1678,7 @@ bool IntelGtBringup::stageTriangleImage() {
                                      fRcsFullComputeReq->outBufBytes);
             if ((fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_BIND_TEX)!=0u) {
                 const bool texTileY=(fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_TEX_TILEY)!=0u;
-                const UInt32 texBaseOff=(fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_TEX_EXTENDED)
-                    ? IGGT_FULL_COMPUTE_TEX_EXT_OFFSET : IGGT_FULL_TEX_OFFSET;
+                const UInt32 texBaseOff=igGtFullComputeTexOffset(fRcsFullComputeReq->flags);
                 if (fRcsFullComputeReq->texWidth!=0u && fRcsFullComputeReq->texHeight!=0u) {
                     const UInt32 texRows=texTileY ? ((fRcsFullComputeReq->texHeight+31u)&~31u) : fRcsFullComputeReq->texHeight;
                     igGtHighResFlushCpuRange(fActiveFullArenaCPU+texBaseOff+fRcsFullComputeReq->texOffset,
@@ -1932,8 +1934,7 @@ bool IntelGtBringup::checkTriangleReadback(bool completed, const volatile UInt32
                     fRcsFullComputeReq->outBufBytes);
                 if ((fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_BIND_TEX)!=0u) {
                     const bool texTileY=(fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_TEX_TILEY)!=0u;
-                    const UInt32 texBaseOff=(fRcsFullComputeReq->flags & IGGT_FULL_COMPUTE_TEX_EXTENDED)
-                        ? IGGT_FULL_COMPUTE_TEX_EXT_OFFSET : IGGT_FULL_TEX_OFFSET;
+                    const UInt32 texBaseOff=igGtFullComputeTexOffset(fRcsFullComputeReq->flags);
                     if (fRcsFullComputeReq->texWidth!=0u && fRcsFullComputeReq->texHeight!=0u) {
                         const UInt32 texRows=texTileY ? ((fRcsFullComputeReq->texHeight+31u)&~31u) : fRcsFullComputeReq->texHeight;
                         igGtHighResFlushCpuRange(

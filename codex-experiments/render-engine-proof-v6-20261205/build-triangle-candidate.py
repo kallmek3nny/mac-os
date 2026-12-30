@@ -31,6 +31,7 @@ def build_overlay(source, destination, shipping):
              "struct IgGtFullRenderResponse;\n"
              "struct IgGtFullComputeRequest;\n"
              "struct IgGtFullComputeResponse;\n"
+             '#include "IntelGtRcsFullMetalABI.h"\n'
              "struct IntelGtClientArena {\n"
              "    IOBufferMemoryDescriptor *pool = nullptr;\n"
              "    IODMACommand *dma = nullptr;\n"
@@ -40,7 +41,7 @@ def build_overlay(source, destination, shipping):
              "    UInt8 *cpu = nullptr;\n"
              "    UInt8 *ptCPU = nullptr;\n"
              "    UInt64 ptBus = 0ull;\n"
-             "    UInt64 pdEntries[12] = {};\n"
+             "    UInt64 pdEntries[IGGT_FULL_ARENA_PT_COUNT] = {};\n"
              "    bool dmaBound = false;\n"
              "    bool ptPrepared = false;\n"
              "    bool ptDmaBound = false;\n"

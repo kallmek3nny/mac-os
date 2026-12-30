@@ -27,6 +27,62 @@ inline void fillWords32(unsigned char *dst, U32 bytes, U32 fillWord) {
     if (i + 4u <= bytes) __builtin_memcpy(dst + i, &fillWord, 4u);
 }
 
+// The built-in textured quad uses normalized coordinates. Filter one LOD at
+// a time with the hardware sampler, preserving sRGB conversion and float data.
+// Even dimensions can be split at exact 2:1 boundaries without filtering seams.
+template<class Mapping,class Render>
+bool executeMipLevel(const Transfer &op,const Storage<Mapping> &pool,unsigned char *arena,U64 capacity,
+                     unsigned char *scratch,U32 scratchCap,IgGtFullRenderRequest &req,Render render) {
+    const U32 bpp=formatBpp(op.mipFormat);
+    if (!arena || capacity!=IGGT_FULL_ARENA_BYTES || !op.src.id || op.src.id!=op.dst.id ||
+        !op.mipWidth || !op.mipHeight || op.mipWidth>MaxTextureDim || op.mipHeight>MaxTextureDim ||
+        !stage4SurfaceFormatSupported(op.mipFormat,bpp) || !op.srcIsTileY || !op.dstIsTileY) return false;
+    const U32 width=op.mipWidth>1u ? op.mipWidth/2u : 1u, height=op.mipHeight>1u ? op.mipHeight/2u : 1u;
+    if (op.rowBytes!=width*bpp || op.rows!=height) return false;
+    const U32 maxW=8192u/bpp<2048u ? 8192u/bpp : 2048u;
+    if (width>maxW && (op.mipWidth&1u)) return false;
+    const U32 fmt=op.mipFormat==GenFmtRGBA32Float ? IGGT_SURF_FMT_RGBA32_FLOAT : op.mipFormat;
+    constexpr U32 pos=0x3f800000u, neg=0xbf800000u;
+    const U32 quad[32]={neg,neg,0,pos, 0,pos,0,pos, pos,neg,0,pos, pos,pos,0,pos,
+                        neg,pos,0,pos, 0,0,0,pos,   pos,pos,0,pos, pos,0,0,pos};
+    __builtin_memcpy(arena+IGGT_FULL_DATA_OFFSET,quad,sizeof(quad));
+    __builtin_memset(&req,0,__builtin_offsetof(IgGtFullRenderRequest,draws)+sizeof(req.draws[0]));
+    __builtin_memset(&req.rt1Format,0,sizeof(req)-__builtin_offsetof(IgGtFullRenderRequest,rt1Format));
+    req.drawCount=1u; req.colorFormat=fmt; req.loadAction=IGGT_LOAD_ACTION_CLEAR;
+    req.flags=IGGT_FULL_FLAG_GPU_CLEAR|IGGT_FULL_FLAG_READBACK_COLOR|IGGT_FULL_FLAG_FLUSH_TEX;
+    req.flushVertBytes=sizeof(quad);
+    auto &d=req.draws[0];
+    d.vertexCount=4u; d.topology=IGGT_TOPO_TRISTRIP; d.cullMode=IGGT_CULL_NONE;
+    d.drawFlags=IGGT_FULL_DRAW_USE_TEX; d.psMode=IGGT_PS_MODE_TEXTURE_2D;
+    d.samplerFilter=IGGT_FILTER_LINEAR; d.samplerAddrMode=IGGT_ADDR_CLAMP; d.texFormat=fmt;
+    for (U32 i=0;i<16u;i+=5u) d.vsMvpBits[i]=pos;
+    for (U32 x=0;x<width;) {
+        req.width=width-x<maxW ? width-x : maxW;
+        d.texWidth=req.width==width ? op.mipWidth : req.width*2u;
+        d.texPitchBytes=(d.texWidth*bpp+63u)&~63u;
+        const U32 rtPitch=req.width<=1920u && req.width*bpp<=IGGT_FULL_PITCH_BYTES ? IGGT_FULL_PITCH_BYTES : ((req.width*bpp+127u)&~127u);
+        U32 maxH=(IGGT_FULL_DATA_OFFSET-4096u-d.texPitchBytes)/(rtPitch+2u*d.texPitchBytes);
+        if (maxH>2048u) maxH=2048u;
+        if (!maxH || (height>maxH && (op.mipHeight&1u))) return false;
+        for (U32 y=0;y<height;) {
+            req.height=height-y<maxH ? height-y : maxH;
+            d.texHeight=req.height==height ? op.mipHeight : req.height*2u;
+            req.texBaseOffset=(rtPitch*req.height+4095u)&~4095u;
+            req.texPoolBytesOverride=IGGT_FULL_DATA_OFFSET-req.texBaseOffset;
+            req.flushTexBytes=d.texPitchBytes*d.texHeight;
+            if (req.flushTexBytes>req.texPoolBytesOverride ||
+                !pool.readTileYRect(op.src.id,op.src.offset,op.srcPitch,op.srcTileX+x*2u*bpp,op.srcTileY+y*2u,
+                                    arena+req.texBaseOffset,d.texPitchBytes,d.texWidth*bpp,d.texHeight,scratch,scratchCap) ||
+                !render(req) ||
+                !pool.writeTileYRect(op.dst.id,op.dst.offset,op.dstPitch,op.dstTileX+x*bpp,op.dstTileY+y,
+                                     arena+IGGT_FULL_COLOR_OFFSET,rtPitch,req.width*bpp,req.height,scratch,scratchCap)) return false;
+            y+=req.height;
+        }
+        x+=req.width;
+    }
+    return true;
+}
+
 // Execute any validated 1D or strided 2D transfer/fill in 128 KiB GPU chunks.
 // Every output pixel/word is produced on physical Tiger Lake RCS0 silicon.
 template<class Submit>
@@ -110,6 +166,7 @@ template<class Mapping>
 bool executeTransferIOCpu(const Transfer &op, const Storage<Mapping> &pool,
                           unsigned char *arena, U64 capacity,
                           unsigned char *scratch = nullptr, U32 scratchCap = 0u) {
+    if (op.mipWidth) return false; // handled by executeMipLevel
     const U32 rowBytes=op.rowBytes ? op.rowBytes : op.length;
     const U32 rows=op.rows ? op.rows : 1u;
     const U32 srcPitch=op.srcPitch ? op.srcPitch : rowBytes;
@@ -216,6 +273,7 @@ template<class Mapping, class Submit>
 bool executeTransferIO(const Transfer &op, const Storage<Mapping> &pool,
                        unsigned char *arena, U64 capacity, Submit submit,
                        unsigned char *scratch = nullptr, U32 scratchCap = 0u) {
+    if (op.mipWidth) return false; // handled by executeMipLevel
 #ifdef KERNEL
     (void)submit;
     return executeTransferIOCpu(op,pool,arena,capacity,scratch,scratchCap);

@@ -21,6 +21,9 @@ struct Transfer {
     U32 dstTileX, dstTileY;
     bool srcIsTileY, dstIsTileY;
     bool srcIsHeapBacking = false, dstIsHeapBacking = false;
+    // Each generateMipmapsForTexture draw filters one source rectangle into
+    // the next mip. src/dstTileX are byte offsets, src/dstTileY are rows.
+    U32 mipWidth=0u, mipHeight=0u, mipFormat=0u;
 };
 struct BlitPlan {
     enum : U32 { Limit=1024, MaxBytes=128*1024, MaxTransferBytes=16*1024*1024 };
@@ -400,7 +403,7 @@ bool planRenderClear(const unsigned char *entries, U32 groupCount, const unsigne
 
 // Decode one verified (0x30001(56) + 0x10005(28)) 3D-engine surface copy pair into `outOp`
 // (shared by pure-3D planBlit3dSurfaceCopy and mixed 0x30003 + 0x30001 planBlitsSubSegment).
-// Returns true with `outSkipped=true` for opType==4 (generateMipmaps no-op).
+// Returns a bounded generate-mipmap transfer for opType==4.
 template<class MetaOf, class DriverOf>
 #ifndef _MSC_VER
 __attribute__((noinline))
@@ -418,8 +421,7 @@ bool decodeBlit3dSurfaceCopyPair(const unsigned char *entries, U32 groupCount,
     if (word(t30001Off, 0) != 0x30001u || word(t30001Off, 4) != 56u) return bfail(2u);
     if (word(vbOffTok, 0) != 0x10005u || word(vbOffTok, 4) != 28u) return bfail(13u);
     const U32 opType = (word(t30001Off, 52) >> 16) & 0xFFu;
-    if (opType == 4u) { outSkipped = true; return true; }
-    if (opType != 1u && opType != 2u && opType != 3u) return bfail(3u | ((opType & 0xFu) << 4));
+    if (opType < 1u || opType > 4u) return bfail(3u | ((opType & 0xFu) << 4));
     const U32 srcRef = word(t30001Off, 32), dstRef = word(t30001Off, 36);
     const U32 srcSshOff = word(t30001Off, 40), dstSshOff = word(t30001Off, 44);
     const U32 vbBatchDw = word(vbOffTok, 8), vbCount = word(vbOffTok, 12), vbRef = word(vbOffTok, 16);
@@ -427,7 +429,7 @@ bool decodeBlit3dSurfaceCopyPair(const unsigned char *entries, U32 groupCount,
     if (vbCount != 1u || vbLen < vbOff || (vbLen - vbOff) != 96u || (vbOff % 4u) ||
         !validResRef(entries, groupCount, srcRef) || srcRef == 0u ||
         !validResRef(entries, groupCount, dstRef) || dstRef == 0u ||
-        !validResRef(entries, groupCount, vbRef) || vbBatchDw + 7u >= batchDwords) return bfail(4u);
+        !validResRef(entries, groupCount, vbRef) || U64(vbBatchDw) + 7u >= batchDwords) return bfail(4u);
     if (!batch || readWord(batch + vbBatchDw * 4u) != 0x78080003u) return bfail(8u);
     const U32 srcID = resRefID(entries, srcRef), srcAcc = resRefFlags(entries, srcRef), srcSz = resRefSize(entries, srcRef);
     const U32 dstID = resRefID(entries, dstRef), dstAcc = resRefFlags(entries, dstRef), dstSz = resRefSize(entries, dstRef);
@@ -469,6 +471,58 @@ bool decodeBlit3dSurfaceCopyPair(const unsigned char *entries, U32 groupCount,
     };
 
     ResourceMeta srcMeta = metaOf(srcID), dstMeta = metaOf(dstID);
+    if (opType==4u) {
+        // 25G342: three RECTLIST vertices carry the source LOD at +16 and
+        // the destination rectangle in physical pixels. LOD1 is below LOD0;
+        // LOD2 and smaller levels stack to its right, sharing the same tiles.
+        const auto &m=srcMeta;
+        if (srcRef!=dstRef || !m.transferable || m.isIOSurface || !m.isTileY || m.depth!=1u ||
+            m.length!=srcSz || !m.width || !m.height || m.mips<2u || m.mips>16u ||
+            m.width>MaxTextureDim || m.height>MaxTextureDim || m.pitch>MaxTexturePitch || (m.pitch&127u) ||
+            !stage4SurfaceFormatSupported(m.genFormat,m.bpp) || m.width*m.bpp>m.pitch ||
+            !ssh || U64(srcSshOff)+64u>sshBytes || U64(dstSshOff)+64u>sshBytes) return bfail(16u);
+        const auto *ss=ssh+srcSshOff, *ds=ssh+dstSshOff;
+        const U32 s0=readWord(ss), d0=readWord(ds), base=readWord(ss+32u);
+        if ((s0>>29)!=1u || (d0>>29)!=1u || ((s0>>12)&3u)!=3u || ((d0>>12)&3u)!=3u ||
+            ((s0>>18)&511u)!=m.genFormat || ((d0>>18)&511u)!=m.genFormat ||
+            (readWord(ss+12u)&0x3ffffu)+1u!=m.pitch || (readWord(ds+12u)&0x3ffffu)+1u!=m.pitch ||
+            readWord(ss+36u) || readWord(ds+36u) || readWord(ds+32u)!=base || (base&4095u) || base>srcSz)
+            return bfail(7u);
+        U32 vbBytes=0;
+        const auto *vb=driverOf(resRefID(entries,vbRef),vbBytes);
+        if (!vb || vbLen>vbBytes) return bfail(10u);
+        const auto *v=vb+vbOff;
+        const float level=readFloat(v+16u);
+        if (!(level>=0 && level<15) || level!=float(U32(level)) || readFloat(v+48u)!=level ||
+            readFloat(v+80u)!=level || U32(level)+1u>=m.mips) return bfail(11u);
+        const U32 lod=U32(level);
+        const U32 ha=2u<<((s0>>14)&3u), va=2u<<((s0>>16)&3u);
+        U32 x=0,y=0,w=m.width,h=m.height;
+        for (U32 k=0;k<lod;++k) {
+            if (k==1u) x=(w+ha-1u)&~(ha-1u);
+            else y+=(h+va-1u)&~(va-1u);
+            w=w>1u ? w/2u : 1u; h=h>1u ? h/2u : 1u;
+        }
+        const U32 dx=lod==1u ? ((w+ha-1u)&~(ha-1u)) : x;
+        const U32 dy=lod==1u ? y : y+((h+va-1u)&~(va-1u));
+        const U32 dw=w>1u ? w/2u : 1u, dh=h>1u ? h/2u : 1u;
+        if (readFloat(v)!=float(dx+dw) || readFloat(v+4)!=float(dy+dh) ||
+            readFloat(v+32)!=float(dx) || readFloat(v+36)!=float(dy+dh) ||
+            readFloat(v+64)!=float(dx) || readFloat(v+68)!=float(dy)) return bfail(11u);
+        auto fits=[&](U32 right,U32 bottom) {
+            return right*m.bpp<=m.pitch && U64((bottom-1u)>>5)*32u*m.pitch+
+                   U64((right*m.bpp+127u)>>7)*4096u<=srcSz-base;
+        };
+        if (!fits(x+w,y+h) || !fits(dx+dw,dy+dh)) return bfail(12u);
+        outOp.src=outOp.dst={srcID,base};
+        outOp.srcIsTileY=outOp.dstIsTileY=true;
+        outOp.srcPitch=outOp.dstPitch=m.pitch;
+        outOp.srcTileX=x*m.bpp; outOp.srcTileY=y;
+        outOp.dstTileX=dx*m.bpp; outOp.dstTileY=dy;
+        outOp.mipWidth=w; outOp.mipHeight=h; outOp.mipFormat=m.genFormat;
+        outOp.rowBytes=dw*m.bpp; outOp.rows=dh; outOp.length=outOp.rowBytes*dh;
+        return true;
+    }
     U32 copyBpp = 0u, srcPitch = 0u, dstPitch = 0u, srcBufOff = 0u, dstBufOff = 0u;
     bool srcIsTileY = false, dstIsTileY = false;
     bool srcIsHeap = false, dstIsHeap = false;
@@ -942,14 +996,7 @@ bool planBlitsSubSegment(const unsigned char *entries, U32 groupCount, U32 total
         }
         if (token==0x30001u && size==56u) {
             if (n==BlitPlan::Limit) return bfail(35u);
-            const U32 opType=(word(52)>>16)&0xFFu;
             const bool hasVb=(pos+84u<=end && readWord(cmd+pos+56u)==0x10005u && readWord(cmd+pos+60u)==28u);
-            if (opType==4u) {
-                saw3dBlit=true;
-                sawNoOp=true;
-                pos+=hasVb ? 84u : 56u;
-                continue;
-            }
             if (!hasVb) return bfail(33u);
             if (!batchRaw) batchRaw=driverOf(batchID,batchBytes);
             if (!batchRaw || batchBaseBytes>=batchBytes) return bfail(39u);
@@ -1033,12 +1080,18 @@ bool planBlitsSubSegment(const unsigned char *entries, U32 groupCount, U32 total
                 ResourceMeta srcMeta={}, dstMeta={};
                 if (!resolveResource(word(32),false,true,(dir==0x10000u),srcID,srcMeta,op.srcIsHeapBacking)) return bfail(50u);
                 if (!resolveResource(word(36),true,true,(dir==0x20000u),dstID,dstMeta,op.dstIsHeapBacking)) return bfail(51u);
-                if ((srcMeta.isIOSurface || srcMeta.isTileY) &&
-                    (srcW!=srcMeta.width || srcH!=srcMeta.height || srcPitch!=srcMeta.pitch || bpp!=srcMeta.bpp))
-                    return bfail(52u);
-                if ((dstMeta.isIOSurface || dstMeta.isTileY) &&
-                    (dstW!=dstMeta.width || dstH!=dstMeta.height || dstPitch!=dstMeta.pitch || bpp!=dstMeta.bpp))
-                    return bfail(53u);
+                // 25G342 expresses a mip blit in physical coordinates in the tiled
+                // image. E.g. a 128x64 texture with LOD1 at (0,64) reports 128x96.
+                // Keep the pitch, allocation, format and rectangle checks for both ends.
+                auto matchesImage = [&](const ResourceMeta &m,U32 w,U32 h,U32 pitch) {
+                    if (!m.isIOSurface && !m.isTileY) return true;
+                    if (w!=m.width || pitch!=m.pitch || bpp!=m.bpp) return false;
+                    if (h==m.height) return true;
+                    return !m.isIOSurface && m.isTileY && m.mips>1u && h>m.height &&
+                           U64((h+31u)&~31u)*pitch<=m.length;
+                };
+                if (!matchesImage(srcMeta,srcW,srcH,srcPitch)) return bfail(52u);
+                if (!matchesImage(dstMeta,dstW,dstH,dstPitch)) return bfail(53u);
                 U64 srcStart=0, srcEnd=0, dstStart=0, dstEnd=0;
                 if (srcMeta.isTileY) {
                     if ((srcPitch & 127u) || (srcOff & 4095u) || srcOff>srcMeta.length ||

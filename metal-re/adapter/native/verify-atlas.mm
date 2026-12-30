@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: MIT
+// Build standalone: clang++ -fobjc-arc -std=c++17 verify-atlas.mm -framework Metal -framework Foundation -o verify-atlas
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+static bool atlas(id<MTLCommandQueue> queue, id<MTLRenderPipelineState> pipeline,
+                  unsigned width, unsigned height) {
+    id<MTLDevice> dev=queue.device;
+    MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
+                                      width:width height:height mipmapped:NO];
+    d.usage=MTLTextureUsageShaderRead;
+    d.storageMode=MTLStorageModeShared;
+    id<MTLTexture> glyphs=[dev newTextureWithDescriptor:d];
+    if (!glyphs) return false;
+    std::vector<uint8_t> image(width*height,0);
+    // 32 different 1px-wide stems in the last 64x32 atlas cell.
+    for (unsigned y=0;y<32;++y) for (unsigned x=0;x<64;x+=2)
+        image[(height-32+y)*width+width-64+x]=255-x-y;
+    [glyphs replaceRegion:MTLRegionMake2D(0,0,width,height) mipmapLevel:0 withBytes:image.data() bytesPerRow:width];
+    MTLTextureDescriptor *rt=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                          width:64 height:32 mipmapped:NO];
+    rt.storageMode=MTLStorageModeShared;
+    rt.usage=MTLTextureUsageRenderTarget;
+    id<MTLTexture> out=[dev newTextureWithDescriptor:rt];
+    MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture=out;
+    pass.colorAttachments[0].loadAction=MTLLoadActionClear;
+    pass.colorAttachments[0].storeAction=MTLStoreActionStore;
+    id<MTLCommandBuffer> cb=[queue commandBuffer];
+    id<MTLRenderCommandEncoder> enc=[cb renderCommandEncoderWithDescriptor:pass];
+    [enc setRenderPipelineState:pipeline];
+    [enc setFragmentTexture:glyphs atIndex:0];
+    const unsigned origin[]={width-64,height-32};
+    [enc setFragmentBytes:origin length:sizeof(origin) atIndex:0];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+    [cb commit]; [cb waitUntilCompleted];
+    std::vector<uint32_t> px(64*32);
+    [out getBytes:px.data() bytesPerRow:256 fromRegion:MTLRegionMake2D(0,0,64,32) mipmapLevel:0];
+    unsigned correct=0;
+    for (unsigned y=0;y<32;++y) for (unsigned x=0;x<64;++x) {
+        const uint32_t a=image[(height-32+y)*width+width-64+x];
+        if (px[y*64+x]==(0xff000000u | (a*0x10101u))) ++correct;
+    }
+    std::printf("R8 atlas %ux%u: %u/2048 exact (first=%#x, status=%lu)\n",width,height,correct,px[0],(unsigned long)cb.status);
+    return cb.status==MTLCommandBufferStatusCompleted && correct==2048u;
+}
+
+static bool blit(id<MTLCommandQueue> q) {
+    MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                           width:128 height:64 mipmapped:YES];
+    d.mipmapLevelCount=2;
+    d.usage=MTLTextureUsageRenderTarget|MTLTextureUsageShaderRead;
+    d.storageMode=MTLStorageModeShared;
+    id<MTLTexture> tex=[q.device newTextureWithDescriptor:d];
+    id<MTLBuffer> dst=[q.device newBufferWithLength:8192 options:MTLResourceStorageModeShared];
+    std::vector<uint32_t> reference(2048);
+    for (unsigned i=0;i<2048;++i) reference[i]=0xff470000u+i;
+    [tex replaceRegion:MTLRegionMake2D(0,0,64,32) mipmapLevel:1 withBytes:reference.data() bytesPerRow:256];
+    id<MTLCommandBuffer> cb=[q commandBuffer];
+    id<MTLBlitCommandEncoder> enc=[cb blitCommandEncoder];
+    [enc copyFromTexture:tex sourceSlice:0 sourceLevel:1 sourceOrigin:MTLOriginMake(0,0,0)
+              sourceSize:MTLSizeMake(64,32,1) toBuffer:dst destinationOffset:0 destinationBytesPerRow:256 destinationBytesPerImage:8192];
+    [enc endEncoding]; [cb commit]; [cb waitUntilCompleted];
+    const bool ok=cb.status==MTLCommandBufferStatusCompleted && !memcmp(reference.data(),dst.contents,8192);
+    std::printf("Mip 1 blit: %s status=%lu\n",ok ? "PASS" : "FAIL",(unsigned long)cb.status);
+    return ok;
+}
+
+// Two 4K R16 surfaces together exceed the fixed compute pool. Distinct data
+// across every row detects truncated work, binding swaps and stride errors.
+static bool wideCompute(id<MTLCommandQueue> q) {
+    NSError *error=nil;
+    NSString *src=@"#include <metal_stdlib>\nusing namespace metal;\n"
+        "kernel void copyPlane(texture2d<float,access::read> a [[texture(0)]],"
+        "texture2d<float,access::write> b [[texture(1)]], uint2 p [[thread_position_in_grid]])"
+        "{ b.write(a.read(p),p); }";
+    id<MTLLibrary> library=[q.device newLibraryWithSource:src options:nil error:&error];
+    if (!library) { NSLog(@"Compute library: %@",error); return false; }
+    id<MTLComputePipelineState> state=[q.device newComputePipelineStateWithFunction:[library newFunctionWithName:@"copyPlane"] error:&error];
+    if (!state) { NSLog(@"Compute pipeline: %@",error); return false; }
+    const unsigned w=3840,h=2160;
+    auto *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Unorm width:w height:h mipmapped:NO];
+    d.storageMode=MTLStorageModeShared;
+    d.usage=MTLTextureUsageShaderRead;
+    id<MTLTexture> a=[q.device newTextureWithDescriptor:d];
+    d.usage=MTLTextureUsageShaderWrite;
+    id<MTLTexture> b=[q.device newTextureWithDescriptor:d];
+    if (!a || !b) return false;
+    std::vector<uint16_t> input(w*h),result(w*h,0);
+    for (unsigned i=0;i<w*h;++i) input[i]=uint16_t((31u*i+193u*(i/w)+1u)&0xffffu);
+    [a replaceRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0 withBytes:input.data() bytesPerRow:w*2];
+    id<MTLCommandBuffer> cb=[q commandBuffer];
+    id<MTLComputeCommandEncoder> enc=[cb computeCommandEncoder];
+    [enc setComputePipelineState:state]; [enc setTexture:a atIndex:0]; [enc setTexture:b atIndex:1];
+    [enc dispatchThreadgroups:MTLSizeMake(w/8,h/8,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
+    [enc endEncoding]; [cb commit]; [cb waitUntilCompleted];
+    [b getBytes:result.data() bytesPerRow:w*2 fromRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0];
+    unsigned correct=0;
+    for (unsigned i=0;i<w*h;++i) correct+=input[i]==result[i];
+    std::printf("Dual 4K R16 compute: %u/%u exact, status=%lu\n",correct,w*h,(unsigned long)cb.status);
+    return correct==w*h && cb.status==MTLCommandBufferStatusCompleted;
+}
+
+static bool generate(id<MTLCommandQueue> q) {
+    MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                           width:128 height:64 mipmapped:YES];
+    d.mipmapLevelCount=3;
+    d.usage=MTLTextureUsageRenderTarget|MTLTextureUsageShaderRead;
+    d.storageMode=MTLStorageModeShared;
+    id<MTLTexture> tex=[q.device newTextureWithDescriptor:d];
+    if (!tex) return false;
+    std::vector<uint32_t> base(8192), pixels(2048,0xff010101u);
+    // Alternating samples and two ramps detect nearest-only filtering and either axis flipping.
+    for (unsigned y=0;y<64;++y) for (unsigned x=0;x<128;++x)
+        base[128*y+x]=0xff000000u | ((x*2)<<16) | ((y*4)<<8) | (((y^x)&1)*200u);
+    [tex replaceRegion:MTLRegionMake2D(0,0,128,64) mipmapLevel:0 withBytes:base.data() bytesPerRow:512];
+    for (unsigned l=1;l<=2;++l)
+        [tex replaceRegion:MTLRegionMake2D(0,0,128>>l,64>>l) mipmapLevel:l withBytes:pixels.data() bytesPerRow:512>>l];
+    id<MTLCommandBuffer> cb=[q commandBuffer];
+    id<MTLBlitCommandEncoder> enc=[cb blitCommandEncoder];
+    [enc generateMipmapsForTexture:tex];
+    [enc endEncoding]; [cb commit]; [cb waitUntilCompleted];
+    bool ok=cb.status==MTLCommandBufferStatusCompleted;
+    for (unsigned l=1;l<=2;++l) {
+        const unsigned n=8192u>>(2*l);
+        std::memset(pixels.data(),0,n*4);
+        [tex getBytes:pixels.data() bytesPerRow:512>>l fromRegion:MTLRegionMake2D(0,0,128>>l,64>>l) mipmapLevel:l];
+        unsigned exact=0;
+        for (unsigned i=0;i<n;++i) {
+            const unsigned x=i%(128>>l), y=i/(128>>l), step=1u<<l;
+            const unsigned expected=0xff000064u | ((x*step*2+step-1)<<16) | ((y*step*4+2*(step-1))<<8);
+            exact+=pixels[i]==expected;
+        }
+        std::printf("Generated level %u: %u/%u exact, first=%#x status=%lu\n",l,exact,n,pixels[0],(unsigned long)cb.status);
+        ok=ok && exact==n;
+    }
+    return ok;
+}
+
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        id<MTLDevice> dev=MTLCreateSystemDefaultDevice();
+        id<MTLCommandQueue> q=[dev newCommandQueue];
+        if (argc==2 && !std::strcmp(argv[1],"--generate")) return generate(q) ? 0 : 1;
+        if (argc==2 && !std::strcmp(argv[1],"--compute")) return wideCompute(q) ? 0 : 1;
+        NSError *err=nil;
+        NSString *src=@"#include <metal_stdlib>\nusing namespace metal;\n"
+          "vertex float4 v(uint i [[vertex_id]]) {float2 p[3]={{-1,-1},{3,-1},{-1,3}};return float4(p[i],0,1);}\n"
+          "fragment float4 f(float4 p [[position]],constant uint2& off [[buffer(0)]], texture2d<float> t [[texture(0)]]) {"
+          "constexpr sampler s(coord::pixel,filter::nearest,address::clamp_to_zero);"
+          "float a=t.sample(s,float2(off)+p.xy).r; return float4(a,a,a,1);}";
+        id<MTLLibrary> lib=[dev newLibraryWithSource:src options:nil error:&err];
+        if (!q || !lib) {NSLog(@"Metal library: %@",err); return 2;}
+        MTLRenderPipelineDescriptor *pd=[MTLRenderPipelineDescriptor new];
+        pd.vertexFunction=[lib newFunctionWithName:@"v"];
+        pd.fragmentFunction=[lib newFunctionWithName:@"f"];
+        pd.colorAttachments[0].pixelFormat=MTLPixelFormatBGRA8Unorm;
+        id<MTLRenderPipelineState> pipe=[dev newRenderPipelineStateWithDescriptor:pd error:&err];
+        if (!pipe) {NSLog(@"Pipeline: %@",err); return 2;}
+        bool ok=atlas(q,pipe,512,128);
+        ok=atlas(q,pipe,4096,128) && ok;
+        ok=atlas(q,pipe,4096,4096) && ok;
+        ok=atlas(q,pipe,8192,4096) && ok;
+        ok=blit(q) && ok;
+        ok=generate(q) && ok;
+        return ok ? 0 : 1;
+    }
+}

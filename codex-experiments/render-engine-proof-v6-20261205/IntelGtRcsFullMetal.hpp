@@ -1,21 +1,14 @@
 // SPDX-License-Identifier: MIT
-// Full-Metal Tiger Lake (12p1) RCS0 composer over a 16 MiB shared PPGTT arena
-// (pd[16..23], VA 0x02000000..0x02FFFFFF):
-//   - 1280x720 HD BGRA8 linear color + 1280x720 TileY D32_FLOAT depth
-//   - Sub-pass 0 GPU full-screen clear quad (zero CPU clear/clflush of 7.4 MiB!)
-//   - Up to 64 draws with per-draw custom compiled GEN12 VS/PS shaders,
-//     3DSTATE_CONSTANT_VS (2 or 4 GRFs) & 3DSTATE_CONSTANT_PS (2 GRFs),
-//     multiple sampled 2D textures up to 1024x1024, depth/blend/scissor/viewport
-//   - Sub-pass 2 direct RCS0 hardware-scaled live present onto 1920x1080 eDP
-//   - Unified Selector 21 GPGPU programmable compute dispatch on the same device
-// 100% pure integer code (zero floating-point instructions for -mkernel safety).
+// Tiger Lake (12p1) RCS0 render, compute and display packet construction.
+// PD[16..27] holds the fixed 24 MiB layout. PD[128..159] is reserved for
+// larger texture sets. Both mappings belong to the selected client slot.
 #ifndef IntelGtRcsFullMetal_hpp
 #define IntelGtRcsFullMetal_hpp
 
 #include "IntelGtRcsFullMetalABI.h"
 #include "IntelGtRcs3dHighRes.hpp"
 
-// GPU Virtual Addresses inside the 16 MiB Full-Metal Arena (pd[16..23])
+// GPU virtual addresses of the fixed layout.
 static const IGU32 IG_GTFM_COLOR_VA      = IGGT_FULL_ARENA_BASE_VA + IGGT_FULL_COLOR_OFFSET;
 static const IGU32 IG_GTFM_DEPTH_VA      = IGGT_FULL_ARENA_BASE_VA + IGGT_FULL_DEPTH_OFFSET;
 static const IGU32 IG_GTFM_TEX_VA        = IGGT_FULL_ARENA_BASE_VA + IGGT_FULL_TEX_OFFSET;
@@ -90,6 +83,8 @@ static_assert(IGGT_FULL_MAX_DRAWS * IG_GTFM_SURF_STRIDE <= IG_GTFM_CLR_SURF_BASE
 static_assert(IG_GTFM_PRES_SURF_BASE + 0x200u <= IG_GTFM_PSBUF_SURF_BASE, "PRES fits before PSBUF");
 static_assert(IG_GTFM_PSBUF_SURF_LIMIT <= 0x10000u, "BTI pointers must fit 16-bit BINDING_TABLE_STATE");
 static_assert(IG_GTFM_PSBUF_SURF_LIMIT <= IGGT_FULL_SURF_BYTES, "SURF heap covers BTI limit");
+static_assert(IG_GTFM_PSBUF_SURF_LIMIT - IG_GTFM_PSBUF_SURF_BASE == IGGT_FULL_SURF_BUDGET * 64u,
+              "Submission chunking must fit the dynamic surface heap");
 static_assert(IGGT_FULL_COLOR_OFFSET + IGGT_FULL_COLOR_BYTES == IGGT_FULL_DEPTH_OFFSET, "COLOR->DEPTH contiguous");
 static_assert(IGGT_FULL_DEPTH_OFFSET + IGGT_FULL_DEPTH_BYTES == IGGT_FULL_TEX_OFFSET, "DEPTH->TEX contiguous");
 static_assert(IGGT_FULL_TEX_OFFSET + IGGT_FULL_TEX_BYTES == IGGT_FULL_DATA_OFFSET, "TEX->DATA contiguous");
@@ -99,7 +94,20 @@ static_assert(IGGT_FULL_BATCH_OFFSET + IGGT_FULL_BATCH_BYTES == IGGT_FULL_SCRATC
 static_assert(IGGT_FULL_SCRATCH_OFFSET + IGGT_FULL_SCRATCH_BYTES == IGGT_FULL_DYN_OFFSET, "SCRATCH->DYN contiguous");
 static_assert(IGGT_FULL_DYN_OFFSET + IGGT_FULL_DYN_BYTES == IGGT_FULL_UNI_OFFSET, "DYN->UNI contiguous");
 static_assert(IGGT_FULL_UNI_OFFSET + IGGT_FULL_UNI_BYTES == IGGT_FULL_SURF_OFFSET, "UNI->SURF contiguous");
-static_assert(IGGT_FULL_SURF_OFFSET + IGGT_FULL_SURF_BYTES == IGGT_FULL_ARENA_BYTES, "SURF->ARENA exact 24 MiB");
+static_assert(IGGT_FULL_SURF_OFFSET + IGGT_FULL_SURF_BYTES == IGGT_FULL_LARGE_TEX_OFFSET, "SURF->texture storage");
+static_assert(IGGT_FULL_ARENA_PT_COUNT * (1u<<21) == IGGT_FULL_ARENA_BYTES, "complete page tables");
+static_assert(IGGT_FULL_ARENA_BASE_VA == IGGT_FULL_ARENA_FIRST_PD<<21, "command VA");
+static_assert(((IGGT_FULL_LARGE_TEX_VA|IGGT_FULL_LARGE_TEX_OFFSET)&0x1fffffu)==0u &&
+              (IGGT_FULL_LARGE_TEX_VA>>21)>=65u &&
+              (IGGT_FULL_LARGE_TEX_VA>>21)+(IGGT_FULL_LARGE_TEX_BYTES>>21)<=512u, "private PD window");
+static inline IGU32 igGtFullArenaPdIndex(IGU32 k) {
+    const IGU32 fixed=IGGT_FULL_LARGE_TEX_OFFSET>>21;
+    return k<fixed ? IGGT_FULL_ARENA_FIRST_PD+k : (IGGT_FULL_LARGE_TEX_VA>>21)+(k-fixed);
+}
+static inline IGU32 igGtFullComputeTexOffset(IGU32 flags) {
+    return (flags&IGGT_FULL_COMPUTE_LARGE_TEX) ? IGGT_FULL_LARGE_TEX_OFFSET :
+           (flags&IGGT_FULL_COMPUTE_TEX_EXTENDED) ? IGGT_FULL_COMPUTE_TEX_EXT_OFFSET : IGGT_FULL_TEX_OFFSET;
+}
 static_assert((IGGT_FULL_SCRATCH_OFFSET & 4095u) == 0u && (IGGT_FULL_SCRATCH_BYTES & 4095u) == 0u, "SCRATCH page-aligned");
 static_assert(IGGT_FULL_SCRATCH_BYTES >= 672u * 2048u, "SCRATCH fits 96 EUs x 7 threads @ 2 KiB/thread");
 static_assert((IG_GTFM_BORDER_COLOR_OFFSET & ~0x00FFFFC0u) == 0u, "Border color offset must fit DW2[23:6] 64B-aligned");
@@ -351,8 +359,8 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
                                                     const IGU32 *codeHeapDwords)
 {
     if (!req) return false;
-    if (req->width == 0u || req->width > IGGT_FULL_MAX_WIDTH ||
-        req->height == 0u || req->height > IGGT_FULL_MAX_TALL_HEIGHT)
+    if (req->width == 0u || req->width > IGGT_FULL_MAX_COLOR_DIM ||
+        req->height == 0u || req->height > IGGT_FULL_MAX_COLOR_DIM)
         return false;
     if (req->loadAction != IGGT_LOAD_ACTION_CLEAR && req->loadAction != IGGT_LOAD_ACTION_LOAD)
         return false;
@@ -410,7 +418,8 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
     const IGU32 effRtH = (req->height >> rtLod) ? (req->height >> rtLod) : 1u;
     const IGU64 colorBytesRaw = static_cast<IGU64>(rtTotalRows) * rtPitch;
     const bool allowLargeColor = (!depthEnabled && !rt1Enabled);
-    if (!allowLargeColor && req->height > IGGT_FULL_MAX_HEIGHT) return false;
+    if (!allowLargeColor && (req->width > IGGT_FULL_MAX_WIDTH || req->height > IGGT_FULL_MAX_HEIGHT)) return false;
+    if (wantPresent && (req->width > IGGT_FULL_MAX_WIDTH || req->height > IGGT_FULL_MAX_TALL_HEIGHT)) return false;
     // Present-only (0-draw LOAD + PRESENT_SCANOUT) never touches DEPTH or TEX, so full-screen
     // 1920x1080 RGBA16Float (15.82 MiB) can stream straight through COLOR+DEPTH+TEX without CPU f16 conversion!
     const bool presentOnlyHdrPool = (req->drawCount == 0u) &&
@@ -426,15 +435,16 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
     if (colorBytesRaw > colorLimit) return false;
 
     const IGU32 colorAlignedEnd = static_cast<IGU32>((colorBytesRaw + 4095ull) & ~4095ull);
-    IGU32 reservedDepthEnd = (colorAlignedEnd > IGGT_FULL_DEPTH_OFFSET)
-        ? colorAlignedEnd : IGGT_FULL_DEPTH_OFFSET;
+    // With no depth/RT1 the unused pages between RT0 and DEPTH are available
+    // to a custom texture/stencil pool. The legacy fixed layouts stay unchanged.
+    IGU32 reservedDepthEnd = colorAlignedEnd;
     if (texExtended && req->texBaseOffset == 0u && reservedDepthEnd > IGGT_FULL_TEX_EXT_OFFSET)
         return false;
     if (depthEnabled) {
         const IGU32 dPitch = (req->width <= 1920u) ? IGGT_FULL_PITCH_BYTES : ((req->width * 4u + 127u) & ~127u);
         const IGU64 dBytes = static_cast<IGU64>((req->height + 31u) & ~31u) * dPitch;
         if (dBytes > IGGT_FULL_DEPTH_BYTES) return false;
-        reservedDepthEnd = IGGT_FULL_TEX_OFFSET;
+        reservedDepthEnd = IGGT_FULL_DEPTH_OFFSET + static_cast<IGU32>(dBytes);
     }
     if (rt1Enabled) {
         const IGU32 rt1EffFmtV = req->rt1Format ? req->rt1Format : IGGT_SURF_FMT_RG16_FLOAT;
@@ -473,7 +483,10 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
 
     IGU32 texPoolOff = texExtended ? IGGT_FULL_TEX_EXT_OFFSET : IGGT_FULL_TEX_OFFSET;
     IGU32 texPoolBytes = texExtended ? IGGT_FULL_TEX_EXT_BYTES : IGGT_FULL_TEX_BYTES;
-    if (req->texBaseOffset != 0u) {
+    if (req->texBaseOffset == IGGT_FULL_LARGE_TEX_OFFSET) {
+        if (!req->texPoolBytesOverride || req->texPoolBytesOverride>IGGT_FULL_LARGE_TEX_BYTES) return false;
+        texPoolBytes=req->texPoolBytesOverride;
+    } else if (req->texBaseOffset != 0u) {
         if ((req->texBaseOffset & 4095u) != 0u || req->texBaseOffset < reservedDepthEnd ||
             req->texBaseOffset > IGGT_FULL_DATA_OFFSET ||
             req->texPoolBytesOverride > IGGT_FULL_DATA_OFFSET - req->texBaseOffset)
@@ -486,8 +499,9 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
         texPoolBytes = IGGT_FULL_DATA_OFFSET - reservedDepthEnd;
     }
     const bool extTexRange = texExtended || (req->texBaseOffset != 0u);
-    const IGU32 maxTexW = extTexRange ? IGGT_FULL_MAX_WIDTH : IGGT_FULL_MAX_TEX_DIM;
-    const IGU32 maxTexH = extTexRange ? IGGT_FULL_MAX_TALL_HEIGHT : IGGT_FULL_MAX_TEX_DIM;
+    const bool largeTextures=req->texBaseOffset==IGGT_FULL_LARGE_TEX_OFFSET;
+    const IGU32 maxTexW = largeTextures ? 16384u : (extTexRange ? IGGT_FULL_EXT_TEX_DIM : IGGT_FULL_MAX_TEX_DIM);
+    const IGU32 maxTexH = largeTextures ? 16384u : (extTexRange ? IGGT_FULL_EXT_TEX_DIM : IGGT_FULL_MAX_TEX_DIM);
     if (depthEnabled && !igGtRcsF32BitsInRange(req->clearDepthBits, false, 0)) return false;
     if ((req->flags & IGGT_HIGHRES_FLAG_PRESENT_SCANOUT) != 0u) {
         if ((req->presentX & 15u) != 0u || req->presentWidth == 0u || req->presentWidth > 1920u ||
@@ -617,7 +631,7 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
             const bool texTileY = (cmd.samplerFlags & IGGT_SAMPLER_FLAG_TILEY) != 0u;
             const bool tex3d    = (cmd.samplerFlags & IGGT_SAMPLER_FLAG_3D) != 0u;
             const IGU32 limTexW = tex1dArr ? 16384u : maxTexW;
-            const IGU32 limTexP = tex1dArr ? 65536u : 16384u;
+            const IGU32 limTexP = (largeTextures || tex1dArr) ? 65536u : 16384u;
             const IGU32 pitchMask = texTileY ? 127u : 63u;
             const IGU32 offMask   = texTileY ? 4095u : 63u;
             const IGU32 texRows = igGtRcsFullSurfTotalRows(cmd.texHeight, cmd.texSurfMeta, cmd.texQPitch, texTileY, tex3d);
@@ -652,7 +666,7 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
             const bool exTileY = (ex.samplerFlags & IGGT_SAMPLER_FLAG_TILEY) != 0u;
             const bool ex3d    = (ex.samplerFlags & IGGT_SAMPLER_FLAG_3D) != 0u;
             const IGU32 limExW = ex1dArr ? 16384u : maxTexW;
-            const IGU32 limExP = ex1dArr ? 65536u : 16384u;
+            const IGU32 limExP = (largeTextures || ex1dArr) ? 65536u : 16384u;
             const IGU32 exPitchMask = exTileY ? 127u : 63u;
             const IGU32 exOffMask   = exTileY ? 4095u : 63u;
             const IGU32 exRows = igGtRcsFullSurfTotalRows(ex.texHeight, ex.texSurfMeta, ex.texQPitch, exTileY, ex3d);
@@ -875,7 +889,7 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
     }
 
     // Populate per-draw surfaces, uniforms, and dynamic state.
-    const IGU32 drawTexBaseVa = req->texBaseOffset
+    const IGU32 drawTexBaseVa = req->texBaseOffset==IGGT_FULL_LARGE_TEX_OFFSET ? IGGT_FULL_LARGE_TEX_VA : req->texBaseOffset
         ? (IGGT_FULL_ARENA_BASE_VA + req->texBaseOffset)
         : ((req->flags & IGGT_FULL_FLAG_TEX_EXTENDED) ? IG_GTFM_DEPTH_VA : IG_GTFM_TEX_VA);
     IGU32 psBufSurfCursor = IG_GTFM_PSBUF_SURF_BASE;
@@ -1662,7 +1676,7 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
     return true;
 }
 
-// Unified Selector 21 Programmable GPGPU Compute Composer over the 16 MiB Arena!
+// Selector 21: programmable compute dispatch.
 // Binds BTI 0 = input buffer (inBufOffset..), BTI 1 = output buffer (outBufOffset..),
 // pushes 64 bytes of paramsBits[0..15] via GPGPU_WALKER indirect data into r1..r2,
 // executes custom validated GEN12 12p1 shader at csCodeOffset!
@@ -1674,14 +1688,14 @@ static inline bool igGtRcsFullValidateComputeRequest(const IgGtFullComputeReques
                    IGGT_FULL_COMPUTE_BIND_TEX + IGGT_FULL_COMPUTE_RAW_INDIRECT +
                    IGGT_FULL_COMPUTE_TEX_TILEY + IGGT_FULL_COMPUTE_SAMPLER_UNORM +
                    IGGT_FULL_COMPUTE_SAMPLER_NEAREST + IGGT_FULL_COMPUTE_SAMPLER_BORDER +
-                   IGGT_FULL_COMPUTE_TEX_EXTENDED +
+                   IGGT_FULL_COMPUTE_TEX_EXTENDED + IGGT_FULL_COMPUTE_LARGE_TEX +
                    IGGT_FULL_COMPUTE_SAMPLER_WRAP + IGGT_FULL_COMPUTE_SAMPLER_MIRROR) ==
                   (IGGT_RENDER_FLAG_RELEASE_AFTER | IGGT_FULL_FLAG_FLUSH_CODE |
                    IGGT_FULL_COMPUTE_SIMD16 | IGGT_FULL_COMPUTE_SIMD32 |
                    IGGT_FULL_COMPUTE_BIND_TEX | IGGT_FULL_COMPUTE_RAW_INDIRECT |
                    IGGT_FULL_COMPUTE_TEX_TILEY | IGGT_FULL_COMPUTE_SAMPLER_UNORM |
                    IGGT_FULL_COMPUTE_SAMPLER_NEAREST | IGGT_FULL_COMPUTE_SAMPLER_BORDER |
-                   IGGT_FULL_COMPUTE_TEX_EXTENDED |
+                   IGGT_FULL_COMPUTE_TEX_EXTENDED | IGGT_FULL_COMPUTE_LARGE_TEX |
                    IGGT_FULL_COMPUTE_SAMPLER_WRAP | IGGT_FULL_COMPUTE_SAMPLER_MIRROR),
                   "Compute dispatch flag bits must be pairwise disjoint");
     if (!req) return false;
@@ -1690,7 +1704,7 @@ static inline bool igGtRcsFullValidateComputeRequest(const IgGtFullComputeReques
                           IGGT_FULL_COMPUTE_BIND_TEX | IGGT_FULL_COMPUTE_RAW_INDIRECT |
                           IGGT_FULL_COMPUTE_TEX_TILEY | IGGT_FULL_COMPUTE_SAMPLER_UNORM |
                           IGGT_FULL_COMPUTE_SAMPLER_NEAREST | IGGT_FULL_COMPUTE_SAMPLER_BORDER |
-                          IGGT_FULL_COMPUTE_TEX_EXTENDED |
+                          IGGT_FULL_COMPUTE_TEX_EXTENDED | IGGT_FULL_COMPUTE_LARGE_TEX |
                           IGGT_FULL_COMPUTE_SAMPLER_WRAP | IGGT_FULL_COMPUTE_SAMPLER_MIRROR;
     if ((req->flags & ~allowed) != 0u) return false;
     const IGU32 addrFlags = req->flags & (IGGT_FULL_COMPUTE_SAMPLER_BORDER |
@@ -1734,9 +1748,11 @@ static inline bool igGtRcsFullValidateComputeRequest(const IgGtFullComputeReques
     const bool rawIndir = (req->flags & IGGT_FULL_COMPUTE_RAW_INDIRECT) != 0u;
     const IGU32 minTexBti = rawIndir ? 0u : 2u;
     if ((texTileY || texExt) && (req->flags & IGGT_FULL_COMPUTE_BIND_TEX) == 0u) return false;
-    const IGU32 texPoolBytes = texExt ? IGGT_FULL_COMPUTE_TEX_EXT_BYTES : IGGT_FULL_TEX_BYTES;
-    const IGU32 maxTexW = texExt ? IGGT_FULL_MAX_WIDTH : IGGT_FULL_MAX_TEX_DIM;
-    const IGU32 maxTexH = texExt ? IGGT_FULL_MAX_HEIGHT : IGGT_FULL_MAX_TEX_DIM;
+    const bool largeTextures=(req->flags & IGGT_FULL_COMPUTE_LARGE_TEX)!=0u;
+    if (largeTextures && !texExt) return false;
+    const IGU32 texPoolBytes = largeTextures ? IGGT_FULL_LARGE_TEX_BYTES : (texExt ? IGGT_FULL_COMPUTE_TEX_EXT_BYTES : IGGT_FULL_TEX_BYTES);
+    const IGU32 maxTexW = texExt ? IGGT_FULL_EXT_TEX_DIM : IGGT_FULL_MAX_TEX_DIM;
+    const IGU32 maxTexH = texExt ? IGGT_FULL_EXT_TEX_DIM : IGGT_FULL_MAX_TEX_DIM;
     const IGU32 maxTexPitch = texExt ? 32768u : 8192u;
     if ((req->flags & IGGT_FULL_COMPUTE_BIND_TEX) != 0u) {
         const bool hasTexOut = (req->texWidth != 0u || req->texHeight != 0u);
@@ -1865,7 +1881,8 @@ static inline bool igGtRcsFullWriteComputeImage(IGU32 *basePool, IGU32 baseBytes
     igGtRcsTriangleCopyRecord(surfPtr, 0x80u, outSurf);
     const bool bindTex = (req->flags & IGGT_FULL_COMPUTE_BIND_TEX) != 0u;
     const bool texTileY = (req->flags & IGGT_FULL_COMPUTE_TEX_TILEY) != 0u;
-    const IGU32 compTexBaseVa = (req->flags & IGGT_FULL_COMPUTE_TEX_EXTENDED) ? IG_GTFM_COLOR_VA : IG_GTFM_TEX_VA;
+    const IGU32 compTexBaseVa = (req->flags & IGGT_FULL_COMPUTE_LARGE_TEX) ? IGGT_FULL_LARGE_TEX_VA :
+                                (req->flags & IGGT_FULL_COMPUTE_TEX_EXTENDED) ? IG_GTFM_COLOR_VA : IG_GTFM_TEX_VA;
     bool useWideBti = false;
     if (bindTex) {
         if (req->texWidth != 0u && req->texHeight != 0u) {

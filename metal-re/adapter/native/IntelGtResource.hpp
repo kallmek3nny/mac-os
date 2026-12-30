@@ -301,6 +301,9 @@ inline ResourceReply describeResource(U64 base, U64 gpu, U64 length, U64 trace) 
 // within a connection. The VA namespace is only used by the 25G342 encoder.
 // Scratch has a reserved page and all decoded work resolves by local handle.
 constexpr U64 ScratchVA=0x100000000ULL;
+// Virtual handles include IOSurfaces and application-owned storage. Neither consumes
+// its payload size in the wired allocation budget. Keep the high dword == 1.
+constexpr U64 ClientVaBytes=0x100000000ULL;
 constexpr U32 MaxCommandPages=1024; // Two per open command buffer
 constexpr U32 CommandBytes=128*1024, MaxCommandBytes=16*1024*1024;
 constexpr U32 TestBudget=PoolBytes; // Per connection
@@ -862,10 +865,10 @@ template<class Mapping> struct Storage {
         return MaxCommandPages;
     }
     bool allocVA(U32 span, U64 &outVa) {
-        if (!span || span>PoolBytes-Page) return false;
-        const U64 first=ScratchVA+Page, endLimit=ScratchVA+PoolBytes;
+        if (!span || span>PoolBytes) return false;
+        const U64 first=ScratchVA+Page, endLimit=ScratchVA+ClientVaBytes;
         if (!vaWrapped) {
-            if (span<=PoolBytes-Page-nextVA) {
+            if (nextVA<=ClientVaBytes-Page && span<=ClientVaBytes-Page-nextVA) {
                 outVa=first+nextVA;
                 nextVA+=span;
                 return true;
@@ -1023,8 +1026,11 @@ template<class Mapping> struct Storage {
             U64(width)*bpp>tyPitch || U64(width)*bpp>dstPitch) return false;
         const auto &b=buffers[id-1];
         if ((!b.transferable && !(allowRaw && b.isDriverBuffer)) || !b.map.region.cpu) return false;
-        const U32 alignedH=(height+31u)&~31u;
-        const U64 needed=U64(alignedH)*tyPitch;
+        const U32 tilesPerRow=tyPitch>>7;
+        const U32 usedTiles=U32((U64(width)*bpp+127u)>>7);
+        const U32 bands=1u+((height-1u)>>5);
+        const U64 bandStride=U64(tilesPerRow)<<12;
+        const U64 needed=(bands ? U64(bands-1u)*bandStride : 0u)+U64(usedTiles)*4096u;
         if (baseOff>b.length || needed>b.length-baseOff) return false;
         auto *out=static_cast<unsigned char *>(dst);
         if (!b.isExternal || b.externalData) {
@@ -1034,11 +1040,8 @@ template<class Mapping> struct Storage {
         }
         if (!scratch || scratchCap<4096u) return false;
         const U32 rowBytes=width*bpp;
-        const U32 tilesPerRow=tyPitch>>7;
-        const U32 usedTiles=(rowBytes+127u)>>7;
         const U32 maxTiles=scratchCap>>12;
-        const U32 totalBands=alignedH>>5;
-        const U64 bandStride=U64(tilesPerRow)<<12;
+        const U32 totalBands=bands;
         const U64 dp=dstPitch;
         if (tilesPerRow<=maxTiles) {
             const U32 maxBands=maxTiles/tilesPerRow;
@@ -1092,12 +1095,13 @@ template<class Mapping> struct Storage {
             U64(srcW)*tbpp>tyPitch || U64(dstW)*tbpp>dstPitch) return false;
         const auto &b=buffers[id-1];
         if ((!b.transferable && !(allowRaw && b.isDriverBuffer)) || !b.map.region.cpu) return false;
-        const U32 alignedH=(srcH+31u)&~31u;
-        const U64 needed=U64(alignedH)*tyPitch;
+        const U32 tilesPerRow=tyPitch>>7;
+        const U32 usedTiles=U32((U64(srcW)*tbpp+127u)>>7);
+        const U32 bands=1u+((srcH-1u)>>5);
+        const U64 bandStride=U64(tilesPerRow)<<12;
+        const U64 needed=(bands ? U64(bands-1u)*bandStride : 0u)+U64(usedTiles)*4096u;
         if (baseOff>b.length || needed>b.length-baseOff) return false;
         auto *out=static_cast<unsigned char *>(dst);
-        const U32 tilesPerRow=tyPitch>>7;
-        const U64 bandStride=U64(tilesPerRow)<<12;
         auto dispatchChunk=[&](const unsigned char *chunkBase, U32 txStart, U32 cnt, U32 rTy, U32 rTyEnd) {
             switch (tbpp) {
                 case 1u:  downsampleTileYChunkBpp<1u>(chunkBase,txStart,cnt,srcW,srcH,ds,out,dstPitch,dstW,rTy,rTyEnd); break;
@@ -1119,14 +1123,12 @@ template<class Mapping> struct Storage {
                     if ((syn>>5)!=band) break;
                     ++tyEnd;
                 }
-                dispatchChunk(tx+U64(band)*bandStride,0u,tilesPerRow,ty,tyEnd);
+                dispatchChunk(tx+U64(band)*bandStride,0u,usedTiles,ty,tyEnd);
                 ty=tyEnd;
             }
             return true;
         }
         if (!scratch || scratchCap<4096u) return false;
-        const U32 rowBytes=srcW*tbpp;
-        const U32 usedTiles=(rowBytes+127u)>>7;
         const U32 maxTiles=scratchCap>>12;
         const U32 maxBands=(tilesPerRow<=maxTiles) ? (maxTiles/tilesPerRow) : 0u;
         for (U32 ty=0;ty<dstH; ) {
@@ -1263,8 +1265,7 @@ template<class Mapping> struct Storage {
         if ((!b.transferable && !(allowRaw && b.isDriverBuffer)) || !b.map.region.cpu) return false;
         const U32 endY=srcY+rows;
         if (endY<srcY) return false;
-        const U32 alignedEndY=(endY+31u)&~31u;
-        const U64 needed=U64(alignedEndY)*tyPitch;
+        const U64 needed=U64((endY-1u)>>5)*(U64(tyPitch)<<5)+U64(((srcByteX+rowBytes-1u)>>7)+1u)*4096u;
         if (baseOff>b.length || needed>b.length-baseOff) return false;
         auto *out=static_cast<unsigned char *>(dst);
         const U32 endByteX=srcByteX+rowBytes;
@@ -1359,17 +1360,17 @@ template<class Mapping> struct Storage {
         if ((!b.transferable && !(allowRaw && b.isDriverBuffer)) || !b.map.region.cpu) return false;
         const U32 endY=dstY+rows;
         if (endY<dstY) return false;
-        const U32 alignedEndY=(endY+31u)&~31u;
-        const U64 needed=U64(alignedEndY)*tyPitch;
+        const U32 endByteX=dstByteX+rowBytes;
+        if (endByteX<dstByteX) return false;
+        const U32 tilesPerRow=tyPitch>>7;
+        const U32 txLast=(endByteX-1u)>>7;
+        const U32 bandLast=(endY-1u)>>5;
+        const U64 bandStride=U64(tilesPerRow)<<12;
+        const U64 needed=U64(bandLast)*bandStride+U64(txLast+1u)*4096u;
         if (baseOff>b.length || needed>b.length-baseOff) return false;
         const auto *in=static_cast<const unsigned char *>(src);
-        const U32 endByteX=dstByteX+rowBytes;
-        const U32 tilesPerRow=tyPitch>>7;
-        const U64 bandStride=U64(tilesPerRow)<<12;
         const U32 txFirst=dstByteX>>7;
-        const U32 txLast=(endByteX-1u)>>7;
         const U32 bandFirst=dstY>>5;
-        const U32 bandLast=(endY-1u)>>5;
         const U64 sp=srcPitch;
         if (!b.isExternal || b.externalData) {
             auto *ty=(b.isExternal ? b.externalData : (b.map.region.cpu+Page))+baseOff;
@@ -1496,7 +1497,9 @@ template<class Mapping> struct Storage {
         b.purgeable=2u;
         const U32 baseOpt=args.options&~OptionMask;
         const U32 fmtMip=readReqWord(in,0x80);
-        const U32 texMips=fmtMip&0xffffu, bpp=fmtMip>>16;
+        // On Tahoe the low word at 0x80 stays 1 even for a multi-level
+        // texture. The texture shape carries the level count in bits 15:8.
+        const U32 texMips=(args.shape>>8)&0xffu, bpp=fmtMip>>16;
         const bool isBuf=(args.shape==BufferShape && bpp==0u);
         b.width=b.height=b.pitch=b.bpp=b.genFormat=0;
         b.mips=0; b.depth=0;

@@ -365,6 +365,34 @@ static void testTransfers() {
             if (id==13) { len=sizeof(sshBuf); return reinterpret_cast<const unsigned char *>(sshBuf); }
             len=0; return nullptr;
         };
+        // Measured 25G342 three-level BGRA8 chain. LOD2 is at (64,64),
+        // next to LOD1; the level mask is identical in the two commands.
+        {
+            U32 groups[10+8*22], cmd[46];
+            std::memcpy(groups,btList,sizeof(groups)); std::memcpy(cmd,bcmd,sizeof(cmd));
+            groups[10+6*22]=31u; groups[10+6*22+6]=57344u; groups[10+6*22+18]=5u;
+            cmd[4]=64u; cmd[24]=48u; cmd[25]=0; cmd[26]=64u; cmd[28]=0x40006u;
+            U32 states[32]={0x3301b000u,0xc6000000u,0x003f007fu,511u};
+            states[16]=0x33017000u; states[18]=0x006f007fu; states[19]=511u;
+            float verts[24]={64,96,1,1,0,0,128,64, 0,96,0,1,0,0,0,64, 0,64,0,0,0,0,0,0};
+            auto metaMip=[](U32)->ResourceMeta {return {57344,128,64,512,4,GenFmtBGRA8Unorm,true,false,true,3u,1u};};
+            auto driver=[&](U32 id,U32 &len)->const unsigned char * {
+                if (id==12u) {len=sizeof(verts); return reinterpret_cast<unsigned char *>(verts);}
+                if (id==13u) {len=sizeof(states); return reinterpret_cast<unsigned char *>(states);}
+                return drvBT(id,len);
+            };
+            auto decodeMip=[&]() {return planBlitsEx(groups,sizeof(groups),cmd,sizeof(cmd),metaMip,driver,plan);};
+            assert(decodeMip() && plan.count==1u && plan.ops[0].mipWidth==128u && plan.ops[0].rows==32u &&
+                   plan.ops[0].dstTileY==64u && plan.ops[0].dstTileX==0u);
+            verts[0]=96; verts[1]=verts[9]=80; verts[8]=verts[16]=64;
+            verts[4]=verts[12]=verts[20]=1;
+            assert(decodeMip() && plan.ops[0].mipWidth==64u && plan.ops[0].mipHeight==32u &&
+                   plan.ops[0].srcTileY==64u && plan.ops[0].dstTileX==256u && plan.ops[0].dstTileY==64u);
+            verts[16]=0; assert(!decodeMip()); verts[16]=64;
+            groups[10+6*22+18]=4u; assert(!decodeMip()); groups[10+6*22+18]=5u;
+            cmd[24]=56; assert(!decodeMip()); cmd[24]=48;
+            states[8]=states[24]=32768u; assert(!decodeMip());
+        }
         U32 btCmd[46]; std::memcpy(btCmd,bcmd,sizeof(bcmd));
         btCmd[4]=64u; btCmd[25]=0x00u; btCmd[26]=0x40u; btCmd[28]=0xe2010000u; // opType=1 (buf->tex) with padding byte 0xe2!
         assert(planBlitsEx(btList,sizeof(btList),btCmd,sizeof(btCmd),metaBT,drvBT,plan) &&
@@ -456,6 +484,32 @@ static void testTransfers() {
         assert(!plan.ops[0].srcIsTileY && plan.ops[0].dstIsTileY &&
                plan.ops[0].dstTileX==7u*4u && plan.ops[0].dstTileY==9u &&
                plan.ops[0].rowBytes==19u*4u && plan.ops[0].rows==11u);
+        // The same allocation may be addressed through either side of a pitched mip blit.
+        {
+            auto mipMeta=[](U32 id)->ResourceMeta {
+                if (id==3) return {64u*256u,0,0,0,0,0,true,false,false};
+                return {96u*256u,64,64,256,4,GenFmtBGRA8Unorm,true,false,true,2u};
+            };
+            tlist[10+3*22+6]=96u*256u;
+            tcmd[23]=96u; tcmd[32]=64u;
+            assert(planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),mipMeta,noDrv,plan) &&
+                   plan.ops[0].dstIsTileY && plan.ops[0].dstTileY==64u);
+            tcmd[23]=97u;
+            assert(!planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),mipMeta,noDrv,plan));
+            tcmd[23]=96u;
+            tlist[10+2*22+18]=0x15;
+            std::swap(tcmd[15],tcmd[16]);
+            for (unsigned i=17u;i<=20u;++i) std::swap(tcmd[i],tcmd[i+4u]);
+            std::swap(tcmd[29],tcmd[31]); std::swap(tcmd[30],tcmd[32]);
+            tcmd[27]=0x20003u;
+            assert(planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),mipMeta,noDrv,plan) &&
+                   plan.ops[0].srcIsTileY && plan.ops[0].srcTileY==64u);
+            tcmd[18]=63u;
+            assert(!planBlitsEx(tlist,sizeof(tlist),tcmd,sizeof(tcmd),mipMeta,noDrv,plan));
+            tcmd[18]=tcmd[19]=64u;
+            tlist[10+2*22+18]=0x14;
+            tlist[10+3*22+6]=64u*256u;
+        }
         // Same-TileY disjoint rect succeeds, overlapping rect refuses!
         tcmd[15]=24; tcmd[16]=24; tcmd[27]=0x30000u;
         tcmd[29]=0; tcmd[30]=0; tcmd[31]=20; tcmd[32]=0; tcmd[33]=16; tcmd[34]=16;
@@ -2281,6 +2335,24 @@ int main() {
         writeU32(b3Dyn,0x2100+0,U32(b3UniVa)); writeU32(b3Dyn,0x2100+4,U32(b3UniVa>>32));
         writeU32(b3Surf,0x100+0*4,0x0040u); // BTI 0 = SURFTYPE_BUFFER
         writeU32(b3Surf,0x0040u+0u,0x87FD4000u);
+        {
+            unsigned char table[8192]={};
+            writeU32(table,4u,64u); writeU32(table,4u*14u,4096u); writeU32(table,4u*62u,64u);
+            RenderBindingIndex index;
+            index.build(table,sizeof(table),0u,1u);
+            assert(index.first(64u)==1u && index.next(64u,1u)==62u && index.next(64u,62u)>=63u);
+            assert(index.first(4096u)==14u && index.first(0u)>=63u);
+            index.build(table,sizeof(table),~0u,1u);
+            assert(index.first(64u)>=63u);
+            writeU32(table,64u,0x87fd4000u);
+            writeU32(table,72u,(31u<<16)|127u);
+            assert(renderRawRange(table,sizeof(table),64u,262144u)==4096u);
+            assert(renderRawRange(table,sizeof(table),64u,256u)==256u);
+            writeU32(table,76u,1u<<21);
+            assert(renderRawRange(table,sizeof(table),64u,262144u)==262144u);
+            writeU32(table,64u,0x20000000u); writeU32(table,76u,0u);
+            assert(renderRawRange(table,sizeof(table),64u,262144u)==262144u);
+        }
         writeU32(b3Surf,0x100+1*4,0x0080u); // BTI 1 = SURFTYPE_2D BGRA8 128x128 TileY
         writeU32(b3Surf,0x0080u+0u,(1u<<29)|(GenFmtBGRA8Unorm<<18)|(1u<<16)|(1u<<14)|(3u<<12));
         writeU32(b3Surf,0x0080u+8u,(127u<<16)|127u);
@@ -3836,7 +3908,7 @@ int main() {
             assert(wsPool->vaOf(7u)>=ScratchVA+Page);
             // Verify VA wraparound reuses freed VA space cleanly!
             wsPool->reset();
-            wsPool->nextVA=PoolBytes-Page-Page; // only 1 page left before wrap
+            wsPool->nextVA=ClientVaBytes-Page-Page; // only 1 page left before wrap
             assert(wsPool->allocate(req,sizeof(req),&rep,sizeof(rep),1u,fakeOpen)==Result::Success); // uses last page
             assert(wsPool->allocate(req,sizeof(req),&rep,sizeof(rep),2u,fakeOpen)==Result::Success); // wraps to ScratchVA+Page!
             assert(wsPool->vaOf(2u)==ScratchVA+Page);
@@ -3844,7 +3916,7 @@ int main() {
             wsPool->reset();
             for (U32 i=0;i<3u;++i) // ids 1..3 at pages 0..2
                 assert(wsPool->allocate(req,sizeof(req),&rep,sizeof(rep),i+1u,fakeOpen)==Result::Success);
-            wsPool->nextVA=PoolBytes-Page-Page;
+            wsPool->nextVA=ClientVaBytes-Page-Page;
             assert(wsPool->allocate(req,sizeof(req),&rep,sizeof(rep),4u,fakeOpen)==Result::Success); // id 4: last page
             assert(wsPool->remove(false,1u)==Result::Success);
             assert(wsPool->allocate(req,sizeof(req),&rep,sizeof(rep),5u,fakeOpen)==Result::Success); // id 5: freed page 0
@@ -3857,8 +3929,11 @@ int main() {
                 ResourceRequest big=rr; big.length=128u*1024u*1024u;
                 unsigned char breq[IntelRequestBytes]={}; std::memcpy(breq,&big,sizeof(big));
                 auto tinyOpen=[](HostMap &m, U32 bytes)->bool { m.alloc(Page); m.region.bytes=bytes; return true; };
-                for (U32 i=0;i<7u;++i)
+                for (U32 i=0;i<ClientVaBytes/big.length-1u;++i) {
+                    wsPool->used=0u; // Only simulate occupied VAs, not GiBs of wired storage.
                     assert(wsPool->allocate(breq,sizeof(breq),&rep,sizeof(rep),i+1u,tinyOpen)==Result::Success);
+                    assert(rep.gpu==ScratchVA+Page+U64(i)*big.length && rep.gpu>>32==1u);
+                }
                 wsPool->used=0u; // isolate the address limit from the byte budget
                 assert(wsPool->allocate(breq,sizeof(breq),&rep,sizeof(rep),8u,tinyOpen)==Result::Unavailable);
                 const U64 freed=wsPool->vaOf(4u);

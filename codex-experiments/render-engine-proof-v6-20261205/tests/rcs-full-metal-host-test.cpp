@@ -30,13 +30,22 @@ int main(int argc, char **argv) {
     check(igGtRcsSmallU32ToF32Bits(720u, true, true) == f32(-360.0f), "-720/2 exact");
     check(igGtRcsSmallU32ToF32Bits(1920u, true, false) == f32(960.0f), "1920/2 exact");
     check(igGtRcsSmallU32ToF32Bits(1080u, true, true) == f32(-540.0f), "-1080/2 exact");
-    check(IGGT_FULL_SURF_OFFSET + IGGT_FULL_SURF_BYTES == IGGT_FULL_ARENA_BYTES, "24 MiB arena partition exact");
+    check(IGGT_FULL_SURF_OFFSET + IGGT_FULL_SURF_BYTES == 24u*1024u*1024u &&
+          IGGT_FULL_LARGE_TEX_OFFSET==IGGT_FULL_SURF_OFFSET+IGGT_FULL_SURF_BYTES &&
+          IGGT_FULL_LARGE_TEX_OFFSET+IGGT_FULL_LARGE_TEX_BYTES==IGGT_FULL_ARENA_BYTES,
+          "24 MiB fixed layout followed by the large texture allocation");
     check(IGGT_FULL_PITCH_BYTES * IGGT_FULL_MAX_HEIGHT <= IGGT_FULL_COLOR_BYTES, "1920x1080 BGRA8 fits 8 MiB color");
     check(IGGT_FULL_PITCH_BYTES * ((IGGT_FULL_MAX_HEIGHT + 31u) & ~31u) <= IGGT_FULL_DEPTH_BYTES, "1920x1080 TileY depth fits 8.5 MiB");
 
     // 3. Allocate simulated 128 KiB base pool + 16 MiB Full-Metal Arena.
     std::vector<IGU32> base(IG_GTHR_BASE_BYTES / 4u, 0u);
     std::vector<IGU32> arena(IGGT_FULL_ARENA_BYTES / 4u, 0u);
+    bool validPd=true;
+    for (IGU32 i=0;i<IGGT_FULL_ARENA_PT_COUNT;++i) {
+        const IGU32 pd=igGtFullArenaPdIndex(i);
+        if (pd!=(i<12u ? 16u+i : 128u+i-12u) || pd>=512u) validPd=false;
+    }
+    check(validPd && IGGT_FULL_ARENA_PT_COUNT==44u,"legacy and large texture page directories are disjoint");
     IGU32 *codeHeap = arena.data() + IGGT_FULL_CODE_OFFSET / 4u;
 
     // Install fake custom VS (copy of proven MVP_VS) at +0x10000, custom PS (copy of LIT_TEX_PS) at +0x11000,
@@ -221,6 +230,47 @@ int main(int argc, char **argv) {
         fmtReq.texBaseOffset = 0xC24000u; // after 1280 * 1184 = 0x172000 Gen12 TileY stencil
         fmtReq.texPoolBytesOverride = IGGT_FULL_DATA_OFFSET - fmtReq.texBaseOffset;
         check(igGtRcsFullValidateRenderRequest(&fmtReq, codeHeap), "Wave 120: accept 1184x1184 RGBA16F + stencil + custom tex pool");
+        fmtReq.flags &= ~IGGT_FULL_FLAG_STENCIL_ENABLE;
+        fmtReq.stencilOffset=0u;
+        fmtReq.width=64u; fmtReq.height=32u;
+        fmtReq.texBaseOffset=32u*IGGT_FULL_PITCH_BYTES;
+        fmtReq.texPoolBytesOverride=4096u*4096u;
+        auto &glyph=fmtReq.draws[0];
+        glyph.texWidth=glyph.texHeight=glyph.texPitchBytes=4096u;
+        glyph.samplerFlags=IGGT_SAMPLER_FLAG_NON_NORM;
+        glyph.samplerFilter=IGGT_FILTER_NEAREST;
+        check(igGtRcsFullWriteRenderImage(base.data(),IG_GTHR_BASE_BYTES,arena.data(),IGGT_FULL_ARENA_BYTES,
+                                          &fmtReq,nullptr,0x52435335u,0xD0000020u,&fmtWords),
+              "4096-square R8 pixel atlas fits behind the small color attachment");
+        check(surf[16+2]==((4095u<<16)|4095u) && surf[16+8]==IGGT_FULL_ARENA_BASE_VA+fmtReq.texBaseOffset,
+              "atlas dimensions and custom base reach the hardware surface record");
+        --fmtReq.texPoolBytesOverride;
+        check(!igGtRcsFullValidateRenderRequest(&fmtReq,codeHeap),"one byte short rejects the full atlas");
+        ++fmtReq.texPoolBytesOverride;
+        fmtReq.texBaseOffset-=4096u;
+        check(!igGtRcsFullValidateRenderRequest(&fmtReq,codeHeap),"reject overlap with the last color page");
+        fmtReq.texBaseOffset=IGGT_FULL_DEPTH_OFFSET;
+        fmtReq.flags|=IGGT_RENDER_FLAG_DEPTH_ENABLE;
+        glyph.texWidth=glyph.texHeight=glyph.texPitchBytes=64u;
+        fmtReq.texPoolBytesOverride=4096u;
+        check(!igGtRcsFullValidateRenderRequest(&fmtReq,codeHeap),"depth reservation excludes color-only layout");
+        fmtReq.texBaseOffset+=32u*IGGT_FULL_PITCH_BYTES;
+        check(igGtRcsFullValidateRenderRequest(&fmtReq,codeHeap),"accept texture immediately after used depth rows");
+        fmtReq.width=4096u; fmtReq.height=128u; fmtReq.colorFormat=IGGT_SURF_FMT_R8_UNORM;
+        check(!igGtRcsFullValidateRenderRequest(&fmtReq,codeHeap),"depth still enforces the narrower target limit");
+        fmtReq.flags&=~IGGT_RENDER_FLAG_DEPTH_ENABLE;
+        check(igGtRcsFullValidateRenderRequest(&fmtReq,codeHeap),"accept wide R8 color-only target");
+        fmtReq.texBaseOffset=IGGT_FULL_LARGE_TEX_OFFSET;
+        fmtReq.texPoolBytesOverride=IGGT_FULL_LARGE_TEX_BYTES;
+        glyph.texWidth=glyph.texHeight=glyph.texPitchBytes=8192u;
+        check(igGtRcsFullWriteRenderImage(base.data(),IG_GTHR_BASE_BYTES,arena.data(),IGGT_FULL_ARENA_BYTES,
+                                          &fmtReq,nullptr,0x52435336u,0xD0000020u,&fmtWords) &&
+              surf[16+8]==IGGT_FULL_LARGE_TEX_VA,"8192 R8 atlas binds the high PD window");
+        glyph.texOffset=64u;
+        check(!igGtRcsFullValidateRenderRequest(&fmtReq,codeHeap),"reject texture overrun in high PD window");
+        glyph.texOffset=0u;
+        fmtReq.texBaseOffset=IGGT_FULL_CODE_OFFSET;
+        check(!igGtRcsFullValidateRenderRequest(&fmtReq,codeHeap),"reject texture base in code");
         IgGtFullRenderRequest badFix = req;
         badFix.draws[1].vsMvpBits[0] = 0x7FC00000u; // built-in MVP VS still enforces finite floats!
         check(!igGtRcsFullValidateRenderRequest(&badFix, codeHeap), "reject NaN in built-in fixed-function VS");
@@ -584,6 +634,20 @@ int main(int argc, char **argv) {
         hdC.groupCountY = 2049u;
         check(!igGtRcsFullValidateComputeRequest(&hdC, codeHeap), "reject compute groupCountY > 2048");
         hdC.groupCountY = 1080u;
+        hdC.texInWidth=hdC.texInHeight=0u;
+        hdC.texWidth=3840u; hdC.texHeight=2160u;
+        hdC.texPitchBytes=7680u; hdC.texFormat=IGGT_SURF_FMT_R16_UNORM;
+        check(igGtRcsFullValidateComputeRequest(&hdC,codeHeap),"4K R16 compute surface fits extended arena");
+        hdC.texPitchBytes=16384u;
+        check(!igGtRcsFullValidateComputeRequest(&hdC,codeHeap),"padded 4K compute surface exceeds extended arena");
+        hdC.flags|=IGGT_FULL_COMPUTE_LARGE_TEX;
+        check(igGtRcsFullWriteComputeImage(base.data(),IG_GTHR_BASE_BYTES,arena.data(),IGGT_FULL_ARENA_BYTES,
+                                           &hdC,0x5243533Du,&hdWords) && cSurf[0xc0u/4u+8u]==IGGT_FULL_LARGE_TEX_VA &&
+              igGtFullComputeTexOffset(hdC.flags)==IGGT_FULL_LARGE_TEX_OFFSET,"large compute texture GPU VA and CPU offset");
+        hdC.flags&=~IGGT_FULL_COMPUTE_TEX_EXTENDED;
+        check(!igGtRcsFullValidateComputeRequest(&hdC,codeHeap),"large compute requires extended binding");
+        hdC.flags=(hdC.flags&~IGGT_FULL_COMPUTE_LARGE_TEX)|IGGT_FULL_COMPUTE_TEX_EXTENDED;
+        hdC.texPitchBytes=7680u;
         hdC.flags &= ~IGGT_FULL_COMPUTE_BIND_TEX;
         check(!igGtRcsFullValidateComputeRequest(&hdC, codeHeap), "reject TEX_EXTENDED without BIND_TEX");
 

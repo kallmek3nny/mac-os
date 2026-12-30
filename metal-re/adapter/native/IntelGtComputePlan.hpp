@@ -35,6 +35,7 @@ struct ComputePlan {
         // Must equal IGGT_FULL_ARENA_BASE_VA + IGGT_FULL_DATA_OFFSET (asserted in IntelGtNativeTest.cpp).
         ArenaDataVA      = 0x03300000u,
         ArenaDataBytes   = 2 * 1024 * 1024,
+        ArenaTextureBytes = 64 * 1024 * 1024,
         UniformCopyCap   = 16 * 1024,
     };
     U32 kernelBytes;
@@ -800,11 +801,11 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     };
 
     const U32 unifID0  = (groupCount > 1u && validResRef(entries, groupCount, 8u)) ? refID(8u) : 0u;
-    // Rebase every 64-bit buffer VA in CURBE inside [ScratchVA + Page, ScratchVA + PoolBytes)
+    // Rebase every 64-bit buffer VA in CURBE inside [ScratchVA + Page, ScratchVA + ClientVaBytes)
     // against slot[1] (setBytes uniform staging buffer), user buffers, and MTLHeap DriverStorage buffers!
     // Note: ScratchVA + 1 (0x100000001) can appear as adjacent (y=1, z=1) threadgroup dims!
     auto rebaseOneVa = [&](U64 va, U64 &outNewVa) -> bool {
-        if (va < ScratchVA + Page || va >= ScratchVA + PoolBytes) {
+        if (va < ScratchVA + Page || va >= ScratchVA + ClientVaBytes) {
             outNewVa = va;
             return true;
         }
@@ -1001,7 +1002,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                     : (U64(ssH - 1u) * ssPitch + U64(ssW) * ssBpp);
                 diagD0 = dw0; diagW = ssW; diagH = ssH;
                 if ((st == 1u || st == 0u) && (tileMode == 0u || isTy) && ssOffHi == 0u && fullOff <= 0xFFFFFFFFull &&
-                    ssW >= 1u && ssW <= 1920u && ssH >= 1u && ssH <= 1088u &&
+                    ssW >= 1u && ssW <= 4096u && ssH >= 1u && ssH <= 4096u &&
                     isComputeTexFormatSupported(ssFmt, ssBpp) &&
                     (!isTy || (ssPitch & 127u) == 0u) &&
                     U64(ssW) * ssBpp <= ssPitch && ssPitch <= MaxTexturePitch &&
@@ -1031,7 +1032,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                 }
             }
             if (!tid || !tm.transferable ||
-                !tm.width || !tm.height || tm.width > 1920u || tm.height > 1088u ||
+                !tm.width || !tm.height || tm.width > 4096u || tm.height > 4096u ||
                 !isComputeTexFormatSupported(tm.genFormat, tm.bpp) ||
                 U64(tm.width) * tm.bpp > tm.pitch) {
                 if (!diagD0 && (targetSsOff & 63u) == 0u && targetSsOff + 64u <= surfBytes)
@@ -1193,6 +1194,17 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
         }
     }
 
+    // Reject over-budget combinations in preflight, before any walker executes.
+    const ComputeTexBinding *textures[]={&out.texOut,&out.texIn,&out.texIn2};
+    bool tiled=true;
+    for (const auto *t:textures) if (t->resID && (!t->isTileY || t->pitch>16384u)) tiled=false;
+    U64 texBytes=0;
+    for (const auto *t:textures) if (t->resID) {
+        const U32 pitch=tiled ? t->pitch : ((t->width*t->bpp+63u)&~63u);
+        const U32 rows=tiled ? ((t->height+31u)&~31u) : t->height;
+        texBytes=((texBytes+4095u)&~4095ull)+U64(rows)*pitch;
+        if (pitch>32768u || texBytes>ComputePlan::ArenaTextureBytes) return cfail(7u,0x20003u);
+    }
     out.iddCurbeReadRegs   = curbeReadRegs ? curbeReadRegs : cRegs;
     out.iddCrossThreadRegs = crossThreadRegs;
     out.useRawIndirect     = useRawIndir;

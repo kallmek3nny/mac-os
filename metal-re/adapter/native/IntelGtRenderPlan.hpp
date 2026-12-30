@@ -183,9 +183,12 @@ struct RenderPlan {
     RenderDrawPlan draws[MaxDraws];
     // Heap-resident parser & execution scratch (keeps kernel stack frames well below 2 KiB):
     struct StagedA64  { U32 bid, boff, blen, arenaOff; };
-    struct StagedTex  { U32 tid, toff, tw, th, tpitch, tbpp, tfmt, tSurfMeta, tQPitch; bool tTileY, t3d; U32 outOff, outW, outH, outPitch, outSurfMeta, outQPitch; bool outTileY; };
+    struct StagedTex {
+        RenderDrawPlan::ExtraTex src;
+        U32 scale, offset, width, height, pitch, rows;
+        bool tileY, exact;
+    };
     struct StagedCode { U64 hLo, hHi; U32 stage, localOff, arenaOff, len, rFlags; };
-    struct EstTexKey  { U32 tid, toff, tw, th, tfmt, tSurfMeta; };
     StatePatch statePatches[128];
     RtPatch    rtPatches[512];
     struct RtReloc { U32 batchDw, slot, surfOff, resOff; };
@@ -231,11 +234,13 @@ struct RenderPlan {
     U32        execVsCodeOffs[MaxDraws], execVsCodeLens[MaxDraws];
     U32        execPsCodeOffs[MaxDraws], execPsCodeLens[MaxDraws];
     bool       execChunkBreak[MaxDraws];
+    U32        execVertexLimit[MaxDraws];
     U32        execPsReplyFlags[MaxDraws];
     StagedA64  execStagedA64[128];
-    StagedTex  execStagedTex[64];
+    enum : U32 { MaxStagedTex=128u };
+    StagedTex  execStagedTex[MaxStagedTex];
+    U32        execTexIndices[16];
     StagedCode execStagedCode[512];
-    EstTexKey  execEstTex[64];
     struct CopiedSpan { U32 arenaOff, len; };
     CopiedSpan execCopiedData[128];
     U32        execVsConstRebased[256];
@@ -722,12 +727,12 @@ bool decodeRtEntryHelper(const Storage<Mapping> &pool, const unsigned char *entr
     ResourceMeta m = pool.metaOf(rtID);
     U32 baseOff = 0u;
     bool isHeap = false;
-    const U32 maxRtH = allowLargeColor ? 2048u : 1088u;
+    const U32 maxRtW = allowLargeColor ? 4096u : 2048u;
+    const U32 maxRtH = allowLargeColor ? 4096u : 1088u;
     const U64 maxRtBytes = allowLargeColor ? 0x1080000ull : 0x0800000ull;
-    auto fitsStencil = [&](U32 w, U32 h, U32 arenaPitch) -> bool {
+    auto fitsStencil = [&](U32 w, U32 h, U32 arenaPitch, U32 rows) -> bool {
         if (!hasStencil || !allowLargeColor) return true;
-        const U64 colorEnd = (U64(h) * arenaPitch + 4095ull) & ~4095ull;
-        const U64 baseEnd = (colorEnd > 0x0800000ull) ? colorEnd : 0x0800000ull;
+        const U64 baseEnd = (U64(rows) * arenaPitch + 4095ull) & ~4095ull;
         const U64 sBytes = U64((w + 127u) & ~127u) * U64((h + 31u) & ~31u);
         return baseEnd <= 0x1300000ull && sBytes <= 0x1300000ull - baseEnd;
     };
@@ -787,8 +792,8 @@ bool decodeRtEntryHelper(const Storage<Mapping> &pool, const unsigned char *entr
             const U32 effRows = isTy ? planTileYMipTotalRows(sH, sLod + 1u, sValign) : sH;
             if (st == 1u && (sTile == 0u || isTy) && ssOffHi == 0u && fullOff <= 0xFFFFFFFFull &&
                 sBpp && isRenderSurfaceFormatSupported(sFmt, sBpp) && sLod <= 14u &&
-                sW <= 2048u && sH <= maxRtH && effArenaPitch <= 16384u &&
-                U64(effRows) * effArenaPitch <= maxRtBytes && fitsStencil(sW, sH, effArenaPitch) &&
+                sW <= maxRtW && sH <= maxRtH && effArenaPitch <= 16384u &&
+                U64(effRows) * effArenaPitch <= maxRtBytes && fitsStencil(sW, sH, effArenaPitch, effRows) &&
                 sPitch >= U64(sW) * sBpp && sPitch <= MaxTexturePitch &&
                 (!isTy || ((sPitch & 127u) == 0u && (fullOff & 4095u) == 0u))) {
                 const U64 needed = U64(effRows) * sPitch;
@@ -807,7 +812,7 @@ bool decodeRtEntryHelper(const Storage<Mapping> &pool, const unsigned char *entr
         if (outErrDetail) *outErrDetail = 0x30000u | ((m.transferable ? 1u : 0u) << 8) | (m.bpp & 0xFFu);
         return false;
     }
-    if (m.width > 2048u || m.height > maxRtH) {
+    if (m.width > maxRtW || m.height > maxRtH) {
         if (outErrDetail) *outErrDetail = 0x70000u | ((m.width & 0xFF0u) << 4) | ((m.height & 0xFF0u) >> 4);
         return false;
     }
@@ -823,7 +828,7 @@ bool decodeRtEntryHelper(const Storage<Mapping> &pool, const unsigned char *entr
     const U32 mArenaRows = m.isTileY ? planTileYMipTotalRows(m.height, mTotalMips, mValign) : m.height;
     if (!isRenderSurfaceFormatSupported(m.genFormat, m.bpp) ||
         mArenaPitch > 16384u || U64(mArenaRows) * mArenaPitch > maxRtBytes ||
-        !fitsStencil(m.width, m.height, mArenaPitch) ||
+        !fitsStencil(m.width, m.height, mArenaPitch, mArenaRows) ||
         U64(m.width) * m.bpp > m.pitch) {
         if (outErrDetail) *outErrDetail = 0x40000u | ((m.genFormat & 0x1FFu) << 7) | (m.bpp & 0x7Fu);
         return false;
@@ -1090,7 +1095,7 @@ inline bool scanA64ConstsHelper(const Storage<Mapping> &pool, const unsigned cha
                                 U32 *outID, U32 *outOff, U32 *outBytes, U32 *outQ, U32 &outCnt) {
     for (U32 q = 0; q < grfs * 4u; ++q) {
         const U64 v64 = U64(words[q * 2u]) | (U64(words[q * 2u + 1u]) << 32);
-        if (v64 < ScratchVA + Page || v64 >= ScratchVA + PoolBytes) continue;
+        if (v64 < ScratchVA + Page || v64 >= ScratchVA + ClientVaBytes) continue;
         bool matchedA64 = false;
         for (U32 g = 0; g < groupCount && !matchedA64; ++g) {
             const U32 lanes = resGroupLaneCount(entries, g);
@@ -1474,6 +1479,48 @@ inline void canonicalSortPsBufsHelper(RenderDrawPlan &dr) {
     }
 }
 
+// Index the 63 usable BTIs once per stage. Keep every alias, in ascending
+// slot order, and compare the full offset to resolve bucket collisions.
+struct RenderBindingIndex {
+    const unsigned char *table;
+    unsigned char heads[64], link[63];
+    static U32 bucket(U32 off) { return ((off>>6)^(off>>12))&63u; }
+    void build(const unsigned char *surf,U32 size,U32 offset,U32 first) {
+        __builtin_memset(heads,0xff,sizeof(heads));
+        table=nullptr;
+        if (!surf || offset>=size) return;
+        table=surf+offset;
+        const U32 available=(size-offset)/4u;
+        for (U32 i=available<63u ? available : 63u;i>first;) {
+            --i;
+            const U32 off=readWord(table+i*4u);
+            // Relocations may carry an opaque surface reference beyond this
+            // state slice. Only dereference it after a separate range check.
+            if (!off) continue;
+            const U32 h=bucket(off);
+            link[i]=heads[h]; heads[h]=static_cast<unsigned char>(i);
+        }
+    }
+    U32 match(U32 off,U32 i) const {
+        while (i<63u && readWord(table+i*4u)!=off) i=link[i];
+        return i;
+    }
+    U32 first(U32 off) const { return match(off,heads[bucket(off)]); }
+    U32 next(U32 off,U32 i) const { return match(off,link[i]); }
+};
+
+// SURFTYPE_BUFFER with RAW format encodes byte count minus one in three
+// disjoint fields. Other formats count elements and cannot use this shortcut.
+inline U32 renderRawRange(const unsigned char *surf,U32 size,U32 offset,U32 cap) {
+    if (!surf || offset>size || size-offset<16u) return cap;
+    const auto *p=surf+offset;
+    const U32 dw0=readWord(p);
+    if ((dw0>>29)!=4u || ((dw0>>18)&0x1ffu)!=0x1ffu) return cap;
+    const U32 dw2=readWord(p+8u), dw3=readWord(p+12u);
+    const U32 bytes=1u+((dw2&127u)|(((dw2>>16)&0x3fffu)<<7)|(((dw3>>21)&0x3ffu)<<21));
+    return bytes>=4u && !(bytes&3u) && bytes<cap ? bytes : cap;
+}
+
 template<class Mapping>
 #ifndef _MSC_VER
 __attribute__((noinline))
@@ -1490,19 +1537,21 @@ inline void bindDrawVsPsBufsHelper(const Storage<Mapping> &pool, const unsigned 
         if (!sz) pool.driverBytesOf(bid, sz);
         return sz;
     };
+    RenderBindingIndex index;
+    index.build(surf,surfBytes,vsBtOff,0u);
     U64 seenVsBtiMask = 0ull;
     auto tryBindVsBuf = [&](const RenderPlan::SurfBind &b, int pass) {
         if (b.batchDw > drawDw || !surf || !b.surfOff || vsBtOff >= surfBytes) return;
-        if (b.surfOff + 4u <= surfBytes && ((readWord(surf + b.surfOff) >> 29) == 1u))
+        const U32 first=index.first(b.surfOff);
+        if (first>=63u || (b.surfOff<=surfBytes && surfBytes-b.surfOff>=4u && (readWord(surf+b.surfOff)>>29)==1u))
             return;
         const U32 bid = slotID(b.slot);
         const U32 bsz = bufSizeAllowHeap(bid);
         if (!bid || !bsz || b.resOff >= bsz) return;
         U32 avail = bsz - b.resOff;
-        const U32 vsCap = pool.sizeOf(bid) ? 262144u : 16384u;
+        const U32 vsCap = renderRawRange(surf,surfBytes,b.surfOff,pool.sizeOf(bid) ? 262144u : 16384u);
         if (avail > vsCap) avail = vsCap;
-        for (U32 bti = 0u; bti < 63u && vsBtOff + bti * 4u + 4u <= surfBytes; ++bti) {
-            if (readWord(surf + vsBtOff + bti * 4u) != b.surfOff) continue;
+        for (U32 bti=first;bti<63u;bti=index.next(b.surfOff,bti)) {
             if (seenVsBtiMask & (1ull << bti)) continue;
             if (pass == 0 && bti >= 8u && bti != 0x10u) continue;
             seenVsBtiMask |= (1ull << bti);
@@ -1524,19 +1573,20 @@ inline void bindDrawVsPsBufsHelper(const Storage<Mapping> &pool, const unsigned 
         for (U32 bi = vsBufBindCount; bi > 0; --bi) tryBindVsBuf(vsBufBinds[bi - 1], pass);
         for (U32 ci = psConstBindCount; ci > 0; --ci) tryBindVsBuf(psConstBinds[ci - 1], pass);
     }
+    index.build(surf,surfBytes,psBtOff,1u);
     auto tryBindPsBuf = [&](const RenderPlan::SurfBind &cb, bool priorityOnly) {
         if (cb.batchDw > drawDw || !surf || !cb.surfOff || psBtOff >= surfBytes) return;
-        if (cb.surfOff + 4u <= surfBytes && ((readWord(surf + cb.surfOff) >> 29) == 1u))
+        const U32 first=index.first(cb.surfOff);
+        if (first>=63u || (cb.surfOff<=surfBytes && surfBytes-cb.surfOff>=4u && (readWord(surf+cb.surfOff)>>29)==1u))
             return;
         const U32 cid = slotID(cb.slot);
         U32 csz = pool.sizeOf(cid);
         if (!csz) pool.driverBytesOf(cid, csz);
         if (!cid || !csz || cb.resOff >= csz) return;
         U32 avail = csz - cb.resOff;
-        const U32 cap = pool.sizeOf(cid) ? 65536u : 16384u;
+        const U32 cap = renderRawRange(surf,surfBytes,cb.surfOff,pool.sizeOf(cid) ? 65536u : 16384u);
         if (avail > cap) avail = cap;
-        for (U32 bti = 1u; bti < 63u && psBtOff + bti * 4u + 4u <= surfBytes; ++bti) {
-            if (readWord(surf + psBtOff + bti * 4u) != cb.surfOff) continue;
+        for (U32 bti=first;bti<63u;bti=index.next(cb.surfOff,bti)) {
             if (priorityOnly && bti != 0x10u && bti != 0x11u && bti != 0x12u && bti != 0x13u &&
                 bti != 0x14u && bti != 2u) continue;
             bool exists = false;
@@ -1587,6 +1637,8 @@ inline void bindDrawPsTexHelper(const Storage<Mapping> &pool, const unsigned cha
     U32 skip13Step = 0u;
     auto scanTexBt = [&](U32 btOff, U32 sampBaseOff, bool isVsStage) {
         if (!surf || btOff >= surfBytes) return;
+        RenderBindingIndex index;
+        index.build(surf,surfBytes,btOff,1u);
         U32 stageTexIdx = 0u;
         // Wave 134: 3-pass priority up to 16 textures per draw (matching SAMPLER_STATE[0..15] and
         // QuartzCore/WindowServer Liquid Glass 12-texture BTI[25..36] draws):
@@ -1597,8 +1649,7 @@ inline void bindDrawPsTexHelper(const Storage<Mapping> &pool, const unsigned cha
             for (U32 ti = psTexBindCount; ti > 0 && totalTexFound < 16u; --ti) {
                 const auto &tb = psTexBinds[ti - 1];
                 if (tb.batchDw > drawDw || !tb.surfOff) continue;
-                for (U32 bti = 1u; bti < 63u && btOff + bti * 4u + 4u <= surfBytes && totalTexFound < 16u; ++bti) {
-                    if (readWord(surf + btOff + bti * 4u) != tb.surfOff) continue;
+                for (U32 bti=index.first(tb.surfOff); bti<63u && totalTexFound<16u; bti=index.next(tb.surfOff,bti)) {
                     if (usedTexBtiMask & (1ull << bti)) continue;
                     if (pass == 0 && bti != 0x01u && bti != 0x02u && bti != 0x03u && bti != 0x11u && bti != 0x12u && bti != 0x13u) continue;
                     const U32 tid = slotID(tb.slot);
@@ -1619,7 +1670,7 @@ inline void bindDrawPsTexHelper(const Storage<Mapping> &pool, const unsigned cha
                         // from SSH DW0, Shader Channel Select (SCS) swizzle from SSH DW7 bits [27:16],
                         // hardware TileY mipmaps from DW0/DW5, SURFTYPE_3D from DW0/DW1/DW3,
                         // and SURFTYPE_1D SurfaceArray=1 (e.g. SkyLight/CoreDisplay RGB gamma LUT)!
-                        if (tb.surfOff + 64u <= surfBytes) {
+                        if (tb.surfOff<=surfBytes && surfBytes-tb.surfOff>=64u) {
                             const U32 vdw0 = readWord(surf + tb.surfOff + 0u);
                             const U32 vdw1 = readWord(surf + tb.surfOff + 4u);
                             const U32 vdw3 = readWord(surf + tb.surfOff + 12u);
@@ -1656,7 +1707,7 @@ inline void bindDrawPsTexHelper(const Storage<Mapping> &pool, const unsigned cha
                                 tSurfMeta = 0x80000000u | (vvalign << 14) | (vhalign << 12) | (vmipTail << 8) | (minLod << 4) | mipCntM1;
                             }
                         }
-                    } else if (tb.surfOff + 64u <= surfBytes && !tm.isIOSurface) {
+                    } else if (tb.surfOff<=surfBytes && surfBytes-tb.surfOff>=64u && !tm.isIOSurface) {
                         // Buffer-backed linear texture ([MTLBuffer newTextureWithDescriptor:...]) OR
                         // MTLHeap-backed / standalone DriverStorage texture (!tm.transferable,
                         // strictly excluding state heaps batch/inst/dyn/surf!).
@@ -2010,7 +2061,7 @@ inline bool processClearDrawHelper(const Storage<Mapping> &pool, const unsigned 
         const U64 off = U64(vp.off) + U64(vStart) * vStride;
         if (vb && off < vbBytes && tryClearVerts(vb + off, U32(vbBytes - off))) foundClear = true;
     }
-    if (!foundClear && curVbVa0 >= ScratchVA + Page && curVbVa0 < ScratchVA + PoolBytes) {
+    if (!foundClear && curVbVa0 >= ScratchVA + Page && curVbVa0 < ScratchVA + ClientVaBytes) {
         auto tryVaId = [&](U32 id) -> bool {
             const U64 bva = pool.vaOf(id);
             U32 vbBytes = 0;

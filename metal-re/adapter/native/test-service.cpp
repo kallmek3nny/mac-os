@@ -616,6 +616,9 @@ void testService(IntelGtNativeTest &test) {
     // VBL & Tx async notifications, transactionBegin/End (live IOSurface present + purged safe refusal) & Wait!
     {
         auto *dp=openClient(test,DisplayPipe);
+        assert(nextDisplayTick(10000000u,6937u)==13874000u);
+        assert(nextDisplayTick(13873999u,6937u)==13874000u);
+        assert(nextDisplayTick(13874000u,6937u)==20811000u);
         assert(q->connectClient(dp)==kIOReturnUnsupported);
         // sel=0 setPipeIndex(0) -> outScalar=1; pipeIndex=1 rejected
         U64 piIn=0, piOut=0;
@@ -660,6 +663,21 @@ void testService(IntelGtNativeTest &test) {
         // sel=8 transactionEnd with real IOSurface (id=47) + notifyCookie
         auto *dpRoot=new IOSurfaceRoot;
         auto *dpSurf=new IOSurface(64,32,256,4,8192,caller);
+        // A clipped update with equal strides must preserve the pixels between rows.
+        {
+            Mapping map={}; map.surface=dpSurf;
+            auto *raw=static_cast<unsigned char *>(dpSurf->md->getBytesNoCopy());
+            std::memset(raw,0xA5,8192);
+            unsigned char region[256*3]; std::memset(region,0x3C,sizeof(region));
+            assert(map.writeExternalRows(12,256,region,256,40,3));
+            for (U32 j=0;j<8192;++j)
+                assert(raw[j]==((j<768 && j%256>=12 && j%256<52) ? 0x3C : 0xA5));
+            std::memset(region,0,sizeof(region));
+            assert(map.readExternalRows(12,256,region,256,40,3));
+            for (U32 j=0;j<sizeof(region);++j) assert(region[j]==(j%256<40 ? 0x3C : 0));
+            assert(!dpSurf->md->prepared);
+            map.surface=nullptr;
+        }
         dpRoot->table[47]=dpSurf;
         IOSurfaceRoot::instance=dpRoot;
         unsigned char txArgs[0x118]={};
@@ -754,6 +772,38 @@ void testService(IntelGtNativeTest &test) {
         const U32 a64Id =allocBuf(BufferShape,ApplicationBuffer,4096,0,0,0,0,0,0);
         const U32 drvId =allocBuf(BufferShape,DriverStorage,4096,0,0,0,0,0,0);
         auto &pool=*static_cast<IOAccelIntelGtUserClient *>(shared)->storage;
+        // Exercise the same two physical rectangles as the standalone Metal
+        // probe, including an upload produced by the preceding mip draw.
+        {
+            const U32 tid=allocBuf(0x04000301u,DriverStorage,57344u,128,64,512,4,GenFmtBGRA8Unorm,3u);
+            assert(pool.metaOf(tid).mips==3u);
+            auto arena=std::make_unique<unsigned char[]>(IGGT_FULL_ARENA_BYTES);
+            auto req=std::make_unique<IgGtFullRenderRequest>();
+            std::vector<U32> data(8192u,0xff126622u);
+            assert(pool.writeTileYRect(tid,0,512,0,0,data.data(),512,512,64,nullptr,0));
+            Transfer op={}; op.src=op.dst={tid,0}; op.srcIsTileY=op.dstIsTileY=true;
+            op.srcPitch=op.dstPitch=512; op.mipWidth=128; op.mipHeight=64;
+            op.rowBytes=256; op.rows=32; op.mipFormat=GenFmtBGRA8Unorm; op.dstTileY=64;
+            U32 previous=data[0];
+            auto simulate=[&](const IgGtFullRenderRequest &r) {
+                const auto &d=r.draws[0];
+                assert(d.samplerFilter==IGGT_FILTER_LINEAR && r.width*2u==d.texWidth && r.height*2u==d.texHeight);
+                assert(r.texBaseOffset>=IGGT_FULL_PITCH_BYTES*r.height);
+                const auto *in=reinterpret_cast<const U32 *>(arena.get()+r.texBaseOffset);
+                for (U32 k=0;k<d.texHeight*d.texWidth;++k) assert(in[k]==previous);
+                ++previous;
+                for (U32 y=0;y<r.height;++y) for (U32 x=0;x<r.width;++x)
+                    std::memcpy(arena.get()+y*IGGT_FULL_PITCH_BYTES+x*4u,&previous,4u);
+                return true;
+            };
+            assert(executeMipLevel(op,pool,arena.get(),IGGT_FULL_ARENA_BYTES,nullptr,0,*req,simulate));
+            op.srcTileY=64; op.dstTileX=256; op.mipWidth=64; op.mipHeight=32; op.rowBytes=128; op.rows=16;
+            assert(executeMipLevel(op,pool,arena.get(),IGGT_FULL_ARENA_BYTES,nullptr,0,*req,simulate));
+            assert(pool.readTileYRect(tid,0,512,256,64,data.data(),128,128,16,nullptr,0));
+            for (U32 k=0;k<512;++k) assert(data[k]==previous);
+            assert(pool.readTileYRect(tid,0,512,0,64,data.data(),256,256,32,nullptr,0));
+            for (U32 k=0;k<2048;++k) assert(data[k]==previous-1u);
+        }
         const U64 a64Va=pool.vaOf(a64Id)+32u;
         const U64 a64Va2=pool.vaOf(a64Id)+96u; // second pointer into SAME a64Id -> must deduplicate!
         const U64 drvVa=pool.vaOf(drvId)+64u;
@@ -1386,8 +1436,25 @@ void testService(IntelGtNativeTest &test) {
                        captured->drawCount==2u && captured->loadAction==IGGT_LOAD_ACTION_LOAD &&
                        test.renderPlan->execVsBufOffs[0]==0x100000u &&
                        test.renderPlan->execVsBufOffs[64]==0x100000u);
-                // Wave 61: Depth-enabled 3D render pass sampling a 2048x2048 texture downsamples automatically
-                // into the 3.5 MiB non-extended texture pool (ds=4 -> 512x512, <= 3.5 MiB)!
+                // One large draw reclaims the unused end of the vertex region.
+                rp53->drawCount=1u;
+                auto &large=rp53->draws[0];
+                large.vsBufBytes=0x100000u;
+                large.vsBufID=allocBuf(BufferShape,ApplicationBuffer,large.vsBufBytes,0,0,0,0,0,0);
+                v58J.vsBufBaseVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+128u;
+                seedCache(v58J,0u);
+                *test.renderPlan=*rp53;
+                assert(test.executeRender(pool) && test.renderPlan->execVsBufOffs[0]==128u);
+                // The mock renderer writes pixel 0; a scissored LOAD may only
+                // transfer the clipped rows back to the original resource.
+                large.doClear=false; large.scissorEnable=true;
+                large.scissorMinX=4; large.scissorMaxX=31; large.scissorMinY=3; large.scissorMaxY=18;
+                const U32 original=0x01234567;
+                assert(pool.writeData(rtId,0,&original,4));
+                *test.renderPlan=*rp53;
+                U32 checkPixel=0;
+                assert(test.executeRender(pool) && pool.readData(rtId,0,&checkPixel,4) && checkPixel==original);
+                // The 16 MiB texture would overlap depth in the compact pool.
                 const U32 bigTexId=allocBuf(ColorShape,DriverStorage,2048u*2048u*4u,2048,2048,8192,4,GenFmtBGRA8Unorm,0u);
                 std::memset(rp53,0,sizeof(*rp53));
                 rp53->valid=true; rp53->drawCount=1u;
@@ -1407,7 +1474,59 @@ void testService(IntelGtNativeTest &test) {
                 test.gt->lastRenderReq=nullptr;
                 assert((captured->flags & IGGT_RENDER_FLAG_DEPTH_ENABLE)!=0u &&
                        (captured->flags & IGGT_FULL_FLAG_TEX_EXTENDED)==0u &&
-                       captured->draws[0].texWidth==512u && captured->draws[0].texHeight==512u);
+                       captured->texBaseOffset==IGGT_FULL_LARGE_TEX_OFFSET &&
+                       captured->draws[0].texWidth==2048u && captured->draws[0].texHeight==2048u &&
+                       captured->flushTexBytes==2048u*2048u*4u);
+
+                d61.hasDepth=d61.depthTestEnable=d61.depthWriteEnable=false;
+                d61.psTexWidth=d61.psTexHeight=d61.psTexPitch=4096u;
+                d61.psTexBpp=1u; d61.psTexGenFormat=GenFmtR8Unorm;
+                d61.samplerFlags=IGGT_SAMPLER_FLAG_NON_NORM;
+                const U32 atlasBytes=4096u*4096u;
+                d61.psTexID=allocBuf(0x01000101u,DriverStorage,atlasBytes,4096,4096,4096,1,GenFmtR8Unorm,0u);
+                U32 imageCount=0, texEnd=0;
+                assert(!planDrawTextures(*rp53,d61,atlasBytes-1u,imageCount,texEnd));
+                assert(!imageCount && !texEnd);
+                d61.psExtraTexCount=1u;
+                d61.psExtraTex[0]={d61.psTexID,0,4096,4096,4096,1,GenFmtR8Unorm,3u,false,0u,0u,0u};
+                assert(planDrawTextures(*rp53,d61,atlasBytes,imageCount,texEnd));
+                assert(imageCount==1u && texEnd==atlasBytes && rp53->execTexIndices[0]==rp53->execTexIndices[1]);
+                // Two independent 16 MiB images force a continuation. Neither may lose a pixel.
+                d61.psExtraTexCount=0u; // both commands use the cached single-texture shader
+                rp53->drawCount=2u;
+                rp53->draws[1]=d61;
+                auto &second=rp53->draws[1];
+                second.passStart=false; second.doClear=false; second.psExtraTexCount=0u;
+                second.psTexID=allocBuf(0x01000101u,DriverStorage,atlasBytes,4096,4096,4096,1,GenFmtR8Unorm,0u);
+                const U32 beforeAtlas=test.render3DPasses;
+                *test.renderPlan=*rp53;
+                test.gt->lastRenderReq=captured;
+                assert(test.executeRender(pool));
+                assert(test.render3DPasses==beforeAtlas+2 && captured->loadAction==IGGT_LOAD_ACTION_LOAD &&
+                       captured->texBaseOffset==32u*IGGT_FULL_PITCH_BYTES && captured->flushTexBytes==atlasBytes &&
+                       captured->draws[0].texWidth==4096u && captured->draws[0].texHeight==4096u);
+                // High binding pressure alone must trigger a continuation even
+                // when all sixteen views fit in a single, shared image.
+                auto &denseJob=resetJob(tmpJobC);
+                denseJob.stage=IGGT_TRANS_STAGE_PS; denseJob.gen11Bytes=16u; denseJob.sbeAttrs=1u;
+                denseJob.reserved[0]=16u|64u;
+                denseJob.gen11[0]=0x54;
+                seedCache(denseJob,0u);
+                d61.psExtraTexCount=15u;
+                for (U32 i=0;i<15u;++i) {
+                    d61.psExtraTex[i]=d61.psExtraTex[0];
+                    d61.psExtraTex[i].bti=i+3u;
+                }
+                rp53->drawCount=27u;
+                for (U32 i=1u;i<rp53->drawCount;++i) {
+                    rp53->draws[i]=d61;
+                    rp53->draws[i].passStart=rp53->draws[i].doClear=false;
+                }
+                *test.renderPlan=*rp53;
+                assert(test.executeRender(pool));
+                assert(test.render3DPasses==beforeAtlas+4u && captured->drawCount==1u &&
+                       captured->loadAction==IGGT_LOAD_ACTION_LOAD && captured->flushTexBytes==atlasBytes);
+                test.gt->lastRenderReq=nullptr;
 
                 // Wave 62: executeRender staging a DriverStorage MTLHeap-backed TileY texture (psTexIsHeapBacking=true)!
                 const U32 heapTexBuf=allocBuf(BufferShape,DriverStorage,32768u,0,0,0,0,0,0);

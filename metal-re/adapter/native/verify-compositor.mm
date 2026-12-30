@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: MIT
+// Standalone native test. Run in the logged-in GUI session on the target.
+// clang++ -std=c++17 -fobjc-arc verify-compositor.mm -framework AppKit -framework QuartzCore -framework WebKit -framework IOKit -framework Metal -framework MapKit -framework CoreLocation -o verify-compositor
+#import <AppKit/AppKit.h>
+#import <IOKit/IOKitLib.h>
+#import <Metal/Metal.h>
+#import <MapKit/MapKit.h>
+#import <QuartzCore/QuartzCore.h>
+#import <WebKit/WebKit.h>
+#include <cstdio>
+#include <cstring>
+
+static void pump(double seconds) {
+    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
+}
+
+static int64_t count(io_service_t service, CFStringRef key) {
+    NSNumber *n = CFBridgingRelease(IORegistryEntryCreateCFProperty(service, key, nullptr, 0));
+    return n ? n.longLongValue : -1;
+}
+
+static bool saveImage(NSImage *image,NSString *path) {
+    if (!image || !path) return false;
+    CGImageRef cg=[image CGImageForProposedRect:nullptr context:nil hints:nil];
+    if (!cg) return false;
+    NSBitmapImageRep *bitmap=[[NSBitmapImageRep alloc] initWithCGImage:cg];
+    NSData *data=[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    NSError *err=nil;
+    if (![data writeToFile:path options:NSDataWritingWithoutOverwriting error:&err]) {
+        NSLog(@"Snapshot write failed: %@",err); return false;
+    }
+    std::printf("Snapshot: %zux%zu\n",CGImageGetWidth(cg),CGImageGetHeight(cg));
+    return true;
+}
+
+static int webAndGlass(NSWindow *window, bool scroll, NSString *path) {
+    WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+    config.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
+    WKWebView *web = [[WKWebView alloc] initWithFrame:window.contentView.bounds configuration:config];
+    [window.contentView addSubview:web];
+    [web loadHTMLString:@"<!doctype html><meta charset=utf-8><style>"
+        "body{background:#fff;color:#152451;font:18px -apple-system;margin:0}"
+        "header{background:repeating-linear-gradient(110deg,#227ae4 0 40px,#ffb233 40px 80px,#cb5471 80px 120px);height:128px}"
+        "section{padding:18px 32px}h2{margin:0 0 10px}p{margin:12px 0}"
+        ".gpu{transform:translate3d(.5px,0,0);background:#122040;color:white;padding:14px}"
+        "canvas{display:block}article{font-size:14px;line-height:24px;columns:2}"
+        "</style><header></header><section><h2>Metal text and compositing</h2>"
+        "<p>Normal: 0123456789 • café • Aa Bb Qq • ABCDEFGHIJKLMNOPQRSTUVWXYZ</p>"
+        "<p class=gpu>Composited: 0123456789 <b>bold</b> <i>italic</i> — ffi / fl / fi — www.example.test</p>"
+        "<canvas width=800 height=44></canvas><article></article></section>"
+        "<script>const c=document.querySelector('canvas').getContext('2d');"
+        "c.fillStyle='#00523f';c.font='23px system-ui';c.fillText('Canvas 0123456789 • QuartzCore • colored glyphs',0,30);"
+        "document.querySelector('article').innerHTML=Array.from({length:16},(_,i)=>`Row ${i+1}: The quick brown fox jumps 12345.<br>`).join('');"
+        "document.title='ready'</script>" baseURL:nil];
+    Class glass = NSClassFromString(@"NSGlassEffectView");
+    if (!glass) return 2;
+    for (int i=0;i<2;++i) {
+        NSView *pane=[[glass alloc] initWithFrame:NSMakeRect(34+i*442,502,410,84)];
+        pane.appearance=[NSAppearance appearanceNamed:i ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+        [pane setValue:@30 forKey:@"cornerRadius"];
+        [window.contentView addSubview:pane];
+    }
+    const double end=CACurrentMediaTime()+10.0;
+    while (![web.title isEqualToString:@"ready"] && CACurrentMediaTime()<end) pump(0.05);
+    if (![web.title isEqualToString:@"ready"]) return 3;
+    if (scroll) {
+        [web evaluateJavaScript:@"const a=document.querySelector('article');a.style.cssText='columns:auto;contain:paint;overflow:hidden';"
+           "a.innerHTML=Array.from({length:240},(_,i)=>`<div style='position:relative;transform:translateZ(0);overflow:hidden;"
+           "white-space:nowrap;line-height:30px;color:${i%2?'#074383':'#152451'};font-size:${13+i%7}px'>"
+           "${i+1}. The quick brown fox: office, affinity, 0123456789 — café / Ångström / Ελληνικά / 日本語</div>`).join('');"
+           "const t0=performance.now();function step(){let u=Math.min(1,(performance.now()-t0)/3200);"
+           "scrollTo(0,Math.round(u*4200));if(u<1)setTimeout(step,25);else document.title=scrollY>4000?'scrolled':'short'};"
+           "step();void 0" completionHandler:^(id, NSError *error){ if (error) NSLog(@"Scroll script: %@",error); }];
+        const double deadline=CACurrentMediaTime()+9.0;
+        while (![web.title isEqualToString:@"scrolled"] && CACurrentMediaTime()<deadline) pump(0.05);
+        if (![web.title isEqualToString:@"scrolled"]) { NSLog(@"Scroll stopped: %@",web.title); return 5; }
+    }
+    pump(1.0);
+    if (path) {
+        // Capture the test page from WebKit itself when the desktop is locked.
+        // Sibling glass views and the final WindowServer composition are excluded.
+        __block NSImage *result=nil;
+        __block bool done=false;
+        [web takeSnapshotWithConfiguration:nil completionHandler:^(NSImage *image,NSError *error) {
+            if (error) NSLog(@"WebKit snapshot: %@",error);
+            result=image; done=true;
+        }];
+        const double until=CACurrentMediaTime()+8.0;
+        while (!done && CACurrentMediaTime()<until) pump(0.03);
+        if (!saveImage(result,path)) return 6;
+    }
+    std::puts("WebKit document ready; inspect scanout at x=500 y=240 w=920 h=600");
+    std::fflush(stdout);
+    pump(4.0);
+    return 0;
+}
+
+static int panMap(NSWindow *window, io_service_t service) {
+    MKMapView *map=[[MKMapView alloc] initWithFrame:window.contentView.bounds];
+    [window.contentView addSubview:map];
+    const CLLocationCoordinate2D start=CLLocationCoordinate2DMake(37.7749,-122.4194);
+    [map setRegion:MKCoordinateRegionMakeWithDistance(start,5000,5000) animated:NO];
+    pump(3.0);
+    const auto p=count(service,CFSTR("NativeDisplayPipePresented"));
+    const auto r=count(service,CFSTR("NativeRender3DPasses"));
+    const double t=CACurrentMediaTime();
+    unsigned updates=0;
+    for (double dt=0;dt<6.0;dt=CACurrentMediaTime()-t) {
+        const double offset=dt<3.0 ? dt : 6.0-dt;
+        [map setCenterCoordinate:CLLocationCoordinate2DMake(start.latitude+0.002*offset,start.longitude+0.005*offset) animated:NO];
+        ++updates;
+        pump(1./60.);
+    }
+    const double elapsed=CACurrentMediaTime()-t;
+    const auto frames=count(service,CFSTR("NativeDisplayPipePresented"))-p;
+    const auto passes=count(service,CFSTR("NativeRender3DPasses"))-r;
+    std::printf("MapKit %.3fs: requested=%u display presentations=%lld render passes=%lld\n",elapsed,updates,frames,passes);
+    std::fflush(stdout);
+    pump(3.0);
+    return passes>0 ? 0 : 7;
+}
+
+static int motion(NSWindow *window, io_service_t service) {
+    CALayer *dot = [CALayer layer];
+    dot.frame=CGRectMake(20,150,80,80);
+    dot.cornerRadius=40;
+    dot.backgroundColor=NSColor.systemGreenColor.CGColor;
+    [window.contentView.layer addSublayer:dot];
+    CABasicAnimation *move=[CABasicAnimation animationWithKeyPath:@"position.x"];
+    move.fromValue=@60;
+    move.toValue=@540;
+    move.duration=0.5;
+    move.autoreverses=YES;
+    move.repeatCount=HUGE_VALF;
+    [dot addAnimation:move forKey:@"move"];
+    [CATransaction flush];
+    pump(1.0);
+    // Measure a sustained interval; the pass count is sampled less often than the display counters.
+    int64_t p=count(service,CFSTR("NativeDisplayPipePresented"));
+    int64_t f=count(service,CFSTR("NativeDisplayPipeFlips"));
+    int64_t r=count(service,CFSTR("NativeRender3DPasses"));
+    double start=CACurrentMediaTime();
+    pump(6.0);
+    double elapsed=CACurrentMediaTime()-start;
+    int64_t presented=count(service,CFSTR("NativeDisplayPipePresented"))-p;
+    int64_t flips=count(service,CFSTR("NativeDisplayPipeFlips"))-f;
+    int64_t passes=count(service,CFSTR("NativeRender3DPasses"))-r;
+    std::printf("DisplayPipe %.3fs: presented=%lld flips=%lld passes=%lld rate=%.2f/s\n",
+                elapsed,presented,flips,passes,presented/elapsed);
+    return (p<0 || f<0 || r<0 || presented<=0) ? 4 : 0;
+}
+
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        if (argc<2 || argc>3) return 1;
+        const bool scroll=!std::strcmp(argv[1],"--scroll");
+        const bool web=scroll || !std::strcmp(argv[1],"--web");
+        const bool map=!std::strcmp(argv[1],"--map");
+        if (!web && (argc!=2 || (!map && std::strcmp(argv[1],"--motion")))) return 1;
+        NSString *path=argc==3 ? [NSString stringWithUTF8String:argv[2]] : nil;
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        io_service_t service=IOServiceGetMatchingService(kIOMainPortDefault,IOServiceMatching("IntelGtNativeTest"));
+        if (!service) return 1;
+        const int64_t failures=count(service,CFSTR("NativeExecFails"));
+        const int64_t rejects=count(service,CFSTR("NativeSubmitRejects"));
+        const int64_t allocations=count(service,CFSTR("NativeAllocFails"));
+        NSWindow *window=[[NSWindow alloc] initWithContentRect:(web || map) ? NSMakeRect(500,240,920,600) : NSMakeRect(200,200,600,400)
+                                                    styleMask:(web || map) ? NSWindowStyleMaskBorderless : NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered defer:NO];
+        window.contentView.wantsLayer=YES;
+        window.ignoresMouseEvents=YES;
+        window.level=NSFloatingWindowLevel;
+        [window orderFrontRegardless];
+        int result=web ? webAndGlass(window,scroll,path) : (map ? panMap(window,service) : motion(window,service));
+        [window orderOut:nil];
+        const int64_t exec=count(service,CFSTR("NativeExecFails"))-failures;
+        const int64_t rejected=count(service,CFSTR("NativeSubmitRejects"))-rejects;
+        const int64_t alloc=count(service,CFSTR("NativeAllocFails"))-allocations;
+        std::printf("System deltas: execution=%lld rejected=%lld allocation=%lld\n",exec,rejected,alloc);
+        if (!result && (exec || rejected || alloc)) result=8;
+        IOObjectRelease(service);
+        return result;
+    }
+}

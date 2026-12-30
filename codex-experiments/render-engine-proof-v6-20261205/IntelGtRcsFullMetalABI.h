@@ -16,13 +16,17 @@
 #define IGGT_FULL_COMPUTE_CAPABILITY     "GTRcsFullComputeSupported"
 #define IGGT_FULL_MULTI_CAPABILITY       "GTRcsFullMetalMultiClient"
 
-/* 24 MiB per-client shared PPGTT arena mapped at pd[16..27] (VA 0x02000000..0x037FFFFF).
- * Holds full native 1920x1080 BGRA8 color + 1920x1080 TileY D32F depth + textures + shaders! */
+/* Fixed 24 MiB command/attachment layout at PD[16..27]. Additional private
+ * texture pages follow in CPU memory, but use a disjoint GPU address range
+ * above the scanout and presentation windows. Existing shader VAs stay fixed. */
 #define IGGT_FULL_ARENA_BASE_VA          0x02000000u
-#define IGGT_FULL_ARENA_BYTES            (24u * 1024u * 1024u)
-#define IGGT_FULL_ARENA_PAGES            6144u
+#define IGGT_FULL_LARGE_TEX_OFFSET       (24u * 1024u * 1024u)
+#define IGGT_FULL_LARGE_TEX_BYTES        (64u * 1024u * 1024u)
+#define IGGT_FULL_LARGE_TEX_VA           0x10000000u
+#define IGGT_FULL_ARENA_BYTES            (IGGT_FULL_LARGE_TEX_OFFSET + IGGT_FULL_LARGE_TEX_BYTES)
+#define IGGT_FULL_ARENA_PAGES            (IGGT_FULL_ARENA_BYTES / 4096u)
 #define IGGT_FULL_ARENA_FIRST_PD         16u
-#define IGGT_FULL_ARENA_PT_COUNT         12u
+#define IGGT_FULL_ARENA_PT_COUNT         (IGGT_FULL_ARENA_PAGES / 512u)
 #define IGGT_FULL_MAX_CLIENTS            16u
 
 #define IGGT_FULL_COLOR_OFFSET           0x0000000u /* 8.0 MiB: up to 1920x1080 BGRA8 (pitch 7680) */
@@ -52,6 +56,9 @@
 #define IGGT_FULL_MAX_TALL_HEIGHT        2048u /* Color-only/stencil RT0 max height when !DEPTH && !RT1 */
 #define IGGT_FULL_PITCH_BYTES            7680u /* Legacy 1920*4 pitch; >7680 row widths use 128B-aligned rtPitch */
 #define IGGT_FULL_MAX_TEX_DIM            1024u
+#define IGGT_FULL_EXT_TEX_DIM            4096u /* Large sampled textures: still bounded by pitch and actual pool bytes */
+#define IGGT_FULL_MAX_COLOR_DIM          4096u /* RT without depth or a second color attachment */
+#define IGGT_FULL_SURF_BUDGET            368u  /* 64-byte records in the dynamic part of the surface heap */
 #define IGGT_FULL_MAX_VERTICES           65528u /* Verts 65528..65535 reserved for clear + present/RT1-clear quads */
 #define IGGT_FULL_MAX_DRAWS              64u
 #define IGGT_FULL_MAX_SHADER_BYTES       655360u
@@ -109,6 +116,7 @@
 #define IGGT_FULL_COMPUTE_TEX_EXTENDED    0x00400000u /* Reuse unused COLOR+DEPTH+TEX (20 MiB @ 0x0) for up to 1920x1080 compute 2D textures */
 #define IGGT_FULL_COMPUTE_SAMPLER_WRAP    0x00800000u /* Compute SAMPLER_STATE DW3 WRAP (repeat) */
 #define IGGT_FULL_COMPUTE_SAMPLER_MIRROR  0x01000000u /* Compute SAMPLER_STATE DW3 MIRROR (mirrored_repeat) */
+#define IGGT_FULL_COMPUTE_LARGE_TEX      0x02000000u /* Use the private texture window instead of the color region */
 #define IGGT_FULL_COMPUTE_TEX_EXT_OFFSET  IGGT_FULL_COLOR_OFFSET
 #define IGGT_FULL_COMPUTE_TEX_EXT_BYTES   (IGGT_FULL_COLOR_BYTES + IGGT_FULL_DEPTH_BYTES + IGGT_FULL_TEX_BYTES)
 
@@ -330,7 +338,7 @@ struct IgGtFullRenderRequest {
     unsigned int clearRt1RgbaBits[4];  /* Exact linear binary32 {r,g,b,a} when IGGT_FULL_FLAG_RT1_CLEAR */
     unsigned int stencilOffset;        /* 4 KiB-aligned arena offset for S8 stencil when IGGT_FULL_FLAG_STENCIL_ENABLE */
     unsigned int clearStencil;         /* 0..255 byte value when IGGT_FULL_FLAG_STENCIL_CLEAR */
-    unsigned int texBaseOffset;        /* Optional 4 KiB-aligned TEX pool base offset inside [DEPTH..DATA) (0 = legacy) */
+    unsigned int texBaseOffset;        /* Page-aligned space after attachments, LARGE_TEX_OFFSET, or 0 for legacy */
     unsigned int texPoolBytesOverride; /* Optional TEX pool byte capacity when texBaseOffset != 0 */
     /* Wave 135: optional native hardware TileY + mipmap RT0/RT1 pitch & surface metadata (0-defaulted) */
     unsigned int rtPitchBytes;         /* Explicit RT0 pitch when IGGT_FULL_FLAG_RT_TILEY (0 = igGtRcsFullRtPitchBytes) */
