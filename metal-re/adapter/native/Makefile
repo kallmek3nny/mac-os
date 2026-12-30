@@ -12,7 +12,7 @@ endif
 PLUGIN ?= /Library/GPUBundles/IntelGtMetalDevice.bundle/Contents/MacOS/IntelGtMetalDevice
 FIXED_SHA := aaecd5635b6810c22a1ee38a697545d778cdf210b3e611f5dc7334537d9b5fed
 HEADERS := IntelGtConnection.hpp IntelGtResource.hpp IntelGtBlitPlan.hpp IntelGtComputePlan.hpp IntelGtRenderPlan.hpp IntelGtGen11Translate.hpp IntelGtTranslatorABI.h
-FIXED := $(HEADERS) IntelGtExecution.hpp build/IntelGtFixedKernels.hpp $(ABI_DIR)/IntelGtRcsFullMetalABI.h
+FIXED := $(HEADERS) IntelGtExecution.hpp $(wildcard IntelGtVerboseArt.hpp) build/IntelGtFixedKernels.hpp $(ABI_DIR)/IntelGtRcsFullMetalABI.h
 GT_DIR ?= ../phase0-kext
 MACHO_CHECK ?= ../../../tools/check-kext-macho.py
 KC_SYMBOLS ?= ../../../tools/kc_symbols.py

@@ -26,8 +26,15 @@ struct ComputeTexBinding {
     bool isHeapBacking = false;
 };
 
+struct ComputeInheritedState {
+    U32 prevBatchID, prevBatchCursorDw;
+    U32 instID, dynID, surfID;
+    U32 surfBaseOff, dynBaseOff, indirBaseOff, instBaseOff;
+};
+
 struct ComputePlan {
     enum : U32 {
+        MaxWalkers       = 1024,
         MaxKernelBytes   = 16 * 1024,
         MaxCurbeDwords   = 64,       // up to 8 GRFs (256B) of cross-thread CURBE (r4..r11)
         MaxIndirectBytes = 16 * 1024,// raw GPGPU_WALKER indirect buffer (cross-thread + per-thread GRFs)
@@ -92,9 +99,11 @@ struct ComputePlan {
         U32 prevWalkerDwInSub;
         unsigned short walkerIdxInSub;
         unsigned short walkersInSub;
+        ComputeInheritedState inherited;
+        U32 cmdStart,cmdEnd,groupCount,batchID;
     };
     struct TexBindTok { U32 batchDw, ref, baseOff, surfOff; };
-    WalkerRec  parseWalkers[32];
+    WalkerRec  parseWalkers[MaxWalkers];
     TexBindTok parseTexToks[32];
 };
 
@@ -112,17 +121,8 @@ inline bool isGen11Eot(const unsigned char *inst) {
     return !compacted && (op == 0x31u || op == 0x32u || op == 0x33u || op == 0x34u) && eot;
 }
 
-struct ComputeInheritedState {
-    U32 prevBatchID;
-    U32 prevBatchCursorDw;
-    U32 instID;
-    U32 dynID;
-    U32 surfID;
-    U32 surfBaseOff;
-    U32 dynBaseOff;
-    U32 indirBaseOff;
-    U32 instBaseOff;
-};
+template<class Mapping>
+bool selectComputeWalker(const Submission &s,const Storage<Mapping> &pool,ComputePlan &out,U32 walkerIndex);
 
 #ifndef _MSC_VER
 __attribute__((noinline))
@@ -198,7 +198,7 @@ inline void trackSkippedComputeSubHelper(const Storage<Mapping> &pool,
         U32 nextBatchRef = 0u, nextBatchBaseBytes = 0u;
         for (; pos + 8u <= cmdLen; ) {
             const U32 tok = readWord(cmd + pos), sz = readWord(cmd + pos + 4u);
-            if (sz < 12u || pos + sz > cmdLen || (sz % 4u)) { chainDone = true; break; }
+            if (sz < 12u || sz > cmdLen-pos || (sz % 4u)) { chainDone = true; break; }
             if (tok == 0x10000u && sz == 28u && firstTok == 0x10000u) {
                 nextBatchRef       = readWord(cmd + pos + 12u);
                 nextBatchBaseBytes = readWord(cmd + pos + 16u);
@@ -263,9 +263,9 @@ inline void trackSkippedComputeSubHelper(const Storage<Mapping> &pool,
                 const unsigned char *bRaw = pool.driverBytesOf(bID, bBytes);
                 if (bRaw && subEndDw) {
                     if (bStartDw && subEndDw > bStartDw &&
-                        U64(bStartDw + subEndDw) * 4u > bBytes && U64(subEndDw) * 4u <= bBytes)
+                        (U64(bStartDw) + subEndDw) * 4u > bBytes && U64(subEndDw) * 4u <= bBytes)
                         subEndDw -= bStartDw;
-                    if (U64(bStartDw + subEndDw) * 4u <= bBytes) {
+                    if ((U64(bStartDw) + subEndDw) * 4u <= bBytes) {
                         U32 sBytes = 0u, dBytes = 0u, iBytes = 0u;
                         if (st.surfID) pool.driverBytesOf(st.surfID, sBytes);
                         if (st.dynID)  pool.driverBytesOf(st.dynID,  dBytes);
@@ -293,39 +293,16 @@ template<class Mapping>
 bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan &out, U32 walkerIndex = 0u,
                  U32 subBegin = 0u, U32 subEnd = ~0u) {
     out.valid = false;
-    out.kernelBytes = 0;
-    out.curbeDwords = 0;
-    out.iddCurbeReadRegs = 0;
-    out.iddCrossThreadRegs = 0;
-    out.indirectBytes = 0;
-    out.useRawIndirect = false;
-    out.bindingCount = 0;
-    out.texOut = {};
-    out.texIn = {};
-    out.texIn2 = {};
-    out.arenaUsed = 0;
-    out.groupCountZ = 1u;
-    out.slmSizeEnc = 0u;
-    out.barrierEnable = false;
-    out.rightExecMask = 0u;
-    out.bottomExecMask = 0u;
-    out.simdWidth = 8u;
-    out.simd16 = false;
-    out.simd32 = false;
-    out.samplerUnorm = false;
-    out.samplerNearest = false;
-    out.samplerBorder = false;
-    out.lastTexAcc = 0u;
-    out.lastTexHint = 0u;
+    out.kernelBytes = out.bindingCount = 0u;
     out.rejectReason = 0u;
     out.rejectDetail = 0u;
     out.rejectExtra = 0u;
     out.rejectDumpWords = 0u;
     out.totalWalkers = 0u;
     out.hasPreBlit = false;
-    __builtin_memset(static_cast<void *>(&out.preBlit), 0, sizeof(out.preBlit));
+    out.preBlit.count=0u; out.preBlit.isNoOp=false;
     out.hasPostBlit = false;
-    __builtin_memset(static_cast<void *>(&out.postBlit), 0, sizeof(out.postBlit));
+    out.postBlit.count=0u; out.postBlit.isNoOp=false;
     out.isNoOp = false;
     auto cfail = [&](U32 reason, U32 detail = 0u) -> bool {
         out.rejectReason = reason;
@@ -347,14 +324,15 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     const U32 outerFlags = readWord(header + 12);
     const U32 totalSegBytes = outerFlags & 0x0FFFFFFFu;
     const U32 outerHi = outerFlags >> 28;
-    if (seq < 2 || readWord(header + 4) || !nSub || nSub > 256u ||
+    if (seq < 2 || readWord(header + 4) || !validSubsegmentCount(nSub,totalSegBytes) ||
         (outerHi != 8u && outerHi != 0u) || totalSegBytes < 40u || totalSegBytes > segBytes)
         return cfail(1u, nSub);
 
-    // Pass 1: Validate all sub-segments (1..256): 0x40000 compute encoders (active or empty 56B no-op)
-    // plus optional leading/trailing 0x10000 sync/blit sub-segments, collecting up to 32 total walkers.
+    // Pass 1: Validate all sub-segments: 0x40000 compute encoders (active or empty 56B no-op)
+    // plus optional leading/trailing 0x10000 sync/blit sub-segments. Build a
+    // per-submission index so preflight and execution can share the scan.
     auto *walkers = out.parseWalkers;
-    __builtin_memset(walkers, 0, sizeof(out.parseWalkers));
+    U64 scanBytes=0;
     U32 walkerCount = 0u;
     U32 curSubOff = 16u;
     ComputeInheritedState inh = {};
@@ -404,7 +382,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
             bool sawEnd = false, sawStateTok = false;
             for (U32 pos = 28u; pos + 8u <= cmdLen; ) {
                 const U32 tok = readWord(cmd + pos), sz = readWord(cmd + pos + 4u);
-                if (sz < 12u || pos + sz > cmdLen || (sz % 4)) return cfail(2u, sz);
+                if (sz < 12u || sz > cmdLen-pos || (sz % 4)) return cfail(2u, sz);
                 if (tok == 0x40002u && sz == 36u) {
                     dynRef  = readWord(cmd + pos + 12u);
                     surfRef = readWord(cmd + pos + 16u);
@@ -458,11 +436,13 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
             U32 batchBytes = 0u;
             const unsigned char *batchRaw = pool.driverBytesOf(batchID, batchBytes);
             if (batchRaw && batchStartDw && batchEndDw > batchStartDw &&
-                U64(batchStartDw + batchEndDw) * 4u > batchBytes && U64(batchEndDw) * 4u <= batchBytes)
+                (U64(batchStartDw) + batchEndDw) * 4u > batchBytes && U64(batchEndDw) * 4u <= batchBytes)
                 batchEndDw -= batchStartDw;
-            if (!batchRaw || U64(batchStartDw + batchEndDw) * 4u > batchBytes)
+            if (!batchRaw || (U64(batchStartDw) + batchEndDw) * 4u > batchBytes)
                 return cfail(3u, 0x10000u | (batchEndDw & 0xFFFFu));
             const unsigned char *batch = batchRaw + U64(batchStartDw) * 4u;
+            scanBytes+=U64(batchEndDw)*4u;
+            if (scanBytes>16u*1024u*1024u) return cfail(3u,0x10001u);
 
             U32 curIddOff = 0u, subFirstWalker = walkerCount, subWalkers = 0u, prevWalkerDwInSub = 0u;
             bool hasIdd = false;
@@ -474,10 +454,11 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                 } else if (w == 0x7105000du && off + 60u <= batchEndDw * 4u) {
                     if (hasIdd) {
                         const U32 iddIdx = readWord(batch + off + 4u) & 0x3Fu;
-                        if (walkerCount < 32u) {
-                            walkers[walkerCount] = {curSubOff, batchStartDw, curIddOff + iddIdx * 32u, off,
-                                                    prevWalkerDwInSub, static_cast<unsigned short>(subWalkers), 0u};
-                        }
+                        if (U64(curIddOff)+iddIdx*32u+32u>0xffffffffull) return cfail(3u,2u);
+                        if (walkerCount>=ComputePlan::MaxWalkers) return cfail(3u,((walkerCount+1u)<<16)|1u);
+                        walkers[walkerCount] = {segOff+curSubOff, batchStartDw, curIddOff + iddIdx * 32u, off,
+                                                prevWalkerDwInSub, static_cast<unsigned short>(subWalkers), 0u,
+                                                inh,cmdStart,cmdEnd,groupCount,batchID};
                         prevWalkerDwInSub = off / 4u;
                         ++subWalkers;
                         ++walkerCount;
@@ -485,9 +466,9 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
                 }
             }
             if (!hasIdd || !subWalkers) return cfail(3u, (subWalkers << 16) | (hasIdd ? 1u : 0u));
-            for (U32 wi = subFirstWalker; wi < walkerCount && wi < 32u; ++wi)
+            for (U32 wi = subFirstWalker; wi < walkerCount; ++wi)
                 walkers[wi].walkersInSub = static_cast<unsigned short>(subWalkers);
-            if (walkerCount <= walkerIndex)
+            if (sub+1u<nSub)
                 trackSkippedComputeSubHelper(pool, entries, groupCount, cmd, cmdLen, inh);
             inh.prevBatchID = batchID;
             inh.prevBatchCursorDw = batchStartDw + batchEndDw;
@@ -517,7 +498,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
             } else {
                 return cfail(1u, 0x20003u);
             }
-            if (walkerCount <= walkerIndex)
+            if (sub+1u<nSub)
                 trackSkippedComputeSubHelper(pool, entries, groupCount, cmd, cmdLen, inh);
         } else {
             if (sub == 0u) return cfail(2u, firstTok);
@@ -534,18 +515,39 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
         out.valid = true;
         return true;
     }
-    if (walkerCount > 32u || walkerIndex >= walkerCount)
-        return cfail(3u, (walkerCount << 16) | 1u);
+    out.totalWalkers=walkerCount;
+    return selectComputeWalker(s,pool,out,walkerIndex);
+}
 
-    // Pass 2: Decode the selected walkerIndex from its owning sub-segment.
-    const ComputePlan::WalkerRec &wRec = walkers[walkerIndex];
-    const unsigned char *subHdr = header + wRec.subOff;
-    const U32 cmdStart = readWord(subHdr + 8u), cmdEnd = readWord(subHdr + 12u);
-    const U32 groupCount = readWord(subHdr + 20u);
+// Only called under the same submission gate as planCompute. Bounds and
+// inherited heaps come from the index; shared tokens are checked on each use.
+template<class Mapping>
+bool selectComputeWalker(const Submission &s,const Storage<Mapping> &pool,ComputePlan &out,U32 walkerIndex) {
+    out.valid=false;
+    out.kernelBytes=out.curbeDwords=out.indirectBytes=out.bindingCount=out.arenaUsed=0;
+    out.texOut={}; out.texIn={}; out.texIn2={};
+    out.useRawIndirect=out.samplerUnorm=out.samplerNearest=out.samplerBorder=false;
+    out.samplerAddrMode=2u;
+    out.lastTexAcc=out.lastTexHint=out.rejectReason=out.rejectDetail=out.rejectExtra=out.rejectDumpWords=0;
+    auto cfail=[&](U32 reason,U32 detail=0u) -> bool {
+        out.rejectReason=reason; out.rejectDetail=detail; return false;
+    };
+    const U32 walkerCount=out.totalWalkers;
+    if (walkerCount>ComputePlan::MaxWalkers || walkerIndex>=walkerCount) return cfail(3u,(walkerCount<<16)|1u);
+    const auto &wRec=out.parseWalkers[walkerIndex];
+    const auto &inh=wRec.inherited;
+    const auto *listReg=pool.list(s.segments), *cmdReg=pool.list(s.commands);
+    const U32 cmdStart=wRec.cmdStart,cmdEnd=wRec.cmdEnd,groupCount=wRec.groupCount;
+    if (!listReg || !cmdReg || !groupCount || groupCount>MaxResources ||
+        U64(wRec.subOff)+24u+groupCount*88u>listReg->bytes ||
+        cmdStart>cmdEnd || cmdEnd>cmdReg->bytes || cmdEnd-cmdStart<56u) return cfail(1u,0x20002u);
+    const unsigned char *subHdr=listReg->cpu+wRec.subOff;
     const U32 end = cmdEnd - cmdStart;
     const unsigned char *cmd = cmdReg->cpu + cmdStart;
     const unsigned char *entries = subHdr + 24u;
     const U32 batchRef = readWord(cmd + 12u);
+    if (readWord(cmd)!=0x40000u || readWord(cmd+4u)!=28u || !validResRef(entries,groupCount,batchRef))
+        return cfail(2u,0x4000cu);
     const U32 iddOff = wRec.iddOff;
     const U32 walkerOff = wRec.walkerOff;
     const U32 prevWalkerDw = wRec.prevWalkerDwInSub;
@@ -559,7 +561,8 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     U32 batchBytes = 0u;
     const U32 batchID0 = refID(batchRef);
     const unsigned char *batchRaw = pool.driverBytesOf(batchID0, batchBytes);
-    if (!batchRaw) return cfail(3u, 0x20000u);
+    if (!batchRaw || batchID0!=wRec.batchID || U64(wRec.batchStartDw)*4u+walkerOff+60u>batchBytes ||
+        readWord(batchRaw+U64(wRec.batchStartDw)*4u+walkerOff)!=0x7105000du) return cfail(3u, 0x20000u);
 
     U32 subBatchEndDw = 0u;
     auto *texToks = out.parseTexToks;
@@ -567,13 +570,16 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     U32 texTokCount = 0u;
     for (U32 pos = 28u; pos + 8u <= end; ) {
         const U32 tok = readWord(cmd + pos), sz = readWord(cmd + pos + 4u);
+        if (sz<12u || sz>end-pos || (sz&3u)) return cfail(2u,sz);
         if (tok == 0x40004u && sz >= 56u) {
             const U32 tokBatchDw = readWord(cmd + pos + 8u);
             const U32 cnt = readWord(cmd + pos + 16u) & 0xFFFFu;
             const U32 stride = (cnt && 24u + cnt * 32u == sz) ? 32u : 24u;
+            if (!cnt || (stride==24u && 32u+cnt*24u!=sz)) return cfail(2u,0x40005u);
             for (U32 k = 0u; k < cnt; ++k) {
                 const U32 eOff = pos + 32u + k * stride;
                 const U32 ref     = readWord(cmd + eOff);
+                if (!validResRef(entries,groupCount,ref)) return cfail(2u,0x40006u);
                 const U32 tokOff  = readWord(cmd + eOff + 4u);
                 const U32 rawMeta = readWord(cmd + eOff + 12u);
                 if (texTokCount < 32u) texToks[texTokCount++] = {tokBatchDw, ref, tokOff, rawMeta};
@@ -584,8 +590,10 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
         pos += sz;
     }
     if (wRec.batchStartDw && subBatchEndDw > wRec.batchStartDw &&
-        U64(wRec.batchStartDw + subBatchEndDw) * 4u > batchBytes && U64(subBatchEndDw) * 4u <= batchBytes)
+        (U64(wRec.batchStartDw) + subBatchEndDw) * 4u > batchBytes && U64(subBatchEndDw) * 4u <= batchBytes)
         subBatchEndDw -= wRec.batchStartDw;
+    if ((U64(wRec.batchStartDw)+subBatchEndDw)*4u>batchBytes || U64(subBatchEndDw)*4u<walkerOff+60u)
+        return cfail(3u,0x20000u);
 
     // Normalize absolute batch-buffer dword offsets in 0x40002 / 0x40004 tokens when batchStartDw > 0.
     bool absTokDw = false;
@@ -612,12 +620,15 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     U32 bestStateDw = 0u;
     for (U32 pos = 28u; pos + 8u <= end; ) {
         const U32 tok = readWord(cmd + pos), sz = readWord(cmd + pos + 4u);
+        if (sz<12u || sz>end-pos || (sz&3u)) return cfail(2u,sz);
         if (tok == 0x40002u && sz == 36u) {
             U32 sDw = readWord(cmd + pos + 8u);
             if (absTokDw && sDw >= wRec.batchStartDw) sDw -= wRec.batchStartDw;
             const U32 dR = readWord(cmd + pos + 12u);
             const U32 sR = readWord(cmd + pos + 16u);
             const U32 iR = readWord(cmd + pos + 20u);
+            if (!validResRef(entries,groupCount,dR) || !validResRef(entries,groupCount,sR) ||
+                !validResRef(entries,groupCount,iR)) return cfail(3u,7u);
             if (firstDynRef == ~0u) { firstDynRef = dR; firstSurfRef = sR; firstInstRef = iR; }
             if (sDw <= walkerDw && (!havePriorState || sDw >= bestStateDw)) {
                 dynRef = dR; surfRef = sR; instRef = iR;
@@ -671,15 +682,14 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     const unsigned char *surf  = surfRaw;
     if (surf && surfBaseOff && surfBaseOff < surfBytes) { surf += surfBaseOff; surfBytes -= surfBaseOff; }
 
-    if (iddOff + 32 > dynSpan) return cfail(3u, (walkerCount << 16) | 2u);
-    out.totalWalkers = walkerCount;
+    if (U64(iddOff) + 32 > dynSpan) return cfail(3u, (walkerCount << 16) | 2u);
 
     const U32 ksp = readWord(dyn + iddOff);
     const U32 sampDw3 = readWord(dyn + iddOff + 12);
     const U32 sampOff = sampDw3 & ~0x1Fu;
     const U32 sampCnt = (sampDw3 >> 2) & 7u;
     out.samplerAddrMode = 2u; // default CLAMP
-    if ((sampOff || sampCnt) && sampOff + 16u <= dynSpan) {
+    if ((sampOff || sampCnt) && U64(sampOff) + 16u <= dynSpan) {
         const U32 sm0 = readWord(dyn + sampOff + 0u);
         const U32 sm3 = readWord(dyn + sampOff + 12u);
         const U32 tcx = (sm3 >> 6) & 7u;
@@ -1203,7 +1213,10 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
         const U32 pitch=tiled ? t->pitch : ((t->width*t->bpp+63u)&~63u);
         const U32 rows=tiled ? ((t->height+31u)&~31u) : t->height;
         texBytes=((texBytes+4095u)&~4095ull)+U64(rows)*pitch;
-        if (pitch>32768u || texBytes>ComputePlan::ArenaTextureBytes) return cfail(7u,0x20003u);
+        if (pitch>32768u || texBytes>ComputePlan::ArenaTextureBytes) {
+            out.rejectExtra=((pitch/64u)<<16) | U32((texBytes+4095u)/4096u);
+            return cfail(7u,0x20003u);
+        }
     }
     out.iddCurbeReadRegs   = curbeReadRegs ? curbeReadRegs : cRegs;
     out.iddCrossThreadRegs = crossThreadRegs;

@@ -138,6 +138,34 @@ struct RenderDrawPlan {
     bool hasVsTex;
 };
 
+// Gen11 STATE_BASE_ADDRESS uses independent modify bits. Heap pointers in
+// 3DSTATE packets are relative to these pages, including on later draws that
+// inherit the pointer. A page programmed for an old allocation does not apply
+// to a replacement resource referenced by a new relocation.
+struct RenderStateBases {
+    U64 surface, dynamic, instruction;
+    void update(const unsigned char *packet) {
+        auto set=[](const unsigned char *p,U64 &address) {
+            const U32 lo=readWord(p);
+            if (lo&1u) address=(U64(readWord(p+4u))<<32)|(lo&~4095u);
+        };
+        set(packet+16u,surface); set(packet+24u,dynamic); set(packet+40u,instruction);
+    }
+    static U32 offset(U64 address,U64 va,U32 length) {
+        if (va && address>=va && address-va<length) return U32(address-va);
+        return address<ScratchVA && address<length ? U32(address) : 0u;
+    }
+    template<class Mapping>
+    static const unsigned char *view(const Storage<Mapping> &pool,U32 id,U64 address,U32 &length,bool *rebased=nullptr) {
+        const auto *base=pool.driverBytesOf(id,length);
+        if (!base || !address) return base;
+        const U32 off=offset(address,pool.vaOf(id),length);
+        if (rebased && off) *rebased=true;
+        length-=off;
+        return base+off;
+    }
+};
+
 struct RenderPlan {
     enum : U32 { MaxDraws = 1536 };
     struct StatePatch { U32 batchDw, instID, dynID, surfID; };
@@ -235,6 +263,7 @@ struct RenderPlan {
     U32        execPsCodeOffs[MaxDraws], execPsCodeLens[MaxDraws];
     bool       execChunkBreak[MaxDraws];
     U32        execVertexLimit[MaxDraws];
+    U32        execAttributeVertices[MaxDraws];
     U32        execPsReplyFlags[MaxDraws];
     StagedA64  execStagedA64[128];
     enum : U32 { MaxStagedTex=128u };
@@ -251,6 +280,7 @@ struct RenderPlan {
     U32        rejectReason;
     U32        rejectDetail;
     U32        skippedDraws;
+    U32        rebasedDraws;
     U32        lastSkipInfo;
     U32        badPsMeta;
     U64        badPsWords;
@@ -719,11 +749,11 @@ bool decodeRtEntryHelper(const Storage<Mapping> &pool, const unsigned char *entr
     }
     U32 rtSsOff = ~0u;
     if (rtSurf) {
-        if (rpSurfOff && (rpSurfOff & 63u) == 0u && rpSurfOff + 64u <= rtSurfBytes)
+        if (rpSurfOff && (rpSurfOff & 63u) == 0u && U64(rpSurfOff) + 64u <= rtSurfBytes)
             rtSsOff = rpSurfOff;
-        else if (psBtOff + (btIdx + 1u) * 4u <= rtSurfBytes) {
+        else if (U64(psBtOff) + (btIdx + 1u) * 4u <= rtSurfBytes) {
             const U32 candSs = readWord(rtSurf + psBtOff + btIdx * 4u);
-            if ((candSs & 63u) == 0u && candSs + 64u <= rtSurfBytes) rtSsOff = candSs;
+            if ((candSs & 63u) == 0u && U64(candSs) + 64u <= rtSurfBytes) rtSsOff = candSs;
         }
     }
     ResourceMeta m = pool.metaOf(rtID);
@@ -949,9 +979,9 @@ bool resolveRtByBtiHelper(const Storage<Mapping> &pool, const unsigned char *ent
                           bool &outHandled, U32 *outErrDet) {
     outHandled = false;
     if (outPromotedRt1) *outPromotedRt1 = false;
-    if (!rtSurf || !rtRelocCount || psBtOff + 8u > rtSurfBytes) return true;
+    if (!rtSurf || !rtRelocCount || U64(psBtOff) + 8u > rtSurfBytes) return true;
     auto valid2dSs = [&](U32 ss) -> bool {
-        return ss != 0u && (ss & 63u) == 0u && ss + 64u <= rtSurfBytes &&
+        return ss != 0u && (ss & 63u) == 0u && U64(ss) + 64u <= rtSurfBytes &&
                ((readWord(rtSurf + ss) >> 29) == 1u);
     };
     auto findReloc = [&](U32 ss) -> const RenderPlan::RtReloc * {
@@ -1187,7 +1217,7 @@ inline U32 recordBadPsDiagHelper(RenderPlan &out, const unsigned char *inst, U32
                      (((instBytes >> 12) & 0x7Fu) << 20) |
                      (badKsp & 0xFFFFFu);
     out.badPsMeta = ((psDw6Raw & 0xFFu) << 24) | (psKsp2 & 0xFFFFFFu);
-    if (badKsp + 8u <= instBytes) {
+    if (U64(badKsp) + 8u <= instBytes) {
         out.badPsWords = U64(readWord(inst + badKsp)) | (U64(readWord(inst + badKsp + 4u)) << 32);
         const U32 avail = instBytes - badKsp;
         out.badPsDumpLen = (avail < sizeof(out.badPsDump)) ? avail : U32(sizeof(out.badPsDump));
@@ -1216,7 +1246,7 @@ inline bool checkMixedComputeSubHelper(const Storage<Mapping> &pool, const unsig
     U32 cbLenDw = 0u;
     for (U32 tp = 28u; tp + 8u <= end; ) {
         const U32 tk = readWord(cmd + tp), tsz = readWord(cmd + tp + 4u);
-        if (tsz < 12u || tp + tsz > end || (tsz % 4)) break;
+        if (tsz < 12u || tsz > end-tp || (tsz % 4)) break;
         if (tk == 0x40001u && tsz >= 28u) { cbLenDw = readWord(cmd + tp + 12u); break; }
         tp += tsz;
     }
@@ -1243,7 +1273,7 @@ inline void populateDrawDynStateHelper(RenderDrawPlan &dr, const unsigned char *
                                        U32 blendStateOff, U32 ccStateOff, U32 sfClipVpOff, U32 ccVpOff,
                                        U32 scissorOff, bool curScissorEn, bool hasRt1, bool promotedRt1,
                                        U32 rtW, U32 rtH) {
-    if (dyn && blendStateOff != ~0u && blendStateOff + (promotedRt1 ? 20u : 12u) <= dynBytes) {
+    if (dyn && U64(blendStateOff) + (promotedRt1 ? 20u : 12u) <= dynBytes) {
         const U32 bdw0 = readWord(dyn + blendStateOff + 0u);
         const U32 bdw1 = readWord(dyn + blendStateOff + (promotedRt1 ? 12u : 4u));
         dr.colorWriteDisableMask = bdw1 & 0xFu;
@@ -1259,7 +1289,7 @@ inline void populateDrawDynStateHelper(RenderDrawPlan &dr, const unsigned char *
             dr.srcAlphaFactor = bIndep ? bSa : dr.srcColorFactor;
             dr.dstAlphaFactor = bIndep ? bDa : dr.dstColorFactor;
         }
-        if (hasRt1 && blendStateOff + 20u <= dynBytes) {
+        if (hasRt1 && U64(blendStateOff) + 20u <= dynBytes) {
             const U32 b1dw0 = readWord(dyn + blendStateOff + 12u);
             dr.rt1ColorWriteDisableMask = b1dw0 & 0xFu;
             dr.rt1BlendEnable = ((b1dw0 >> 31) & 1u) != 0u;
@@ -1275,7 +1305,7 @@ inline void populateDrawDynStateHelper(RenderDrawPlan &dr, const unsigned char *
             }
         }
     }
-    if (dyn && ccStateOff != ~0u && ccStateOff + 24u <= dynBytes) {
+    if (dyn && U64(ccStateOff) + 24u <= dynBytes) {
         for (U32 ci = 0u; ci < 4u; ++ci) {
             const float bc = readFloat(dyn + ccStateOff + 8u + ci * 4u);
             dr.blendConstRgbaBits[ci] = isFiniteFloat(bc) ? readWord(dyn + ccStateOff + 8u + ci * 4u) : 0u;
@@ -1285,7 +1315,7 @@ inline void populateDrawDynStateHelper(RenderDrawPlan &dr, const unsigned char *
     dr.vpMaxDepthBits = 0x3f800000u;
     dr.vpScaleZBits   = 0x3f800000u;
     dr.vpTransZBits   = 0u;
-    if (dyn && sfClipVpOff != ~0u && sfClipVpOff + 64u <= dynBytes) {
+    if (dyn && U64(sfClipVpOff) + 64u <= dynBytes) {
         const float m00 = readFloat(dyn + sfClipVpOff + 0u);
         const float m11 = readFloat(dyn + sfClipVpOff + 4u);
         const float m22 = readFloat(dyn + sfClipVpOff + 8u);
@@ -1297,7 +1327,7 @@ inline void populateDrawDynStateHelper(RenderDrawPlan &dr, const unsigned char *
         if (isFiniteFloat(m00) && isFiniteFloat(m11) && isFiniteFloat(m30) && isFiniteFloat(m31) &&
             am00 > 0.0f && ah > 0.0f) {
             U32 minZ = 0u, maxZ = 0x3f800000u;
-            if (ccVpOff != ~0u && ccVpOff + 8u <= dynBytes) {
+            if (U64(ccVpOff) + 8u <= dynBytes) {
                 const float z0 = readFloat(dyn + ccVpOff + 0u);
                 const float z1 = readFloat(dyn + ccVpOff + 4u);
                 if (isFiniteFloat(z0) && isFiniteFloat(z1) &&
@@ -1353,7 +1383,7 @@ inline void populateDrawDynStateHelper(RenderDrawPlan &dr, const unsigned char *
             }
         }
     }
-    if (curScissorEn && dyn && scissorOff != ~0u && scissorOff + 8u <= dynBytes) {
+    if (curScissorEn && dyn && U64(scissorOff) + 8u <= dynBytes) {
         const U32 s0 = readWord(dyn + scissorOff + 0u);
         const U32 s1 = readWord(dyn + scissorOff + 4u);
         const U32 minX = s0 & 0xFFFFu, minY = s0 >> 16;
@@ -1376,12 +1406,12 @@ __attribute__((noinline))
 #endif
 inline void populatePsSamplersHelper(RenderDrawPlan &dr, const unsigned char *dyn, U32 dynBytes,
                                      U32 psSamplerOff, U32 psSamplerCountEnc) {
-    if ((!dr.psTexID && psSamplerCountEnc <= 1u) || !dyn || psSamplerOff == ~0u) return;
+    if ((!dr.psTexID && psSamplerCountEnc <= 1u) || !dyn || psSamplerOff >= dynBytes) return;
+    const U32 available=(dynBytes-psSamplerOff)/16u;
     if (dr.psTexID) {
         // Capture standalone SAMPLER_STATE[1..3] overrides for legacy 4-sampler path
-        for (U32 et = dr.psExtraTexCount; et < 3u; ++et) {
+        for (U32 et = dr.psExtraTexCount; et < 3u && 1u+et<available; ++et) {
             const U32 sOff = psSamplerOff + (1u + et) * 16u;
-            if (sOff + 16u > dynBytes) break;
             const U32 sm0 = readWord(dyn + sOff + 0u);
             const U32 sm1 = readWord(dyn + sOff + 4u);
             const U32 sm2 = readWord(dyn + sOff + 8u);
@@ -1421,9 +1451,8 @@ inline void populatePsSamplersHelper(RenderDrawPlan &dr, const unsigned char *dy
         }
     }
     U32 maxValid = 0u;
-    for (U32 si = 0u; si < maxSamp; ++si) {
+    for (U32 si = 0u; si < maxSamp && si<available; ++si) {
         const U32 sOff = psSamplerOff + si * 16u;
-        if (sOff + 16u > dynBytes) break;
         const U32 sm0 = readWord(dyn + sOff + 0u);
         const U32 sm1 = readWord(dyn + sOff + 4u);
         const U32 sm3 = readWord(dyn + sOff + 12u);
@@ -1805,8 +1834,8 @@ inline void bindDrawPsTexHelper(const Storage<Mapping> &pool, const unsigned cha
                     }
                     if (pass == 1 && tw <= 1u && th <= 1u && !tIs3d) continue;
                     U32 sFilt = 1u, sAddr = 0u, sFlags = 0u;
-                    const U32 sOff = (sampBaseOff != ~0u) ? (sampBaseOff + stageTexIdx * 16u) : ~0u;
-                    if (dyn && sOff != ~0u && sOff + 16u <= dynBytes) {
+                    const U64 sOff = U64(sampBaseOff) + stageTexIdx * 16u;
+                    if (dyn && sOff + 16u <= dynBytes) {
                         const U32 sm0 = readWord(dyn + sOff + 0u);
                         const U32 sm3 = readWord(dyn + sOff + 12u);
                         const U32 mag = (sm0 >> 17) & 7u;
@@ -1877,9 +1906,9 @@ inline void bindDrawPsTexHelper(const Storage<Mapping> &pool, const unsigned cha
     if (vsBtOff < surfBytes && vsBtOff != psBtOff)
         scanTexBt(vsBtOff, (vsSamplerOff != ~0u) ? vsSamplerOff : psSamplerOff, true);
     // Diagnostic for any unbound non-null BTI 0x13 in psBtOff (e.g. SkyLight 272B PS)
-    if (surf && psBtOff + 0x13u * 4u + 4u <= surfBytes && !(usedTexBtiMask & (1ull << 0x13u))) {
+    if (surf && U64(psBtOff) + 0x13u * 4u + 4u <= surfBytes && !(usedTexBtiMask & (1ull << 0x13u))) {
         const U32 s13 = readWord(surf + psBtOff + 0x13u * 4u);
-        if (s13 && s13 + 64u <= surfBytes) {
+        if (s13 && U64(s13) + 64u <= surfBytes) {
             const U32 d0 = readWord(surf + s13);
             U32 srcKind = 0u, mtid = 0u;
             for (U32 ti = psTexBindCount; ti > 0; --ti) {
@@ -1917,7 +1946,7 @@ __attribute__((noinline))
 #endif
 inline bool processClearDrawHelper(const Storage<Mapping> &pool, const unsigned char *entries, U32 groupCount,
                                    U32 drawDw, U32 vStart,
-                                   U32 curSurfID, U32 curDynID,
+                                   U32 curSurfID, U32 curDynID, const RenderStateBases &bases,
                                    const RenderPlan::StatePatch *statePatches, U32 statePatchCount,
                                    const RenderPlan::BufPatch *clearVbs, U32 clearVbCount,
                                    const RenderPlan::BufPatch *hwVbPatches, U32 hwVbPatchCount,
@@ -1953,13 +1982,13 @@ inline bool processClearDrawHelper(const Storage<Mapping> &pool, const unsigned 
         }
     }
     U32 cSurfBytes = 0u, cDynBytes = 0u;
-    const unsigned char *cSurf = cSurfID ? pool.driverBytesOf(cSurfID, cSurfBytes) : nullptr;
-    const unsigned char *cDyn  = cDynID ? pool.driverBytesOf(cDynID, cDynBytes) : nullptr;
-    const U32 clrSs0 = (cSurf && psBtOff + 4u <= cSurfBytes) ? readWord(cSurf + psBtOff) : 0u;
+    const auto *cSurf=RenderStateBases::view(pool,cSurfID,bases.surface,cSurfBytes);
+    const auto *cDyn=RenderStateBases::view(pool,cDynID,bases.dynamic,cDynBytes);
+    const U32 clrSs0 = (cSurf && U64(psBtOff) + 4u <= cSurfBytes) ? readWord(cSurf + psBtOff) : 0u;
     // Wave 111: Apple emits 32B-stride RECTLIST stencil/depth-only clears with BTI 0 = SURFTYPE_NULL
     // (st == 7) and 3DSTATE_PS_BLEND HasWriteableRT == 0 (psB1 == 0). Never treat those as color clears!
     const bool clrRt0IsNullSurf = (cSurf && clrSs0 && (clrSs0 & 63u) == 0u &&
-                                   clrSs0 + 64u <= cSurfBytes &&
+                                   U64(clrSs0) + 64u <= cSurfBytes &&
                                    (readWord(cSurf + clrSs0) >> 29) == 7u);
     const bool isDepthStencilOnlyClear = (clrRt0IsNullSurf || !psHasWriteableRt);
     // Detect whether this clear RECTLIST targets RT1 rather than RT0 (e.g. RenderBox MRT1 clear).
@@ -1967,7 +1996,7 @@ inline bool processClearDrawHelper(const Storage<Mapping> &pool, const unsigned 
     if (hasRt1 && !isDepthStencilOnlyClear) {
         if (clrSs0 && rt1SurfOff && clrSs0 == rt1SurfOff && clrSs0 != rt0SurfOff)
             isRt1ClearDraw = true;
-        if (!isRt1ClearDraw && cDyn && blendStateOff != ~0u && blendStateOff + 20u <= cDynBytes) {
+        if (!isRt1ClearDraw && cDyn && U64(blendStateOff) + 20u <= cDynBytes) {
             const U32 m0 = readWord(cDyn + blendStateOff + 4u) & 0xFu;
             const U32 m1 = readWord(cDyn + blendStateOff + 12u) & 0xFu;
             if (m0 == 0xFu && m1 != 0xFu) isRt1ClearDraw = true;
@@ -1987,9 +2016,9 @@ inline bool processClearDrawHelper(const Storage<Mapping> &pool, const unsigned 
             U32 rBits = 0u, gBits = 0u, bBits = 0u, aBits = 0u;
             if (cSurf) {
                 U32 rtSs = clrSs0;
-                if (!rtSs || (rtSs & 63u) != 0u || rtSs + 64u > cSurfBytes)
+                if (!rtSs || (rtSs & 63u) != 0u || U64(rtSs) + 64u > cSurfBytes)
                     rtSs = isRt1ClearDraw ? rt1SurfOff : rt0SurfOff;
-                if ((rtSs & 63u) == 0u && rtSs + 64u <= cSurfBytes) {
+                if ((rtSs & 63u) == 0u && U64(rtSs) + 64u <= cSurfBytes) {
                     const float fr = readFloat(cSurf + rtSs + 48u), fg = readFloat(cSurf + rtSs + 52u);
                     const float fb = readFloat(cSurf + rtSs + 56u), fa = readFloat(cSurf + rtSs + 60u);
                     if (isFiniteFloat(fr) && isFiniteFloat(fg) && isFiniteFloat(fb) && isFiniteFloat(fa)) {
@@ -2305,14 +2334,15 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
     out.clearBgra = 0;
     __builtin_memset(out.clearRgbaBits, 0, sizeof(out.clearRgbaBits));
     out.hasPreBlit = false;
-    __builtin_memset(static_cast<void *>(&out.preBlit), 0, sizeof(out.preBlit));
+    out.preBlit.count=0u; out.preBlit.isNoOp=false;
     out.hasPostBlit = false;
-    __builtin_memset(static_cast<void *>(&out.postBlit), 0, sizeof(out.postBlit));
+    out.postBlit.count=0u; out.postBlit.isNoOp=false;
     out.resolveCount = 0u;
     out.drawCount = 0;
     out.rejectReason = 0u;
     out.rejectDetail = 0u;
     out.skippedDraws = 0u;
+    out.rebasedDraws = 0u;
     out.lastSkipInfo = 0u;
     out.badPsMeta = 0u;
     out.badPsWords = 0ull;
@@ -2347,7 +2377,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
     const U32 outerFlags = readWord(outer + 12);
     const U32 totalSegBytes = outerFlags & 0x0FFFFFFFu;
     const U32 outerHi = outerFlags >> 28;
-    if (seq < 2 || readWord(outer + 4) || !nSub || nSub > 256u ||
+    if (seq < 2 || readWord(outer + 4) || !validSubsegmentCount(nSub,totalSegBytes) ||
         (outerHi != 8u && outerHi != 0u) || totalSegBytes < 40u || totalSegBytes > segBytes)
         return fail(1u, 0x3000u | ((seq < 2u) ? 0x100u : 0u) | (readWord(outer + 4) ? 0x200u : 0u) |
                         ((outerHi != 8u && outerHi != 0u) ? 0x400u : 0u) |
@@ -2355,6 +2385,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
 
     // Persistent state carried across consecutive sub-segments (e.g. QuartzCore/WindowServer multi-pass).
     U32 curInstID = 0u, curDynID = 0u, curSurfID = 0u;
+    RenderStateBases bases={};
     U32 batchCursorDw = 0u, prevBatchID = 0u;
     U32 prevDrawRtID = 0u, prevDrawRtOff = 0u, prevDrawRtSurfMeta = 0u;
     bool prevDrawHasRt1 = false;
@@ -2509,7 +2540,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                 bool hasBlitTok = false, hasRtTok = false;
                 for (U32 tp = 28u; tp + 8u <= end; ) {
                     const U32 tk = readWord(cmd + tp), tsz = readWord(cmd + tp + 4u);
-                    if (tsz < 12u || tp + tsz > end || (tsz % 4)) break;
+                    if (tsz < 12u || tsz > end-tp || (tsz % 4)) break;
                     if (tk == 0x30002u || tk == 0x30003u || tk == 0x30001u) hasBlitTok = true;
                     if (tk == 0x10004u) hasRtTok = true;
                     tp += tsz;
@@ -2593,7 +2624,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
         bool sawEnd = false, sawChain = false;
         while (pos + 8u <= end) {
             const U32 tok = readWord(cmd + pos), sz = readWord(cmd + pos + 4);
-            if (sz < 12u || pos + sz > end || (sz % 4)) return fail(21u, sz);
+            if (sz < 12u || sz > end-pos || (sz % 4)) return fail(21u, sz);
             const U32 batchDw = readWord(cmd + pos + 8);
             if (tok == 0x10000u && sz == 28u) {
                 // Wave 116: mid-subsegment MI_BATCH_BUFFER_START batch-buffer chain token!
@@ -2799,9 +2830,9 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
         U32 batchBytes = 0u;
         const unsigned char *batchBase = pool.driverBytesOf(batchID, batchBytes);
         if (batchBase && batchCursorDw && batchLenDw > batchCursorDw &&
-            U64(batchCursorDw + batchLenDw) * 4u > batchBytes && U64(batchLenDw) * 4u <= batchBytes)
+            (U64(batchCursorDw) + batchLenDw) * 4u > batchBytes && U64(batchLenDw) * 4u <= batchBytes)
             batchLenDw -= batchCursorDw;
-        if (!batchBase || U64(batchCursorDw + batchLenDw) * 4u > batchBytes)
+        if (!batchBase || (U64(batchCursorDw) + batchLenDw) * 4u > batchBytes)
             return fail(27u, ((sub & 0xFFu) << 24) | ((batchCursorDw & 0xFFFu) << 12) | (batchLenDw & 0xFFFu));
         const unsigned char *batch = batchBase + U64(batchCursorDw) * 4u;
         const U32 limit = batchLenDw * 4u;
@@ -2839,7 +2870,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                 }
             }
             U32 rtSurfBytes = 0u;
-            const unsigned char *rtSurf = rtSurfID ? pool.driverBytesOf(rtSurfID, rtSurfBytes) : nullptr;
+            const auto *rtSurf=RenderStateBases::view(pool,rtSurfID,bases.surface,rtSurfBytes);
             U32 errDet = 0u;
             bool handledByBti = false;
             if (!resolveRtByBtiHelper(pool, entries, batchRef, batchID, psBtOff, drawDw,
@@ -2911,7 +2942,9 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
             }
             if (o + dwords * 4u > limit) break;
 
-            if (hdr == 0x78100007u && dwords >= 9u) {
+            if ((hdr & 0xffff0000u)==0x61010000u && dwords>=12u) {
+                bases.update(batch+o);
+            } else if (hdr == 0x78100007u && dwords >= 9u) {
                 vsKsp = readWord(batch + o + 4);
                 vsEn  = (readWord(batch + o + 28) & 1u) != 0u;
             } else if (hdr == 0x7820000au && dwords >= 12u) {
@@ -3167,7 +3200,7 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
 
                 if (!vsEn && flags == 0u && topo == 0x0fu && vCount == 3u) {
                     if (!processClearDrawHelper(pool, entries, groupCount, drawDw, vStart,
-                                                curSurfID, curDynID, statePatches, statePatchCount,
+                                                curSurfID, curDynID, bases, statePatches, statePatchCount,
                                                 clearVbs, clearVbCount, hwVbPatches, hwVbPatchCount,
                                                 psBtOff, blendStateOff, psHasWriteableRt, psFastClearEn,
                                                 curVbStride, curVbVa0, curStencilDw1, curStencilDw3,
@@ -3192,16 +3225,19 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                         return fail(4u, (instID?1u:0u)|(surfID?2u:0u)|((rtPatchCount||prevSubRtID)?4u:0u)|(sawEnd?8u:0u)|(batchLenDw?16u:0u));
                     U32 instBytes = 0, dynBytes = 0, surfBytes = 0;
                     const unsigned char *inst = pool.driverBytesOf(instID, instBytes);
-                    const unsigned char *dyn  = dynID ? pool.driverBytesOf(dynID, dynBytes) : nullptr;
-                    const unsigned char *surf = pool.driverBytesOf(surfID, surfBytes);
+                    bool rebased=false;
+                    const auto *dyn=RenderStateBases::view(pool,dynID,bases.dynamic,dynBytes,&rebased);
+                    const auto *surf=RenderStateBases::view(pool,surfID,bases.surface,surfBytes,&rebased);
                     if (!inst || !surf) return fail(29u, (inst ? 1u : 0u) | (surf ? 2u : 0u));
+                    const U32 instOffset=RenderStateBases::offset(bases.instruction,pool.vaOf(instID),instBytes);
+                    if (instOffset || rebased) ++out.rebasedDraws;
 
                     const U32 curRtLod = (rtMeta.surfMeta & 0x80000000u) ? (rtMeta.surfMeta & 0xFu) : 0u;
                     const U32 effRtW = (rtMeta.width >> curRtLod) ? (rtMeta.width >> curRtLod) : 1u;
                     const U32 effRtH = (rtMeta.height >> curRtLod) ? (rtMeta.height >> curRtLod) : 1u;
                     // Empty hardware scissor rect discards 100% of fragments; skip cleanly rather than
                     // letting the draw render unclipped! Preserve pendingClear for any subsequent draw.
-                    if (curScissorEn && dyn && scissorOff != ~0u && scissorOff + 8u <= dynBytes) {
+                    if (curScissorEn && dyn && U64(scissorOff) + 8u <= dynBytes) {
                         const U32 s0 = readWord(dyn + scissorOff + 0u);
                         const U32 s1 = readWord(dyn + scissorOff + 4u);
                         const U32 scMinX = s0 & 0xFFFFu, scMinY = s0 >> 16;
@@ -3233,17 +3269,20 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                         return fail(14u, (drawSbeAttrs << 16) | drawPsConstGrfs);
                     auto &dr = out.draws[out.drawCount];
                     zeroDrawPlanMeta(dr);
-                    const bool vsOk = extractRenderShaderHelper(out, inst, instBytes, instID, vsKsp, dr.vs, dr.vsBytes, dr.vsBigOff);
+                    // Keep the allocation-relative KSP in the shader cache key.
+                    auto shaderOffset=[&](U32 ksp) { return ksp<instBytes-instOffset ? instOffset+ksp : instBytes; };
+                    const U32 vsEntry=shaderOffset(vsKsp), psEntry=shaderOffset(psKsp), altEntry=shaderOffset(psKsp2);
+                    const bool vsOk = extractRenderShaderHelper(out, inst, instBytes, instID, vsEntry, dr.vs, dr.vsBytes, dr.vsBigOff);
                     dr.noPs = noPs;
-                    bool psOk = vsOk && (noPs || extractRenderShaderHelper(out, inst, instBytes, instID, psKsp, dr.ps, dr.psBytes, dr.psBigOff));
+                    bool psOk = vsOk && (noPs || extractRenderShaderHelper(out, inst, instBytes, instID, psEntry, dr.ps, dr.psBytes, dr.psBigOff));
                     bool usedPsKsp2 = false;
                     if (vsOk && !psOk && (psDw6Raw & 2u) && psKsp2 && psKsp2 != psKsp &&
-                        extractRenderShaderHelper(out, inst, instBytes, instID, psKsp2, dr.ps, dr.psBytes, dr.psBigOff)) {
+                        extractRenderShaderHelper(out, inst, instBytes, instID, altEntry, dr.ps, dr.psBytes, dr.psBigOff)) {
                         psOk = true;
                         usedPsKsp2 = true;
                     }
                     if (!vsOk || !psOk) {
-                        const U32 diag = recordBadPsDiagHelper(out, inst, instBytes, vsOk, vsKsp, psKsp, psKsp2, psDw6Raw);
+                        const U32 diag = recordBadPsDiagHelper(out, inst, instBytes, vsOk, vsEntry, psEntry, altEntry, psDw6Raw);
                         if (nSub > 1u) {
                             ++out.skippedDraws;
                             out.lastSkipInfo = (2u << 28) | (diag & 0x0FFFFFFFu);
@@ -3267,12 +3306,24 @@ bool planRender(const Submission &s, const Storage<Mapping> &pool, RenderPlan &o
                     const U32 rt1Lod = (hasRt1 && (rt1Meta.surfMeta & 0x80000000u)) ? (rt1Meta.surfMeta & 0xFu) : 0u;
                     const int rt0ClrIdx = findPendingClear(rtID, rtBaseOff, curRtLod);
                     const int rt1ClrIdx = hasRt1 ? findPendingClear(rt1ID, rt1BaseOff, rt1Lod) : -1;
+                    // One allocation can be rebound as distinct color views.
+                    // Stage 4 emits one format and pitch per pass, so grouping
+                    // solely by handle would apply the preceding view to both.
+                    const auto &previous=out.draws[out.drawCount ? out.drawCount-1u : 0u];
                     dr.passStart           = (out.drawCount == 0u) || forcePassStartAfterResolve ||
-                                             (rtID != prevDrawRtID) || (rtBaseOff != prevDrawRtOff) ||
-                                             (rtMeta.surfMeta != prevDrawRtSurfMeta) ||
-                                             (hasRt1 != prevDrawHasRt1) ||
-                                             (hasRt1 && (rt1ID != prevDrawRt1ID || rt1BaseOff != prevDrawRt1Off ||
-                                                         rt1Meta.surfMeta != prevDrawRt1SurfMeta)) ||
+                                              (rtID != prevDrawRtID) || (rtBaseOff != prevDrawRtOff) ||
+                                              (previous.targetGenFormat!=dr.targetGenFormat) ||
+                                              (previous.targetWidth!=dr.targetWidth || previous.targetHeight!=dr.targetHeight) ||
+                                              (previous.targetPitch!=dr.targetPitch || previous.targetBpp!=dr.targetBpp) ||
+                                              (previous.targetIsTileY!=dr.targetIsTileY) ||
+                                              (rtMeta.surfMeta != prevDrawRtSurfMeta) ||
+                                              (hasRt1 != prevDrawHasRt1) ||
+                                              (hasRt1 && (rt1ID != prevDrawRt1ID || rt1BaseOff != prevDrawRt1Off ||
+                                                          previous.rt1Width!=rt1Meta.width || previous.rt1Height!=rt1Meta.height ||
+                                                          previous.rt1Bpp!=rt1Meta.bpp ||
+                                                          previous.rt1GenFormat!=rt1Meta.genFormat || previous.rt1Pitch!=rt1Meta.pitch ||
+                                                          previous.rt1IsTileY!=rt1Meta.isTileY ||
+                                                          rt1Meta.surfMeta != prevDrawRt1SurfMeta)) ||
                                              (rt0ClrIdx >= 0) || (rt1ClrIdx >= 0);
                     forcePassStartAfterResolve = false;
                     if (rt0ClrIdx >= 0) {

@@ -75,7 +75,13 @@ static bool saveImage(NSImage *image,NSString *path) {
     return true;
 }
 
-static int webAndGlass(NSWindow *window, bool scroll, NSString *path) {
+static int webAndGlass(NSWindow *window, const char *mode, NSString *path) {
+    const bool scroll=std::strcmp(mode,"--web")!=0;
+    const bool flat=!std::strcmp(mode,"--scroll-flat");
+    const bool jump=!std::strcmp(mode,"--scroll-jump");
+    const bool settle=!std::strcmp(mode,"--scroll-settle");
+    const bool noGlass=!std::strcmp(mode,"--scroll-bare");
+    const bool unclipped=!std::strcmp(mode,"--scroll-unclipped");
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
     config.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
     WKWebView *web = [[WKWebView alloc] initWithFrame:window.contentView.bounds configuration:config];
@@ -96,7 +102,7 @@ static int webAndGlass(NSWindow *window, bool scroll, NSString *path) {
         "document.title='ready'</script>" baseURL:nil];
     Class glass = NSClassFromString(@"NSGlassEffectView");
     if (!glass) return 2;
-    for (int i=0;i<2;++i) {
+    for (int i=0;!noGlass && i<2;++i) {
         NSView *pane=[[glass alloc] initWithFrame:NSMakeRect(34+i*442,502,410,84)];
         pane.appearance=[NSAppearance appearanceNamed:i ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
         [pane setValue:@30 forKey:@"cornerRadius"];
@@ -106,13 +112,17 @@ static int webAndGlass(NSWindow *window, bool scroll, NSString *path) {
     while (![web.title isEqualToString:@"ready"] && CACurrentMediaTime()<end) pump(0.05);
     if (![web.title isEqualToString:@"ready"]) return 3;
     if (scroll) {
-        [web evaluateJavaScript:@"const a=document.querySelector('article');a.style.cssText='columns:auto;contain:paint;overflow:hidden';"
+        NSString *script=@"const a=document.querySelector('article');a.style.cssText='columns:auto;contain:paint;overflow:hidden';"
            "a.innerHTML=Array.from({length:240},(_,i)=>`<div style='position:relative;transform:translateZ(0);overflow:hidden;"
            "white-space:nowrap;line-height:30px;color:${i%2?'#074383':'#152451'};font-size:${13+i%7}px'>"
            "${i+1}. The quick brown fox: office, affinity, 0123456789 — café / Ångström / Ελληνικά / 日本語</div>`).join('');"
            "const t0=performance.now();function step(){let u=Math.min(1,(performance.now()-t0)/3200);"
            "scrollTo(0,Math.round(u*4200));if(u<1)setTimeout(step,25);else document.title=scrollY>4000?'scrolled':'short'};"
-           "step();void 0" completionHandler:^(id, NSError *error){ if (error) NSLog(@"Scroll script: %@",error); }];
+           "step();void 0";
+        if (flat) script=[script stringByReplacingOccurrencesOfString:@"transform:translateZ(0);" withString:@""];
+        if (unclipped) script=[script stringByReplacingOccurrencesOfString:@"contain:paint;overflow:hidden" withString:@""];
+        if (jump) script=[script stringByReplacingOccurrencesOfString:@"performance.now()-t0" withString:@"3200"];
+        [web evaluateJavaScript:script completionHandler:^(id, NSError *error){ if (error) NSLog(@"Scroll script: %@",error); }];
         const double deadline=CACurrentMediaTime()+9.0;
         while (![web.title isEqualToString:@"scrolled"] && CACurrentMediaTime()<deadline) pump(0.05);
         if (![web.title isEqualToString:@"scrolled"]) { NSLog(@"Scroll stopped: %@",web.title); return 5; }
@@ -134,6 +144,14 @@ static int webAndGlass(NSWindow *window, bool scroll, NSString *path) {
     std::puts("WebKit document ready; inspect scanout at x=500 y=240 w=920 h=600");
     std::fflush(stdout);
     pump(4.0);
+    if (settle) {
+        std::puts("Scroll settled"); std::fflush(stdout);
+        pump(1.0);
+        [web evaluateJavaScript:@"document.body.style.backgroundColor='#e4f8fd';scrollBy(0,1);void 0" completionHandler:nil];
+        pump(2.0);
+        std::puts("Scroll repainted"); std::fflush(stdout);
+        pump(2.0);
+    }
     return 0;
 }
 
@@ -202,7 +220,9 @@ int main(int argc, char **argv) {
             IOObjectRelease(service);
             return result;
         }
-        const bool scroll=!std::strcmp(argv[1],"--scroll");
+        const bool scroll=!std::strcmp(argv[1],"--scroll") || !std::strcmp(argv[1],"--scroll-flat") ||
+                          !std::strcmp(argv[1],"--scroll-jump") || !std::strcmp(argv[1],"--scroll-bare") ||
+                          !std::strcmp(argv[1],"--scroll-unclipped") || !std::strcmp(argv[1],"--scroll-settle");
         const bool web=scroll || !std::strcmp(argv[1],"--web");
         const bool map=!std::strcmp(argv[1],"--map");
         if (!web && (argc!=2 || (!map && std::strcmp(argv[1],"--motion")))) return 1;
@@ -221,7 +241,7 @@ int main(int argc, char **argv) {
         window.ignoresMouseEvents=YES;
         window.level=NSFloatingWindowLevel;
         [window orderFrontRegardless];
-        int result=web ? webAndGlass(window,scroll,path) : (map ? panMap(window,service) : motion(window,service));
+        int result=web ? webAndGlass(window,argv[1],path) : (map ? panMap(window,service) : motion(window,service));
         [window orderOut:nil];
         const int64_t exec=count(service,CFSTR("NativeExecFails"))-failures;
         const int64_t rejected=count(service,CFSTR("NativeSubmitRejects"))-rejects;

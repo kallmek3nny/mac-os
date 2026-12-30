@@ -2014,6 +2014,25 @@ int main() {
                readWord(cplan->indirectData+4)==0u);
         assert(cplan->groupCountX==4u && cplan->groupCountY==16u);
         assert(cplan->texOut.resID==ciTexID && cplan->texOut.bti==4u && cplan->texOut.isTileY && cplan->texOut.writable);
+        // Recheck the heap and token ranges on the indexed path. The producer
+        // can update its mapped command buffer after the outer scan.
+        writeU32(cc,68u,0u);
+        assert(!selectComputeWalker(ciSub,*pool,*cplan,0u) && !cplan->valid);
+        writeU32(cc,68u,56u);
+        writeU32(ciBatch,12u,0xfffffff0u);
+        assert(!planCompute(ciSub,*pool,*cplan));
+        writeU32(ciBatch,12u,0x20c0u);
+        {
+            unsigned char samplers[32]={};
+            writeU32(samplers,0u,0x08100000u);
+            RenderDrawPlan draw={}; draw.psTexID=ciTexID;
+            populatePsSamplersHelper(draw,samplers,sizeof(samplers),0xffffffe0u,4u);
+            assert(draw.psSamplerRawCount==0u && !draw.psExtraTex[0].samplerFlags);
+            populatePsSamplersHelper(draw,samplers,15u,0u,4u);
+            assert(draw.psSamplerRawCount==0u);
+            populatePsSamplersHelper(draw,samplers,16u,0u,4u);
+            assert(draw.psSamplerRawCount==1u && draw.psSamplerRaw[0][0]==0x08100000u);
+        }
         // Zero surface-state offset (BTI 4 -> surf+0x00, e.g. single-texture MSL compute) must also bind cleanly!
         writeU32(ciSurf,0x100+4*4,0x0000u);
         assert(planCompute(ciSub,*pool,*cplan) && cplan->texOut.resID==ciTexID && cplan->texOut.bti==4u);
@@ -2519,6 +2538,37 @@ int main() {
         assert(dr.samplerFilter==0u && dr.samplerAddrMode==2u &&
                dr.samplerFlags==(0x01u | 0x02u | 0x04u | 0x08u | (4u << 4u)));
         assert(dr.isHwVertexFetch && dr.hwElemCount==2u && dr.hwElemMask==0x43u && dr.hwVbStride==20u && dr.isIndexed);
+        {
+            // Move all three state heaps, leave stale valid entries at their
+            // old offsets, then change only the surface base back to zero.
+            U32 ids[3]={};
+            const unsigned char *sources[]={rInst,rDyn,rSurf};
+            const U32 dw[]={10u,6u,4u};
+            constexpr U32 page=65536u, packet=88u;
+            std::memmove(rb+packet,rb,bo);
+            std::memset(rb,0,packet); writeU32(rb,0,0x61010014u);
+            for (U32 i=0;i<3u;++i) {
+                ids[i]=addBuf(page+4096u,true,false,false,0,0,0,0,0);
+                auto *heap=pool->buffers[ids[i]-1].map.buf.data()+Page;
+                std::memcpy(heap+page,sources[i],4096u);
+                if (!i) std::memcpy(heap,sources[i],4096u);
+                if (!i) writeU32(heap+page,4u,0x12345678u);
+                if (i==2u) writeU32(heap,0x100u+2u*4u,0x10040u);
+                const U64 va=pool->vaOf(ids[i])+page;
+                writeU32(rb,dw[i]*4u,U32(va)|1u); writeU32(rb,dw[i]*4u+4u,U32(va>>32));
+                writeU32(rs,40u+(i+2u)*88u,ids[i]);
+            }
+            writeU32(rc,cp-28u,(bo+packet)/4u);
+            assert(planRender(rSub,*pool,*rplan) && rplan->drawCount==1u && rplan->rebasedDraws==1u);
+            assert(dr.psTexID==rTexID && dr.psTexBti==17u && dr.scissorMinX==20u && dr.samplerAddrMode==2u);
+            assert(readWord(dr.vs+4u)==0x12345678u);
+            writeU32(rb,16u,1u); writeU32(rb,20u,0u);
+            assert(planRender(rSub,*pool,*rplan) && dr.psTexBti==2u && dr.scissorMinX==20u);
+            for (U32 i=2u;i<5u;++i) writeU32(rs,40u+i*88u,rRes[i]);
+            std::memmove(rb,rb+packet,bo);
+            writeU32(rc,cp-28u,bo/4u);
+            assert(planRender(rSub,*pool,*rplan) && !rplan->rebasedDraws && dr.psTexBti==17u);
+        }
 
         // 4b) Wave 13/14 planRender: wide sbeAttrs=6 + psConstGrfs=11 (CATextLayer), vsA64/psA64 client VA detection,
         //     and BTI priority (vsBufBti=1 preferred over 25; psTexBti=2 preferred over 25)!
@@ -3363,6 +3413,32 @@ int main() {
                     assert(planCompute(mcSub,*pool,*w49c,1u) && w49c->valid && !w49c->isNoOp &&
                            w49c->totalWalkers==2u && w49c->groupCountX==12u && w49c->groupCountY==6u);
                     assert(!planCompute(mcSub,*pool,*w49c,2u));
+                    // Long queues: each sub references one of two independently
+                    // addressed batches. Select out of order and check that no
+                    // state from the previous selection survives.
+                    {
+                        constexpr U32 count=582u;
+                        const U32 bytes=16u+count*mcS0;
+                        const U32 id=addList(bytes);
+                        auto *many=pool->lists[id-1u].region.cpu;
+                        writeU32(many,0u,2u); writeU32(many,8u,count); writeU32(many,12u,0x80000000u|bytes);
+                        for (U32 k=0;k<count;++k) {
+                            auto *dst=many+16u+k*mcS0;
+                            std::memcpy(dst,mcs+16u+mcS0,mcS0);
+                            writeU32(dst,0u,k+3u);
+                        }
+                        std::memcpy(many+16u,mcs+16u,mcS0);
+                        Submission longSub=mcSub; longSub.segments=id;
+                        assert(planCompute(longSub,*pool,*w49c) && w49c->totalWalkers==count && w49c->groupCountX==4u);
+                        for (U32 k=count-1u;k>0;--k)
+                            assert(selectComputeWalker(longSub,*pool,*w49c,k) && w49c->groupCountX==12u && w49c->groupCountY==6u);
+                        assert(selectComputeWalker(longSub,*pool,*w49c,0) && w49c->groupCountX==4u);
+                        assert(!selectComputeWalker(longSub,*pool,*w49c,count));
+                        writeU32(many,12u,0x80000000u|(bytes-4u));
+                        assert(!planCompute(longSub,*pool,*w49c));
+                        assert(!validSubsegmentCount(MaxSubsegments+1u,MaxCommandBytes));
+                        assert(!validSubsegmentCount(count,16u+count*112u-1u));
+                    }
                     // Negative control: non-empty 0x10000 blit BEFORE a 0x40000 compute sub-segment must refuse (no reordering)!
                     const U32 ordSegID=addList(4096), ordCmdID=addList(4096);
                     auto *os=pool->lists[ordSegID-1].buf.data(), *oc=pool->lists[ordCmdID-1].buf.data();

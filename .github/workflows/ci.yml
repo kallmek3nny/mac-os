@@ -232,6 +232,9 @@ jobs:
             -framework Metal -framework Foundation \
             metal-re/adapter/native/verify-atlas.mm -o build/verify-atlas
           xcrun clang++ -std=c++17 -O2 -fobjc-arc -Wall -Wextra -Werror \
+            -framework Metal -framework Foundation -framework IOSurface \
+            metal-re/adapter/native/verify-web-surfaces.mm -o build/verify-web-surfaces
+          xcrun clang++ -std=c++17 -O2 -fobjc-arc -Wall -Wextra -Werror \
             -framework AppKit -framework Metal -framework QuartzCore -framework WebKit \
             -framework IOKit -framework MapKit -framework CoreLocation \
             metal-re/adapter/native/verify-compositor.mm -o build/verify-compositor

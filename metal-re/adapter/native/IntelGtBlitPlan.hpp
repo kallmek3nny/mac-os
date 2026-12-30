@@ -10,6 +10,12 @@ struct Submission {
     U64 scheduled,completed;
 };
 static_assert(sizeof(Submission)==32,"single submission");
+// A submission can contain hundreds of empty encoders and synchronization
+// records. Bound the scan independently of the draw, transfer and walker arrays.
+constexpr U32 MaxSubsegments=1024u;
+inline bool validSubsegmentCount(U32 count,U32 bytes) {
+    return count && count<=MaxSubsegments && 16u+count*(24u+88u)<=bytes;
+}
 
 struct Range { U32 id, offset; };
 struct Transfer {
@@ -1232,7 +1238,7 @@ bool planBlitsExVa(const void *list, U64 listBytes, const void *commands,
     }
     const U32 totalSegBytes=outerFlags & 0x0FFFFFFFu;
     const U32 outerHi=outerFlags>>28;
-    if (segBytes<40 || seq<2 || (!allowAnySeq && (seq&1)) || readWord(header+4) || !nSub || nSub>256u ||
+    if (segBytes<40 || seq<2 || (!allowAnySeq && (seq&1)) || readWord(header+4) || !validSubsegmentCount(nSub,totalSegBytes) ||
         (outerHi!=8u && outerHi!=0u) || totalSegBytes<40u || totalSegBytes>segBytes) {
         if (outFailStep) *outFailStep=0x203u | ((seq&1u)<<4) | ((totalSegBytes>segBytes ? 1u : 0u)<<5);
         return false;
@@ -1364,7 +1370,7 @@ struct Work {
 
         const U32 totalSegBytes=outerFlags & 0x0FFFFFFFu;
         const U32 outerHi=outerFlags>>28;
-        if (segAvail<40u || seq<2u || pad4 || nSub>256u ||
+        if (segAvail<40u || seq<2u || pad4 || !validSubsegmentCount(nSub,totalSegBytes) ||
             (outerHi!=8u && outerHi!=0u) || totalSegBytes<40u || totalSegBytes>segAvail) {
             lastFailStep=0x203u | ((seq&1u)<<4) | ((totalSegBytes>segAvail ? 1u : 0u)<<5);
             return false;

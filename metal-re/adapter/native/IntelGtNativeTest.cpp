@@ -6,6 +6,7 @@
 // Compute and 3D Render execution on physical Tiger Lake Stage 4 silicon.
 #ifndef IGGT_NATIVE_HOST_TEST
 #include "IntelGtBringup.hpp"
+#include <IOKit/IOLib.h>
 #include <IOKit/IOLocks.h>
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/IOTimerEventSource.h>
@@ -49,6 +50,9 @@ public:
 #include "IntelGtComputePlan.hpp"
 #include "IntelGtRenderPlan.hpp"
 #include "IntelGtTranslatorABI.h"
+#if __has_include("IntelGtVerboseArt.hpp")
+#include "IntelGtVerboseArt.hpp"
+#endif
 
 using namespace IntelGtConnection;
 
@@ -771,13 +775,18 @@ class IntelGtNativeTest final : public IOService {
     IgGtTranslatorMailbox *mailbox=nullptr;
     U32 activeJobId=0, nextJobId=0, jobStatus=0, jobOutBytes=0, jobReplyFlags=0;
     unsigned char *jobOutBuf=nullptr;
+    U32 jobOutCapacity=0;
     bool jobPending=false, jobInFlight=false, jobDone=false;
     int jobPendingEvent=0, jobDoneEvent=0, jobIdleEvent=0;
     U64 translatorStartupDeadline=0;
     U32 clients=0, pools=0, passes=0, submissions=0, notifications=0;
     U32 computeShaders=0, render3DPasses=0, cacheHits=0, cacheMisses=0, cachePatches=0;
     U32 allocFails=0, submitRejects=0, execFails=0;
-    U32 scaledTextures=0, clippedLoads=0, skippedDraws=0;
+    U32 scaledTextures=0, clippedLoads=0, clippedTileLoads=0, skippedDraws=0;
+    U64 avoidedTileBytes=0;
+    U32 rebasedDraws=0, peakWalkers=0, peakShaderBytes=0, peakTranslationBytes=0;
+    U32 recentMode=0, recentDraws=0, recentWalkers=0;
+    U64 recentStart=0, recentEnd=0, externalTextureBytes=0, textureReadTicks=0, writebackTicks=0;
     U32 largeTexturePasses=0, largeComputePasses=0;
     U64 reusedTextureBytes=0, uploadedTextureBytes=0, renderTimeTicks=0, submitTimeTicks=0;
     U32 lastExecFailSite=0, lastExecFailDetail=0;
@@ -810,7 +819,8 @@ class IntelGtNativeTest final : public IOService {
     bool online=false;
 
     IOMemoryDescriptor *acquirePrivateArena(SInt32 &slot);
-    bool translateShader(const IgGtTranslateJob &job, unsigned char *outBin, U32 &outBytes, U32 *outReplyFlags=nullptr);
+    bool translateShader(const IgGtTranslateJob &job, unsigned char *outBin, U32 capacity,
+                         U32 &outBytes, U32 *outReplyFlags=nullptr);
     bool execute(const Storage<Mapping> &pool);
     bool executeCompute(const Storage<Mapping> &pool, bool runPostBlit=true, bool runPreBlit=true);
     bool executeRender(const Storage<Mapping> &pool);
@@ -916,6 +926,13 @@ bool IntelGtNativeTest::start(IOService *provider) {
     setProperty("NativeBackendID",driver->getRegistryEntryID(),64);
     setProperty("NativeTranslatorConnected",kOSBooleanFalse);
 #ifndef IGGT_NATIVE_HOST_TEST
+#if __has_include("IntelGtVerboseArt.hpp")
+    int verbose=0;
+    if (PE_parse_boot_argn("-v",&verbose,sizeof(verbose))) {
+        IOLog("%s",iggtVerboseArt);
+        setProperty("NativeVerboseGreeting",kOSBooleanTrue);
+    }
+#endif
     {
         int agdcEn=0, wsEn=0, vblUs=0;
         U32 rt1Arg=1u, stencilArg=1u;
@@ -971,6 +988,20 @@ void IntelGtNativeTest::publishCounts() {
     setProperty("NativeRenderTicks",renderTimeTicks,64);
     setProperty("NativeSubmitTicks",submitTimeTicks,64);
     setProperty("NativeClippedLoads",clippedLoads,32);
+    setProperty("NativeClippedTileLoads",clippedTileLoads,32);
+    setProperty("NativeAvoidedTileBytes",avoidedTileBytes,64);
+    setProperty("NativeRebasedDraws",rebasedDraws,32);
+    setProperty("NativePeakWalkers",peakWalkers,32);
+    setProperty("NativePeakShaderBytes",peakShaderBytes,32);
+    setProperty("NativePeakTranslationBytes",peakTranslationBytes,32);
+    setProperty("NativeRecentMode",recentMode,32);
+    setProperty("NativeRecentDraws",recentDraws,32);
+    setProperty("NativeRecentWalkers",recentWalkers,32);
+    setProperty("NativeRecentStart",recentStart,64);
+    setProperty("NativeRecentEnd",recentEnd,64);
+    setProperty("NativeExternalTextureBytes",externalTextureBytes,64);
+    setProperty("NativeTextureReadTicks",textureReadTicks,64);
+    setProperty("NativeWritebackTicks",writebackTicks,64);
     setProperty("NativeTotalSkippedDraws",skippedDraws,32);
     setProperty("NativeDisplayPipeFlips",displayPipeFlips,32);
     setProperty("NativeDisplayPipePresented",displayPipePresented,32);
@@ -1367,7 +1398,8 @@ IOReturn IOAccelIntelGtUserClient::callTranslator(U32 selector, const IOExternal
         const U32 outBytes=service->mailbox->reply.gen12Bytes;
         if (req.status==0u && service->mailbox->reply.status==0u &&
             service->mailbox->reply.jobId==req.jobId &&
-            outBytes>=16u && outBytes<=IGGT_TRANS_MAX_SHADER_BYTES && !(outBytes&15u) && service->jobOutBuf) {
+            outBytes>=16u && outBytes<=IGGT_TRANS_MAX_SHADER_BYTES && !(outBytes&15u) &&
+            outBytes<=service->jobOutCapacity && service->jobOutBuf) {
             bcopy(service->mailbox->reply.gen12,service->jobOutBuf,outBytes);
             service->jobOutBytes=outBytes;
             service->jobReplyFlags=service->mailbox->reply.reserved;
@@ -2128,10 +2160,12 @@ IOMemoryDescriptor *IntelGtNativeTest::acquirePrivateArena(SInt32 &slot) {
     return arena;
 }
 
-bool IntelGtNativeTest::translateShader(const IgGtTranslateJob &job, unsigned char *outBin, U32 &outBytes, U32 *outReplyFlags) {
+bool IntelGtNativeTest::translateShader(const IgGtTranslateJob &job, unsigned char *outBin, U32 capacity,
+                                       U32 &outBytes, U32 *outReplyFlags) {
     outBytes=0;
     if (outReplyFlags) *outReplyFlags=0u;
-    if (!outBin || !job.gen11Bytes || job.gen11Bytes>IGGT_TRANS_MAX_SHADER_BYTES) return false;
+    if (!outBin || capacity<16u || !job.gen11Bytes || job.gen11Bytes>IGGT_TRANS_MAX_SHADER_BYTES) return false;
+    if (job.gen11Bytes>peakShaderBytes) peakShaderBytes=job.gen11Bytes;
     U32 realVas[8]={}, patchBase=0u, patchCount=0u;
     extractJobDynamicVas(job,realVas,patchBase,patchCount);
     U64 hLo=0, hHi=0;
@@ -2153,6 +2187,7 @@ bool IntelGtNativeTest::translateShader(const IgGtTranslateJob &job, unsigned ch
             }
         }
     };
+    bool tooLarge=false;
     auto lookupCache=[&]() -> bool {
         const U32 bStart=U32((hLo ^ (hHi >> 17)) & (ShaderCache::HashBuckets - 1u));
         for (U32 p=0u; p<ShaderCache::HashBuckets; ++p) {
@@ -2160,6 +2195,7 @@ bool IntelGtNativeTest::translateShader(const IgGtTranslateJob &job, unsigned ch
             if (sIdx < 0) return false;
             auto &e=shaderCache->entries[U32(sIdx)];
             if (e.valid && e.hashLo==hLo && e.hashHi==hHi && e.stage==job.stage && e.gen11Bytes==job.gen11Bytes) {
+                if (e.gen12Bytes>capacity) { tooLarge=true; return false; }
                 const unsigned char *srcBin=nullptr;
                 if (e.isLarge) {
                     if (e.poolOff<ShaderCache::LargeSlots && e.gen12Bytes<=ShaderCache::LargeSlotBytes) {
@@ -2185,6 +2221,7 @@ bool IntelGtNativeTest::translateShader(const IgGtTranslateJob &job, unsigned ch
         return false;
     };
     if (lookupCache()) return true;
+    if (tooLarge) return false;
     if (jobInFlight) {
         U64 waitDeadline=0;
         clock_interval_to_deadline(5000,kMillisecondScale,&waitDeadline);
@@ -2193,6 +2230,7 @@ bool IntelGtNativeTest::translateShader(const IgGtTranslateJob &job, unsigned ch
             if (wr!=THREAD_AWAKENED) break;
         }
         if (lookupCache()) return true;
+        if (tooLarge) return false;
     }
     if (!translator || !mailbox || !online || jobInFlight) return false;
     const U32 id=++nextJobId ? nextJobId : ++nextJobId;
@@ -2206,6 +2244,7 @@ bool IntelGtNativeTest::translateShader(const IgGtTranslateJob &job, unsigned ch
     mailbox->reply.reserved=0u;
     activeJobId=id;
     jobOutBuf=outBin;
+    jobOutCapacity=capacity;
     jobOutBytes=0;
     jobReplyFlags=0u;
     jobStatus=1u;
@@ -2220,17 +2259,19 @@ bool IntelGtNativeTest::translateShader(const IgGtTranslateJob &job, unsigned ch
         const int wr=IOLockSleepDeadline(transGate,&jobDoneEvent,deadline,THREAD_ABORTSAFE);
         if (wr!=THREAD_AWAKENED) break;
     }
-    const bool ok=jobDone && jobStatus==0u && jobOutBytes>=16u && jobOutBytes<=IGGT_TRANS_MAX_SHADER_BYTES;
+    const bool ok=jobDone && jobStatus==0u && jobOutBytes>=16u && jobOutBytes<=IGGT_TRANS_MAX_SHADER_BYTES && jobOutBytes<=capacity;
     const U32 rFlags=jobReplyFlags;
     jobPending=false;
     jobInFlight=false;
     jobOutBuf=nullptr;
+    jobOutCapacity=0u;
     if (!ok) {
         IOLockWakeup(transGate,&jobIdleEvent,false);
         return false;
     }
 
     outBytes=jobOutBytes;
+    if (outBytes>peakTranslationBytes) peakTranslationBytes=outBytes;
     if (outReplyFlags) *outReplyFlags=rFlags;
     ++cacheMisses;
     const U32 alignedBytes=(outBytes+15u)&~15u;
@@ -2426,7 +2467,9 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
     bcopy(plan.kernel,scratchJob->gen11,plan.kernelBytes);
 
     U32 gen12Bytes=0, compReplyFlags=0;
-    if (!translateShader(*scratchJob,renderCodeBuf,gen12Bytes,&compReplyFlags)) return cfail(5u,plan.kernelBytes);
+    constexpr U32 computeCapacity=IGGT_FULL_CODE_BYTES-IGGT_FULL_CUSTOM_CODE_MIN;
+    static_assert(computeCapacity<=RenderCodeBufBytes,"compute scratch capacity");
+    if (!translateShader(*scratchJob,renderCodeBuf,computeCapacity,gen12Bytes,&compReplyFlags)) return cfail(5u,plan.kernelBytes);
 
     SInt32 slot=-1;
     IOMemoryDescriptor *arena=acquirePrivateArena(slot);
@@ -2789,6 +2832,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         return false;
     };
     if (!plan.valid || plan.drawCount>RenderPlan::MaxDraws) return rfail(1u,plan.drawCount);
+    rebasedDraws+=plan.rebasedDraws;
     auto execResolveOp=[&](const RenderPlan::MsaaResolveOp &op) -> bool {
         if (op.srcIsTileY && op.dstIsTileY && op.srcPitch==op.dstPitch) {
             const U64 totalBytes=U64((op.height+31u)&~31u)*op.srcPitch;
@@ -3028,6 +3072,15 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
     bzero(psReplyFlags,zeroDraws*sizeof(psReplyFlags[0]));
     U32 localCodeCursor=0;
 
+    // Validate both ordinary and driver-owned views before deriving a pointer.
+    // External memory can have a valid length but require readData per access.
+    auto bufferView=[&](U32 id,U32 offset,U32 bytes,const unsigned char *&ptr) -> bool {
+        U32 length=pool.sizeOf(id);
+        const auto *data=length ? pool.bytesOf(id) : pool.driverBytesOf(id,length);
+        if (!length || offset>length || bytes>length-offset) return false;
+        ptr=data ? data+offset : nullptr;
+        return true;
+    };
     // Helper: inspect indexed TRISTRIP(5), TRIFAN(6), or LINESTRIP(3) for Metal primitive restart
     // (0xFFFF U16 / 0xFFFFFFFF U32) and compute exact unrolled primitive count across restart-delimited runs.
     auto inspectStrip=[&](const RenderDrawPlan &s, bool &hasRestart, U32 &stripPrims) -> bool {
@@ -3041,17 +3094,11 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         }
         const U32 idxSz=(s.ibFormat==2u) ? 4u : 2u;
         const U32 restartVal=(idxSz==4u) ? 0xFFFFFFFFu : 0xFFFFu;
-        U32 ibDrvLen=0u;
-        const auto *ibBase=pool.bytesOf(s.ibID);
-        if (!ibBase && !pool.sizeOf(s.ibID)) {
-            ibBase=pool.driverBytesOf(s.ibID,ibDrvLen);
-            if (ibBase && (s.ibOffset>ibDrvLen || s.ibBytes>ibDrvLen-s.ibOffset)) return false;
-        }
-        const unsigned char *ibPtr=ibBase ? (ibBase+s.ibOffset) : nullptr;
-        if (!ibPtr && !pool.sizeOf(s.ibID)) return false;
+        const unsigned char *ibPtr=nullptr;
+        if (!bufferView(s.ibID,s.ibOffset,s.ibBytes,ibPtr)) return false;
         U32 runLen=0u;
         for (U32 vi=0u;vi<s.vertexCount;++vi) {
-            const U64 byteOff=U64(s.vertexStart+vi)*idxSz;
+            const U64 byteOff=(U64(s.vertexStart)+vi)*idxSz;
             if (byteOff+idxSz>s.ibBytes) return false;
             U32 rawIdx=0u;
             if (idxSz==2u) {
@@ -3092,7 +3139,8 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         U32 stageOff=boff, stageLen=blen;
         U32 fullSz=pool.sizeOf(bid);
         if (!fullSz) pool.driverBytesOf(bid,fullSz);
-        if (!exactSlice && fullSz>=boff+blen) {
+        if (boff>fullSz || blen>fullSz-boff) return false;
+        if (!exactSlice) {
             if (boff>0u && fullSz<=131072u && vsCursor+fullSz<=dataEnd) {
                 stageOff=0u;
                 stageLen=fullSz;
@@ -3126,9 +3174,10 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             }
         }
         U32 len=0, rf=0;
-        const U32 needHeadroom=(job.gen11Bytes > 32768u) ? IGGT_TRANS_MAX_SHADER_BYTES : 131072u;
-        if (localCodeCursor+needHeadroom>RenderCodeBufBytes ||
-            !translateShader(job,renderCodeBuf+localCodeCursor,len,&rf)) return false;
+        // The input length does not bound the translated binary. Both a cache
+        // hit and a daemon reply must fit the actual remaining output slice.
+        if (localCodeCursor>=RenderCodeBufBytes ||
+            !translateShader(job,renderCodeBuf+localCodeCursor,RenderCodeBufBytes-localCodeCursor,len,&rf)) return false;
         outOff=localCodeCursor; outLen=len; outFlags=rf;
         localCodeCursor=(localCodeCursor+len+63u)&~63u;
         if (stagedCodeCnt<512u) {
@@ -3145,6 +3194,9 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
     for (U32 d=0;d<plan.drawCount;++d) {
         plan.execChunkBreak[d]=false;
         const auto &src=plan.draws[d];
+        if (src.hwElemCount>RenderDrawPlan::MaxHwElems || src.hwVbCount>RenderDrawPlan::MaxHwElems)
+            return rfail(2u,d);
+        plan.execAttributeVertices[d]=0u;
         if (src.passStart || drawsInChunk>=IGGT_FULL_MAX_DRAWS || vertexLimit!=VsBufArenaStart) {
             if (!src.passStart)
                 plan.execChunkBreak[d]=true; // Wave 119: prevent DATA arena aliasing if chunk 0 splits before draw 64!
@@ -3201,6 +3253,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 return rfail(3u,vDiag);
             }
             const U32 unpackedBytes=U32(totalVerts64*U64(recBytes));
+            plan.execAttributeVertices[d]=U32(totalVerts64);
             vsBufArenaOffs[d]=vsBufCursor;
             vsBufVa=IGGT_FULL_ARENA_BASE_VA+IGGT_FULL_DATA_OFFSET+vsBufCursor;
             vsBufCursor=(vsBufCursor+unpackedBytes+63u)&~63u;
@@ -3453,7 +3506,9 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             groupPassDepth=false;
             groupPassStencil=false;
             const auto &rt=plan.draws[pStart];
-            bool clipped=!rt.targetIsTileY && !rt.doClear;
+            // A tiled LOAD may use whole 4 KiB tiles covering the union. Keep
+            // the complete allocation for mip chains, clears and feedback.
+            bool clipped=!rt.doClear && (!rt.targetIsTileY || !(rt.targetSurfMeta&0x000f000fu));
             U32 left=rt.targetWidth, top=rt.targetHeight, right=0, bottom=0;
             for (U32 d=pStart;d<groupEnd;++d) {
                 // Compute one inclusive-scissor union for the entire group,
@@ -3535,8 +3590,33 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 ? IGGT_FULL_PITCH_BYTES
                 : U32((U64(first.targetWidth)*rtBpp+127u)&~127u));
         const U32 rtTotalBytes=U32(U64(rtTotalRows)*rtArenaPitch);
-        const U64 linearResourceOffset=first.targetOffset+U64(copyY)*first.targetPitch+copyX*rtBpp;
-        const U32 linearArenaOffset=IGGT_FULL_COLOR_OFFSET+copyY*rtArenaPitch+copyX*rtBpp;
+        U32 copyRowBytes=copyW*rtBpp,copyRows=copyH;
+        U32 resourcePitch=first.targetPitch,arenaPitch=rtArenaPitch;
+        U64 resourceOffset=first.targetOffset+U64(copyY)*resourcePitch+copyX*rtBpp;
+        U32 arenaOffset=IGGT_FULL_COLOR_OFFSET+copyY*arenaPitch+copyX*rtBpp;
+        if (rtTileY) {
+            const bool partial=copyW<first.targetWidth || copyH<first.targetHeight;
+            if (partial) {
+                const U32 left=(copyX*rtBpp)&~127u;
+                const U32 right=((copyX+copyW)*rtBpp+127u)&~127u;
+                const U32 top=copyY&~31u, bottom=(copyY+copyH+31u)&~31u;
+                if (left>=right || right>rtArenaPitch || top>=bottom || bottom>rtTotalRows) {
+                    rfail(11u,first.targetID); ok=false; break;
+                }
+                const U32 tileOffset=top*rtArenaPitch+left*32u;
+                resourceOffset=U64(first.targetOffset)+tileOffset;
+                arenaOffset=IGGT_FULL_COLOR_OFFSET+tileOffset;
+                resourcePitch=arenaPitch=rtArenaPitch*32u;
+                copyRowBytes=(right-left)*32u; copyRows=(bottom-top)/32u;
+                if (!isCont) {
+                    ++clippedTileLoads;
+                    avoidedTileBytes+=2ull*(rtTotalBytes-U64(copyRows)*copyRowBytes);
+                }
+            } else {
+                resourceOffset=first.targetOffset; arenaOffset=IGGT_FULL_COLOR_OFFSET;
+                resourcePitch=arenaPitch=copyRowBytes=rtTotalBytes; copyRows=1u;
+            }
+        }
         const U32 colorArenaEnd=(rtTotalBytes+4095u)&~4095u;
         const U32 depthPitch=first.targetWidth<=1920u ? IGGT_FULL_PITCH_BYTES : ((first.targetWidth*4u+127u)&~127u);
         const U32 depthBytes=passDepth ? depthPitch*((first.targetHeight+31u)&~31u) : rt1ArenaBytes;
@@ -3609,14 +3689,8 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                          IGGT_FULL_FLAG_READBACK_COLOR | IGGT_FULL_FLAG_FLUSH_CODE;
         // Wave 135: Native hardware TileY RT load (raw bcopy, ZERO CPU detiling! Preserves all sibling mips when rtTotalMips > 1 or rtLod > 0!).
         if (!isCont && (!first.doClear || (rtTileY && (rtTotalMips > 1u || rtLod > 0u)))) {
-            if (rtTileY) {
-                if (!pool.readData(first.targetID,first.targetOffset,
-                                   base+IGGT_FULL_COLOR_OFFSET,rtTotalBytes,first.targetIsHeapBacking)) { rfail(11u,first.targetID); ok=false; break; }
-            } else {
-                if (!pool.readRows(first.targetID,linearResourceOffset,first.targetPitch,
-                                   base+linearArenaOffset,rtArenaPitch,
-                                   copyW*rtBpp,copyH,first.targetIsHeapBacking)) { rfail(11u,first.targetID); ok=false; break; }
-            }
+            if (!pool.readRows(first.targetID,resourceOffset,resourcePitch,base+arenaOffset,arenaPitch,
+                               copyRowBytes,copyRows,first.targetIsHeapBacking)) { rfail(11u,first.targetID); ok=false; break; }
         }
         if (passRt1 && !isCont && (!doClearRt1 || (rt1TileY && (rt1TotalMips > 1u || rt1Lod > 0u)))) {
             if (rt1TileY) {
@@ -3732,22 +3806,15 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             const unsigned char *ibPtr=nullptr;
             const U32 restartVal=(src.ibFormat==2u) ? 0xFFFFFFFFu : 0xFFFFu;
             if (src.isIndexed) {
-                U32 ibDrvLen=0u;
-                const auto *ibBase=pool.bytesOf(src.ibID);
-                if (!ibBase && !pool.sizeOf(src.ibID)) {
-                    ibBase=pool.driverBytesOf(src.ibID,ibDrvLen);
-                    if (ibBase && (src.ibOffset>ibDrvLen || src.ibBytes>ibDrvLen-src.ibOffset)) { ok=false; break; }
-                }
-                if (ibBase) {
-                    ibPtr=ibBase+src.ibOffset;
-                } else if (!pool.sizeOf(src.ibID)) {
-                    ok=false; break;
-                }
+                if (!bufferView(src.ibID,src.ibOffset,src.ibBytes,ibPtr)) { ok=false; break; }
             }
             auto fetchRawIndex=[&](U32 vi, U32 &outRaw) -> bool {
-                if (!src.isIndexed) { outRaw=src.vertexStart+vi; return true; }
+                if (!src.isIndexed) {
+                    if (vi>~0u-src.vertexStart) return false;
+                    outRaw=src.vertexStart+vi; return true;
+                }
                 const U32 idxSz=(src.ibFormat==2u) ? 4u : 2u;
-                const U64 byteOff=U64(src.vertexStart+vi)*idxSz;
+                const U64 byteOff=(U64(src.vertexStart)+vi)*idxSz;
                 if (byteOff+idxSz>src.ibBytes) return false;
                 if (idxSz==2u) {
                     unsigned short v16=0;
@@ -3762,8 +3829,8 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             };
             auto applyBaseVertex=[&](U32 rawIdx, U32 &outIdx) -> bool {
                 if (!src.isIndexed) { outIdx=rawIdx; return true; }
-                const int signedIdx=static_cast<int>(rawIdx)+src.baseVertex;
-                if (signedIdx<0) return false;
+                const long long signedIdx=static_cast<long long>(rawIdx)+src.baseVertex;
+                if (signedIdx<0 || signedIdx>0xffffffffLL) return false;
                 outIdx=static_cast<U32>(signedIdx);
                 return true;
             };
@@ -3774,6 +3841,9 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                                (src.hwElemCount>=3u ||
                                 (src.hwElemCount==2u && (src.vsConstGrfs==0u || src.vsConstGrfs>2u || e0Grfs!=4u || e1Grfs==5u)) ||
                                 (src.hwElemCount==1u && (src.vsConstGrfs==0u || src.vsConstGrfs>2u || e0Grfs==5u))));
+            // Restart indices are in shared memory and may have changed since
+            // sizing. Never expand beyond the per-draw reservation.
+            if (useA64 && emittedVerts!=plan.execAttributeVertices[d]) { ok=false; break; }
             auto *a64Out=useA64
                 ? reinterpret_cast<U32 *>(base+IGGT_FULL_DATA_OFFSET+vsBufArenaOffs[d])
                 : nullptr;
@@ -3788,16 +3858,8 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                     activeVbs[0]={src.hwVbID,src.hwVbOffset,src.hwVbBytes,src.hwVbStride};
                 }
                 for (U32 vbi=0u;vbi<activeVbCount;++vbi) {
-                    U32 vbDrvLen=0u;
-                    const auto *vbBase=pool.bytesOf(activeVbs[vbi].id);
-                    if (!vbBase && !pool.sizeOf(activeVbs[vbi].id)) {
-                        vbBase=pool.driverBytesOf(activeVbs[vbi].id,vbDrvLen);
-                        if (vbBase && (activeVbs[vbi].offset>vbDrvLen || activeVbs[vbi].bytes>vbDrvLen-activeVbs[vbi].offset)) {
-                            ok=false; break;
-                        }
-                    }
-                    if (!vbBase && !pool.sizeOf(activeVbs[vbi].id)) { ok=false; break; }
-                    vbPtrs[vbi]=vbBase ? (vbBase+activeVbs[vbi].offset) : nullptr;
+                    const auto &vb=activeVbs[vbi];
+                    if (!bufferView(vb.id,vb.offset,vb.bytes,vbPtrs[vbi])) { ok=false; break; }
                 }
                 if (!ok) break;
             }
@@ -3815,10 +3877,10 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 }
                 const U32 vs=(el.vbSlot<activeVbCount) ? el.vbSlot : 0u;
                 const auto &vb=activeVbs[vs];
-                const U32 fetchIdx=el.perInstance
-                    ? (el.stepRate ? (src.startInstance+inst/el.stepRate) : src.startInstance)
+                const U64 fetchIdx=el.perInstance
+                    ? U64(src.startInstance)+(el.stepRate ? inst/el.stepRate : 0u)
                     : idx;
-                if (!vb.stride || U64(fetchIdx+1u)*vb.stride>vb.bytes) return false;
+                if (!vb.stride || fetchIdx>=vb.bytes/vb.stride) return false;
                 auto *vtxLocal=plan.execVtxLocal;
                 const unsigned char *vtx=nullptr;
                 if (vbPtrs[vs]) {
@@ -3842,6 +3904,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                     elemsFlat[src.sgvsBaseInstElem*4u + (src.sgvsBaseInstComp & 3u)]=src.startInstance;
             };
             auto emitOneVertex=[&](U32 outV, U32 idx, U32 inst) -> bool {
+                if (outV>=emittedVerts) return false;
                 if (!src.isHwVertexFetch) {
                     bzero(verts+(vertCursor+outV)*8u,32);
                     verts[(vertCursor+outV)*8u+0u]=idx;
@@ -3877,7 +3940,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                     if (!unpackElemFromVb(idx,inst,src.hwElems[ei],el)) return false;
                     bcopy(el,rec+ei*4u,16);
                 }
-                applySgvs(rec,RenderDrawPlan::MaxHwElems,idx,inst);
+                applySgvs(rec,recBytes/16u,idx,inst);
                 if (src.hasVfCompPacking) {
                     for (U32 ei=0u;ei<src.hwElemCount && ei<8u;++ei) {
                         const U32 pBits=(src.vfCompPacking0 >> (ei*4u)) & 0xFu;
@@ -4184,6 +4247,8 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 }
             }
             hasUav|=src.psHasUav;
+            U64 readStart=0;
+            if (savedStagedTexCnt<stagedTexCnt) clock_get_uptime(&readStart);
             for (U32 k=savedStagedTexCnt;k<stagedTexCnt;++k) {
                 const auto &img=stagedTex[k];
                 plan.execLastSamplePass[k]=pStart;
@@ -4203,6 +4268,11 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                                           pixels,img.pitch,img.width,img.height,externalScratch,ExternalScratchBytes,s.isHeapBacking);
                 }
                 if (!ok) { rfail(14u,(s.width<<16)|s.height); break; }
+                if (pool.isExternal(s.id)) externalTextureBytes+=U64(img.pitch)*img.rows;
+            }
+            if (readStart) {
+                U64 readEnd=0; clock_get_uptime(&readEnd);
+                textureReadTicks+=readEnd-readStart;
             }
             if (!ok) break;
             auto bindImage=[&](auto &target,U32 index,U32 format,U32 filter,U32 addr,U32 flags) {
@@ -4284,14 +4354,8 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 rfail(15u,U32(rkr));
             } else {
                 if (isLastChunk) {
-                    if (rtTileY) {
-                        ok=pool.writeData(first.targetID,first.targetOffset,
-                                          base+IGGT_FULL_COLOR_OFFSET,rtTotalBytes,first.targetIsHeapBacking);
-                    } else {
-                        ok=pool.writeRows(first.targetID,linearResourceOffset,first.targetPitch,
-                                          base+linearArenaOffset,rtArenaPitch,
-                                          copyW*rtBpp,copyH,first.targetIsHeapBacking);
-                    }
+                    ok=pool.writeRows(first.targetID,resourceOffset,resourcePitch,base+arenaOffset,arenaPitch,
+                                      copyRowBytes,copyRows,first.targetIsHeapBacking);
                     if (!ok) rfail(16u,first.targetID);
                     if (ok && passRt1) {
                         if (rt1TileY) {
@@ -4310,8 +4374,9 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                     }
                 }
 #ifndef IGGT_NATIVE_HOST_TEST
+                clock_get_uptime(&rt2);
+                writebackTicks+=rt2-rt1;
                 if (doRProf) {
-                    clock_get_uptime(&rt2);
                     U64 nsRun=0, nsWb=0;
                     absolutetime_to_nanoseconds(rt1-rt0,&nsRun);
                     absolutetime_to_nanoseconds(rt2-rt1,&nsWb);
@@ -4443,7 +4508,7 @@ static bool buildMixedSlices(const Submission &request, const Storage<Mapping> &
     const U32 segBytes = U32(listReg->bytes - segOff);
     const U32 nSub = readWord(outer + 8u);
     const U32 totalSegBytes = readWord(outer + 12u) & 0x0FFFFFFFu;
-    if (nSub < 2u || nSub > 256u || totalSegBytes < 40u || totalSegBytes > segBytes) return false;
+    if (nSub < 2u || !validSubsegmentCount(nSub,totalSegBytes) || totalSegBytes > segBytes) return false;
     U32 curSubOff = 16u;
     bool sawRender = false, sawOther = false;
     for (U32 sub = 0u; sub < nSub; ++sub) {
@@ -4453,7 +4518,7 @@ static bool buildMixedSlices(const Submission &request, const Storage<Mapping> &
         const U32 groupCount = readWord(sHdr + 20u);
         const U32 subBytes = 24u + groupCount * 88u;
         if (!groupCount || groupCount > MaxResources || curSubOff + subBytes > totalSegBytes ||
-            cmdStart + 4u > cmdEnd || cmdEnd > cmdReg->bytes || (cmdStart % 4u))
+            U64(cmdStart) + 4u > cmdEnd || cmdEnd > cmdReg->bytes || (cmdStart % 4u))
             return false;
         const U32 tok = readWord(cmdReg->cpu + cmdStart);
         MixedCbSlice::Kind kind = MixedCbSlice::SliceRender;
@@ -4493,12 +4558,12 @@ IOReturn IOAccelIntelGtUserClient::submit(const Submission &request) {
         if (computeWalkers>1u) {
             // Fail-closed: validate walkers 1..N-1 before executing walker 0 on hardware.
             for (U32 w=computeWalkers-1u; w>=1u; --w) {
-                if (!planCompute(request,*shared->storage,*service->computePlan,w)) {
+                if (!selectComputeWalker(request,*shared->storage,*service->computePlan,w)) {
                     allValid=false;
                     break;
                 }
             }
-            if (allValid) allValid=planCompute(request,*shared->storage,*service->computePlan,0u);
+            if (allValid) allValid=selectComputeWalker(request,*shared->storage,*service->computePlan,0u);
         }
         if (allValid) mode=ModeCompute;
     }
@@ -4517,7 +4582,7 @@ IOReturn IOAccelIntelGtUserClient::submit(const Submission &request) {
                 } else {
                     const U32 tw=service->computePlan->totalWalkers;
                     for (U32 w=1u; w<tw && allSlicesOk; ++w)
-                        if (!planCompute(request,*shared->storage,*service->computePlan,w,sl.start,sl.end))
+                        if (!selectComputeWalker(request,*shared->storage,*service->computePlan,w))
                             allSlicesOk=false;
                 }
             } else if (sl.kind == MixedCbSlice::SliceBlit) {
@@ -4543,7 +4608,7 @@ IOReturn IOAccelIntelGtUserClient::submit(const Submission &request) {
             if (sOff+40u<=rList->bytes) {
                 rNSub=readWord(rList->cpu+sOff+8u);
                 const U32 cStart=readWord(rList->cpu+sOff+24u);
-                if (rCmd && cStart+4u<=rCmd->bytes) rFirstTok=readWord(rCmd->cpu+cStart);
+                if (rCmd && U64(cStart)+4u<=rCmd->bytes) rFirstTok=readWord(rCmd->cpu+cStart);
             }
         }
         service->setProperty("NativeLastRejectFirstTok",rFirstTok,32);
@@ -4609,13 +4674,19 @@ IOReturn IOAccelIntelGtUserClient::submit(const Submission &request) {
 
     U64 start=0,end=0;
     clock_get_uptime(&start);
+    service->recentMode=U32(mode);
+    service->recentStart=start;
+    service->recentEnd=0;
+    service->recentDraws=mode==ModeRender ? service->renderPlan->drawCount : 0u;
+    service->recentWalkers=mode==ModeCompute ? computeWalkers : 0u;
+    if (service->recentWalkers>service->peakWalkers) service->peakWalkers=service->recentWalkers;
     bool ok=false;
     if (mode==ModeBlit) ok=service->execute(*shared->storage);
     else if (mode==ModeCompute) {
         const U32 runWalkers=computeWalkers ? computeWalkers : 1u;
         ok=service->executeCompute(*shared->storage,runWalkers==1u,true);
         for (U32 w=1u; ok && w<runWalkers; ++w) {
-            ok=planCompute(request,*shared->storage,*service->computePlan,w) &&
+            ok=selectComputeWalker(request,*shared->storage,*service->computePlan,w) &&
                service->executeCompute(*shared->storage,(w+1u)==runWalkers,false);
         }
     }
@@ -4629,7 +4700,7 @@ IOReturn IOAccelIntelGtUserClient::submit(const Submission &request) {
                     const U32 tw=service->computePlan->totalWalkers ? service->computePlan->totalWalkers : 1u;
                     ok=service->executeCompute(*shared->storage,tw==1u,true);
                     for (U32 w=1u; ok && w<tw; ++w) {
-                        ok=planCompute(request,*shared->storage,*service->computePlan,w,sl.start,sl.end) &&
+                        ok=selectComputeWalker(request,*shared->storage,*service->computePlan,w) &&
                            service->executeCompute(*shared->storage,(w+1u)==tw,false);
                     }
                 }
@@ -4674,6 +4745,7 @@ IOReturn IOAccelIntelGtUserClient::submit(const Submission &request) {
         return kIOReturnIOError;
     }
     clock_get_uptime(&end);
+    service->recentEnd=end;
     service->submitTimeTicks+=end-start;
     ++service->submissions;
     for (unsigned i=0;i<2;++i) {

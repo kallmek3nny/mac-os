@@ -327,6 +327,7 @@ struct IntelGtBringup : IOService {
     U32 lastRenderVerts[32*8]={};
     U32 lastRenderA64Verts[16*16]={};
     U32 lastPresentColor0=0u;
+    U32 testTileByteOffset=0u;
     IOReturn runFullRenderPass(const IgGtFullRenderRequest &req,IgGtFullRenderResponse &resp,int slot,bool) {
         assert(slot==1 && slotMask==2 && arena);
         ++calls;
@@ -343,6 +344,11 @@ struct IntelGtBringup : IOService {
         if (req.drawCount && (req.flags & IGGT_FULL_FLAG_READBACK_COLOR)) {
             auto *col=reinterpret_cast<U32 *>(arena+IGGT_FULL_COLOR_OFFSET);
             col[0]=0xFF112233u;
+            if (testTileByteOffset) {
+                assert((req.flags&IGGT_FULL_FLAG_RT_TILEY) && testTileByteOffset<IGGT_FULL_COLOR_BYTES);
+                assert(col[testTileByteOffset/4u]==0x01234567u);
+                col[testTileByteOffset/4u]=0xff227744u;
+            }
         }
         resp.width=req.width;
         resp.height=req.height;
@@ -1036,6 +1042,20 @@ void testService(IntelGtNativeTest &test) {
             assert(a64v[3*16+0]==f32u(10.0f) && a64v[3*16+2]==f32u(12.0f) &&
                    a64v[3*16+4]==f32u(0.7f) && a64v[3*16+5]==f32u(0.8f));
             assert(a64v[5*16+0]==f32u(16.0f) && a64v[5*16+4]==f32u(1.1f));
+            assert(test.renderPlan->execAttributeVertices[0]==6u);
+            // Direct CPU pointers must enforce the same view extents as
+            // descriptor-backed reads, even when all referenced indices fit.
+            auto &view=test.renderPlan->draws[0];
+            view.ibBytes=4097u;
+            assert(!test.executeRender(pool));
+            view.ibBytes=sizeof(idxData);
+            view.hwVbs[0].bytes=4097u;
+            assert(!test.executeRender(pool));
+            view.hwVbs[0].bytes=4096u;
+            view.vertexStart=~0u;
+            assert(!test.executeRender(pool));
+            view.vertexStart=0u;
+            assert(test.executeRender(pool));
 
             // Wave 20: Instanced Multi-VB HW vertex fetch (perInstance=true, stepRate=2, startInstance=1, 4 instances)
             // + verify 128B EU prefetch tail past codeCursor is zeroed!
@@ -1476,6 +1496,23 @@ void testService(IntelGtNativeTest &test) {
                 *test.renderPlan=*rp53;
                 U32 checkPixel=0;
                 assert(test.executeRender(pool) && pool.readData(rtId,0,&checkPixel,4) && checkPixel==original);
+                // A clipped LOAD crosses an X tile edge and a Y band boundary.
+                // Check the last touched tile, deliberate mock output outside
+                // the clip, and untouched neighbors inside the copied bands.
+                large.targetWidth=256; large.targetHeight=128; large.targetPitch=1024;
+                large.targetID=allocBuf(ColorShape,DriverStorage,128*1024,256,128,1024,4,GenFmtBGRA8Unorm,3u);
+                large.targetIsTileY=true;
+                large.scissorMinX=62; large.scissorMaxX=66; large.scissorMinY=45; large.scissorMaxY=65;
+                std::vector<U32> tiles(128*256,original);
+                assert(pool.writeData(large.targetID,0,tiles.data(),128*1024));
+                const U32 changed=U32(tileYOffset(66u*4u,65u,1024u));
+                test.gt->testTileByteOffset=changed;
+                const U64 avoided=test.avoidedTileBytes;
+                *test.renderPlan=*rp53;
+                assert(test.executeRender(pool) && test.avoidedTileBytes==avoided+2u*(32u-4u)*4096u);
+                test.gt->testTileByteOffset=0;
+                assert(pool.readData(large.targetID,0,tiles.data(),128*1024));
+                for (U32 k=0;k<tiles.size();++k) assert(tiles[k]==(k==changed/4u ? 0xff227744u : original));
                 // The 16 MiB texture would overlap depth in the compact pool.
                 const U32 bigTexId=allocBuf(ColorShape,DriverStorage,2048u*2048u*4u,2048,2048,8192,4,GenFmtBGRA8Unorm,0u);
                 std::memset(rp53,0,sizeof(*rp53));
@@ -1885,6 +1922,24 @@ void testService(IntelGtNativeTest &test) {
     IgGtTranslatorMapReply mapRep={};
     assert(!method(trans,IGGT_TRANS_SEL_MAP_MAILBOX,nullptr,0,&mapRep,sizeof(mapRep)) &&
            mapRep.userAddress && mapRep.bytes==IGGT_TRANS_MAILBOX_BYTES);
+    {
+        unsigned char guarded[64];
+        std::memset(guarded,0x59,sizeof(guarded));
+        IgGtTranslatorCompleteReq req={701u,0u};
+        auto &reply=test.mailbox->reply;
+        reply.jobId=req.jobId; reply.status=0u; reply.gen12Bytes=48u;
+        std::memset(reply.gen12,0xa7,48u);
+        test.activeJobId=req.jobId; test.jobInFlight=true; test.jobDone=false;
+        test.jobOutBuf=guarded+8; test.jobOutCapacity=47u;
+        assert(!method(trans,IGGT_TRANS_SEL_COMPLETE_JOB,&req,sizeof(req),nullptr,0));
+        assert(test.jobDone && test.jobStatus && !test.jobOutBytes);
+        for (auto byte:guarded) assert(byte==0x59);
+        test.jobInFlight=true; test.jobDone=false; test.jobOutCapacity=48u;
+        assert(!method(trans,IGGT_TRANS_SEL_COMPLETE_JOB,&req,sizeof(req),nullptr,0));
+        assert(test.jobDone && !test.jobStatus && test.jobOutBytes==48u);
+        for (U32 i=0;i<sizeof(guarded);++i) assert(guarded[i]==(i<8u || i>=56u ? 0x59 : 0xa7));
+        test.jobOutBuf=nullptr; test.jobOutCapacity=0u;
+    }
     closeClient(trans);
     assert(test.properties["NativeTranslatorConnected"]==0);
 
@@ -1931,8 +1986,10 @@ void testService(IntelGtNativeTest &test) {
         unsigned char outA[48]={}, outB[48]={};
         U32 outLenA=0, outLenB=0;
         const U32 missesBefore=test.cacheMisses;
-        assert(test.translateShader(*pJobA,outA,outLenA) && outLenA==48u);
-        assert(test.translateShader(*pJobB,outB,outLenB) && outLenB==48u);
+        assert(!test.translateShader(*pJobA,outA,47u,outLenA) && !outLenA);
+        for (auto byte:outA) assert(byte==0u);
+        assert(test.translateShader(*pJobA,outA,sizeof(outA),outLenA) && outLenA==48u);
+        assert(test.translateShader(*pJobB,outB,sizeof(outB),outLenB) && outLenB==48u);
         assert(test.cacheMisses==missesBefore); // BOTH hit ShaderCache!
         assert(readWord(outA+20u)==0x03501200u && readWord(outA+36u)==0x03502400u);
         assert(readWord(outB+20u)==0x03509900u && readWord(outB+36u)==0x0350AA00u);
