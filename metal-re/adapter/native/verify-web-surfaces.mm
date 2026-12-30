@@ -36,8 +36,9 @@ static bool exercise(id<MTLCommandQueue> q,id<MTLRenderPipelineState> pipe,bool 
     [page replaceRegion:whole mipmapLevel:0 withBytes:expected.data() bytesPerRow:w*4];
     const char *name=external ? "IOSurface" : "shared";
     for (unsigned f=0;f<frames;++f) @autoreleasepool {
-        const unsigned top=(f*13u)%h, left=(f*29u)%w;
-        const unsigned right=left+167u<w ? left+167u : w, bottom=top+97u<h ? top+97u : h;
+        const bool full=(f%3u)==0u;
+        const unsigned top=full ? 0u : (f*13u)%h, left=full ? 0u : (f*29u)%w;
+        const unsigned right=!full && left+167u<w ? left+167u : w, bottom=!full && top+97u<h ? top+97u : h;
         const unsigned shift=(f*7u+19u)%h;
         for (unsigned y=top;y<bottom;++y) for (unsigned x=left;x<right;++x)
             expected[y*w+x]=src[((y+shift)%h)*w+x];
@@ -45,7 +46,7 @@ static bool exercise(id<MTLCommandQueue> q,id<MTLRenderPipelineState> pipe,bool 
         for (unsigned pass=0;pass<2;++pass) {
             MTLRenderPassDescriptor *rp=[MTLRenderPassDescriptor renderPassDescriptor];
             rp.colorAttachments[0].texture=pass ? output : page;
-            rp.colorAttachments[0].loadAction=pass ? MTLLoadActionClear : MTLLoadActionLoad;
+            rp.colorAttachments[0].loadAction=(pass || (full && f%2u)) ? MTLLoadActionClear : MTLLoadActionLoad;
             rp.colorAttachments[0].storeAction=MTLStoreActionStore;
             id<MTLRenderCommandEncoder> enc=[cb renderCommandEncoderWithDescriptor:rp];
             [enc setRenderPipelineState:pipe];

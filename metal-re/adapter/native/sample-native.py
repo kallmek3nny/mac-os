@@ -18,6 +18,7 @@ COUNTERS = (
     'PoolMB', 'OpenClients', 'TextureUploadBytes', 'ExternalTextureBytes', 'TextureReuseBytes', 'ReusedSurfaceBytes',
     'TextureReadTicks', 'WritebackTicks', 'SubmitTicks', 'RenderTicks', 'ShaderCacheMisses',
     'TranslatorConnected',
+    'PooledColors', 'RenderedSampleBytes', 'AttachmentLoadBytes', 'AttachmentStoreBytes', 'ConcurrentArenaUses',
 )
 
 

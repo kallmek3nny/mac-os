@@ -214,7 +214,7 @@ struct RenderPlan {
     struct StagedTex {
         RenderDrawPlan::ExtraTex src;
         U32 scale, offset, width, height, pitch, rows;
-        bool tileY, exact;
+        bool tileY, exact, rendered;
     };
     struct StagedCode { U64 hLo, hHi; U32 stage, localOff, arenaOff, len, rFlags; };
     StatePatch statePatches[128];
@@ -268,6 +268,14 @@ struct RenderPlan {
     StagedA64  execStagedA64[128];
     enum : U32 { MaxStagedTex=128u };
     StagedTex  execStagedTex[MaxStagedTex];
+    StagedTex  execOutput;
+    // Last large pass sequence: dimensions, counts, byte totals and times
+    // only. Neither client handles nor command contents leave the plan.
+    struct PassTiming {
+        U32 width, height, flags, draws, uploaded, loaded, stored, stagedUs, gpuUs, storeUs;
+    };
+    enum : U32 { MaxTimings=64u };
+    PassTiming timings[MaxTimings];
     // Avoid charging a shared image more than once when reporting bytes reused.
     U32        execLastSamplePass[MaxStagedTex];
     U32        execTexIndices[16];

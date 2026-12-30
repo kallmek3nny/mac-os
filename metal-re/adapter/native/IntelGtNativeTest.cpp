@@ -789,6 +789,8 @@ class IntelGtNativeTest final : public IOService {
     U32 recentMode=0, recentDraws=0, recentWalkers=0;
     U64 recentStart=0, recentEnd=0, externalTextureBytes=0, textureReadTicks=0, writebackTicks=0;
     U64 reusedSurfaceBytes=0;
+    U64 renderedSampleBytes=0, attachmentLoadBytes=0, attachmentStoreBytes=0;
+    U32 pooledColors=0, concurrentArenaUses=0;
     U32 largeTexturePasses=0, largeComputePasses=0;
     U64 reusedTextureBytes=0, uploadedTextureBytes=0, renderTimeTicks=0, submitTimeTicks=0;
     U32 lastExecFailSite=0, lastExecFailDetail=0;
@@ -1003,6 +1005,11 @@ void IntelGtNativeTest::publishCounts() {
     setProperty("NativeRecentEnd",recentEnd,64);
     setProperty("NativeExternalTextureBytes",externalTextureBytes,64);
     setProperty("NativeReusedSurfaceBytes",reusedSurfaceBytes,64);
+    setProperty("NativeRenderedSampleBytes",renderedSampleBytes,64);
+    setProperty("NativeAttachmentLoadBytes",attachmentLoadBytes,64);
+    setProperty("NativeAttachmentStoreBytes",attachmentStoreBytes,64);
+    setProperty("NativePooledColors",pooledColors,32);
+    setProperty("NativeConcurrentArenaUses",concurrentArenaUses,32);
     setProperty("NativeTextureReadTicks",textureReadTicks,64);
     setProperty("NativeWritebackTicks",writebackTicks,64);
     setProperty("NativeTotalSkippedDraws",skippedDraws,32);
@@ -2802,7 +2809,7 @@ static bool planDrawTextures(RenderPlan &plan, const RenderDrawPlan &draw, U32 c
         if (k==end) {
             if (end==RenderPlan::MaxStagedTex) return false;
             auto &img=images[end++];
-            img.src=s; img.src.bpp=bpp; img.scale=1u; img.exact=exact;
+            img.src=s; img.src.bpp=bpp; img.scale=1u; img.exact=exact; img.rendered=false;
         } else if (exact) {
             if (images[k].scale!=1u) return false;
             images[k].exact=true;
@@ -2842,6 +2849,38 @@ static bool planDrawTextures(RenderPlan &plan, const RenderDrawPlan &draw, U32 c
         if (!large || start || reduce==end) return false;
         images[reduce].scale*=2u;
     }
+}
+
+// Look ahead for an exact, single-level 2D view. A miss only costs a normal
+// upload. Resource IDs and byte offsets are scoped to this gated submission.
+#ifndef _MSC_VER
+__attribute__((noinline))
+#endif
+static bool planSampledOutput(RenderPlan &plan,const RenderDrawPlan &rt,U32 next,U32 used,U32 limit) {
+    if (next>=plan.drawCount || !rt.targetBpp || !rt.targetWidth || !rt.targetHeight ||
+        (rt.targetIsTileY && (rt.targetSurfMeta&0x000f000fu))) return false;
+    const U32 pitch=rt.targetIsTileY ? rt.targetPitch : ((rt.targetWidth*rt.targetBpp+127u)&~127u);
+    const U32 rows=rt.targetIsTileY ? ((rt.targetHeight+31u)&~31u) : rt.targetHeight;
+    const U32 off=used ? ((used+4095u)&~4095u) : 4096u;
+    if (used>limit || off>=limit || !pitch || (pitch&127u) || pitch>16384u ||
+        U64(rows)*pitch>limit-off || U64(rows)*pitch<16384u) return false;
+    auto match=[&](const RenderDrawPlan::ExtraTex &s) {
+        if (s.id!=rt.targetID || s.offset!=rt.targetOffset || s.width!=rt.targetWidth || s.height!=rt.targetHeight ||
+            s.pitch!=rt.targetPitch || s.bpp!=rt.targetBpp || s.isTileY!=rt.targetIsTileY ||
+            s.isHeapBacking!=rt.targetIsHeapBacking || s.qpitch || (s.surfMeta&0xffu) ||
+            (s.samplerFlags&(IGGT_SAMPLER_FLAG_1D_ARRAY|IGGT_SAMPLER_FLAG_3D))) return false;
+        plan.execOutput={s,1u,off,s.width,s.height,pitch,rows,s.isTileY,true,true};
+        return true;
+    };
+    for (U32 d=next;d<plan.drawCount && d-next<128u;++d) {
+        const auto &q=plan.draws[d];
+        if (q.targetID==rt.targetID || (q.hasRt1 && q.rt1ID==rt.targetID) || q.psHasUav) break;
+        if (q.psTexID==rt.targetID && match({q.psTexID,q.psTexOffset,q.psTexWidth,q.psTexHeight,
+            q.psTexPitch,q.psTexBpp,q.psTexGenFormat,q.psTexBti,q.psTexIsTileY,q.samplerFilter,
+            q.samplerAddrMode,q.samplerFlags,q.psTexSurfMeta,q.psTexQPitch,q.psTexIsHeapBacking})) return true;
+        for (U32 n=0;n<q.psExtraTexCount && n<15u;++n) if (match(q.psExtraTex[n])) return true;
+    }
+    return false;
 }
 
 bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
@@ -3496,6 +3535,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
     SInt32 slot=-1;
     IOMemoryDescriptor *arena=acquirePrivateArena(slot);
     if (!arena) return rfail(10u,0u);
+    if (slot>1) ++concurrentArenaUses;
     auto *buffer=OSDynamicCast(IOBufferMemoryDescriptor,arena);
     auto *base=buffer ? static_cast<unsigned char *>(buffer->getBytesNoCopy()) : nullptr;
     bool ok=(base!=nullptr && buffer->getLength()==IGGT_FULL_ARENA_BYTES);
@@ -3516,6 +3556,9 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         for (U32 i=1;i<plan.drawCount;++i) if (plan.draws[i].passStart) { reuseImages=true; break; }
     }
     U32 retainedCount=0,retainedEnd=0;
+#ifndef IGGT_NATIVE_HOST_TEST
+    U32 timingCount=0;
+#endif
     // The only reusable external object is a *copy* of an IOSurface in the
     // current submission. Do not retain any CPU mapping. A volatile, empty or
     // unqueryable descriptor must go back through the normal guarded path.
@@ -3533,6 +3576,9 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         ++nextResolve;
     }
     for (U32 pStart=0;pStart<plan.drawCount && ok; ) {
+#ifndef IGGT_NATIVE_HOST_TEST
+        U64 stageStart=0; clock_get_uptime(&stageStart);
+#endif
         const bool isCont=(pStart<groupEnd);
         if (!isCont) {
             groupEnd=pStart+1u;
@@ -3618,7 +3664,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         const U32 rtValign=rtTileY ? ((rtSurfMeta >> 14) & 3u) : 1u;
         const U32 rtTotalMips=(rtMipsM1+1u > rtLod+1u) ? (rtMipsM1+1u) : (rtLod+1u);
         const U32 rtTotalRows=rtTileY ? planTileYMipTotalRows(first.targetHeight,rtTotalMips,rtValign) : first.targetHeight;
-        const U32 rtArenaPitch=rtTileY
+        U32 rtArenaPitch=rtTileY
             ? first.targetPitch
             : ((first.targetWidth<=1920u && U64(first.targetWidth)*rtBpp<=IGGT_FULL_PITCH_BYTES)
                 ? IGGT_FULL_PITCH_BYTES
@@ -3725,11 +3771,8 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                          (rtTileY ? IGGT_FULL_FLAG_RT_TILEY : 0u) |
                          (rt1TileY ? IGGT_FULL_FLAG_RT1_TILEY : 0u) |
                          IGGT_FULL_FLAG_READBACK_COLOR | IGGT_FULL_FLAG_FLUSH_CODE;
-        // Wave 135: Native hardware TileY RT load (raw bcopy, ZERO CPU detiling! Preserves all sibling mips when rtTotalMips > 1 or rtLod > 0!).
-        if (!isCont && (!first.doClear || (rtTileY && (rtTotalMips > 1u || rtLod > 0u)))) {
-            if (!pool.readRows(first.targetID,resourceOffset,resourcePitch,base+arenaOffset,arenaPitch,
-                               copyRowBytes,copyRows,first.targetIsHeapBacking)) { rfail(11u,first.targetID); ok=false; break; }
-        }
+        // Defer the color LOAD until all sampled images and any chunk split
+        // have been determined. The backing is unchanged during staging.
         if (passRt1 && !isCont && (!doClearRt1 || (rt1TileY && (rt1TotalMips > 1u || rt1Lod > 0u)))) {
             if (rt1TileY) {
                 if (!pool.readData(first.rt1ID,first.rt1Offset,
@@ -3833,6 +3876,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 if (d>pStart) {
                     codeCursor=savedCodeCursor;
                     texCursor=savedTexCursor;
+                    stagedTexCnt=savedStagedTexCnt;
                     if (vsWasUnstaged && vsCodeIdx[d]<stagedCodeCnt) stagedCode[vsCodeIdx[d]].arenaOff=0u;
                     if (psWasUnstaged && psCodeIdx[d]<stagedCodeCnt) stagedCode[psCodeIdx[d]].arenaOff=0u;
                     pEnd=d; isLastChunk=false; renderReq->drawCount=pEnd-pStart;
@@ -4318,6 +4362,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 const auto &img=stagedTex[k];
                 if (plan.execLastSamplePass[k]!=pStart) {
                     reusedTextureBytes+=U64(img.pitch)*img.rows;
+                    if (img.rendered) renderedSampleBytes+=U64(img.pitch)*img.rows;
                     if (pool.isExternal(img.src.id)) reusedSurfaceBytes+=U64(img.pitch)*img.rows;
                     plan.execLastSamplePass[k]=pStart;
                 }
@@ -4359,6 +4404,28 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             renderReq->flushTexBytes=texCursor-retainedEnd;
             uploadedTextureBytes+=renderReq->flushTexBytes;
         }
+        // A single, complete pass can produce the next sampler's image
+        // directly. Keep writeback for the owner, and use the ordinary low
+        // target for partial LOADs, continuations and feedback paths.
+        const bool outputInPool=ok && reuseImages && !isCont && isLastChunk && !hasUav &&
+            !passRt1 && copyW==first.targetWidth && copyH==first.targetHeight &&
+            stagedTexCnt<RenderPlan::MaxStagedTex &&
+            planSampledOutput(plan,first,pEnd,texCursor,texArenaCap) &&
+            (!pool.isExternal(first.targetID) || stableSurface(first.targetID));
+        if (outputInPool) {
+            const auto &out=plan.execOutput;
+            renderReq->flags|=IGGT_FULL_FLAG_POOL_COLOR;
+            renderReq->texPoolBytesOverride=out.offset;
+            renderReq->rtPitchBytes=rtArenaPitch=out.pitch;
+            arenaOffset=igGtFullColorOffset(renderReq);
+            if (!rtTileY) arenaPitch=out.pitch;
+        }
+        const bool loadColor=!isCont && (!first.doClear || (rtTileY && (rtTotalMips>1u || rtLod>0u)));
+        if (ok && loadColor) {
+            if (!pool.readRows(first.targetID,resourceOffset,resourcePitch,base+arenaOffset,arenaPitch,
+                               copyRowBytes,copyRows,first.targetIsHeapBacking)) { rfail(11u,first.targetID); ok=false; break; }
+            attachmentLoadBytes+=U64(copyRowBytes)*copyRows;
+        }
         if (ok && codeCursor<IGGT_FULL_CODE_BYTES) {
             const U32 tailAvail=IGGT_FULL_CODE_BYTES-codeCursor;
             const U32 tailPad=(tailAvail>=128u) ? 128u : tailAvail;
@@ -4396,6 +4463,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                     ok=pool.writeRows(first.targetID,resourceOffset,resourcePitch,base+arenaOffset,arenaPitch,
                                       copyRowBytes,copyRows,first.targetIsHeapBacking);
                     if (!ok) rfail(16u,first.targetID);
+                    else attachmentStoreBytes+=U64(copyRowBytes)*copyRows;
                     if (ok && passRt1) {
                         if (rt1TileY) {
                             ok=pool.writeData(first.rt1ID,first.rt1Offset,
@@ -4415,6 +4483,12 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
 #ifndef IGGT_NATIVE_HOST_TEST
                 clock_get_uptime(&rt2);
                 writebackTicks+=rt2-rt1;
+                if (timingCount<RenderPlan::MaxTimings) {
+                    plan.timings[timingCount++]={first.targetWidth,first.targetHeight,renderReq->flags,
+                        renderReq->drawCount,renderReq->flushTexBytes,loadColor ? copyRowBytes*copyRows : 0u,
+                        isLastChunk ? copyRowBytes*copyRows : 0u,U32((rt0-stageStart)/1000u),
+                        U32((rt1-rt0)/1000u),U32((rt2-rt1)/1000u)};
+                }
                 if (doRProf) {
                     U64 nsRun=0, nsWb=0;
                     absolutetime_to_nanoseconds(rt1-rt0,&nsRun);
@@ -4425,7 +4499,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 }
 #endif
                 if (ok) {
-                    if (render3DPasses<16u &&
+                    if (!outputInPool && render3DPasses<16u &&
                         (first.psBytes==272u || (pEnd>pStart && plan.draws[pEnd-1u].psBytes==272u))) {
                         const U32 idx272=(first.psBytes==272u) ? pStart : (pEnd-1u);
                         const auto &d272=plan.draws[idx272];
@@ -4466,7 +4540,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                             setProperty("Native272LutS2",U64(lut0[2u*lPitchDw+8192u])|(U64(lut0[2u*lPitchDw+16383u])<<32),64);
                         }
                     }
-                    if (render3DPasses<16u && first.targetWidth==1920u && first.targetHeight==1080u) {
+                    if (!outputInPool && render3DPasses<16u && first.targetWidth==1920u && first.targetHeight==1080u) {
                         const auto *cpx=reinterpret_cast<const U32 *>(base+IGGT_FULL_COLOR_OFFSET);
                         const U32 rdw=rtArenaPitch/4u;
                         const U32 p0=cpx[16u*rdw+16u];
@@ -4510,9 +4584,19 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 }
                 ++retainedCount;
             }
+            if (outputInPool && (!externalWrite || stableSurface(first.targetID))) {
+                const auto &out=plan.execOutput;
+                stagedTex[retainedCount]=out;
+                plan.execLastSamplePass[retainedCount++]=pStart;
+                retainedEnd=out.offset+out.pitch*out.rows;
+                ++pooledColors;
+            }
         }
         pStart=pEnd;
     }
+#ifndef IGGT_NATIVE_HOST_TEST
+    if (ok && timingCount>=12u) setProperty("NativePassTimings",plan.timings,timingCount*sizeof(plan.timings[0]));
+#endif
     gt->releaseClientArena(slot);
     arena->release();
     while (ok && nextResolve<plan.resolveCount) {

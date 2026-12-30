@@ -271,6 +271,28 @@ int main(int argc, char **argv) {
         glyph.texOffset+=64u;
         check(!igGtRcsFullValidateRenderRequest(&fmtReq,codeHeap),"reject texture overrun in high PD window");
         glyph.texOffset=0u;
+        {
+            auto pool=std::make_unique<IgGtFullRenderRequest>(fmtReq);
+            pool->flags=IGGT_FULL_FLAG_GPU_CLEAR|IGGT_FULL_FLAG_POOL_COLOR|IGGT_FULL_FLAG_READBACK_COLOR;
+            pool->loadAction=IGGT_LOAD_ACTION_CLEAR;
+            pool->rtPitchBytes=4096u;
+            pool->texPoolBytesOverride=8192u*8192u;
+            check(igGtRcsFullWriteRenderImage(base.data(),IG_GTHR_BASE_BYTES,arena.data(),IGGT_FULL_ARENA_BYTES,
+                  pool.get(),nullptr,0x52435346u,0xD0000020u,&fmtWords),"render after a full GPU input atlas");
+            check(surf[8]==IGGT_FULL_LARGE_TEX_VA+8192u*8192u && surf[IG_GTFM_CLR_SURF_BASE/4u+8u]==surf[8] &&
+                  surf[16+8]==IGGT_FULL_LARGE_TEX_VA && igGtFullColorOffset(pool.get())==IGGT_FULL_LARGE_TEX_OFFSET+8192u*8192u,
+                  "draw, clear and owner readback agree on the image following the texture pool");
+            pool->texPoolBytesOverride-=4096u;
+            check(!igGtRcsFullValidateRenderRequest(pool.get(),codeHeap),"input atlas may not alias output");
+            pool->texPoolBytesOverride=IGGT_FULL_LARGE_TEX_BYTES-4096u;
+            check(!igGtRcsFullValidateRenderRequest(pool.get(),codeHeap),"pool color must fit remaining mapped pages");
+            pool->texPoolBytesOverride=8192u*8192u+64u;
+            check(!igGtRcsFullValidateRenderRequest(pool.get(),codeHeap),"pool color starts on a page boundary");
+            pool->texPoolBytesOverride=8192u*8192u;
+            pool->flags|=IGGT_HIGHRES_FLAG_PRESENT_SCANOUT;
+            pool->presentWidth=1920u; pool->presentHeight=128u;
+            check(!igGtRcsFullValidateRenderRequest(pool.get(),codeHeap),"display never uses a pooled offscreen attachment");
+        }
         fmtReq.texBaseOffset=IGGT_FULL_CODE_OFFSET;
         check(!igGtRcsFullValidateRenderRequest(&fmtReq,codeHeap),"reject texture base in code");
         IgGtFullRenderRequest badFix = req;

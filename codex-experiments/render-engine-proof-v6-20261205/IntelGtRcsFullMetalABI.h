@@ -83,6 +83,10 @@
 /* Large offscreen pass: reserve the tail of the private texture window for
  * depth or RT1 and a disjoint S8 attachment. No added pages or VA changes. */
 #define IGGT_FULL_FLAG_HIGH_AUX          0x04000000u
+/* A complete offscreen RT0 may be written directly after the sampled image
+ * pool. texPoolBytesOverride is then both the exclusive input limit and the
+ * page-aligned start of RT0, relative to the large texture window. */
+#define IGGT_FULL_FLAG_POOL_COLOR        0x08000000u
 #define IGGT_FULL_HIGH_AUX_BYTES         (20u * 1024u * 1024u)
 #define IGGT_FULL_HIGH_STENCIL_BYTES     (4u * 1024u * 1024u)
 #define IGGT_FULL_HIGH_TEX_BYTES         (IGGT_FULL_LARGE_TEX_BYTES - IGGT_FULL_HIGH_AUX_BYTES - IGGT_FULL_HIGH_STENCIL_BYTES)
@@ -356,11 +360,16 @@ struct IgGtFullRenderRequest {
     unsigned int texBaseOffset;        /* Page-aligned space after attachments, LARGE_TEX_OFFSET, or 0 for legacy */
     unsigned int texPoolBytesOverride; /* Optional TEX pool byte capacity when texBaseOffset != 0 */
     /* Wave 135: optional native hardware TileY + mipmap RT0/RT1 pitch & surface metadata (0-defaulted) */
-    unsigned int rtPitchBytes;         /* Explicit RT0 pitch when IGGT_FULL_FLAG_RT_TILEY (0 = igGtRcsFullRtPitchBytes) */
+    unsigned int rtPitchBytes;         /* Explicit RT0 pitch for RT_TILEY or POOL_COLOR */
     unsigned int rtSurfMeta;           /* [3:0]=lod, [11:8]=mipTail, [13:12]=halign, [15:14]=valign, [19:16]=mipCount-1, [31]=valid */
     unsigned int rt1PitchBytes;        /* Explicit RT1 pitch when IGGT_FULL_FLAG_RT1_TILEY (0 = igGtRcsFullRt1PitchBytes) */
     unsigned int rt1SurfMeta;          /* Same packed layout as rtSurfMeta for RT1 */
 };
+
+static inline unsigned int igGtFullColorOffset(const struct IgGtFullRenderRequest *req) {
+    return (req->flags & IGGT_FULL_FLAG_POOL_COLOR)
+        ? IGGT_FULL_LARGE_TEX_OFFSET + req->texPoolBytesOverride : IGGT_FULL_COLOR_OFFSET;
+}
 
 struct IgGtFullRenderResponse {
     unsigned int width;

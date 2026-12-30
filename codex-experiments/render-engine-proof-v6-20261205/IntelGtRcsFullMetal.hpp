@@ -374,7 +374,7 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
                                IGGT_FULL_FLAG_RT1_ENABLE | IGGT_FULL_FLAG_RT1_CLEAR |
                                IGGT_FULL_FLAG_STENCIL_ENABLE | IGGT_FULL_FLAG_STENCIL_CLEAR |
                                IGGT_FULL_FLAG_READBACK_RT1 | IGGT_FULL_FLAG_RT_TILEY |
-                               IGGT_FULL_FLAG_RT1_TILEY | IGGT_FULL_FLAG_HIGH_AUX;
+                               IGGT_FULL_FLAG_RT1_TILEY | IGGT_FULL_FLAG_HIGH_AUX | IGGT_FULL_FLAG_POOL_COLOR;
     if ((req->flags & ~allowedFlags) != 0u) return false;
     if ((req->flags & IGGT_FULL_FLAG_CLEAR_F32) != 0u) {
         for (IGU32 c = 0u; c < 4u; ++c)
@@ -400,11 +400,16 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
     if (rt1TileY && !rt1Enabled) return false;
     if (stencilClear && !stencilEnabled) return false;
     if ((rt1Enabled || stencilEnabled) && texExtended && !req->texBaseOffset) return false;
-    if (!rtTileY && (req->rtPitchBytes != 0u || req->rtSurfMeta != 0u)) return false;
+    const bool poolColor=(req->flags & IGGT_FULL_FLAG_POOL_COLOR)!=0u;
+    if (poolColor && (wantPresent || texExtended || !req->drawCount ||
+                      req->texBaseOffset!=IGGT_FULL_LARGE_TEX_OFFSET || (req->texPoolBytesOverride&4095u) ||
+                      !req->rtPitchBytes || (req->rtPitchBytes&127u) ||
+                      (req->loadAction==IGGT_LOAD_ACTION_CLEAR && !(req->flags&IGGT_FULL_FLAG_GPU_CLEAR)))) return false;
+    if (!rtTileY && ((!poolColor && req->rtPitchBytes != 0u) || req->rtSurfMeta != 0u)) return false;
     if (!rt1TileY && (req->rt1PitchBytes != 0u || req->rt1SurfMeta != 0u)) return false;
 
     const IGU32 rtBpp = igGtRcsFullSurfaceBpp(req->colorFormat);
-    const IGU32 rtPitch = (rtTileY && req->rtPitchBytes)
+    const IGU32 rtPitch = ((rtTileY || poolColor) && req->rtPitchBytes)
         ? req->rtPitchBytes
         : igGtRcsFullRtPitchBytes(req->width, req->colorFormat);
     if (!rtBpp || !rtPitch || rtPitch > 16384u || rtPitch < req->width * rtBpp) return false;
@@ -439,6 +444,11 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
         ? IGGT_FULL_DATA_OFFSET
         : (allowLargeColor ? IGGT_FULL_TEX_OFFSET : IGGT_FULL_COLOR_BYTES);
     if (colorBytesRaw > colorLimit) return false;
+    if (poolColor) {
+        const IGU32 cap=highAux ? IGGT_FULL_HIGH_TEX_BYTES : IGGT_FULL_LARGE_TEX_BYTES;
+        if (rtLod || rtMipCntM1 || req->texPoolBytesOverride>=cap ||
+            colorBytesRaw>cap-req->texPoolBytesOverride) return false;
+    }
 
     const IGU32 colorAlignedEnd = static_cast<IGU32>((colorBytesRaw + 4095ull) & ~4095ull);
     // With no depth/RT1 the unused pages between RT0 and DEPTH are available
@@ -764,8 +774,10 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
     const bool rt1TileY = rt1Enabled && ((req->flags & IGGT_FULL_FLAG_RT1_TILEY) != 0u);
     const bool highAux=(req->flags & IGGT_FULL_FLAG_HIGH_AUX)!=0u;
     const IGU32 auxVa=highAux ? IGGT_FULL_HIGH_AUX_VA : IG_GTFM_DEPTH_VA;
+    const bool poolColor=(req->flags & IGGT_FULL_FLAG_POOL_COLOR)!=0u;
+    const IGU32 colorVa=poolColor ? IGGT_FULL_LARGE_TEX_VA+req->texPoolBytesOverride : IG_GTFM_COLOR_VA;
 
-    const IGU32 rtPitch = (rtTileY && req->rtPitchBytes)
+    const IGU32 rtPitch = ((rtTileY || poolColor) && req->rtPitchBytes)
         ? req->rtPitchBytes
         : igGtRcsFullRtPitchBytes(req->width, req->colorFormat);
     const bool rtMetaOk = rtTileY && ((req->rtSurfMeta & 0x80000000u) != 0u);
@@ -830,7 +842,7 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
         rtPitch - 1u,
         0u, (rtMipTail << 8) | rtLod, 0u,
         (4u << 25) | (5u << 22) | (6u << 19) | (7u << 16),
-        IG_GTFM_COLOR_VA, 0u,
+        colorVa, 0u,
     };
     const IGU32 rt1FormatHw = igGtRcsFullResolveSurfaceFormat(rt1EffFmt);
     const IGU32 rt1Surface[16] = {

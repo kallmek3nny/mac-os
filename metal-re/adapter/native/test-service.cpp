@@ -328,6 +328,7 @@ struct IntelGtBringup : IOService {
     U32 lastRenderA64Verts[16*16]={};
     U32 lastPresentColor0=0u;
     U32 testTileByteOffset=0u;
+    U32 renderedOffset=0u, sampledOffset=0u, sampledValue=0u;
     IOReturn runFullRenderPass(const IgGtFullRenderRequest &req,IgGtFullRenderResponse &resp,int slot,bool) {
         assert(slot==1 && slotMask==2 && arena);
         ++calls;
@@ -342,7 +343,12 @@ struct IntelGtBringup : IOService {
             for (U32 b=0;b<128u;++b) if (tail[b]!=0u) ++lastCodeTailNonZero;
         }
         if (req.drawCount && (req.flags & IGGT_FULL_FLAG_READBACK_COLOR)) {
-            auto *col=reinterpret_cast<U32 *>(arena+IGGT_FULL_COLOR_OFFSET);
+            auto *col=reinterpret_cast<U32 *>(arena+igGtFullColorOffset(&req));
+            if (req.flags&IGGT_FULL_FLAG_POOL_COLOR) renderedOffset=igGtFullColorOffset(&req);
+            if (req.draws[0].drawFlags&IGGT_FULL_DRAW_USE_TEX) {
+                sampledOffset=req.texBaseOffset+req.draws[0].texOffset;
+                std::memcpy(&sampledValue,arena+sampledOffset,4u);
+            }
             col[0]=0xFF112233u;
             if (testTileByteOffset) {
                 assert((req.flags&IGGT_FULL_FLAG_RT_TILEY) && testTileByteOffset<IGGT_FULL_COLOR_BYTES);
@@ -1232,6 +1238,32 @@ void testService(IntelGtNativeTest &test) {
                     OSSafeReleaseNULL(target.map.surface);
                     OSSafeReleaseNULL(input.map.surface);
                     input.isExternal=input.isIOSurface=target.isExternal=target.isIOSurface=false;
+                }
+                {
+                    // The next pass samples the exact view that the first
+                    // pass just rendered. No second upload or writeback loss.
+                    const U32 scratch=allocBuf(ColorShape,DriverStorage,65536u,128u,128u,512u,4u,GenFmtBGRA8Unorm,0u);
+                    *test.renderPlan=*drp;
+                    auto &producer=test.renderPlan->draws[0];
+                    auto &reader=test.renderPlan->draws[1];
+                    producer.targetID=scratch; producer.targetWidth=producer.targetHeight=128u; producer.targetPitch=512u;
+                    reader.psTexID=scratch; reader.psTexWidth=reader.psTexHeight=128u; reader.psTexPitch=512u;
+                    const auto prior=test.renderedSampleBytes;
+                    const auto count=test.pooledColors;
+                    const auto copied=test.uploadedTextureBytes;
+                    assert(test.executeRender(pool));
+                    assert(test.pooledColors==count+1u && test.renderedSampleBytes==prior+65536u && test.uploadedTextureBytes==copied+4096u);
+                    assert(test.gt->renderedOffset==IGGT_FULL_LARGE_TEX_OFFSET+4096u && test.gt->sampledOffset==test.gt->renderedOffset);
+                    U32 value=0;
+                    assert(test.gt->sampledValue==0xff112233u && pool.readData(scratch,0u,&value,4u) && value==test.gt->sampledValue);
+                    producer.doClear=false; producer.scissorEnable=true; producer.scissorMinX=1; producer.scissorMaxX=2;
+                    producer.scissorMinY=1; producer.scissorMaxY=2;
+                    assert(test.executeRender(pool) && test.pooledColors==count+1u);
+                    producer.scissorEnable=false; producer.targetIsTileY=reader.psTexIsTileY=true;
+                    assert(test.executeRender(pool) && test.renderedSampleBytes==prior+131072u);
+                    assert(!planSampledOutput(*test.renderPlan,producer,1u,4096u,4096u+65536u-1u));
+                    reader.psTexOffset=4096u;
+                    assert(!planSampledOutput(*test.renderPlan,producer,1u,4096u,IGGT_FULL_LARGE_TEX_BYTES));
                 }
                 drp->draws[1].passStart=false;
 
