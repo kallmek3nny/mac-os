@@ -96,6 +96,8 @@ static_assert(IGGT_FULL_DYN_OFFSET + IGGT_FULL_DYN_BYTES == IGGT_FULL_UNI_OFFSET
 static_assert(IGGT_FULL_UNI_OFFSET + IGGT_FULL_UNI_BYTES == IGGT_FULL_SURF_OFFSET, "UNI->SURF contiguous");
 static_assert(IGGT_FULL_SURF_OFFSET + IGGT_FULL_SURF_BYTES == IGGT_FULL_LARGE_TEX_OFFSET, "SURF->texture storage");
 static_assert(IGGT_FULL_ARENA_PT_COUNT * (1u<<21) == IGGT_FULL_ARENA_BYTES, "complete page tables");
+static_assert(IGGT_FULL_HIGH_STENCIL_OFFSET+IGGT_FULL_HIGH_STENCIL_BYTES==IGGT_FULL_ARENA_BYTES,
+              "high attachments end at the last mapped page");
 static_assert(IGGT_FULL_ARENA_BASE_VA == IGGT_FULL_ARENA_FIRST_PD<<21, "command VA");
 static_assert(((IGGT_FULL_LARGE_TEX_VA|IGGT_FULL_LARGE_TEX_OFFSET)&0x1fffffu)==0u &&
               (IGGT_FULL_LARGE_TEX_VA>>21)>=65u &&
@@ -372,7 +374,7 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
                                IGGT_FULL_FLAG_RT1_ENABLE | IGGT_FULL_FLAG_RT1_CLEAR |
                                IGGT_FULL_FLAG_STENCIL_ENABLE | IGGT_FULL_FLAG_STENCIL_CLEAR |
                                IGGT_FULL_FLAG_READBACK_RT1 | IGGT_FULL_FLAG_RT_TILEY |
-                               IGGT_FULL_FLAG_RT1_TILEY;
+                               IGGT_FULL_FLAG_RT1_TILEY | IGGT_FULL_FLAG_HIGH_AUX;
     if ((req->flags & ~allowedFlags) != 0u) return false;
     if ((req->flags & IGGT_FULL_FLAG_CLEAR_F32) != 0u) {
         for (IGU32 c = 0u; c < 4u; ++c)
@@ -388,6 +390,10 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
     const bool wantPresent = (req->flags & IGGT_HIGHRES_FLAG_PRESENT_SCANOUT) != 0u;
     const bool rtTileY = (req->flags & IGGT_FULL_FLAG_RT_TILEY) != 0u;
     const bool rt1TileY = (req->flags & IGGT_FULL_FLAG_RT1_TILEY) != 0u;
+    const bool highAux=(req->flags & IGGT_FULL_FLAG_HIGH_AUX)!=0u;
+    if (highAux && (wantPresent || texExtended || req->width>IGGT_FULL_MAX_WIDTH ||
+                    req->height>IGGT_FULL_MAX_TALL_HEIGHT || req->texBaseOffset!=IGGT_FULL_LARGE_TEX_OFFSET ||
+                    req->texPoolBytesOverride>IGGT_FULL_HIGH_TEX_BYTES)) return false;
     if (depthEnabled && (texExtended || rt1Enabled)) return false;
     if (rt1Clear && (!rt1Enabled || wantPresent)) return false;
     if (readbackRt1 && !rt1Enabled) return false;
@@ -418,7 +424,7 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
     const IGU32 effRtH = (req->height >> rtLod) ? (req->height >> rtLod) : 1u;
     const IGU64 colorBytesRaw = static_cast<IGU64>(rtTotalRows) * rtPitch;
     const bool allowLargeColor = (!depthEnabled && !rt1Enabled);
-    if (!allowLargeColor && (req->width > IGGT_FULL_MAX_WIDTH || req->height > IGGT_FULL_MAX_HEIGHT)) return false;
+    if (!highAux && !allowLargeColor && (req->width > IGGT_FULL_MAX_WIDTH || req->height > IGGT_FULL_MAX_HEIGHT)) return false;
     if (wantPresent && (req->width > IGGT_FULL_MAX_WIDTH || req->height > IGGT_FULL_MAX_TALL_HEIGHT)) return false;
     // Present-only (0-draw LOAD + PRESENT_SCANOUT) never touches DEPTH or TEX, so full-screen
     // 1920x1080 RGBA16Float (15.82 MiB) can stream straight through COLOR+DEPTH+TEX without CPU f16 conversion!
@@ -429,7 +435,7 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
                                     !texExtended && req->texBaseOffset == 0u &&
                                     (req->flags & IGGT_FULL_FLAG_FLUSH_TEX) == 0u &&
                                     req->flushTexBytes == 0u;
-    const IGU32 colorLimit = presentOnlyHdrPool
+    const IGU32 colorLimit = (presentOnlyHdrPool || highAux)
         ? IGGT_FULL_DATA_OFFSET
         : (allowLargeColor ? IGGT_FULL_TEX_OFFSET : IGGT_FULL_COLOR_BYTES);
     if (colorBytesRaw > colorLimit) return false;
@@ -443,8 +449,8 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
     if (depthEnabled) {
         const IGU32 dPitch = (req->width <= 1920u) ? IGGT_FULL_PITCH_BYTES : ((req->width * 4u + 127u) & ~127u);
         const IGU64 dBytes = static_cast<IGU64>((req->height + 31u) & ~31u) * dPitch;
-        if (dBytes > IGGT_FULL_DEPTH_BYTES) return false;
-        reservedDepthEnd = IGGT_FULL_DEPTH_OFFSET + static_cast<IGU32>(dBytes);
+        if (dBytes > (highAux ? IGGT_FULL_HIGH_AUX_BYTES : IGGT_FULL_DEPTH_BYTES)) return false;
+        if (!highAux) reservedDepthEnd = IGGT_FULL_DEPTH_OFFSET + static_cast<IGU32>(dBytes);
     }
     if (rt1Enabled) {
         const IGU32 rt1EffFmtV = req->rt1Format ? req->rt1Format : IGGT_SURF_FMT_RG16_FLOAT;
@@ -464,8 +470,8 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
             ? igGtGen12TileYMipTotalRows(req->height, rt1TotalMips, rt1Valign)
             : req->height;
         const IGU64 rt1Bytes = (static_cast<IGU64>(rt1Rows) * rt1Pitch + 4095ull) & ~4095ull;
-        if (!rt1Bytes || rt1Bytes > IGGT_FULL_DEPTH_BYTES) return false;
-        reservedDepthEnd = IGGT_FULL_DEPTH_OFFSET + static_cast<IGU32>(rt1Bytes);
+        if (!rt1Bytes || rt1Bytes > (highAux ? IGGT_FULL_HIGH_AUX_BYTES : IGGT_FULL_DEPTH_BYTES)) return false;
+        if (!highAux) reservedDepthEnd = IGGT_FULL_DEPTH_OFFSET + static_cast<IGU32>(rt1Bytes);
         if (rt1Clear) {
             for (IGU32 c = 0u; c < 4u; ++c)
                 if (!igGtRcsF32BitsFinite(req->clearRt1RgbaBits[c])) return false;
@@ -474,11 +480,14 @@ static inline bool igGtRcsFullValidateRenderRequest(const IgGtFullRenderRequest 
     if (stencilEnabled) {
         const IGU32 sPitch = igGtRcsFullStencilPitchBytes(req->width);
         const IGU64 sBytes = igGtRcsFullStencilBytes(req->width, req->height);
-        if (!sPitch || !sBytes || (req->stencilOffset & 4095u) != 0u ||
-            req->stencilOffset < reservedDepthEnd || req->stencilOffset > IGGT_FULL_DATA_OFFSET ||
-            sBytes > IGGT_FULL_DATA_OFFSET - req->stencilOffset)
-            return false;
-        reservedDepthEnd = req->stencilOffset + static_cast<IGU32>(sBytes);
+        if (!sPitch || !sBytes || (req->stencilOffset & 4095u) != 0u) return false;
+        if (highAux) {
+            if (req->stencilOffset!=IGGT_FULL_HIGH_STENCIL_OFFSET || sBytes>IGGT_FULL_HIGH_STENCIL_BYTES) return false;
+        } else {
+            if (req->stencilOffset < reservedDepthEnd || req->stencilOffset > IGGT_FULL_DATA_OFFSET ||
+                sBytes > IGGT_FULL_DATA_OFFSET - req->stencilOffset) return false;
+            reservedDepthEnd = req->stencilOffset + static_cast<IGU32>(sBytes);
+        }
     }
 
     IGU32 texPoolOff = texExtended ? IGGT_FULL_TEX_EXT_OFFSET : IGGT_FULL_TEX_OFFSET;
@@ -753,6 +762,8 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
                           ((req->flags & IGGT_FULL_FLAG_GPU_CLEAR) != 0u);
     const bool rtTileY = (req->flags & IGGT_FULL_FLAG_RT_TILEY) != 0u;
     const bool rt1TileY = rt1Enabled && ((req->flags & IGGT_FULL_FLAG_RT1_TILEY) != 0u);
+    const bool highAux=(req->flags & IGGT_FULL_FLAG_HIGH_AUX)!=0u;
+    const IGU32 auxVa=highAux ? IGGT_FULL_HIGH_AUX_VA : IG_GTFM_DEPTH_VA;
 
     const IGU32 rtPitch = (rtTileY && req->rtPitchBytes)
         ? req->rtPitchBytes
@@ -788,7 +799,7 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
             for (IGU32 c = 0u; c < req->width; ++c)
                 color[r * rowDw + c] = req->clearColor;
         if (depthEnabled) {
-            IGU32 *depth = arenaDw(IGGT_FULL_DEPTH_OFFSET);
+            IGU32 *depth = arenaDw(igGtFullAuxOffset(req->flags));
             const IGU32 alignedRows = (req->height + 31u) & ~31u;
             const IGU32 depthDw = alignedRows * (depthPitch / 4u);
             for (IGU32 i = 0u; i < depthDw; ++i) depth[i] = req->clearDepthBits;
@@ -829,7 +840,7 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
         rt1Enabled ? (rt1Pitch - 1u) : 0u,
         0u, (rt1MipTail << 8) | rt1Lod, 0u,
         (4u << 25) | (5u << 22) | (6u << 19) | (7u << 16),
-        IG_GTFM_DEPTH_VA, 0u,
+        auxVa, 0u,
     };
 
     // Sub-pass 0 GPU clear state + full-screen quad vertices (RT0: 65528..65531, RT1: 65532..65535).
@@ -1308,7 +1319,7 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
         0x78050006u,
         depthEnabled ? ((1u << 29) | (1u << 28) | (1u << 24) | (depthPitch - 1u))
                      : ((7u << 29) | (1u << 24)),
-        depthEnabled ? IG_GTFM_DEPTH_VA : 0u,
+        depthEnabled ? auxVa : 0u,
         0u,
         (depthEnabled || stencilEnabled) ? (((req->height - 1u) << 17) | ((req->width - 1u) << 1)) : 0u,
         IG_GTRT_WB_MOCS,
@@ -1318,7 +1329,7 @@ static inline bool igGtRcsFullWriteRenderImage(IGU32 *basePool, IGU32 baseBytes,
     const IGU32 staticDepthAux[] = {
         0x78060006u,
         stencilEnabled ? ((1u << 29) | (1u << 28) | (stencilPitch - 1u)) : (7u << 29),
-        stencilEnabled ? (IGGT_FULL_ARENA_BASE_VA + req->stencilOffset) : 0u,
+        stencilEnabled ? (highAux ? IGGT_FULL_HIGH_STENCIL_VA : IGGT_FULL_ARENA_BASE_VA + req->stencilOffset) : 0u,
         0u,
         stencilEnabled ? (((req->height - 1u) << 17) | ((req->width - 1u) << 1)) : 0u,
         IG_GTRT_WB_MOCS,

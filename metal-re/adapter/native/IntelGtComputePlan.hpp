@@ -35,7 +35,7 @@ struct ComputeInheritedState {
 struct ComputePlan {
     enum : U32 {
         MaxWalkers       = 1024,
-        MaxKernelBytes   = 16 * 1024,
+        MaxKernelBytes   = 128 * 1024,
         MaxCurbeDwords   = 64,       // up to 8 GRFs (256B) of cross-thread CURBE (r4..r11)
         MaxIndirectBytes = 16 * 1024,// raw GPGPU_WALKER indirect buffer (cross-thread + per-thread GRFs)
         MaxBindings      = 16,
@@ -736,13 +736,13 @@ bool selectComputeWalker(const Submission &s,const Storage<Mapping> &pool,Comput
     if (ksp >= instBytes || (ksp & 15u)) return cfail(5u, 0x10000u | (ksp & 0xFFFFu));
     U32 klen = 0;
     bool foundEot = false;
-    while (ksp + klen + 8 <= instBytes && klen < ComputePlan::MaxKernelBytes) {
+    while (U64(ksp) + klen + 8u <= instBytes && klen < ComputePlan::MaxKernelBytes) {
         const U32 dw0 = readWord(inst + ksp + klen);
         if ((dw0 >> 29) & 1u) {
             klen += 8;
             continue;
         }
-        if (ksp + klen + 16 > instBytes) break;
+        if (U64(ksp) + klen + 16u > instBytes || klen>ComputePlan::MaxKernelBytes-16u) break;
         if (isGen11Eot(inst + ksp + klen)) {
             klen += 16;
             foundEot = true;
@@ -918,17 +918,16 @@ bool selectComputeWalker(const Submission &s,const Storage<Mapping> &pool,Comput
         // when IDD DW4 explicitly declares btCount in 9..31!
         const U32 lowMaxBti  = (btCount && btCount < 8u) ? btCount : 8u;
         const U32 wideMaxBti = (btCount > 8u && btCount <= 31u) ? btCount : lowMaxBti;
-        // Multi-walker compute sub-segments (e.g. WindowServer 64x64 backdrop luminance pass followed
-        // by a pure A64+SLM reduction walker): if Walker 1+ has no 0x40004 token in (prevWalkerDw..walkerDw]
-        // and every declared BTI entry points back to btOff itself (Apple's empty-BTI marker) or SURFTYPE_NULL,
-        // it uses no textures — do NOT inherit Walker 0's 0x40004 texture binds.
+        // A buffer-only dispatch may come either before or after a textured
+        // dispatch. Only suppress the other dispatch's tokens if the entire
+        // declared table consists of self references or NULL surface states.
         bool skipStalePriorTex = false;
-        if (subWalkerCount > 1u && subWalkerIdx > 0u && !hasWindow && btCount > 0u) {
+        if (subWalkerCount > 1u && !hasWindow && btCount > 0u && btOff+btCount*4u<=surfBytes) {
             bool allNonTex = true;
-            for (U32 b = 0u; b < wideMaxBti && btOff + b * 4u + 4u <= surfBytes; ++b) {
+            for (U32 b = 0u; b < btCount; ++b) {
                 const U32 so = readWord(surf + btOff + b * 4u);
                 if (so == btOff) continue;
-                if ((so & 63u) == 0u && so + 64u <= surfBytes && (readWord(surf + so) >> 29) == 7u) continue;
+                if ((so & 63u) == 0u && U64(so) + 64u <= surfBytes && (readWord(surf + so) >> 29) == 7u) continue;
                 allNonTex = false;
                 break;
             }
@@ -939,7 +938,7 @@ bool selectComputeWalker(const Submission &s,const Storage<Mapping> &pool,Comput
             if (bti >= wideMaxBti || (usedBtiMask & (1u << bti)) || btOff + bti * 4u + 4u > surfBytes)
                 return false;
             const U32 ssOff = readWord(surf + btOff + bti * 4u);
-            if ((ssOff & 63u) || ssOff + 64u > surfBytes) return false;
+            if ((ssOff & 63u) || U64(ssOff) + 64u > surfBytes) return false;
             const U32 dw0 = readWord(surf + ssOff + 0u);
             const U32 dw2 = readWord(surf + ssOff + 8u);
             const U32 st = dw0 >> 29;
@@ -1002,7 +1001,7 @@ bool selectComputeWalker(const Submission &s,const Storage<Mapping> &pool,Comput
                 }
             }
             auto tryDecodeBufTexAt = [&](U32 ssOff) -> bool {
-                if ((ssOff & 63u) || ssOff + 64u > surfBytes) return false;
+                if ((ssOff & 63u) || U64(ssOff) + 64u > surfBytes) return false;
                 const U32 dw0 = readWord(surf + ssOff + 0u);
                 if (dw0 == 0u) return false;
                 const U32 st = dw0 >> 29;
@@ -1081,7 +1080,7 @@ bool selectComputeWalker(const Submission &s,const Storage<Mapping> &pool,Comput
             // at BTI[K] — the LAST slot of the contiguous run of entries equal to targetSsOff.
             // Scan the first contiguous run matching candSsOff and pick the highest unused BTI!
             auto tryStep1Ss = [&](U32 candSsOff) -> bool {
-                if (candSsOff == ~0u || (candSsOff & 63u) != 0u || candSsOff + 64u > surfBytes) return false;
+                if ((candSsOff & 63u) != 0u || U64(candSsOff) + 64u > surfBytes) return false;
                 const U32 dw0 = readWord(surf + candSsOff + 0u);
                 if (dw0 == 0u) return false;
                 const U32 st = dw0 >> 29;
@@ -1121,7 +1120,7 @@ bool selectComputeWalker(const Submission &s,const Storage<Mapping> &pool,Comput
                 !(usedBtiMask & (1u << rawHi)) &&
                 btOff + rawHi * 4u + 4u <= surfBytes) {
                 const U32 ssOff = readWord(surf + btOff + rawHi * 4u);
-                if ((ssOff & 63u) == 0u && ssOff + 64u <= surfBytes) {
+                if ((ssOff & 63u) == 0u && U64(ssOff) + 64u <= surfBytes) {
                     const U32 dw0 = readWord(surf + ssOff + 0u);
                     const U32 ssFmt = (dw0 >> 18) & 0x1FFu;
                     if (((dw0 >> 29) == 1u || (dw0 >> 29) == 0u) && isComputeTexFormatSupported(ssFmt, tm.bpp)) effFmt = ssFmt;

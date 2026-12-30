@@ -978,7 +978,37 @@ int main(int argc, char **argv) {
                   "Wave 100 color-only 1920x1152 RT validates");
             tallReq.flags |= IGGT_RENDER_FLAG_DEPTH_ENABLE;
             check(!igGtRcsFullValidateRenderRequest(&tallReq, codeHeap),
-                  "Wave 100 rejects 1920x1152 when DEPTH_ENABLE set");
+                   "Wave 100 rejects 1920x1152 when DEPTH_ENABLE set");
+            {
+                auto high=std::make_unique<IgGtFullRenderRequest>(tallReq);
+                high->width=1840u; high->height=1200u;
+                high->flags|=IGGT_FULL_FLAG_HIGH_AUX | IGGT_FULL_FLAG_STENCIL_ENABLE;
+                high->stencilOffset=IGGT_FULL_HIGH_STENCIL_OFFSET;
+                high->texBaseOffset=IGGT_FULL_LARGE_TEX_OFFSET;
+                high->texPoolBytesOverride=IGGT_FULL_HIGH_TEX_BYTES;
+                IGU32 nWords=0;
+                check(igGtRcsFullWriteRenderImage(base.data(),IG_GTHR_BASE_BYTES,arena.data(),IGGT_FULL_ARENA_BYTES,
+                      high.get(),nullptr,0x52435349u,0xD0000020u,&nWords),"1840x1200 offscreen depth and stencil");
+                bool z=false,st=false;
+                for (IGU32 i=0;i+2u<nWords;++i) {
+                    if (bM[i]==0x78050006u && bM[i+2u]==IGGT_FULL_HIGH_AUX_VA) z=true;
+                    if (bM[i]==0x78060006u && bM[i+2u]==IGGT_FULL_HIGH_STENCIL_VA) st=true;
+                }
+                check(z && st,"both high attachment VAs are in the batch");
+                high->texPoolBytesOverride+=4096u;
+                check(!igGtRcsFullValidateRenderRequest(high.get(),codeHeap),"sampled image window overlaps depth");
+                high->texPoolBytesOverride-=4096u;
+                high->stencilOffset-=4096u;
+                check(!igGtRcsFullValidateRenderRequest(high.get(),codeHeap),"stencil overlaps auxiliary tail");
+                high->stencilOffset+=4096u;
+                high->flags=(high->flags&~IGGT_RENDER_FLAG_DEPTH_ENABLE)|IGGT_FULL_FLAG_RT1_ENABLE;
+                high->rt1Format=IGGT_SURF_FMT_RG16_FLOAT;
+                check(igGtRcsFullWriteRenderImage(base.data(),IG_GTHR_BASE_BYTES,arena.data(),IGGT_FULL_ARENA_BYTES,
+                      high.get(),nullptr,0x5243534Au,0xD0000020u,&nWords) && sM[448u/4u+8u]==IGGT_FULL_HIGH_AUX_VA,
+                      "high RT1 uses the auxiliary window");
+                high->flags|=IGGT_RENDER_FLAG_DEPTH_ENABLE;
+                check(!igGtRcsFullValidateRenderRequest(high.get(),codeHeap),"depth and RT1 still mutually exclusive");
+            }
             // Wave 112: 1920x1152 + TEX_EXTENDED with texBaseOffset >= 0x880000 validates; overlapping 0x800000 rejects!
             tallReq.flags = IGGT_FULL_FLAG_READBACK_COLOR | IGGT_FULL_FLAG_FLUSH_CODE | IGGT_FULL_FLAG_TEX_EXTENDED;
             tallReq.texBaseOffset = 0u; tallReq.texPoolBytesOverride = 0u;

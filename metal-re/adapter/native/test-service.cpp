@@ -1562,6 +1562,16 @@ void testService(IntelGtNativeTest &test) {
                        captured->draws[0].texWidth==2048u && captured->draws[0].texHeight==2048u &&
                        captured->flushTexBytes==2048u*2048u*4u);
 
+                *test.renderPlan=*rp53;
+                auto &tall=test.renderPlan->draws[0];
+                tall.targetID=allocBuf(ColorShape,DriverStorage,7680u*1200u,1840u,1200u,7680u,4u,GenFmtBGRA8Unorm,0u);
+                tall.targetWidth=1840u; tall.targetHeight=1200u; tall.targetPitch=7680u; tall.hasStencil=true;
+                test.gt->lastRenderReq=captured;
+                assert(test.executeRender(pool));
+                test.gt->lastRenderReq=nullptr;
+                assert((captured->flags&IGGT_FULL_FLAG_HIGH_AUX) && captured->texBaseOffset==IGGT_FULL_LARGE_TEX_OFFSET &&
+                       captured->texPoolBytesOverride==IGGT_FULL_HIGH_TEX_BYTES && captured->stencilOffset==IGGT_FULL_HIGH_STENCIL_OFFSET);
+
                 d61.hasDepth=d61.depthTestEnable=d61.depthWriteEnable=false;
                 d61.psTexWidth=d61.psTexHeight=d61.psTexPitch=4096u;
                 d61.psTexBpp=1u; d61.psTexGenFormat=GenFmtR8Unorm;
@@ -1742,7 +1752,8 @@ void testService(IntelGtNativeTest &test) {
                     // (b) executeCompute with writable MTLHeap DriverStorage buffer @baseOffset=4096!
                     U32 initW=0x13572468u;
                     assert(pool.writeData(heapTexBuf,4096u,&initW,4u,true));
-                    ComputePlan cp65={};
+                    auto plan65=std::make_unique<ComputePlan>();
+                    auto &cp65=*plan65;
                     cp65.valid=true; cp65.kernelBytes=16u; cp65.kernel[0]=0x67;
                     cp65.groupCountX=1u; cp65.groupCountY=1u; cp65.threadsPerGroup=1u; cp65.simdWidth=8u;
                     cp65.bindingCount=1u;
@@ -1778,7 +1789,8 @@ void testService(IntelGtNativeTest &test) {
                     assert(pool.readData(vb1Id,0u,&rPost,4u) && rPost==0x778899AAu);
 
                     // executeCompute with preBlit (fill vb0Id with 0x55667788) + isNoOp + postBlit (copy vb0Id -> vb1Id)!
-                    ComputePlan cp66={};
+                    auto plan66=std::make_unique<ComputePlan>();
+                    auto &cp66=*plan66;
                     cp66.valid=true; cp66.isNoOp=true;
                     cp66.hasPreBlit=true; cp66.preBlit.count=1u;
                     cp66.preBlit.ops[0].dst={vb0Id,0u}; cp66.preBlit.ops[0].length=64u;
@@ -1819,7 +1831,8 @@ void testService(IntelGtNativeTest &test) {
                            captured->draws[0].extraTex[0].samplerFlags==(IGGT_SAMPLER_FLAG_OVERRIDE | IGGT_SAMPLER_FLAG_NON_NORM));
 
                     // Wave 69: executeCompute forwarding 3D groupCountZ=3, SLM=4 (8KB), BarrierEnable=1 & tail masks!
-                    ComputePlan cp69={};
+                    auto plan69=std::make_unique<ComputePlan>();
+                    auto &cp69=*plan69;
                     cp69.valid=true; cp69.kernelBytes=16u; cp69.kernel[0]=0x69;
                     cp69.groupCountX=2u; cp69.groupCountY=2u; cp69.groupCountZ=3u;
                     cp69.threadsPerGroup=4u; cp69.simdWidth=16u; cp69.simd16=true;
@@ -1948,6 +1961,21 @@ void testService(IntelGtNativeTest &test) {
     assert(!method(trans,IGGT_TRANS_SEL_MAP_MAILBOX,nullptr,0,&mapRep,sizeof(mapRep)) &&
            mapRep.userAddress && mapRep.bytes==IGGT_TRANS_MAILBOX_BYTES);
     {
+        U32 bytes=IGGT_TRANS_MAX_SHADER_BYTES+8u;
+        assert(test.translatorComputeBytes==IGGT_TRANS_LEGACY_COMPUTE_BYTES);
+        assert(method(trans,IGGT_TRANS_SEL_COMPUTE_LIMIT,&bytes,sizeof(bytes),nullptr,0)==kIOReturnBadArgument);
+        bytes=ComputePlan::MaxKernelBytes;
+        assert(method(trans,IGGT_TRANS_SEL_COMPUTE_LIMIT,&bytes,3u,nullptr,0)==kIOReturnBadArgument);
+        auto large=std::make_unique<IgGtTranslateJob>();
+        large->stage=IGGT_TRANS_STAGE_COMPUTE; large->gen11Bytes=16392u;
+        unsigned char dst[64]={}; U32 written=0u;
+        const U32 prev=test.nextJobId;
+        assert(!test.translateShader(*large,dst,sizeof(dst),written) && test.nextJobId==prev);
+        assert(!test.jobInFlight && !test.jobPending);
+        assert(!method(trans,IGGT_TRANS_SEL_COMPUTE_LIMIT,&bytes,sizeof(bytes),nullptr,0));
+        assert(test.translatorComputeBytes==bytes);
+    }
+    {
         unsigned char guarded[64];
         std::memset(guarded,0x59,sizeof(guarded));
         IgGtTranslatorCompleteReq req={701u,0u};
@@ -1967,6 +1995,7 @@ void testService(IntelGtNativeTest &test) {
     }
     closeClient(trans);
     assert(test.properties["NativeTranslatorConnected"]==0);
+    assert(test.translatorComputeBytes==IGGT_TRANS_LEGACY_COMPUTE_BYTES);
 
     // Restore original entries/words before delete-resource checks.
     entries[0]=2; entries[4]=3; entries[7]=228;

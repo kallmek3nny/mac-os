@@ -2023,6 +2023,22 @@ int main() {
         assert(!planCompute(ciSub,*pool,*cplan));
         writeU32(ciBatch,12u,0x20c0u);
         {
+            const U32 limit=ComputePlan::MaxKernelBytes;
+            const U32 large=addBuf(limit+Page,true,false,false,0,0,0,0,0);
+            auto *kernel=pool->buffers[large-1u].map.buf.data()+Page;
+            writeU32(cs,40u+4u*88u,large); writeU32(ciDyn,0x20c0u,0u);
+            for (U32 len : {16384u+8u,limit,limit+8u}) {
+                std::memset(kernel,0,limit+Page);
+                if (len&8u) writeU32(kernel,0u,1u<<29);
+                writeU32(kernel,len-16u,0x31u); writeU32(kernel,len-4u,0x80000000u);
+                if (len<=limit) {
+                    assert(planCompute(ciSub,*pool,*cplan) && cplan->kernelBytes==len);
+                    assert(std::memcmp(cplan->kernel,kernel,len)==0);
+                } else assert(!planCompute(ciSub,*pool,*cplan) && cplan->rejectReason==5u);
+            }
+            writeU32(cs,40u+4u*88u,ciInstID); writeU32(ciDyn,0x20c0u,0x2000u);
+        }
+        {
             const U32 ring=addBuf(65536u,true,false,false,0,0,0,0,0);
             const U64 base=pool->vaOf(ring);
             writeU32(cs,40u+88u,ring);
@@ -2133,6 +2149,19 @@ int main() {
                 writeU32(ciBatch,116+12,0x2200u); // Walker 1 CURBE -> ciUniID
                 assert(planCompute(pbSub,*pool,*cplan,1u) && cplan->valid &&
                        cplan->bindingCount==1u && !cplan->texOut.resID && !cplan->texIn.resID);
+                // The first dispatch has an empty binding table and only a
+                // uniform. The texture token belongs to the second dispatch.
+                writeU32(ciBatch,24+12,0x2200u);
+                writeU32(ciDyn,0x20c0+16,0x80u|3u);
+                writeU32(ciDyn,0x2100+16,0x100u);
+                writeU32(pbc,64u+8u,28u);
+                assert(planCompute(pbSub,*pool,*cplan) && cplan->bindingCount==1u && !cplan->texOut.resID);
+                assert(selectComputeWalker(pbSub,*pool,*cplan,1u) && cplan->texOut.resID==ciTexID);
+                writeU32(ciSurf,0x88u,0xc0u);
+                assert(!planCompute(pbSub,*pool,*cplan) && cplan->rejectReason==7u);
+                writeU32(pbc,64u+8u,0u);
+                writeU32(ciDyn,0x20c0+16,0x100u);
+                writeU32(ciBatch,24+12,0x2100u);
                 writeU32(ciSurf,0x80u+0u,0u); writeU32(ciSurf,0x80u+4u,0u); writeU32(ciSurf,0x80u+8u,0u);
                 std::memset(ciDyn+0x2200,0,64u);
             }

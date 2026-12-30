@@ -773,6 +773,7 @@ class IntelGtNativeTest final : public IOService {
     unsigned char *externalScratch=nullptr;
     IOAccelIntelGtUserClient *translator=nullptr;
     IgGtTranslatorMailbox *mailbox=nullptr;
+    U32 translatorComputeBytes=IGGT_TRANS_LEGACY_COMPUTE_BYTES;
     U32 activeJobId=0, nextJobId=0, jobStatus=0, jobOutBytes=0, jobReplyFlags=0;
     unsigned char *jobOutBuf=nullptr;
     U32 jobOutCapacity=0;
@@ -1186,6 +1187,8 @@ bool IOAccelIntelGtUserClient::start(IOService *provider) {
         if (test->translator) return false;
         if (!consumer.open(owner,IGGT_TRANS_MAILBOX_BYTES,false)) return false;
         test->translator=this;
+        test->translatorComputeBytes=IGGT_TRANS_LEGACY_COMPUTE_BYTES;
+        test->setProperty("NativeTranslatorComputeBytes",test->translatorComputeBytes,32);
         test->mailbox=reinterpret_cast<IgGtTranslatorMailbox *>(consumer.region.cpu);
         IOLockWakeup(test->transGate,&test->translatorStartupDeadline,false);
         active=true;
@@ -1234,6 +1237,8 @@ void IOAccelIntelGtUserClient::closeResources() {
             Guard tguard(service->transGate);
             if (service->translator==this) {
                 service->translator=nullptr;
+                service->translatorComputeBytes=IGGT_TRANS_LEGACY_COMPUTE_BYTES;
+                service->setProperty("NativeTranslatorComputeBytes",U64(0u),32);
                 service->mailbox=nullptr;
                 service->jobPending=false;
                 service->jobInFlight=false;
@@ -1374,6 +1379,17 @@ IOReturn IOAccelIntelGtUserClient::callTranslator(U32 selector, const IOExternal
             return kIOReturnBadArgument;
         IgGtTranslatorMapReply rep={consumer.region.user,consumer.region.bytes};
         bcopy(&rep,args.structureOutput,sizeof(rep));
+        return kIOReturnSuccess;
+    }
+    if (selector==IGGT_TRANS_SEL_COMPUTE_LIMIT) {
+        if (!args.structureInput || args.structureInputSize!=sizeof(U32) || args.structureOutputSize ||
+            args.scalarOutputCount) return kIOReturnBadArgument;
+        U32 bytes=0;
+        bcopy(args.structureInput,&bytes,sizeof(bytes));
+        if (bytes<service->translatorComputeBytes || bytes>IGGT_TRANS_MAX_SHADER_BYTES || (bytes&7u))
+            return kIOReturnBadArgument;
+        service->translatorComputeBytes=bytes;
+        service->setProperty("NativeTranslatorComputeBytes",bytes,32);
         return kIOReturnSuccess;
     }
     if (selector==IGGT_TRANS_SEL_WAIT_JOB) {
@@ -2235,6 +2251,9 @@ bool IntelGtNativeTest::translateShader(const IgGtTranslateJob &job, unsigned ch
         if (tooLarge) return false;
     }
     if (!translator || !mailbox || !online || jobInFlight) return false;
+    // Older daemons accept the render mailbox size but copy compute inputs
+    // into a much smaller array. Never publish a larger job to such a peer.
+    if (job.stage==IGGT_TRANS_STAGE_COMPUTE && job.gen11Bytes>translatorComputeBytes) return false;
     const U32 id=++nextJobId ? nextJobId : ++nextJobId;
     const size_t jobHdr=offsetof(IgGtTranslateJob,gen11);
     bcopy(&job,&mailbox->job,jobHdr+job.gen11Bytes);
@@ -2437,7 +2456,8 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
         }
         return true;
     }
-    if (!plan.kernelBytes || plan.kernelBytes>IGGT_TRANS_MAX_SHADER_BYTES ||
+    static_assert(ComputePlan::MaxKernelBytes<=IGGT_TRANS_MAX_SHADER_BYTES,"compute input mailbox");
+    if (!plan.kernelBytes || plan.kernelBytes>sizeof(plan.kernel) ||
         (!plan.bindingCount && !plan.texOut.resID)) return cfail(1u,plan.kernelBytes);
     const U32 simd = plan.simdWidth ? plan.simdWidth : (plan.simd32 ? 32u : (plan.simd16 ? 16u : 8u));
     if (simd!=8u && simd!=16u && simd!=32u) return cfail(2u,simd);
@@ -2759,7 +2779,7 @@ static bool planDrawTextures(RenderPlan &plan, const RenderDrawPlan &draw, U32 c
     if (!draw.psTexID) return !draw.psExtraTexCount;
     if (draw.psExtraTexCount>15u) return false;
     const U32 start=count;
-    const bool large=capacity==IGGT_FULL_LARGE_TEX_BYTES;
+    const bool large=capacity==IGGT_FULL_LARGE_TEX_BYTES || capacity==IGGT_FULL_HIGH_TEX_BYTES;
     U32 end=count;
     auto *images=plan.execStagedTex;
     RenderDrawPlan::ExtraTex first={draw.psTexID,draw.psTexOffset,draw.psTexWidth,draw.psTexHeight,
@@ -3634,26 +3654,29 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         const U32 colorArenaEnd=(rtTotalBytes+4095u)&~4095u;
         const U32 depthPitch=first.targetWidth<=1920u ? IGGT_FULL_PITCH_BYTES : ((first.targetWidth*4u+127u)&~127u);
         const U32 depthBytes=passDepth ? depthPitch*((first.targetHeight+31u)&~31u) : rt1ArenaBytes;
-        if (colorArenaEnd>((passDepth || passRt1) ? IGGT_FULL_COLOR_BYTES : IGGT_FULL_TEX_OFFSET) ||
-            depthBytes>IGGT_FULL_DEPTH_BYTES) { rfail(11u,first.targetID); ok=false; break; }
-        U32 depthTail=(passDepth || passRt1) ? IGGT_FULL_DEPTH_OFFSET+depthBytes : colorArenaEnd;
-        bool passStencil=false;
-        U32 stencilOff=0u;
-        // Wave 119: hardware 3DSTATE_STENCIL_BUFFER enabled by default (override via iggt-stencil=0).
-        if (stencilBootEnabled && groupPassStencil) {
-            // Gen12 TileY S8: 128B x 32 rows per 4 KiB tile (matches igGtRcsFullStencilBytes()).
-            const U32 sBytes=((first.targetWidth+127u)&~127u)*((first.targetHeight+31u)&~31u);
-            if (sBytes>IGGT_FULL_DATA_OFFSET-depthTail) { rfail(11u,first.targetID); ok=false; break; }
-            passStencil=true;
-            stencilOff=depthTail;
-            depthTail+=sBytes;
-        }
-        U32 texArenaOff=depthTail;
-        U32 texArenaCap=IGGT_FULL_DATA_OFFSET-texArenaOff;
+        const bool passStencil=stencilBootEnabled && groupPassStencil;
+        const U32 sBytes=passStencil ? ((first.targetWidth+127u)&~127u)*((first.targetHeight+31u)&~31u) : 0u;
+        const bool hasAux=passDepth || passRt1;
+        const U32 lowEnd=hasAux ? IGGT_FULL_DEPTH_OFFSET+depthBytes : colorArenaEnd;
+        const bool highAux=(hasAux && (first.targetHeight>IGGT_FULL_MAX_HEIGHT || depthBytes>IGGT_FULL_DEPTH_BYTES)) ||
+                           colorArenaEnd>(hasAux ? IGGT_FULL_COLOR_BYTES : IGGT_FULL_TEX_OFFSET) ||
+                           U64(lowEnd)+sBytes>IGGT_FULL_DATA_OFFSET;
+        if (highAux && (first.targetWidth>IGGT_FULL_MAX_WIDTH || first.targetHeight>IGGT_FULL_MAX_TALL_HEIGHT ||
+                        colorArenaEnd>IGGT_FULL_DATA_OFFSET || depthBytes>IGGT_FULL_HIGH_AUX_BYTES ||
+                        sBytes>IGGT_FULL_HIGH_STENCIL_BYTES)) { rfail(11u,first.targetID); ok=false; break; }
+        const U32 auxOffset=igGtFullAuxOffset(highAux ? IGGT_FULL_FLAG_HIGH_AUX : 0u);
+        const U32 stencilOff=highAux ? IGGT_FULL_HIGH_STENCIL_OFFSET : lowEnd;
+        U32 texArenaOff=highAux ? IGGT_FULL_LARGE_TEX_OFFSET : lowEnd+sBytes;
+        U32 texArenaCap=highAux ? IGGT_FULL_HIGH_TEX_BYTES : IGGT_FULL_DATA_OFFSET-texArenaOff;
         // A single draw may need several full-resolution surfaces at once.
         // Choose a disjoint backing region before copying any of its inputs.
         U32 probeCount=0,probeCursor=0;
-        if (reuseImages || (first.psTexID && !planDrawTextures(plan,first,texArenaCap,probeCount,probeCursor))) {
+        if (highAux) {
+            // A previous pass could have stored sampled images in the pages
+            // now occupied by depth or stencil. Evict before loading RT1.
+            if (retainedEnd>texArenaCap) retainedCount=retainedEnd=0u;
+            ++largeTexturePasses;
+        } else if (reuseImages || (first.psTexID && !planDrawTextures(plan,first,texArenaCap,probeCount,probeCursor))) {
             texArenaOff=IGGT_FULL_LARGE_TEX_OFFSET;
             texArenaCap=IGGT_FULL_LARGE_TEX_BYTES;
             ++largeTexturePasses;
@@ -3693,6 +3716,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         renderReq->texBaseOffset=texArenaOff;
         renderReq->texPoolBytesOverride=texArenaCap;
         renderReq->flags=(doClear ? IGGT_FULL_FLAG_GPU_CLEAR : 0u) |
+                         (highAux ? IGGT_FULL_FLAG_HIGH_AUX : 0u) |
                          (useClearF32 ? IGGT_FULL_FLAG_CLEAR_F32 : 0u) |
                          (passDepth ? IGGT_RENDER_FLAG_DEPTH_ENABLE : 0u) |
                          (passRt1 ? (IGGT_FULL_FLAG_RT1_ENABLE | IGGT_FULL_FLAG_READBACK_RT1) : 0u) |
@@ -3709,10 +3733,10 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         if (passRt1 && !isCont && (!doClearRt1 || (rt1TileY && (rt1TotalMips > 1u || rt1Lod > 0u)))) {
             if (rt1TileY) {
                 if (!pool.readData(first.rt1ID,first.rt1Offset,
-                                   base+IGGT_FULL_DEPTH_OFFSET,rt1TotalBytes,first.rt1IsHeapBacking)) { rfail(11u,first.rt1ID); ok=false; break; }
+                                   base+auxOffset,rt1TotalBytes,first.rt1IsHeapBacking)) { rfail(11u,first.rt1ID); ok=false; break; }
             } else {
                 if (!pool.readRows(first.rt1ID,first.rt1Offset,first.rt1Pitch,
-                                   base+IGGT_FULL_DEPTH_OFFSET,rt1ArenaPitch,
+                                   base+auxOffset,rt1ArenaPitch,
                                    first.targetWidth*rt1Bpp,first.targetHeight,first.rt1IsHeapBacking)) { rfail(11u,first.rt1ID); ok=false; break; }
             }
         }
@@ -4375,10 +4399,10 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                     if (ok && passRt1) {
                         if (rt1TileY) {
                             ok=pool.writeData(first.rt1ID,first.rt1Offset,
-                                              base+IGGT_FULL_DEPTH_OFFSET,rt1TotalBytes,first.rt1IsHeapBacking);
+                                              base+auxOffset,rt1TotalBytes,first.rt1IsHeapBacking);
                         } else {
                             ok=pool.writeRows(first.rt1ID,first.rt1Offset,first.rt1Pitch,
-                                              base+IGGT_FULL_DEPTH_OFFSET,rt1ArenaPitch,
+                                              base+auxOffset,rt1ArenaPitch,
                                               first.targetWidth*rt1Bpp,first.targetHeight,first.rt1IsHeapBacking);
                         }
                         if (!ok) rfail(16u,first.rt1ID);

@@ -480,7 +480,8 @@ bool translateOne(const IgGtTranslateJob &job, IgGtTranslateReply &reply) {
     reply.reserved = 0u;
     if (!job.gen11Bytes || job.gen11Bytes > IGGT_TRANS_MAX_SHADER_BYTES || (job.gen11Bytes & 7u))
         return false;
-    if (job.stage == IGGT_TRANS_STAGE_COMPUTE && job.curbeDwords > IGGT_TRANS_MAX_CURBE_DWORDS)
+    if (job.stage == IGGT_TRANS_STAGE_COMPUTE &&
+        (job.curbeDwords > ComputePlan::MaxCurbeDwords || job.gen11Bytes > ComputePlan::MaxKernelBytes))
         return false;
     if (job.stage != IGGT_TRANS_STAGE_COMPUTE &&
         job.stage != IGGT_TRANS_STAGE_VS &&
@@ -541,7 +542,8 @@ bool translateOne(const IgGtTranslateJob &job, IgGtTranslateReply &reply) {
     bool ok = false;
     bool hasRtRead = false;
     if (job.stage == IGGT_TRANS_STAGE_COMPUTE) {
-        ComputePlan plan = {};
+        auto scratch = std::make_unique<ComputePlan>();
+        auto &plan = *scratch;
         plan.kernelBytes = job.gen11Bytes;
         std::memcpy(plan.kernel, job.gen11, job.gen11Bytes);
         plan.curbeDwords = job.curbeDwords;
@@ -766,6 +768,11 @@ int main(int argc, char **argv) {
             continue;
         }
         auto *mb = reinterpret_cast<IgGtTranslatorMailbox *>(static_cast<uintptr_t>(mapRep.userAddress));
+        // Optional negotiation: old drivers only produce <=16 KiB inputs.
+        const U32 capacity=ComputePlan::MaxKernelBytes;
+        kr=IOConnectCallStructMethod(conn,IGGT_TRANS_SEL_COMPUTE_LIMIT,&capacity,sizeof(capacity),nullptr,nullptr);
+        if (kr!=KERN_SUCCESS && kr!=kIOReturnUnsupported)
+            fprintf(stderr,"[iggt-shaderd] compute limit advertisement failed kr=%#x\n",kr);
         fprintf(stderr, "[iggt-shaderd] connected to IntelGtNativeTest (mailbox=%#llx, %lluB)\n",
                 mapRep.userAddress, mapRep.bytes);
 

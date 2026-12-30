@@ -9,6 +9,8 @@
 #define IGGT_TRANS_SEL_MAP_MAILBOX    0u      /* 0 in, 16B out (IgGtTranslatorMapReply) */
 #define IGGT_TRANS_SEL_WAIT_JOB       1u      /* 0 in, 4B out  (IgGtTranslatorWaitReply) */
 #define IGGT_TRANS_SEL_COMPLETE_JOB   2u      /* 8B in (IgGtTranslatorCompleteReq), 0 out */
+#define IGGT_TRANS_SEL_COMPUTE_LIMIT  3u      /* optional unsigned int input: supported compute bytes */
+#define IGGT_TRANS_LEGACY_COMPUTE_BYTES 16384u
 
 #define IGGT_TRANS_STAGE_COMPUTE      0u
 #define IGGT_TRANS_STAGE_VS           1u

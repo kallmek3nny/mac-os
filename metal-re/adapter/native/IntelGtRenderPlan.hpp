@@ -760,9 +760,13 @@ bool decodeRtEntryHelper(const Storage<Mapping> &pool, const unsigned char *entr
     U32 baseOff = 0u;
     bool isHeap = false;
     const U32 maxRtW = allowLargeColor ? 4096u : 2048u;
-    const U32 maxRtH = allowLargeColor ? 4096u : 1088u;
-    const U64 maxRtBytes = allowLargeColor ? 0x1080000ull : 0x0800000ull;
+    const U32 maxRtH = allowLargeColor ? 4096u : 2048u;
+    // Up to 2048 square, high auxiliary pages leave all 19 MiB before
+    // vertex DATA available to RT0. Larger dimensions keep the old layout.
+    const U64 maxRtBytes=btIdx==0u ? 0x1300000ull : 0x1400000ull;
     auto fitsStencil = [&](U32 w, U32 h, U32 arenaPitch, U32 rows) -> bool {
+        if (w<=2048u && h<=2048u) return true;
+        if (U64(rows)*arenaPitch>0x1080000ull) return false;
         if (!hasStencil || !allowLargeColor) return true;
         const U64 baseEnd = (U64(rows) * arenaPitch + 4095ull) & ~4095ull;
         const U64 sBytes = U64((w + 127u) & ~127u) * U64((h + 31u) & ~31u);

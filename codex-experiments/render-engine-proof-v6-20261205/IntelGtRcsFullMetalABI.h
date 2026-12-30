@@ -80,6 +80,19 @@
 #define IGGT_FULL_FLAG_READBACK_RT1      0x00040000u /* CLFLUSH RT1 buffer after GPU finishes */
 #define IGGT_FULL_FLAG_RT_TILEY          0x00080000u /* RT0 in COLOR arena uses native hardware TileY (YMAJOR) + mipmap layout */
 #define IGGT_FULL_FLAG_RT1_TILEY         0x00100000u /* RT1 in DEPTH arena uses native hardware TileY (YMAJOR) + mipmap layout */
+/* Large offscreen pass: reserve the tail of the private texture window for
+ * depth or RT1 and a disjoint S8 attachment. No added pages or VA changes. */
+#define IGGT_FULL_FLAG_HIGH_AUX          0x04000000u
+#define IGGT_FULL_HIGH_AUX_BYTES         (20u * 1024u * 1024u)
+#define IGGT_FULL_HIGH_STENCIL_BYTES     (4u * 1024u * 1024u)
+#define IGGT_FULL_HIGH_TEX_BYTES         (IGGT_FULL_LARGE_TEX_BYTES - IGGT_FULL_HIGH_AUX_BYTES - IGGT_FULL_HIGH_STENCIL_BYTES)
+#define IGGT_FULL_HIGH_AUX_OFFSET        (IGGT_FULL_LARGE_TEX_OFFSET + IGGT_FULL_HIGH_TEX_BYTES)
+#define IGGT_FULL_HIGH_AUX_VA            (IGGT_FULL_LARGE_TEX_VA + IGGT_FULL_HIGH_TEX_BYTES)
+#define IGGT_FULL_HIGH_STENCIL_OFFSET    (IGGT_FULL_HIGH_AUX_OFFSET + IGGT_FULL_HIGH_AUX_BYTES)
+#define IGGT_FULL_HIGH_STENCIL_VA        (IGGT_FULL_HIGH_AUX_VA + IGGT_FULL_HIGH_AUX_BYTES)
+static inline unsigned int igGtFullAuxOffset(unsigned int flags) {
+    return (flags & IGGT_FULL_FLAG_HIGH_AUX) ? IGGT_FULL_HIGH_AUX_OFFSET : IGGT_FULL_DEPTH_OFFSET;
+}
 #define IGGT_FULL_TEX_EXT_OFFSET         IGGT_FULL_DEPTH_OFFSET
 #define IGGT_FULL_TEX_EXT_BYTES          (IGGT_FULL_DEPTH_BYTES + IGGT_FULL_TEX_BYTES)
 
