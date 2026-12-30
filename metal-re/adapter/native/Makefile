@@ -22,7 +22,7 @@ KFLAGS := -arch x86_64 -isysroot $(SDK) -mkernel -fapple-kext -fno-builtin -fno-
           -isystem $(SDK)/System/Library/Frameworks/Kernel.framework/Headers \
           -I"$(GT_DIR)" -Ibuild $(TEST_FLAGS) -Wno-error=deprecated-declarations -Wframe-larger-than=2048
 
-.PHONY: test replay test-live test-direct
+.PHONY: test replay test-live test-direct locked-probes
 test: build/test-connection
 	./$<
 
@@ -61,6 +61,12 @@ build/libDirect.dylib: replay.cpp transfer-direct.cpp $(FIXED) Makefile
 
 build/replay-direct: probe-ioaccel.mm build/libDirect.dylib IntelGtConnection.hpp Makefile
 	xcrun clang++ $(TEST_FLAGS) -fobjc-arc -DIGGT_REPLAY $< build/libDirect.dylib $(FRAMEWORKS) -o $@
+
+locked-probes: build/verify-compositor build/verify-atlas build/verify-layer-scroll build/verify-web-surfaces
+
+build/verify-%: verify-%.mm Makefile
+	@mkdir -p build
+	xcrun clang++ $(TEST_FLAGS) -fobjc-arc $< $(FRAMEWORKS) -framework ImageIO -framework CoreGraphics -framework WebKit -framework MapKit -framework CoreLocation -o $@
 
 build/test-connection: test-connection.cpp $(HEADERS) Makefile
 	mkdir -p build

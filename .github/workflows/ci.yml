@@ -125,6 +125,7 @@ jobs:
           fi
 
           python3 metal-re/adapter/display-link/test-display-link.py
+          python3 -m py_compile metal-re/adapter/native/sample-native.py metal-re/adapter/native/verify-locked.py
 
   macos-kext:
     name: macOS kext + userspace build
@@ -228,16 +229,4 @@ jobs:
             -framework Metal -framework Foundation \
             metal-re/adapter/native/verify-w73-live.mm \
             -o build/verify-w73-live
-          xcrun clang++ -std=c++17 -O2 -fobjc-arc -Wall -Wextra -Werror \
-            -framework Metal -framework Foundation \
-            metal-re/adapter/native/verify-atlas.mm -o build/verify-atlas
-          xcrun clang++ -std=c++17 -O2 -fobjc-arc -Wall -Wextra -Werror \
-            -framework Metal -framework Foundation -framework IOSurface \
-            metal-re/adapter/native/verify-web-surfaces.mm -o build/verify-web-surfaces
-          xcrun clang++ -std=c++17 -O2 -fobjc-arc -Wall -Wextra -Werror \
-            -framework Metal -framework Foundation -framework QuartzCore -framework ImageIO -framework CoreGraphics \
-            metal-re/adapter/native/verify-layer-scroll.mm -o build/verify-layer-scroll
-          xcrun clang++ -std=c++17 -O2 -fobjc-arc -Wall -Wextra -Werror \
-            -framework AppKit -framework Metal -framework QuartzCore -framework WebKit \
-            -framework IOKit -framework MapKit -framework CoreLocation \
-            metal-re/adapter/native/verify-compositor.mm -o build/verify-compositor
+          make -C metal-re/adapter/native locked-probes
