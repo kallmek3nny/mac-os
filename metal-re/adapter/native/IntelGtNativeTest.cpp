@@ -2059,12 +2059,34 @@ IOReturn IOAccelIntelGtUserClient::externalMethod(uint32_t selector, IOExternalM
 
 IOMemoryDescriptor *IntelGtNativeTest::acquirePrivateArena(SInt32 &slot) {
     slot=-1;
-    IOMemoryDescriptor *arena=gt->acquireClientArena(&slot);
-    if (arena && slot==0) {
-        IOMemoryDescriptor *legacy=arena;
-        arena=gt->acquireClientArena(&slot);
-        gt->releaseClientArena(0);
-        legacy->release();
+    IOMemoryDescriptor *arena=nullptr;
+    // WindowServer can have many concurrent IOAccel clients during loginwindow and
+    // Liquid Glass startup, while the multi-client backend has a bounded arena pool.
+    // Briefly wait for an in-flight render to release an arena instead of turning
+    // temporary pool pressure into a failed Metal command buffer and a wallpaper-only
+    // lock screen.
+    for (U32 attempt=0u; attempt<2000u && !arena; ++attempt) {
+        SInt32 firstSlot=-1;
+        IOMemoryDescriptor *candidate=gt->acquireClientArena(&firstSlot);
+        if (candidate && firstSlot==0) {
+            // Slot 0 is the legacy arena already installed in the GT page table. Use
+            // a non-legacy slot for the render and release slot 0 immediately. If all
+            // other slots are busy, retry after returning slot 0 to the pool.
+            IOMemoryDescriptor *legacy=candidate;
+            SInt32 alternateSlot=-1;
+            arena=gt->acquireClientArena(&alternateSlot);
+            gt->releaseClientArena(0);
+            legacy->release();
+            if (arena) slot=alternateSlot;
+        } else if (candidate) {
+            arena=candidate;
+            slot=firstSlot;
+        }
+        if (!arena && attempt+1u<2000u) {
+#ifndef IGGT_NATIVE_HOST_TEST
+            IOSleep(1u);
+#endif
+        }
     }
     if (arena && (slot<=0 || slot>=SInt32(IGGT_FULL_MAX_CLIENTS))) {
         gt->releaseClientArena(slot);
