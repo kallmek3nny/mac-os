@@ -8,7 +8,9 @@
 #import <QuartzCore/QuartzCore.h>
 #import <WebKit/WebKit.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <unistd.h>
 #include <vector>
@@ -24,7 +26,7 @@ static int64_t count(io_service_t service, CFStringRef key) {
 
 // Sample actual presentation counters during an ordinary display wake. This
 // can run over SSH without creating a GUI window or changing the lock state.
-static int observeWake(io_service_t service) {
+static int observeWake(io_service_t service,double minFps=0.0) {
     const auto startFrames=count(service,CFSTR("NativeDisplayPipePresented"));
     const auto startFlips=count(service,CFSTR("NativeDisplayPipeFlips"));
     const auto failures=count(service,CFSTR("NativeExecFails"));
@@ -33,6 +35,7 @@ static int observeWake(io_service_t service) {
     task.executableURL=[NSURL fileURLWithPath:@"/usr/bin/caffeinate"];
     task.arguments=@[@"-u",@"-t",@"3"];
     std::vector<double> intervals;
+    int64_t coalesced=0;
     const double start=CACurrentMediaTime();
     double previousTime=0;
     int64_t previous=startFrames;
@@ -40,25 +43,36 @@ static int observeWake(io_service_t service) {
     while (CACurrentMediaTime()-start<5.5) {
         @autoreleasepool {
             const auto current=count(service,CFSTR("NativeDisplayPipePresented"));
+            if (current<previous) return 1;
             if (current>previous) {
                 const double now=CACurrentMediaTime();
                 if (previousTime && current==previous+1) intervals.push_back((now-previousTime)*1000.0);
+                if (current>previous+1) coalesced+=current-previous-1;
                 previous=current;
                 previousTime=now;
             }
             usleep(2000);
         }
     }
+    const double elapsed=CACurrentMediaTime()-start;
     const auto flips=count(service,CFSTR("NativeDisplayPipeFlips"))-startFlips;
     const auto errors=count(service,CFSTR("NativeExecFails"))-failures;
     std::printf("Wake %.3fs: presented=%lld flips=%lld execution failures=%lld\n",
-                CACurrentMediaTime()-start,previous-startFrames,flips,errors);
+                elapsed,previous-startFrames,flips,errors);
     if (intervals.empty()) return 4;
     std::sort(intervals.begin(),intervals.end());
     const size_t n=intervals.size();
     std::printf("Observed intervals=%zu median=%.2f ms p90=%.2f ms\n",n,
                 (intervals[(n-1)/2]+intervals[n/2])/2,intervals[9*n/10]);
-    return errors ? 8 : 0;
+    const double fps=double(previous-startFrames)/elapsed;
+    std::printf("Presentation rate=%.2f/s slowest observed single interval=%.2f ms coalesced=%lld\n",
+                fps,intervals.back(),coalesced);
+    if (errors || flips<previous-startFrames) return 8;
+    if (fps<minFps) {
+        std::fprintf(stderr,"Wake rate fell below %.2f/s\n",minFps);
+        return 9;
+    }
+    return 0;
 }
 
 static bool saveImage(NSImage *image,NSString *path) {
@@ -233,10 +247,16 @@ static int motion(NSWindow *window, io_service_t service) {
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc<2 || argc>3) return 1;
-        if (argc==2 && !std::strcmp(argv[1],"--wake")) {
+        if (!std::strcmp(argv[1],"--wake")) {
+            double minFps=0.0;
+            if (argc==3) {
+                char *end=nullptr;
+                minFps=std::strtod(argv[2],&end);
+                if (!end || *end || !std::isfinite(minFps) || minFps<=0 || minFps>240.0) return 1;
+            }
             io_service_t service=IOServiceGetMatchingService(kIOMainPortDefault,IOServiceMatching("IntelGtNativeTest"));
             if (!service) return 1;
-            const int result=observeWake(service);
+            const int result=observeWake(service,minFps);
             IOObjectRelease(service);
             return result;
         }

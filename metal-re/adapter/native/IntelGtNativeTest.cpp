@@ -524,7 +524,7 @@ struct Mapping {
         return false;
     }
     bool readExternalRows(U64 baseOff, U32 srcPitch, unsigned char *dst, U32 dstPitch,
-                          U32 rowBytes, U32 rows, U64 *mappedBytes=nullptr) const {
+                          U32 rowBytes, U32 rows) const {
         if (!rows || !rowBytes) return true;
         if (!dst || srcPitch<rowBytes || dstPitch<rowBytes) return false;
         const U64 needed=U64(rows-1u)*srcPitch+rowBytes;
@@ -547,22 +547,7 @@ struct Mapping {
         bool ok=true;
         if (rows==1u || (srcPitch==rowBytes && dstPitch==rowBytes)) {
             const U64 total=U64(rowBytes)*rows;
-#ifndef IGGT_NATIVE_HOST_TEST
-            // The descriptor stays prepared until after the short-lived map
-            // is released. Only full, linear reads use this bulk path.
-            IOMemoryMap *bulk=(mappedBytes && surface && total>=524288u) ?
-                md->createMappingInTask(kernel_task,0,kIOMapAnywhere|kIOMapReadOnly,physOff,total) : nullptr;
-            if (bulk && bulk->getAddressTask()==kernel_task && bulk->getVirtualAddress() && bulk->getLength()>=total) {
-                bcopy(reinterpret_cast<const void *>(bulk->getVirtualAddress()),dst,total);
-                *mappedBytes+=total;
-            } else {
-                ok=(md->readBytes(physOff,dst,total)==total);
-            }
-            if (bulk) bulk->release();
-#else
-            (void)mappedBytes;
             ok=(md->readBytes(physOff,dst,total)==total);
-#endif
         } else {
 #ifndef IGGT_NATIVE_HOST_TEST
             // Wave 119: Single kernel map instead of 1080x per-row md->readBytes() VM walks!
@@ -808,7 +793,7 @@ class IntelGtNativeTest final : public IOService {
     U32 pooledColors=0, concurrentArenaUses=0;
     U32 residentPasses=0;
     U64 residentLoadSaved=0, residentStoreSaved=0;
-    U64 bulkMappedBytes=0;
+    U64 paddedReadBytes=0;
     U32 largeTexturePasses=0, largeComputePasses=0;
     U64 reusedTextureBytes=0, uploadedTextureBytes=0, renderTimeTicks=0, submitTimeTicks=0;
     U32 lastExecFailSite=0, lastExecFailDetail=0;
@@ -1031,7 +1016,7 @@ void IntelGtNativeTest::publishCounts() {
     setProperty("NativeResidentPasses",residentPasses,32);
     setProperty("NativeResidentLoadSaved",residentLoadSaved,64);
     setProperty("NativeResidentStoreSaved",residentStoreSaved,64);
-    setProperty("NativeBulkMappedBytes",bulkMappedBytes,64);
+    setProperty("NativePaddedReadBytes",paddedReadBytes,64);
     setProperty("NativeTextureReadTicks",textureReadTicks,64);
     setProperty("NativeWritebackTicks",writebackTicks,64);
     setProperty("NativeTotalSkippedDraws",skippedDraws,32);
@@ -2838,6 +2823,7 @@ static bool planDrawTextures(RenderPlan &plan, const RenderDrawPlan &draw, U32 c
         }
         plan.execTexIndices[i]=k;
     }
+    bool preserveStride=large;
     for (;;) {
         U64 next=cursor,largest=0;
         U32 reduce=end;
@@ -2851,6 +2837,12 @@ static bool planDrawTextures(RenderPlan &plan, const RenderDrawPlan &draw, U32 c
             img.height=(s.height+img.scale-1u)/img.scale;
             img.tileY=s.isTileY && !arr && img.scale==1u;
             img.pitch=img.tileY ? s.pitch : ((img.width*s.bpp+63u)&~63u);
+            // Gen12 can sample an aligned padded linear image directly. The
+            // source stride is part of the validated view; avoid compacting
+            // each row only to have the sampler step over it again.
+            if (preserveStride && !s.isTileY && img.scale==1u && !vol && !arr &&
+                !(s.pitch&63u) && s.pitch>img.pitch && s.pitch-img.pitch<=img.pitch/4u &&
+                U64(s.pitch)*s.height>=524288u) img.pitch=s.pitch;
             img.rows=planSurfTotalRows(img.height,s.surfMeta,s.qpitch,img.tileY,vol);
             if (!img.rows) return false;
             if (img.tileY) next=(next+4095u)&~4095ull;
@@ -2866,6 +2858,7 @@ static bool planDrawTextures(RenderPlan &plan, const RenderDrawPlan &draw, U32 c
             }
         }
         if (fits && next<=capacity) { count=end; cursor=U32(next); return true; }
+        if (preserveStride) { preserveStride=false; continue; }
         // Retain the bounded normalized 2D fallback only for a draw that cannot
         // fit on its own. Never discard mip levels, slices or pixel coordinates.
         if (!large || start || reduce==end) return false;
@@ -2911,7 +2904,7 @@ static bool planSampledOutput(RenderPlan &plan,const RenderDrawPlan &rt,U32 next
 #ifndef _MSC_VER
 __attribute__((noinline))
 #endif
-static bool residentLifetime(const Storage<Mapping> &pool,const RenderPlan &plan,U32 first,U32 &last,U32 &reason) {
+static bool residentLifetime(const Storage<Mapping> &pool,const RenderPlan &plan,U32 first,U32 &last,U32 &reason,bool &writeThrough) {
     const auto &rt=plan.draws[first];
     const U32 id=rt.targetID;
     const auto &backing=pool.buffers[id-1u];
@@ -2924,6 +2917,7 @@ static bool residentLifetime(const Storage<Mapping> &pool,const RenderPlan &plan
     };
     auto buf=[&](U32 other) { return other && (other==id || alias(other)); };
     last=first;
+    writeThrough=false;
     bool repeated=false;
     reason=1u;
     for (U32 i=0;i<plan.drawCount;++i) {
@@ -2940,8 +2934,17 @@ static bool residentLifetime(const Storage<Mapping> &pool,const RenderPlan &plan
         } else if (alias(q.targetID)) { reason=4u; return false; }
         reason=5u;
         auto image=[&](U32 resource,U32 off,U32 w,U32 h,U32 pitch,U32 bpp,bool tile,bool heap,U32 meta,U32 qp,U32 flags) {
-            if (resource!=id) return !alias(resource);
-            return i>first && q.targetID!=id && off==rt.targetOffset && w==rt.targetWidth && h==rt.targetHeight &&
+            if (resource!=id) {
+                if (!alias(resource)) return true;
+                // A separate sampled view may alias the resource. It cannot
+                // modify a render-only attachment. Preserve every owner store
+                // and stage the view normally, including read-before-write.
+                reason=pool.buffers[resource-1u].map.surface ? 12u : 13u;
+                writeThrough=true;
+                return true;
+            }
+            if (i<first || q.targetID==id) { writeThrough=true; return true; }
+            return off==rt.targetOffset && w==rt.targetWidth && h==rt.targetHeight &&
                    pitch==rt.targetPitch && bpp==rt.targetBpp && !tile && !heap && !meta && !qp &&
                    !(flags&(IGGT_SAMPLER_FLAG_1D_ARRAY|IGGT_SAMPLER_FLAG_3D));
         };
@@ -2994,9 +2997,9 @@ static void planResidentColors(const Storage<Mapping> &pool,RenderPlan &plan) {
                 plan.residentReasons|=1u<<10; continue;
             }
         }
-        U32 last=0, reason=0;
-        if (!residentLifetime(pool,plan,i,last,reason)) { plan.residentReasons|=1u<<reason; continue; }
-        plan.resident[plan.residentCount++]={rt.targetID,i,last,plan.residentEnd,pitch,bytes};
+        U32 last=0, reason=0; bool writeThrough=false;
+        if (!residentLifetime(pool,plan,i,last,reason,writeThrough)) { plan.residentReasons|=1u<<reason; continue; }
+        plan.resident[plan.residentCount++]={rt.targetID,i,last,plan.residentEnd,pitch,bytes,writeThrough};
         plan.residentEnd+=(bytes+4095u)&~4095u;
     }
     if (!plan.residentCount) return;
@@ -3011,7 +3014,9 @@ static void planResidentColors(const Storage<Mapping> &pool,RenderPlan &plan) {
     }
     for (U32 k=0;k<plan.residentCount;++k) {
         const auto &c=plan.resident[k]; const auto &rt=plan.draws[c.firstDraw];
-        plan.execStagedTex[k]={{c.id,rt.targetOffset,rt.targetWidth,rt.targetHeight,rt.targetPitch,rt.targetBpp,
+        // A zero ID keeps the reserved pages out of the sampler lookup. All
+        // real texture handles are nonzero, so such reads use their own copy.
+        plan.execStagedTex[k]={{c.writeThrough ? 0u : c.id,rt.targetOffset,rt.targetWidth,rt.targetHeight,rt.targetPitch,rt.targetBpp,
                                 rt.targetGenFormat,0u,false,0u,0u,0u},1u,c.offset,rt.targetWidth,rt.targetHeight,
                                c.pitch,rt.targetHeight,false,true,true};
         plan.execLastSamplePass[k]=~0u;
@@ -4481,11 +4486,13 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 if (img.pitch*img.rows>=524288u && inputCount<RenderPlan::MaxTimings) clock_get_uptime(&inputStart);
 #endif
                 const U32 activeBytes=img.width*s.bpp;
-                if (img.scale==1u && !s.isTileY && !s.isHeapBacking && pool.isExternal(s.id) &&
-                    s.pitch==activeBytes && img.pitch==activeBytes && U64(activeBytes)*img.rows>=524288u &&
-                    s.offset<=pool.sizeOf(s.id) && U64(activeBytes)*img.rows<=pool.sizeOf(s.id)-s.offset &&
-                    !pool.buffers[s.id-1u].externalData && pool.buffers[s.id-1u].map.surface) {
-                    ok=pool.buffers[s.id-1u].map.readExternalRows(s.offset,s.pitch,pixels,img.pitch,activeBytes,img.rows,&bulkMappedBytes);
+                if (img.scale==1u && !s.isTileY && img.pitch==s.pitch && s.pitch>activeBytes &&
+                    U64(s.pitch)*img.rows>=524288u && !(s.samplerFlags&(IGGT_SAMPLER_FLAG_1D_ARRAY|IGGT_SAMPLER_FLAG_3D))) {
+                    // The final row is allowed to end immediately after its
+                    // last pixel. Never assume the trailing padding exists.
+                    const U32 span=(img.rows-1u)*s.pitch+activeBytes;
+                    ok=pool.readData(s.id,s.offset,pixels,span,s.isHeapBacking);
+                    if (ok) paddedReadBytes+=span;
                 } else if (img.tileY) {
                     ok=pool.readData(s.id,s.offset,pixels,img.pitch*img.rows,s.isHeapBacking);
                 } else if (img.scale==1u) {
@@ -4578,7 +4585,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             arenaOffset=igGtFullColorOffset(renderReq);
             if (!rtTileY) arenaPitch=out.pitch;
         }
-        const bool storeColor=isLastChunk && (!resident || resident->lastDraw<pEnd);
+        const bool storeColor=isLastChunk && (!resident || resident->writeThrough || resident->lastDraw<pEnd);
         bool loadColor=!isCont && (!first.doClear || (rtTileY && (rtTotalMips>1u || rtLod>0u)));
         if (resident) {
             if (texArenaOff!=IGGT_FULL_LARGE_TEX_OFFSET || resident->offset+resident->bytes>texArenaCap ||

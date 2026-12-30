@@ -7,6 +7,9 @@
 #import <Metal/Metal.h>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <chrono>
+#include <algorithm>
 #include <vector>
 
 static bool exercise(id<MTLCommandQueue> q,id<MTLRenderPipelineState> pipe,bool external,unsigned frames) {
@@ -83,12 +86,79 @@ static bool exercise(id<MTLCommandQueue> q,id<MTLRenderPipelineState> pipe,bool 
     return true;
 }
 
+// Two padded, independent IOSurfaces with the same layout as the luma and
+// chroma views of a 4K frame. Moving stripes also catch stale frame reuse.
+static bool paddedVideo(id<MTLCommandQueue> queue) {
+    constexpr unsigned pitch=8000,w=1920,h=1080;
+    auto plane=[&](unsigned width,unsigned height,unsigned bpp,MTLPixelFormat format,unsigned fourcc) {
+        auto *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:width height:height mipmapped:NO];
+        d.usage=MTLTextureUsageShaderRead; d.storageMode=MTLStorageModeShared;
+        NSDictionary *props=@{(id)kIOSurfaceWidth:@(width),(id)kIOSurfaceHeight:@(height),
+                              (id)kIOSurfaceBytesPerElement:@(bpp),(id)kIOSurfaceBytesPerRow:@(pitch),
+                              (id)kIOSurfacePixelFormat:@(fourcc)};
+        IOSurfaceRef surface=IOSurfaceCreate((__bridge CFDictionaryRef)props);
+        id<MTLTexture> t=surface ? [queue.device newTextureWithDescriptor:d iosurface:surface plane:0] : nil;
+        if (surface) CFRelease(surface);
+        return t;
+    };
+    auto y=plane(w*2,h*2,2,MTLPixelFormatR16Unorm,0x4c303136u);
+    auto uv=plane(w,h,4,MTLPixelFormatRG16Unorm,0x32433136u);
+    auto *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:w height:h mipmapped:NO];
+    d.usage=MTLTextureUsageRenderTarget|MTLTextureUsageShaderRead; d.storageMode=MTLStorageModeShared;
+    auto result=[queue.device newTextureWithDescriptor:d];
+    if (!y || !uv || !result) { std::fprintf(stderr,"padded surface allocation failed\n"); return false; }
+    NSString *src=@"#include <metal_stdlib>\nusing namespace metal;\n"
+      "vertex float4 vert(uint i [[vertex_id]]){float2 p[3]={{-1,-1},{3,-1},{-1,3}};return float4(p[i],0,1);}\n"
+      "fragment float4 frag(float4 p [[position]],texture2d<float> y [[texture(0)]],texture2d<float> uv [[texture(1)]]){"
+      "uint2 i=uint2(p.xy); return float4(y.read(i*2u+1u).r,uv.read(i).rg,1.0f);}";
+    NSError *error=nil;
+    auto lib=[queue.device newLibraryWithSource:src options:nil error:&error];
+    if (!lib) { NSLog(@"Padded video library: %@",error); return false; }
+    auto *pd=[MTLRenderPipelineDescriptor new];
+    pd.vertexFunction=[lib newFunctionWithName:@"vert"]; pd.fragmentFunction=[lib newFunctionWithName:@"frag"];
+    pd.colorAttachments[0].pixelFormat=d.pixelFormat;
+    auto pipe=[queue.device newRenderPipelineStateWithDescriptor:pd error:&error];
+    if (!pipe) { NSLog(@"Padded video pipeline: %@",error); return false; }
+    std::vector<uint16_t> luma(pitch*h,0x5555u),chroma(pitch*h/2u,0xaaaau);
+    std::vector<uint32_t> expected(w*h),readback(w*h);
+    std::vector<double> times;
+    for (unsigned f=0;f<16u;++f) @autoreleasepool {
+        for (unsigned j=0;j<h;++j) for (unsigned i=0;i<w;++i) {
+            const unsigned a=((i+j+f)&1u),b=((i/7u+f)&1u),c=((j/3u+f)&1u);
+            luma[(j*2u+1u)*(pitch/2)+i*2u+1u]=a*65535u;
+            chroma[j*(pitch/2)+i*2u]=b*65535u; chroma[j*(pitch/2)+i*2u+1u]=c*65535u;
+            expected[j*w+i]=0xff000000u|(a*0xff0000u)|(b*0xff00u)|(c*0xffu);
+        }
+        [y replaceRegion:MTLRegionMake2D(0,0,w*2u,h*2u) mipmapLevel:0 withBytes:luma.data() bytesPerRow:pitch];
+        [uv replaceRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0 withBytes:chroma.data() bytesPerRow:pitch];
+        auto cb=[queue commandBuffer]; auto *pass=[MTLRenderPassDescriptor renderPassDescriptor];
+        pass.colorAttachments[0].texture=result; pass.colorAttachments[0].loadAction=MTLLoadActionClear;
+        pass.colorAttachments[0].storeAction=MTLStoreActionStore;
+        auto enc=[cb renderCommandEncoderWithDescriptor:pass]; [enc setRenderPipelineState:pipe];
+        [enc setFragmentTexture:y atIndex:0]; [enc setFragmentTexture:uv atIndex:1];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3]; [enc endEncoding];
+        const auto start=std::chrono::steady_clock::now();
+        [cb commit]; [cb waitUntilCompleted];
+        if (cb.status!=MTLCommandBufferStatusCompleted) { NSLog(@"Padded video: %@",cb.error); return false; }
+        if (f) times.push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count());
+        [result getBytes:readback.data() bytesPerRow:w*4 fromRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0];
+        if (expected!=readback) {
+            const auto n=std::mismatch(expected.begin(),expected.end(),readback.begin()).first-expected.begin();
+            std::fprintf(stderr,"frame %u pixel %td: got %#x, expected %#x\n",f,n,readback[n],expected[n]); return false;
+        }
+    }
+    std::sort(times.begin(),times.end());
+    std::printf("Padded video: %u exact pixels, median commit to completion %.3f ms\n",w*h*16u,times[times.size()/2]);
+    return true;
+}
+
 int main(int argc,char **argv) {
     @autoreleasepool {
-        unsigned frames=argc==2 ? unsigned(std::strtoul(argv[1],nullptr,10)) : 128u;
-        if (!frames || frames>50000u) return 2;
         id<MTLDevice> device=MTLCreateSystemDefaultDevice();
         id<MTLCommandQueue> q=[device newCommandQueue];
+        if (argc==2 && !std::strcmp(argv[1],"--padded-video")) return q && paddedVideo(q) ? 0 : 1;
+        unsigned frames=argc==2 ? unsigned(std::strtoul(argv[1],nullptr,10)) : 128u;
+        if (!frames || frames>50000u) return 2;
         NSError *err=nil;
         NSString *src=@"#include <metal_stdlib>\nusing namespace metal;\n"
           "vertex float4 v(uint i [[vertex_id]]){float2 p[3]={{-1,-1},{3,-1},{-1,3}};return float4(p[i],0,1);}\n"

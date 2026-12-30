@@ -272,6 +272,7 @@ struct RenderPlan {
     enum : U32 { MaxResident=4u };
     struct Resident {
         U32 id, firstDraw, lastDraw, offset, pitch, bytes;
+        bool writeThrough;
     };
     Resident resident[MaxResident];
     U32 residentCount, residentEnd, residentReasons;

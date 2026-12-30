@@ -1290,6 +1290,13 @@ void testService(IntelGtNativeTest &test) {
                     sample.psBufID[2]=0u; sample.targetID=repeated; planResidentColors(pool,t); assert(!t.residentCount);
                     sample.targetID=rtId; t.resolveCount=1u; planResidentColors(pool,t); assert(!t.residentCount);
                     t.resolveCount=0u; planResidentColors(pool,t); assert(t.residentCount==1u);
+                    // A read of the original contents in the first writer
+                    // must have its own sampled copy, before the GPU writes.
+                    auto saved=p;
+                    p.psTexID=repeated; p.psTexWidth=p.psTexHeight=512u; p.psTexPitch=2048u;
+                    planResidentColors(pool,t);
+                    assert(t.residentCount==1u && t.resident[0].writeThrough && !t.execStagedTex[0].src.id);
+                    p=saved;
                     auto &res=pool.buffers[repeated-1u]; auto &other=pool.buffers[rtId-1u];
                     res.isExternal=res.isIOSurface=true;
                     res.map.surface=new IOSurface(512,512,2048,4,n,caller);
@@ -1300,6 +1307,25 @@ void testService(IntelGtNativeTest &test) {
                     res.map.surface->md->purgeState=kIOMemoryPurgeableVolatile;
                     planResidentColors(pool,t); assert(!t.residentCount);
                     OSSafeReleaseNULL(res.map.surface); res.isExternal=res.isIOSurface=false;
+                }
+                {
+                    *test.renderPlan=*drp;
+                    auto &t=*test.renderPlan;
+                    auto &d=t.draws[0];
+                    // Large 4:2:0 video surfaces can have a non-page-aligned
+                    // origin and padding after every row except the last.
+                    d.psTexWidth=1920u; d.psTexHeight=1080u; d.psTexPitch=8000u;
+                    d.psTexBpp=4u; d.psTexGenFormat=GenFmtRG16Unorm;
+                    U32 images=0,bytes=0;
+                    assert(planDrawTextures(t,d,IGGT_FULL_LARGE_TEX_BYTES,images,bytes));
+                    assert(images==1u && bytes==8000u*1080u && t.execStagedTex[0].pitch==8000u);
+                    images=0;bytes=IGGT_FULL_LARGE_TEX_BYTES-7680u*1080u;
+                    assert(planDrawTextures(t,d,IGGT_FULL_LARGE_TEX_BYTES,images,bytes));
+                    assert(images==1u && t.execStagedTex[0].pitch==7680u && bytes==IGGT_FULL_LARGE_TEX_BYTES);
+                    images=bytes=0; d.psTexWidth=3840u; d.psTexHeight=2160u; d.psTexBpp=2u;
+                    d.psTexGenFormat=GenFmtR16Unorm;
+                    assert(planDrawTextures(t,d,IGGT_FULL_LARGE_TEX_BYTES,images,bytes));
+                    assert(images==1u && t.execStagedTex[0].pitch==8000u && bytes==8000u*2160u);
                 }
                 drp->draws[1].passStart=false;
 
