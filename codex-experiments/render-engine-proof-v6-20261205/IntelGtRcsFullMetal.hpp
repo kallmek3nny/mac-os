@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Tiger Lake (12p1) RCS0 render, compute and display packet construction.
-// PD[16..27] holds the fixed 24 MiB layout. PD[128..159] is reserved for
+// PD[16..27] holds the fixed 24 MiB layout. PD[128..175] is reserved for
 // larger texture sets. Both mappings belong to the selected client slot.
 #ifndef IntelGtRcsFullMetal_hpp
 #define IntelGtRcsFullMetal_hpp

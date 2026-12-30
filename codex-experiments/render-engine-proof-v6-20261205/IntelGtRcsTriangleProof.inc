@@ -34,7 +34,9 @@ static inline bool igGtUseFastRcs() {
 
 // Keep the first four arenas allocated and ready for remapping across
 // submissions; slots >= 4 free on release; all 0..15 free in releaseFullArena().
-static const UInt32 IG_GTFM_CACHED_ARENA_SLOTS = 4u;
+// One gated execution and one display transfer can overlap. Bound retained
+// backing to 240 MiB after expanding the private texture window.
+static const UInt32 IG_GTFM_CACHED_ARENA_SLOTS = 2u;
 
 // Verified Tiger Lake (Gen12, 8086:9a68) RPS registers from vendored reference/i915/:
 //   GEN6_RPNSWREQ         0x00A008  reference/i915/intel_gt_regs.h:770,774,777-778 (shadowed: intel_uncore.c:1032; FORCEWAKE_GT: :1369)
@@ -865,8 +867,7 @@ void IntelGtBringup::releaseClientArena(SInt32 slot) {
     IOLockLock(fQueueLock);
     if (fFullMetalMultiClient) {
         fClientArenas[slot].inUse=false;
-        // Keep slots 0..3 allocated and ready for the next submission
-        // across submissions; only free slots >= 4 on release (all free in releaseFullArena).
+        // Free overflow slots on release. Quarantine all storage after faults.
         if (static_cast<UInt32>(slot)>=IG_GTFM_CACHED_ARENA_SLOTS && !fFaulted)
             freeClientArenaSlot((UInt32)slot);
     }

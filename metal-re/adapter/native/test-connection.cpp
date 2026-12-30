@@ -2023,6 +2023,28 @@ int main() {
         assert(!planCompute(ciSub,*pool,*cplan));
         writeU32(ciBatch,12u,0x20c0u);
         {
+            const U32 ring=addBuf(65536u,true,false,false,0,0,0,0,0);
+            const U64 base=pool->vaOf(ring);
+            writeU32(cs,40u+88u,ring);
+            writeU32(cs,40u+88u+24u,65536u);
+            for (U32 k=0;k<3u;++k) {
+                const U64 ptr=base+(k<2u ? 0x8040u+k*64u : 0xe010u);
+                writeU32(ciDyn,0x2100u+k*8u,U32(ptr));
+                writeU32(ciDyn,0x2104u+k*8u,U32(ptr>>32));
+            }
+            assert(planCompute(ciSub,*pool,*cplan) && cplan->bindingCount==2u);
+            assert(cplan->bindings[0].isDriverUniform && !cplan->bindings[0].writable &&
+                   cplan->bindings[0].baseOffset==0x8000u && cplan->bindings[0].copyBytes==0x4000u &&
+                   cplan->bindings[1].baseOffset==0xe000u && cplan->bindings[1].copyBytes==0x2000u);
+            assert(cplan->curbe[0]==ComputePlan::ArenaDataVA+0x40u && cplan->curbe[2]==ComputePlan::ArenaDataVA+0x80u &&
+                   cplan->curbe[4]==ComputePlan::ArenaDataVA+0x4010u);
+            writeU32(ciDyn,0x2100u,U32(base+65536u));
+            assert(!planCompute(ciSub,*pool,*cplan) && cplan->rejectReason==6u);
+            writeU32(cs,40u+88u,ciUniID); writeU32(cs,40u+88u+24u,4096u);
+            writeU32(ciDyn,0x2100u,U32(uniVa)); writeU32(ciDyn,0x2104u,U32(uniVa>>32));
+            std::memset(ciDyn+0x2108u,0,16u);
+        }
+        {
             unsigned char samplers[32]={};
             writeU32(samplers,0u,0x08100000u);
             RenderDrawPlan draw={}; draw.psTexID=ciTexID;

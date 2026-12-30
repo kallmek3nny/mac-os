@@ -45,7 +45,7 @@ int main(int argc, char **argv) {
         const IGU32 pd=igGtFullArenaPdIndex(i);
         if (pd!=(i<12u ? 16u+i : 128u+i-12u) || pd>=512u) validPd=false;
     }
-    check(validPd && IGGT_FULL_ARENA_PT_COUNT==44u,"legacy and large texture page directories are disjoint");
+    check(validPd && IGGT_FULL_ARENA_PT_COUNT==60u,"legacy and large texture page directories are disjoint");
     IGU32 *codeHeap = arena.data() + IGGT_FULL_CODE_OFFSET / 4u;
 
     // Install fake custom VS (copy of proven MVP_VS) at +0x10000, custom PS (copy of LIT_TEX_PS) at +0x11000,
@@ -266,7 +266,9 @@ int main(int argc, char **argv) {
         check(igGtRcsFullWriteRenderImage(base.data(),IG_GTHR_BASE_BYTES,arena.data(),IGGT_FULL_ARENA_BYTES,
                                           &fmtReq,nullptr,0x52435336u,0xD0000020u,&fmtWords) &&
               surf[16+8]==IGGT_FULL_LARGE_TEX_VA,"8192 R8 atlas binds the high PD window");
-        glyph.texOffset=64u;
+        glyph.texOffset=IGGT_FULL_LARGE_TEX_BYTES-glyph.texPitchBytes*glyph.texHeight;
+        check(igGtRcsFullValidateRenderRequest(&fmtReq,codeHeap),"atlas ends exactly at the window limit");
+        glyph.texOffset+=64u;
         check(!igGtRcsFullValidateRenderRequest(&fmtReq,codeHeap),"reject texture overrun in high PD window");
         glyph.texOffset=0u;
         fmtReq.texBaseOffset=IGGT_FULL_CODE_OFFSET;
@@ -644,6 +646,19 @@ int main(int argc, char **argv) {
         check(igGtRcsFullWriteComputeImage(base.data(),IG_GTHR_BASE_BYTES,arena.data(),IGGT_FULL_ARENA_BYTES,
                                            &hdC,0x5243533Du,&hdWords) && cSurf[0xc0u/4u+8u]==IGGT_FULL_LARGE_TEX_VA &&
               igGtFullComputeTexOffset(hdC.flags)==IGGT_FULL_LARGE_TEX_OFFSET,"large compute texture GPU VA and CPU offset");
+        {
+            auto yuv=hdC;
+            yuv.texPitchBytes=30720u; yuv.texFormat=IGGT_SURF_FMT_RGBA16_FLOAT;
+            yuv.texInOffset=30720u*2160u; yuv.texInWidth=3840u; yuv.texInHeight=2160u;
+            yuv.texInPitchBytes=7680u; yuv.texInFormat=IGGT_SURF_FMT_R16_UNORM;
+            yuv.texIn2Offset=yuv.texInOffset+7680u*2160u;
+            yuv.texIn2Width=1920u; yuv.texIn2Height=1080u;
+            yuv.texIn2PitchBytes=7680u; yuv.texIn2Format=IGGT_SURF_FMT_RG16_UNORM; yuv.texIn2Bti=6u;
+            check(igGtRcsFullWriteComputeImage(base.data(),IG_GTHR_BASE_BYTES,arena.data(),IGGT_FULL_ARENA_BYTES,
+                  &yuv,0x5243533Eu,&hdWords),"4K RGBA16F and two 10-bit video planes fit together");
+            yuv.texIn2Offset=IGGT_FULL_LARGE_TEX_BYTES-7680u*1080u+4096u;
+            check(!igGtRcsFullValidateComputeRequest(&yuv,codeHeap),"last video plane overflows arena by a page");
+        }
         hdC.flags&=~IGGT_FULL_COMPUTE_TEX_EXTENDED;
         check(!igGtRcsFullValidateComputeRequest(&hdC,codeHeap),"large compute requires extended binding");
         hdC.flags=(hdC.flags&~IGGT_FULL_COMPUTE_LARGE_TEX)|IGGT_FULL_COMPUTE_TEX_EXTENDED;

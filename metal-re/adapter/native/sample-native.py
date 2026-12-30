@@ -15,7 +15,7 @@ COUNTERS = (
     'TotalSkippedDraws', 'ScaledTextures', 'ClippedLoads', 'ClippedTileLoads', 'AvoidedTileBytes',
     'RebasedDraws', 'PeakWalkers', 'PeakShaderBytes', 'PeakTranslationBytes', 'RecentMode',
     'RecentDraws', 'RecentWalkers', 'RecentStart', 'RecentEnd', 'LastPass', 'LastFence',
-    'PoolMB', 'OpenClients', 'TextureUploadBytes', 'ExternalTextureBytes', 'TextureReuseBytes',
+    'PoolMB', 'OpenClients', 'TextureUploadBytes', 'ExternalTextureBytes', 'TextureReuseBytes', 'ReusedSurfaceBytes',
     'TextureReadTicks', 'WritebackTicks', 'SubmitTicks', 'RenderTicks', 'ShaderCacheMisses',
     'TranslatorConnected',
 )

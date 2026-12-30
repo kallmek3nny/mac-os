@@ -21,7 +21,9 @@
  * above the scanout and presentation windows. Existing shader VAs stay fixed. */
 #define IGGT_FULL_ARENA_BASE_VA          0x02000000u
 #define IGGT_FULL_LARGE_TEX_OFFSET       (24u * 1024u * 1024u)
-#define IGGT_FULL_LARGE_TEX_BYTES        (64u * 1024u * 1024u)
+/* 3840x2160 RGBA16F plus R16 and half-resolution RG16 planes take
+ * 91,238,400 bytes before padding. Keep a 2 MiB-aligned PD span. */
+#define IGGT_FULL_LARGE_TEX_BYTES        (96u * 1024u * 1024u)
 #define IGGT_FULL_LARGE_TEX_VA           0x10000000u
 #define IGGT_FULL_ARENA_BYTES            (IGGT_FULL_LARGE_TEX_OFFSET + IGGT_FULL_LARGE_TEX_BYTES)
 #define IGGT_FULL_ARENA_PAGES            (IGGT_FULL_ARENA_BYTES / 4096u)

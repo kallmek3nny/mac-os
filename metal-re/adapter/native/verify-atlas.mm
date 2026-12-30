@@ -70,6 +70,55 @@ static bool blit(id<MTLCommandQueue> q) {
     return ok;
 }
 
+// Exercise a video-sized, three-texture working set without a decoder or file.
+// Binary values in each channel have exact half-precision representations.
+static bool videoPlanes(id<MTLCommandQueue> q) {
+    NSError *error=nil;
+    NSString *src=@"#include <metal_stdlib>\nusing namespace metal;\n"
+        "kernel void planes(texture2d<float,access::read> y [[texture(0)]],"
+        "texture2d<float,access::read> uv [[texture(1)]],"
+        "texture2d<float,access::write> dst [[texture(2)]], uint2 p [[thread_position_in_grid]])"
+        "{ dst.write(float4(y.read(p).r,uv.read(p/2u).rg,1.0f),p); }";
+    id<MTLLibrary> lib=[q.device newLibraryWithSource:src options:nil error:&error];
+    if (!lib) { NSLog(@"Plane library: %@",error); return false; }
+    auto pipe=[q.device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"planes"] error:&error];
+    if (!pipe) { NSLog(@"Plane pipeline: %@",error); return false; }
+    constexpr unsigned w=3840u,h=2160u;
+    auto texture=[&](MTLPixelFormat format,unsigned width,unsigned height,MTLTextureUsage usage) {
+        auto *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:width height:height mipmapped:NO];
+        d.storageMode=MTLStorageModeShared; d.usage=usage;
+        return [q.device newTextureWithDescriptor:d];
+    };
+    auto y=texture(MTLPixelFormatR16Unorm,w,h,MTLTextureUsageShaderRead);
+    auto uv=texture(MTLPixelFormatRG16Unorm,w/2u,h/2u,MTLTextureUsageShaderRead);
+    auto dst=texture(MTLPixelFormatRGBA16Float,w,h,MTLTextureUsageShaderWrite);
+    if (!y || !uv || !dst) return false;
+    std::vector<uint16_t> luma(w*h),chroma(w*h/2u),result(w*h*4u);
+    for (unsigned i=0;i<w*h;++i) luma[i]=((i+i/w)&1u) ? 65535u : 0u;
+    for (unsigned i=0;i<w*h/4u;++i) {
+        chroma[2u*i]=(i&1u) ? 65535u : 0u;
+        chroma[2u*i+1u]=((i/(w/2u))&1u) ? 65535u : 0u;
+    }
+    const auto region=MTLRegionMake2D(0,0,w,h);
+    [y replaceRegion:region mipmapLevel:0 withBytes:luma.data() bytesPerRow:w*2u];
+    [uv replaceRegion:MTLRegionMake2D(0,0,w/2u,h/2u) mipmapLevel:0 withBytes:chroma.data() bytesPerRow:w*2u];
+    auto cb=[q commandBuffer]; auto enc=[cb computeCommandEncoder];
+    [enc setComputePipelineState:pipe]; [enc setTexture:y atIndex:0];
+    [enc setTexture:uv atIndex:1]; [enc setTexture:dst atIndex:2];
+    [enc dispatchThreadgroups:MTLSizeMake(w/8,h/8,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
+    [enc endEncoding]; [cb commit]; [cb waitUntilCompleted];
+    if (cb.status!=MTLCommandBufferStatusCompleted) { NSLog(@"Plane dispatch: %@",cb.error); return false; }
+    [dst getBytes:result.data() bytesPerRow:w*8u fromRegion:region mipmapLevel:0];
+    unsigned correct=0;
+    for (unsigned i=0;i<w*h;++i) {
+        const unsigned j=(i/w/2u)*w+((i%w)&~1u);
+        correct+=result[4u*i]==(luma[i] ? 0x3c00u : 0u) && result[4u*i+1u]==(chroma[j] ? 0x3c00u : 0u) &&
+                 result[4u*i+2u]==(chroma[j+1u] ? 0x3c00u : 0u) && result[4u*i+3u]==0x3c00u;
+    }
+    std::printf("4K R16 + RG16 to RGBA16F: %u/%u exact pixels\n",correct,w*h);
+    return correct==w*h;
+}
+
 // Two 4K R16 surfaces together exceed the fixed compute pool. Distinct data
 // across every row detects truncated work, binding swaps and stride errors.
 static bool wideCompute(id<MTLCommandQueue> q) {
@@ -147,6 +196,7 @@ int main(int argc, char **argv) {
         id<MTLCommandQueue> q=[dev newCommandQueue];
         if (argc==2 && !std::strcmp(argv[1],"--generate")) return generate(q) ? 0 : 1;
         if (argc==2 && !std::strcmp(argv[1],"--compute")) return wideCompute(q) ? 0 : 1;
+        if (argc==2 && !std::strcmp(argv[1],"--planes")) return videoPlanes(q) ? 0 : 1;
         NSError *err=nil;
         NSString *src=@"#include <metal_stdlib>\nusing namespace metal;\n"
           "vertex float4 v(uint i [[vertex_id]]) {float2 p[3]={{-1,-1},{3,-1},{-1,3}};return float4(p[i],0,1);}\n"

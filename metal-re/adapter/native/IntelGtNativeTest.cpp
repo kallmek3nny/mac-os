@@ -787,6 +787,7 @@ class IntelGtNativeTest final : public IOService {
     U32 rebasedDraws=0, peakWalkers=0, peakShaderBytes=0, peakTranslationBytes=0;
     U32 recentMode=0, recentDraws=0, recentWalkers=0;
     U64 recentStart=0, recentEnd=0, externalTextureBytes=0, textureReadTicks=0, writebackTicks=0;
+    U64 reusedSurfaceBytes=0;
     U32 largeTexturePasses=0, largeComputePasses=0;
     U64 reusedTextureBytes=0, uploadedTextureBytes=0, renderTimeTicks=0, submitTimeTicks=0;
     U32 lastExecFailSite=0, lastExecFailDetail=0;
@@ -1000,6 +1001,7 @@ void IntelGtNativeTest::publishCounts() {
     setProperty("NativeRecentStart",recentStart,64);
     setProperty("NativeRecentEnd",recentEnd,64);
     setProperty("NativeExternalTextureBytes",externalTextureBytes,64);
+    setProperty("NativeReusedSurfaceBytes",reusedSurfaceBytes,64);
     setProperty("NativeTextureReadTicks",textureReadTicks,64);
     setProperty("NativeWritebackTicks",writebackTicks,64);
     setProperty("NativeTotalSkippedDraws",skippedDraws,32);
@@ -2482,7 +2484,7 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
         auto *data=base+IGGT_FULL_DATA_OFFSET;
         for (U32 b=0;b<plan.bindingCount;++b) {
             const auto &bi=plan.bindings[b];
-            if (bi.arenaOffset+bi.copyBytes>IGGT_FULL_DATA_BYTES) { ok=false; break; }
+            if (U64(bi.arenaOffset)+bi.copyBytes>IGGT_FULL_DATA_BYTES) { ok=false; break; }
             if (bi.isDriverUniform) {
                 U32 dLen=0;
                 const auto *src=pool.driverBytesOf(bi.resID,dLen);
@@ -3494,6 +3496,18 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         for (U32 i=1;i<plan.drawCount;++i) if (plan.draws[i].passStart) { reuseImages=true; break; }
     }
     U32 retainedCount=0,retainedEnd=0;
+    // The only reusable external object is a *copy* of an IOSurface in the
+    // current submission. Do not retain any CPU mapping. A volatile, empty or
+    // unqueryable descriptor must go back through the normal guarded path.
+    auto stableSurface=[&](U32 id) {
+        if (!id || id>pool.bufferCount) return false;
+        const auto &b=pool.buffers[id-1u];
+        if (!b.isIOSurface || !b.map.surface || b.externalData) return false;
+        auto *md=b.map.surface->getMemoryDescriptor();
+        IOOptionBits state=0;
+        return md && md->setPurgeable(kIOMemoryPurgeableKeepCurrent,&state)==kIOReturnSuccess &&
+               state==kIOMemoryPurgeableNonVolatile;
+    };
     while (ok && nextResolve<plan.resolveCount && plan.resolves[nextResolve].afterDrawCount==0u) {
         if (!execResolveOp(plan.resolves[nextResolve])) { ok=false; rfail(19u,nextResolve); }
         ++nextResolve;
@@ -4280,6 +4294,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 const auto &img=stagedTex[k];
                 if (plan.execLastSamplePass[k]!=pStart) {
                     reusedTextureBytes+=U64(img.pitch)*img.rows;
+                    if (pool.isExternal(img.src.id)) reusedSurfaceBytes+=U64(img.pitch)*img.rows;
                     plan.execLastSamplePass[k]=pStart;
                 }
                 target.texOffset=img.offset; target.texWidth=img.width; target.texHeight=img.height;
@@ -4455,18 +4470,19 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         }
         retainedCount=retainedEnd=0;
         if (reuseImages && ok && !hasUav && pEnd<plan.drawCount) {
-            // Drop an entire backing on any write, including other mip
-            // levels, heap views and aliases. External surfaces can change
-            // ownership or be purged and must be re-read through Mapping.
+            // A write to any external target can alias other surface handles.
+            // In that case discard every external snapshot. No image crosses
+            // a submission, a resolve or a UAV write.
+            const bool externalWrite=pool.isExternal(first.targetID) || (passRt1 && pool.isExternal(first.rt1ID));
             for (U32 k=0;k<stagedTexCnt;++k) {
                 const auto &img=stagedTex[k];
                 const U32 id=img.src.id;
-                if (id==first.targetID || (passRt1 && id==first.rt1ID) ||
-                    pool.isExternal(id) || img.scale!=1u || plan.execLastSamplePass[k]!=pStart) continue;
+                if (id==first.targetID || (passRt1 && id==first.rt1ID) || img.scale!=1u) continue;
+                if (pool.isExternal(id) && (externalWrite || plan.execLastSamplePass[k]!=pStart || !stableSurface(id))) continue;
                 retainedEnd=img.offset+img.pitch*img.rows;
                 if (retainedCount!=k) {
                     stagedTex[retainedCount]=img;
-                    plan.execLastSamplePass[retainedCount]=pStart;
+                    plan.execLastSamplePass[retainedCount]=plan.execLastSamplePass[k];
                 }
                 ++retainedCount;
             }

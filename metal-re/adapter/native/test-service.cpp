@@ -1208,6 +1208,31 @@ void testService(IntelGtNativeTest &test) {
                 write.targetGenFormat=GenFmtBGRA8Unorm;
                 assert(test.executeRender(pool));
                 assert(test.uploadedTextureBytes==uploaded+16384u && test.reusedTextureBytes==reused+8192u);
+                {
+                    auto &input=pool.buffers[tex0Id-1u];
+                    auto &target=pool.buffers[rtId-1u];
+                    assert(!input.isExternal && !target.isExternal && !input.map.surface && !target.map.surface);
+                    input.isExternal=input.isIOSurface=true;
+                    input.map.surface=new IOSurface(32,32,128,4,4096,caller);
+                    auto *md=input.map.surface->md;
+                    const auto extBefore=test.externalTextureBytes, reuseBefore=test.reusedSurfaceBytes;
+                    *test.renderPlan=*drp;
+                    assert(test.executeRender(pool) && test.externalTextureBytes==extBefore+4096u &&
+                           test.reusedSurfaceBytes==reuseBefore+4096u && !md->prepared);
+                    md->purgeState=kIOMemoryPurgeableVolatile;
+                    assert(test.executeRender(pool) && test.externalTextureBytes==extBefore+12288u &&
+                           test.reusedSurfaceBytes==reuseBefore+4096u && !md->prepared);
+                    md->purgeState=kIOMemoryPurgeableEmpty;
+                    assert(!test.executeRender(pool) && !md->prepared);
+                    md->purgeState=kIOMemoryPurgeableNonVolatile;
+                    target.isExternal=target.isIOSurface=true;
+                    target.map.surface=new IOSurface(64,32,256,4,8192,caller);
+                    assert(test.executeRender(pool) && test.externalTextureBytes==extBefore+20480u &&
+                           test.reusedSurfaceBytes==reuseBefore+4096u && !md->prepared);
+                    OSSafeReleaseNULL(target.map.surface);
+                    OSSafeReleaseNULL(input.map.surface);
+                    input.isExternal=input.isIOSurface=target.isExternal=target.isIOSurface=false;
+                }
                 drp->draws[1].passStart=false;
 
                 // Wave 24b: >64-draw single pass (70 draws) chunks cleanly into 64 (CLEAR) + 6 (LOAD continuation)!

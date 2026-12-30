@@ -42,7 +42,7 @@ struct ComputePlan {
         // Must equal IGGT_FULL_ARENA_BASE_VA + IGGT_FULL_DATA_OFFSET (asserted in IntelGtNativeTest.cpp).
         ArenaDataVA      = 0x03300000u,
         ArenaDataBytes   = 2 * 1024 * 1024,
-        ArenaTextureBytes = 64 * 1024 * 1024,
+        ArenaTextureBytes = 96 * 1024 * 1024,
         UniformCopyCap   = 16 * 1024,
     };
     U32 kernelBytes;
@@ -797,7 +797,9 @@ bool selectComputeWalker(const Submission &s,const Storage<Mapping> &pool,Comput
                     outOff = b.arenaOffset + (baseOff - b.baseOffset);
                     return true;
                 }
-                return false;
+                // Disjoint uniform slices may share a large upload ring.
+                // Writable aliases still require one coherent backing range.
+                if (!isUniform || !b.isDriverUniform) return false;
             }
         }
         if (out.bindingCount >= ComputePlan::MaxBindings) return false;
@@ -828,11 +830,11 @@ bool selectComputeWalker(const Submission &s,const Storage<Mapping> &pool,Comput
                 const U32 rid = refID(ref);
                 if (!rid || rid == batchID0 || rid == dynID0 || rid == instID0 || (surfID0 && rid == surfID0)) continue;
                 const U64 baseVA = pool.vaOf(rid);
-                const bool isUniform = (ref == 8u);
+                bool isUniform = false;
                 bool isHeap = false;
                 U32 rlen = 0;
-                if (isUniform) {
-                    if (!pool.driverBytesOf(rid, rlen)) continue;
+                if (ref==8u && pool.driverBytesOf(rid,rlen)) {
+                    isUniform=true;
                 } else {
                     rlen = pool.sizeOf(rid);
                     if (!rlen && rid != unifID0 && pool.driverBytesOf(rid, rlen) && rlen)
@@ -841,9 +843,14 @@ bool selectComputeWalker(const Submission &s,const Storage<Mapping> &pool,Comput
                 }
                 if (!baseVA || va < baseVA || va >= baseVA + rlen) continue;
                 const U64 delta = va - baseVA;
-                if (isUniform && delta >= ComputePlan::UniformCopyCap) return false;
                 U32 baseOff = 0u, mapLen = rlen;
-                if (isHeap && rlen > 512u * 1024u) {
+                if (isUniform && rlen>ComputePlan::UniformCopyCap) {
+                    // Stage from the referenced page, including when the ring
+                    // has advanced beyond its initial 16 KiB.
+                    baseOff=U32(delta)&~4095u;
+                    mapLen=rlen-baseOff;
+                    if (mapLen>ComputePlan::UniformCopyCap) mapLen=ComputePlan::UniformCopyCap;
+                } else if (isHeap && rlen > 512u * 1024u) {
                     // Check if an existing window already covers delta; otherwise open a 4 KiB-aligned 512 KiB window.
                     bool foundExisting = false;
                     for (U32 k = 0; k < out.bindingCount; ++k) {
@@ -863,11 +870,15 @@ bool selectComputeWalker(const Submission &s,const Storage<Mapping> &pool,Comput
                 }
                 U32 arenaOff = 0;
                 const bool writable = !isUniform && ((refAcc(ref) & 1u) != 0u);
-                if (!mapBinding(rid, baseOff, mapLen, writable, isUniform, isHeap, arenaOff)) return false;
+                if (!mapBinding(rid, baseOff, mapLen, writable, isUniform, isHeap, arenaOff)) {
+                    out.rejectExtra=0x20000000u | (out.bindingCount<<20) | ((mapLen+4095u)/4096u);
+                    return false;
+                }
                 outNewVa = U64(ComputePlan::ArenaDataVA) + arenaOff + (delta - baseOff);
                 return true;
             }
         }
+        out.rejectExtra=0x10000000u | ((walkerIndex&1023u)<<16) | groupCount;
         return false; // unknown high VA in CURBE -> refuse cleanly!
     };
     for (U32 q = 0; q + 1 < out.curbeDwords; q += 2) {

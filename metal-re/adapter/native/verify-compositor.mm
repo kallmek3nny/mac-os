@@ -155,6 +155,26 @@ static int webAndGlass(NSWindow *window, const char *mode, NSString *path) {
     return 0;
 }
 
+// MKMapView can be occluded on a locked desktop. Use the public snapshotter
+// separately, so a successful offscreen result cannot satisfy the pan test.
+static int mapSnapshot(NSString *path) {
+    if (!path) return 1;
+    MKMapSnapshotOptions *options=[MKMapSnapshotOptions new];
+    options.region=MKCoordinateRegionMakeWithDistance(CLLocationCoordinate2DMake(37.7749,-122.4194),5000,5000);
+    options.size=NSMakeSize(920,600);
+    MKMapSnapshotter *snapshotter=[[MKMapSnapshotter alloc] initWithOptions:options];
+    __block NSImage *result=nil;
+    __block bool done=false;
+    [snapshotter startWithCompletionHandler:^(MKMapSnapshot *snapshot,NSError *error) {
+        if (error) NSLog(@"Map snapshot: %@",error);
+        result=snapshot.image; done=true;
+    }];
+    const double deadline=CACurrentMediaTime()+20.0;
+    while (!done && CACurrentMediaTime()<deadline) pump(0.03);
+    if (!done) [snapshotter cancel];
+    return saveImage(result,path) ? 0 : 6;
+}
+
 static int panMap(NSWindow *window, io_service_t service) {
     MKMapView *map=[[MKMapView alloc] initWithFrame:window.contentView.bounds];
     [window.contentView addSubview:map];
@@ -177,7 +197,7 @@ static int panMap(NSWindow *window, io_service_t service) {
     std::printf("MapKit %.3fs: requested=%u display presentations=%lld render passes=%lld\n",elapsed,updates,frames,passes);
     std::fflush(stdout);
     pump(3.0);
-    return passes>0 ? 0 : 7;
+    return p>=0 && r>=0 && frames>0 && passes>0 ? 0 : 7;
 }
 
 static int motion(NSWindow *window, io_service_t service) {
@@ -225,10 +245,12 @@ int main(int argc, char **argv) {
                           !std::strcmp(argv[1],"--scroll-unclipped") || !std::strcmp(argv[1],"--scroll-settle");
         const bool web=scroll || !std::strcmp(argv[1],"--web");
         const bool map=!std::strcmp(argv[1],"--map");
-        if (!web && (argc!=2 || (!map && std::strcmp(argv[1],"--motion")))) return 1;
+        const bool snapshot=!std::strcmp(argv[1],"--map-snapshot");
+        if (!web && !snapshot && (argc!=2 || (!map && std::strcmp(argv[1],"--motion")))) return 1;
         NSString *path=argc==3 ? [NSString stringWithUTF8String:argv[2]] : nil;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        if (snapshot) return mapSnapshot(path);
         io_service_t service=IOServiceGetMatchingService(kIOMainPortDefault,IOServiceMatching("IntelGtNativeTest"));
         if (!service) return 1;
         const int64_t failures=count(service,CFSTR("NativeExecFails"));
