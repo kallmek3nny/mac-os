@@ -72,7 +72,9 @@
 #define NVSHIM_MACH_PORT_T
 struct ipc_port;
 typedef struct ipc_port *ipc_port_t;
+#if !defined(__APPLE__) || !__STDC_HOSTED__ || defined(KERNEL)
 typedef ipc_port_t       mach_port_t;
+#endif
 #endif // NVSHIM_MACH_PORT_T
 
 #ifndef NVSHIM_IO_USER_REFERENCE_T
@@ -89,7 +91,9 @@ struct IOExternalMethodArguments {
 
     UInt32               selector;
 
-    mach_port_t          asyncWakePort;
+    // macOS pthread.h also exposes the userspace integer mach_port_t.
+    // The kernel argument remains an opaque port pointer on every host.
+    ipc_port_t           asyncWakePort;
     io_user_reference_t *asyncReference;
     UInt32               asyncReferenceCount;
 
