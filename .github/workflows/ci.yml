@@ -127,6 +127,7 @@ jobs:
           python3 metal-re/adapter/display-link/test-display-link.py
           python3 -m py_compile metal-re/adapter/native/sample-native.py metal-re/adapter/native/verify-locked.py
           python3 metal-re/adapter/native/test-locked.py
+          python3 -B metal-re/adapter/native/test-recovery.py
 
   macos-kext:
     name: macOS kext + userspace build
