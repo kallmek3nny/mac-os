@@ -28,6 +28,7 @@ COUNTERS = (
     'PairedPlaneReads', 'PairedPlaneBytes',
     'DisplayPipeTimed', 'DisplayPipeWaitTicks', 'DisplayPipeCopyTicks', 'DisplayPipeRunTicks',
     'DisplayPipePresentTicks', 'DisplayPipePresentFails',
+    'MediaClientRefusals',
 )
 
 

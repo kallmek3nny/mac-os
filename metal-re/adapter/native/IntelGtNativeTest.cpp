@@ -913,6 +913,7 @@ class IntelGtNativeTest final : public IOService {
     U32 clients=0, pools=0, passes=0, submissions=0, notifications=0;
     U32 computeShaders=0, render3DPasses=0, cacheHits=0, cacheMisses=0, cachePatches=0;
     U32 allocFails=0, submitRejects=0, execFails=0;
+    U64 mediaClientRefusals=0;
     U32 scaledTextures=0, clippedLoads=0, clippedTileLoads=0, skippedDraws=0;
     U64 avoidedTileBytes=0;
     U32 rebasedDraws=0, peakWalkers=0, peakShaderBytes=0, peakTranslationBytes=0;
@@ -1140,6 +1141,7 @@ void IntelGtNativeTest::publishCounts() {
     setProperty("NativeBackingCompleteErrors",backing.completeErrors,64);
     setProperty("NativeBackingAllocationTicks",backing.allocationTicks,64);
     setProperty("NativeSubmitRejects",submitRejects,32);
+    setProperty("NativeMediaClientRefusals",mediaClientRefusals,64);
     setProperty("NativeExecFails",execFails,32);
     setProperty("NativeScaledTextures",scaledTextures,32);
     setProperty("NativeLargeTexturePasses",largeTexturePasses,32);
@@ -1269,13 +1271,25 @@ IOReturn IntelGtNativeTest::newUserClient(task_t task, void *securityID, UInt32 
         return kIOReturnUnsupported;
     }
     IOService *attachTarget=this;
+    char pname[32]={};
+    if (type==Device || type==Shared || type==Queue || type==DisplayPipe) {
+        proc_selfname(pname,sizeof(pname));
+        // 25G342 mediaanalysisd retries unsupported chained compute work
+        // hundreds of times. Decline device discovery before creating any
+        // client mappings so the caller can choose its non-Metal path. The
+        // command validator still applies to every accepted connection.
+        if (type!=DisplayPipe && !strncmp(pname,"mediaanalysisd",sizeof("mediaanalysisd"))) {
+            Guard guard(gate);
+            ++mediaClientRefusals;
+            setProperty("NativeMediaClientRefusals",mediaClientRefusals,64);
+            return kIOReturnUnsupported;
+        }
+    }
 #ifndef IGGT_NATIVE_HOST_TEST
     if (type!=IGGT_TRANSLATOR_CLIENT_TYPE && type!=IGGT_SCANOUT_CAPTURE_CLIENT_TYPE) {
         int wsSandbox=0, agdcEn=0;
         PE_parse_boot_argn("iggt-ws-sandbox",&wsSandbox,sizeof(wsSandbox));
         PE_parse_boot_argn("iggt-agdc",&agdcEn,sizeof(agdcEn));
-        char pname[32]={};
-        proc_selfname(pname,sizeof(pname));
         const bool isWs=(strncmp(pname,"WindowServer",12)==0);
         if (!windowServerClientAllowed(type,isWs,wsSandbox,agdcEn)) return kIOReturnNotPermitted;
         if (OSIterator *it=getClientIterator()) {

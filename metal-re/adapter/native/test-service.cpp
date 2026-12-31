@@ -417,6 +417,8 @@ struct IntelGtBringup : IOService {
     }
 };
 
+static const char *callerName="test-service";
+static void proc_selfname(char *out,int size) { std::snprintf(out,size,"%s",callerName); }
 #define IGGT_NATIVE_HOST_TEST
 #include "IntelGtNativeTest.cpp"
 
@@ -440,6 +442,21 @@ static int method(IOUserClient *p,U32 selector,const void *in,U32 bytes,void *ou
 #endif
 void testService(IntelGtNativeTest &test) {
     openClient(test,0,false);
+    {
+        const int before=objects;
+        callerName="mediaanalysisd";
+        for (U32 type : {Device,Shared,Queue}) {
+            IOUserClient *client=nullptr;
+            assert(test.newUserClient(caller,nullptr,type,nullptr,&client)==kIOReturnUnsupported && !client);
+            assert(!mappings && !references && !test.clients && objects==before);
+        }
+        assert(test.properties.at("NativeMediaClientRefusals")==3 && !test.submitRejects);
+        callerName="mediaanalysisd-helper";
+        auto *allowed=openClient(test,Device);
+        closeClient(allowed);
+        assert(test.properties.at("NativeMediaClientRefusals")==3 && !test.clients && !mappings && !references);
+        callerName="test-service";
+    }
     for (int i : {1,2}) {
         faultMap=i;
         openClient(test,Shared,false);
