@@ -6,6 +6,7 @@
 #import <Metal/Metal.h>
 #include <dlfcn.h>
 #include "IntelGtComputePlan.hpp"
+#include "IntelGtRenderPlan.hpp"
 #include "IntelGtKernels.h"
 
 using namespace IntelGtConnection;

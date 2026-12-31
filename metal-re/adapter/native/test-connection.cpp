@@ -310,6 +310,49 @@ static void testTransfers() {
     assert(!planBlitsEx(blist,sizeof(blist),bcmd,sizeof(bcmd),meta1080,driver1080,plan));
     bcmd[28]=0x30000;
     assert(planBlitsEx(blist,sizeof(blist),bcmd,sizeof(bcmd),meta1080,driver1080,plan));
+    {
+        // Synthetic replay of the 25G342 512 KiB copy, including the unused
+        // extra row in both surface states. Views with offsets start inside
+        // the backing but must still fit through the final copied byte.
+        U32 groups[10+8*22], cmd[46],states[32]={};
+        std::memcpy(groups,blist,sizeof(groups)); std::memcpy(cmd,bcmd,sizeof(cmd));
+        groups[10+3*22]=13;
+        cmd[25]=0u; cmd[26]=64u; cmd[28]=0u;
+        float rect[24]={256,128,1,0.992248f,0,0,256,128, 0,128,0,0.992248f,0,0,0,128, 0,0,0,0,0,0,0,0};
+        for (U32 k : {0u,16u}) {
+            states[k]=0x20094000u; states[k+2]=0x8000ffu; states[k+3]=4095u;
+        }
+        U32 size=524288u;
+        auto meta=[&](U32 id)->ResourceMeta {
+            if (id==8u || id==9u) return {size,0,0,0,0,0,true,false,false};
+            return {};
+        };
+        auto driver=[&](U32 id,U32 &len)->const unsigned char * {
+            if (id==12u) { len=sizeof(rect);return reinterpret_cast<unsigned char *>(rect); }
+            if (id==13u) { len=sizeof(states);return reinterpret_cast<unsigned char *>(states); }
+            return driver1080(id,len);
+        };
+        auto decode=[&](){
+            groups[10+6*22+6]=groups[10+7*22+6]=size;
+            return planBlitsEx(groups,sizeof(groups),cmd,sizeof(cmd),meta,driver,plan);
+        };
+        assert(decode() && plan.count==1u && plan.ops[0].rows==1u && plan.ops[0].length==size);
+        states[8]=128u; states[24]=256u; assert(!decode());
+        size+=256u;
+        assert(decode() && plan.ops[0].src.offset==128u && plan.ops[0].dst.offset==256u);
+        --size; assert(!decode()); ++size;
+        states[25]=1u; assert(!decode()); states[25]=0u;
+        states[16]|=0x3000u; assert(!decode()); states[16]=states[0];
+        states[19]=4094u; assert(!decode()); states[19]=4095u;
+        states[18]=0x7f00ffu; assert(!decode()); states[18]=states[2];
+        rect[0]=rect[6]=4294967296.0f; assert(!decode()); rect[0]=rect[6]=256.0f;
+        cmd[24]=48u; groups[10+6*22+18]=5u; assert(!decode());
+        cmd[24]=56u; cmd[39]=~0u; assert(!decode()); cmd[39]=60u;
+        size=1843200u; states[8]=states[24]=0u;
+        states[2]=states[18]=0x1c200ffu;
+        rect[1]=rect[7]=rect[9]=rect[15]=450.0f;
+        assert(decode() && plan.ops[0].length==size);
+    }
 
     // Wave 36-38: 0x30001 3D copy with non-zero vbOff (vbOff=64, vbLen=160), non-zero batchBaseBytes
     // (0x10000 +16 = 64 bytes = 16 dwords, binary-verified post-compute batch slicing!), 2D sub-rect
