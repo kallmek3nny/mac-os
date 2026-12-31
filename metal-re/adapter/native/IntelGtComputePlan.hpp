@@ -32,6 +32,17 @@ struct ComputeInheritedState {
     U32 surfBaseOff, dynBaseOff, indirBaseOff, instBaseOff;
 };
 
+// Numeric fields only. The walker uses a byte offset within a bounded heap;
+// never publish a pointer, indirect payload or shader through this record.
+struct ComputeDispatchReject {
+    enum Check : U32 {
+        None, Simd, Slm, GridX, GridY, GridZ, GridVolume, Threads,
+        IndirectOffset, IndirectExtent, IndirectMinimum
+    } check;
+    U32 walker, gx, gy, gz, threads, length, offset, span, simd, slm, header;
+};
+static_assert(sizeof(ComputeDispatchReject)==12u*sizeof(U32),"dispatch diagnostic layout");
+
 struct ComputePlan {
     enum : U32 {
         MaxWalkers       = 1024,
@@ -81,6 +92,7 @@ struct ComputePlan {
     U32  rejectReason;
     U32  rejectDetail;
     U32  rejectExtra;
+    ComputeDispatchReject dispatchReject;
     U32  rejectDump[64]; // Raw state behind an unmatched compute texture token (valid when rejectDumpWords != 0)
     U32  rejectDumpWords;
     U32  totalWalkers;
@@ -297,6 +309,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     out.rejectReason = 0u;
     out.rejectDetail = 0u;
     out.rejectExtra = 0u;
+    out.dispatchReject.check=ComputeDispatchReject::None;
     out.rejectDumpWords = 0u;
     out.totalWalkers = 0u;
     out.hasPreBlit = false;
@@ -529,6 +542,7 @@ bool selectComputeWalker(const Submission &s,const Storage<Mapping> &pool,Comput
     out.useRawIndirect=out.samplerUnorm=out.samplerNearest=out.samplerBorder=false;
     out.samplerAddrMode=2u;
     out.lastTexAcc=out.lastTexHint=out.rejectReason=out.rejectDetail=out.rejectExtra=out.rejectDumpWords=0;
+    out.dispatchReject.check=ComputeDispatchReject::None;
     auto cfail=[&](U32 reason,U32 detail=0u) -> bool {
         out.rejectReason=reason; out.rejectDetail=detail; return false;
     };
@@ -723,10 +737,19 @@ bool selectComputeWalker(const Submission &s,const Storage<Mapping> &pool,Comput
     const U32 gz = readWord(batch + walkerOff + 48);
     const U32 rawRightMask = readWord(batch + walkerOff + 52);
     const U32 rawBottomMask = readWord(batch + walkerOff + 56);
-    if (simdMode > 2u || slmSizeEnc > 7u || !gx || gx > 4096u || !gy || gy > 2048u ||
-        !gz || gz > 256u || U64(gx) * gy * gz > 4194304ull ||
-        !tpg || tpg > 128u || iaddr > indirSpan || ilen > indirSpan - iaddr || ilen < 32u)
+    using Reject=ComputeDispatchReject;
+    // Check dimensions before multiplication and offset before subtraction.
+    const auto check = simdMode>2u ? Reject::Simd : slmSizeEnc>7u ? Reject::Slm :
+        (!gx || gx>4096u) ? Reject::GridX : (!gy || gy>2048u) ? Reject::GridY :
+        (!gz || gz>256u) ? Reject::GridZ : U64(gx)*gy*gz>4194304ull ? Reject::GridVolume :
+        (!tpg || tpg>128u) ? Reject::Threads : iaddr>indirSpan ? Reject::IndirectOffset :
+        ilen>indirSpan-iaddr ? Reject::IndirectExtent : ilen<32u ? Reject::IndirectMinimum : Reject::None;
+    if (check!=Reject::None) {
+        out.dispatchReject={check,walkerIndex,gx,gy,gz,tpg,ilen,iaddr,indirSpan,simdMode,slmSizeEnc,
+                            readWord(batch+walkerOff)};
+        out.rejectExtra=(U32(check)<<16)|walkerIndex;
         return cfail(4u, (slmSizeEnc << 24) | ((tpg & 0xFFu) << 16) | ((gz & 0xFFu) << 8) | simdMode);
+    }
     const U32 simdFullMask = (simdMode == 2u) ? 0xFFFFFFFFu : ((simdMode == 1u) ? 0xFFFFu : 0xFFu);
     const U32 rightExecMask = rawRightMask ? (rawRightMask & simdFullMask) : 0u;
     const U32 bottomExecMask = rawBottomMask;

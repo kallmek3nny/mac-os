@@ -792,7 +792,7 @@ class IntelGtNativeTest final : public IOService {
     U64 renderedSampleBytes=0, attachmentLoadBytes=0, attachmentStoreBytes=0;
     U32 pooledColors=0, concurrentArenaUses=0;
     U32 residentPasses=0;
-    U64 residentLoadSaved=0, residentStoreSaved=0;
+    U64 residentLoadSaved=0, residentStoreSaved=0, residentClippedBytes=0;
     U64 paddedReadBytes=0;
     U32 largeTexturePasses=0, largeComputePasses=0;
     U64 reusedTextureBytes=0, uploadedTextureBytes=0, renderTimeTicks=0, submitTimeTicks=0;
@@ -1016,6 +1016,7 @@ void IntelGtNativeTest::publishCounts() {
     setProperty("NativeResidentPasses",residentPasses,32);
     setProperty("NativeResidentLoadSaved",residentLoadSaved,64);
     setProperty("NativeResidentStoreSaved",residentStoreSaved,64);
+    setProperty("NativeResidentClippedBytes",residentClippedBytes,64);
     setProperty("NativePaddedReadBytes",paddedReadBytes,64);
     setProperty("NativeTextureReadTicks",textureReadTicks,64);
     setProperty("NativeWritebackTicks",writebackTicks,64);
@@ -1276,13 +1277,20 @@ void IOAccelIntelGtUserClient::closeResources() {
         return;
     }
     if (state.type==IGGT_SCANOUT_CAPTURE_CLIENT_TYPE) {
-        Guard guard(service->gate);
-        if (active) {
+        // A concurrent close must wait for the BAR copy and the capture
+        // reply before unmapping the client buffer. Keep the two locks disjoint.
+        bool wasActive;
+        {
+            Guard pguard(service->presentGate);
+            wasActive=active;
             active=false;
+            consumer.close();
+        }
+        if (wasActive) {
+            Guard guard(service->gate);
             --service->clients;
             service->publishCounts();
         }
-        consumer.close();
         return;
     }
     if (state.type==DisplayPipe) {
@@ -1461,6 +1469,7 @@ IOReturn IOAccelIntelGtUserClient::callScanoutCapture(U32 selector, const IOExte
         return kIOReturnNotReady;
     U32 w=1920u, h=1080u;
     if (service->gt->scanoutPlaneSize32(&w,&h)!=kIOReturnSuccess || !w || !h) { w=1920u; h=1080u; }
+    if (w>IGGT_SCANOUT_CAPTURE_BYTES/4u) return kIOReturnBadArgument;
     U32 pitch=w*4u;
     U64 surfOff=0ull;
 #ifndef IGGT_NATIVE_HOST_TEST
@@ -3010,7 +3019,7 @@ static void planResidentColors(const Storage<Mapping> &pool,RenderPlan &plan) {
         }
         U32 last=0, reason=0;
         if (!residentLifetime(pool,plan,i,last,reason)) { plan.residentReasons|=1u<<reason; continue; }
-        plan.resident[plan.residentCount++]={rt.targetID,i,last,plan.residentEnd,pitch,bytes};
+        plan.resident[plan.residentCount++]={rt.targetID,i,last,plan.residentEnd,pitch,bytes,{}};
         plan.residentEnd+=(bytes+4095u)&~4095u;
     }
     if (!plan.residentCount) return;
@@ -3785,10 +3794,10 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         if (!ok) break;
         bool isLastChunk=(pEnd==groupEnd);
         const auto &first=plan.draws[pStart];
-        const RenderPlan::Resident *resident=nullptr;
+        RenderPlan::Resident *resident=nullptr;
         U32 residentBit=0u;
         for (U32 k=0;k<plan.residentCount;++k) {
-            const auto &c=plan.resident[k];
+            auto &c=plan.resident[k];
             const bool writing=first.targetID==c.id;
             if (writing) { resident=&c; residentBit=1u<<k; }
             // Reserve the image unconditionally but expose it to samplers
@@ -4626,6 +4635,22 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                                copyRowBytes,copyRows,first.targetIsHeapBacking)) { rfail(11u,first.targetID); ok=false; break; }
             attachmentLoadBytes+=U64(copyRowBytes)*copyRows;
         }
+        // Keep a complete image for later samplers, but return only the
+        // pixels touched since the last owner barrier. copyX..copyH already
+        // cover every continuation, and expand to the full target on clears,
+        // missing scissors, UAVs or render-target feedback.
+        if (resident && isLastChunk) {
+            auto &dirty=resident->dirty;
+            dirty.include(copyX,copyY,copyW,copyH);
+            if (storeColor) {
+                if (dirty.left>=dirty.right || dirty.top>=dirty.bottom || dirty.right>first.targetWidth ||
+                    dirty.bottom>first.targetHeight) { ok=false; rfail(11u,first.targetID); break; }
+                resourceOffset+=U64(dirty.top)*resourcePitch+dirty.left*rtBpp;
+                arenaOffset+=dirty.top*arenaPitch+dirty.left*rtBpp;
+                copyRowBytes=(dirty.right-dirty.left)*rtBpp;
+                copyRows=dirty.bottom-dirty.top;
+            }
+        }
         if (ok && codeCursor<IGGT_FULL_CODE_BYTES) {
             const U32 tailAvail=IGGT_FULL_CODE_BYTES-codeCursor;
             const U32 tailPad=(tailAvail>=128u) ? 128u : tailAvail;
@@ -4663,7 +4688,13 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                     if (storeColor) ok=pool.writeRows(first.targetID,resourceOffset,resourcePitch,base+arenaOffset,arenaPitch,
                                       copyRowBytes,copyRows,first.targetIsHeapBacking);
                     if (!ok) rfail(16u,first.targetID);
-                    else if (storeColor) attachmentStoreBytes+=U64(copyRowBytes)*copyRows;
+                    else if (storeColor) {
+                        attachmentStoreBytes+=U64(copyRowBytes)*copyRows;
+                        if (resident) {
+                            residentClippedBytes+=U64(first.targetWidth)*rtBpp*first.targetHeight-U64(copyRowBytes)*copyRows;
+                            resident->dirty={};
+                        }
+                    }
                     if (ok && passRt1) {
                         if (rt1TileY) {
                             ok=pool.writeData(first.rt1ID,first.rt1Offset,
@@ -4684,8 +4715,12 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 clock_get_uptime(&rt2);
                 writebackTicks+=rt2-rt1;
                 if (timingCount<RenderPlan::MaxTimings) {
+                    const auto &owner=pool.buffers[first.targetID-1u];
+                    plan.stores[timingCount]={residentBit,!storeColor ? 0u : !resident ? 1u : resident->lastDraw<pEnd ? 2u : 3u,
+                        owner.map.surface ? 1u : owner.isExternal ? 2u : 0u,copyX,copyY,copyW,copyH,copyRowBytes,copyRows};
                     plan.timings[timingCount++]={first.targetWidth,first.targetHeight,renderReq->flags,
-                        renderReq->drawCount,renderReq->flushTexBytes,loadColor ? copyRowBytes*copyRows : 0u,
+                        renderReq->drawCount,renderReq->flushTexBytes,loadColor ?
+                            (resident ? first.targetWidth*rtBpp*first.targetHeight : copyRowBytes*copyRows) : 0u,
                         storeColor ? copyRowBytes*copyRows : 0u,U32((rt0-stageStart)/1000u),
                         U32((rt1-rt0)/1000u),U32((rt2-rt1)/1000u)};
                 }
@@ -4797,6 +4832,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
 #ifndef IGGT_NATIVE_HOST_TEST
     if (ok && timingCount>=12u) {
         setProperty("NativePassTimings",plan.timings,timingCount*sizeof(plan.timings[0]));
+        setProperty("NativeStoreTimings",plan.stores,timingCount*sizeof(plan.stores[0]));
         setProperty("NativeResidentReasons",plan.residentReasons,32);
         setProperty("NativeInputCount",inputCount,32);
         if (inputCount) setProperty("NativeInputTimings",plan.inputs,inputCount*sizeof(plan.inputs[0]));
@@ -4942,6 +4978,11 @@ IOReturn IOAccelIntelGtUserClient::submit(const Submission &request) {
         }
         service->setProperty("NativeLastRejectFirstTok",rFirstTok,32);
         service->setProperty("NativeLastRejectNSub",rNSub,32);
+        auto &diag=service->computePlan->dispatchReject;
+        if (diag.check!=ComputeDispatchReject::None) {
+            service->setProperty("NativeDispatchReject",&diag,U32(sizeof(diag)));
+            service->setProperty("NativeDispatchRejectIndex",service->submitRejects,32);
+        }
         if (rFirstTok==0x40000u) {
             service->setProperty("NativeLastRejectReason",service->computePlan->rejectReason,32);
             service->setProperty("NativeLastRejectDetail",service->computePlan->rejectDetail,32);

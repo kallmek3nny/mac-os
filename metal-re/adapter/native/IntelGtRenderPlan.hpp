@@ -270,8 +270,18 @@ struct RenderPlan {
     StagedTex  execStagedTex[MaxStagedTex];
     StagedTex  execOutput;
     enum : U32 { MaxResident=4u };
+    struct DirtyRect {
+        U32 left, top, right, bottom; // half-open, zero when the owner is current
+        void include(U32 x,U32 y,U32 w,U32 h) {
+            if (!right || left>x) left=x;
+            if (!bottom || top>y) top=y;
+            if (right<x+w) right=x+w;
+            if (bottom<y+h) bottom=y+h;
+        }
+    };
     struct Resident {
         U32 id, firstDraw, lastDraw, offset, pitch, bytes;
+        DirtyRect dirty;
     };
     Resident resident[MaxResident];
     // One bit per candidate per draw. The mask is indexed by the last draw
@@ -285,6 +295,9 @@ struct RenderPlan {
     };
     enum : U32 { MaxTimings=64u };
     PassTiming timings[MaxTimings];
+    struct StoreTiming {
+        U32 slot, action, storage, x, y, width, height, rowBytes, rows;
+    } stores[MaxTimings];
     struct InputTiming {
         U32 pass, draw, width, height, sourcePitch, pitch, bpp, storage, readUs, format;
     } inputs[MaxTimings];

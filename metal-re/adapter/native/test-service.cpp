@@ -55,8 +55,11 @@ static std::vector<U64> cookies;
 static int vblEvents, txEvents;
 static U64 lastTxCookie, lastVblCb, lastVblRc;
 static IOLock *IOLockAlloc() { return new IOLock; }
-static void IOLockLock(IOLock *l) { l->lock(); }
-static void IOLockUnlock(IOLock *l) { l->unlock(); }
+static IOLock *captureGate;
+static bool captureLocked;
+static unsigned captureUnmaps;
+static void IOLockLock(IOLock *l) { l->lock(); if (l==captureGate) captureLocked=true; }
+static void IOLockUnlock(IOLock *l) { if (l==captureGate) captureLocked=false; l->unlock(); }
 static void IOLockFree(IOLock *l) { delete l; }
 static int IOLockSleep(IOLock *, void *, int) { return THREAD_AWAKENED; }
 static int IOLockSleepDeadline(IOLock *, void *, U64, int) { return 1; }
@@ -101,6 +104,7 @@ struct IOService : OSObject {
     std::map<std::string,U64> properties;
     U64 getRegistryEntryID() const { return reinterpret_cast<uintptr_t>(this); }
     void setProperty(const char *key,U64 value,int) { properties[key]=value; }
+    void setProperty(const char *key,void *,U32 size) { properties[key]=size; }
     void setProperty(const char *key,const OSObject *obj) { properties[key]=(obj==kOSBooleanTrue) ? 1 : 0; }
     OSObject *copyProperty(const char *key) { return new OSNumber(properties[key]); }
     OSObject *getProperty(const char *key) { return properties[key] ? kOSBooleanTrue : nullptr; }
@@ -157,6 +161,7 @@ struct IOMemoryMap : OSObject {
     }
     void unmap() {
         assert(mapped);
+        if (captureGate) { assert(captureLocked); ++captureUnmaps; }
         if (unique) ++uniqueUnmaps;
         mapped=false; --mappings; readOnlyMaps-=ro;
     }
@@ -328,6 +333,7 @@ struct IntelGtBringup : IOService {
     U32 lastRenderA64Verts[16*16]={};
     U32 lastPresentColor0=0u;
     U32 testTileByteOffset=0u;
+    bool markScissors=false;
     U32 renderedOffset=0u, sampledOffset=0u, sampledValue=0u;
     IOReturn runFullRenderPass(const IgGtFullRenderRequest &req,IgGtFullRenderResponse &resp,int slot,bool) {
         assert(slot==1 && slotMask==2 && arena);
@@ -349,7 +355,13 @@ struct IntelGtBringup : IOService {
                 sampledOffset=req.texBaseOffset+req.draws[0].texOffset;
                 std::memcpy(&sampledValue,arena+sampledOffset,4u);
             }
-            col[0]=0xFF112233u;
+            if (markScissors && (req.flags&IGGT_FULL_FLAG_RESIDENT_COLOR)) {
+                const auto &d=req.draws[0];
+                assert(d.scissorEnable && d.scissorMaxX<req.width && d.scissorMaxY<req.height);
+                col[d.scissorMinY*(req.rtPitchBytes/4u)+d.scissorMinX]=0xffabcde0u;
+                col[d.scissorMaxY*(req.rtPitchBytes/4u)+d.scissorMaxX]=0xffabcde1u;
+                col[0]=0xffbadbadu; // poison outside both rectangles; must never reach the owner
+            } else col[0]=0xFF112233u;
             if (testTileByteOffset) {
                 assert((req.flags&IGGT_FULL_FLAG_RT_TILEY) && testTileByteOffset<IGGT_FULL_COLOR_BYTES);
                 assert(col[testTileByteOffset/4u]==0x01234567u);
@@ -529,7 +541,13 @@ void testService(IntelGtNativeTest &test) {
         assert(rep.userAddress && rep.width==1920u && rep.height==1080u && rep.pitch==7680u && rep.bytes==1920u*1080u*4u);
         assert(method(cap,1,nullptr,0,&rep,sizeof(rep))==kIOReturnBadArgument);
         assert(method(cap,0,nullptr,0,&rep,sizeof(rep)-4)==kIOReturnBadArgument);
-        closeClient(cap);
+        captureGate=test.presentGate;
+        const auto clients=test.clients;
+        assert(!cap->clientClose() && !captureLocked && captureUnmaps==1u && test.clients==clients-1u);
+        assert(method(cap,0,nullptr,0,&rep,sizeof(rep))==kIOReturnNotReady);
+        cap->release();
+        assert(!captureLocked && captureUnmaps==1u && test.clients==clients-1u);
+        captureGate=nullptr;
     }
     // Third submission: empty synchronizeResource: (seq=6/7, 0 GPU passes).
     U32 syncEntries[54]={6,0,1,0x800000d8,7,0,0,68,2,2};
@@ -1284,6 +1302,32 @@ void testService(IntelGtNativeTest &test) {
                     assert(test.residentLoadSaved==loads+n && test.residentStoreSaved==stores+n && t.residentCount==1u);
                     U32 check=0u;
                     assert(pool.readData(repeated,0u,&check,4u) && check==0xff112233u);
+                    {
+                        auto &tail=t.draws[2];
+                        p.scissorEnable=tail.scissorEnable=true;
+                        p.scissorMinX=13u; p.scissorMinY=5u; p.scissorMaxX=14u; p.scissorMaxY=6u;
+                        tail.scissorMinX=8u; tail.scissorMinY=17u; tail.scissorMaxX=10u; tail.scissorMaxY=19u;
+                        test.gt->markScissors=true;
+                        const U64 clipped=test.residentClippedBytes;
+                        assert(test.executeRender(pool) && test.residentClippedBytes==clipped+n-7u*15u*4u);
+                        auto pixel=[&](U32 x,U32 y) {
+                            U32 v=0u; assert(pool.readData(repeated,y*2048u+x*4u,&v,4u)); return v;
+                        };
+                        assert(pixel(0,0)==0xff112233u && pixel(13,5)==0xffabcde0u && pixel(14,6)==0xffabcde1u &&
+                               pixel(8,17)==0xffabcde0u && pixel(10,19)==0xffabcde1u);
+                        // Feedback forces an intermediate publish. The next store starts a fresh rectangle.
+                        const auto savedTail=tail;
+                        tail.psTexID=repeated; tail.psTexWidth=tail.psTexHeight=512u; tail.psTexPitch=2048u;
+                        const U64 barrier=test.residentClippedBytes;
+                        assert(test.executeRender(pool) && test.residentClippedBytes==barrier+2u*n-(4u+9u)*4u);
+                        assert(!t.resident[0].dirty.right && !t.resident[0].dirty.bottom && pixel(0,0)==0xff112233u);
+                        test.gt->markScissors=false;
+                        tail=savedTail;
+                        p.doClear=true;
+                        const U64 full=test.residentClippedBytes;
+                        assert(test.executeRender(pool) && test.residentClippedBytes==full);
+                        p.doClear=false; p.scissorEnable=tail.scissorEnable=false;
+                    }
                     sample.psTexOffset=64u; planResidentColors(pool,t); assert(!t.residentCount);
                     sample.psTexOffset=0u; sample.psHasUav=true; planResidentColors(pool,t); assert(!t.residentCount);
                     sample.psHasUav=false; sample.psBufID[2]=repeated; planResidentColors(pool,t); assert(!t.residentCount);

@@ -2014,6 +2014,35 @@ int main() {
                readWord(cplan->indirectData+4)==0u);
         assert(cplan->groupCountX==4u && cplan->groupCountY==16u);
         assert(cplan->texOut.resID==ciTexID && cplan->texOut.bti==4u && cplan->texOut.isTileY && cplan->texOut.writable);
+        {
+            using R=ComputeDispatchReject;
+            auto rejectField=[&](U32 off,U32 value,R::Check check) {
+                auto *field=ciBatch+24u+off;
+                const U32 saved=readWord(field);
+                writeU32(field,0,value);
+                assert(!planCompute(ciSub,*pool,*cplan) && !cplan->valid && cplan->rejectReason==4u);
+                const auto &d=cplan->dispatchReject;
+                assert(d.check==check && d.walker==0u && d.header==0x7105000du && d.span==16384u);
+                assert(d.gx==readWord(ciBatch+52) && d.gy==readWord(ciBatch+64) && d.gz==readWord(ciBatch+72));
+                assert(d.length==readWord(ciBatch+32) && d.offset==readWord(ciBatch+36));
+                writeU32(field,0,saved);
+            };
+            rejectField(16,3u<<30,R::Simd);
+            writeU32(ciDyn,0x20c0+24,8u<<16);
+            rejectField(28,0u,R::Slm);
+            writeU32(ciDyn,0x20c0+24,0u);
+            rejectField(28,0u,R::GridX); rejectField(28,4097u,R::GridX);
+            rejectField(40,0u,R::GridY); rejectField(40,2049u,R::GridY);
+            rejectField(48,0u,R::GridZ); rejectField(48,257u,R::GridZ);
+            writeU32(ciBatch,24+28,4096u);
+            rejectField(40,1025u,R::GridVolume);
+            writeU32(ciBatch,24+28,4u);
+            rejectField(16,(2u<<30)|(2u<<8)|63u,R::Threads);
+            rejectField(12,~0u,R::IndirectOffset);
+            rejectField(12,16384u-63u,R::IndirectExtent);
+            rejectField(8,31u,R::IndirectMinimum);
+            assert(planCompute(ciSub,*pool,*cplan) && cplan->dispatchReject.check==R::None);
+        }
         // Recheck the heap and token ranges on the indexed path. The producer
         // can update its mapped command buffer after the outer scan.
         writeU32(cc,68u,0u);
@@ -2139,7 +2168,12 @@ int main() {
             assert(planCompute(pbSub,*pool,*cplan,1u) && cplan->valid &&
                    cplan->totalWalkers==2u && cplan->threadsPerGroup==64u &&
                    cplan->groupCountX==8u && cplan->groupCountY==2u && cplan->simd16 && cplan->hasPostBlit);
+            writeU32(ciBatch,116+48,0u);
+            assert(!selectComputeWalker(pbSub,*pool,*cplan,1u) && cplan->dispatchReject.walker==1u &&
+                   cplan->dispatchReject.check==ComputeDispatchReject::GridZ && cplan->dispatchReject.threads==64u);
+            writeU32(ciBatch,116+48,1u);
             assert(!planCompute(pbSub,*pool,*cplan,2u)); // out-of-range walkerIndex must refuse
+            assert(cplan->dispatchReject.check==ComputeDispatchReject::None);
             // Wave 121: WindowServer 2-walker compute where Walker 1 is a pure A64/SLM reduction
             // whose BTI[0..2] all point back to btOff (0x80) and carries no 0x40004 of its own.
             {
