@@ -77,6 +77,8 @@ def main():
     parser.add_argument('--array-transfers', action='store_true', help='check layer selection in clear-only passes and copies')
     parser.add_argument('--two-plane-video', action='store_true', help='compare separate padded textures and a two-plane P010 IOSurface')
     parser.add_argument('--plane-uploads', action='store_true', help='inspect both P010 planes after each Metal replaceRegion call')
+    parser.add_argument('--plane-rows', action='store_true', help='verify pitched subregion writes through locked IOSurface planes')
+    parser.add_argument('--plane-blits', action='store_true', help='verify Metal buffer copies into both planes of a P010 surface')
     parser.add_argument('--wake-fps', type=float, metavar='MIN',
                         help='also wake the locked display and require this many actual presentations per second')
     parser.add_argument('--wake-minute', action='store_true',
@@ -120,7 +122,8 @@ def main():
                     status = 124
             seconds = round(time.monotonic() - t0, 3)
             after = dict(zip(names, read()))
-            delta, changed = changes(before, after, paired=cmd == ('--two-plane-video',))
+            paired = cmd in (('--two-plane-video',), ('--plane-rows',), ('--plane-blits',))
+            delta, changed = changes(before, after, paired=paired)
             writer.writerow((round(time.time(), 3), label, status, seconds, *delta.values()))
             report.flush()
             os.fsync(report.fileno())
@@ -162,6 +165,10 @@ def main():
                 run(name + 'two-plane-video', 'web-surfaces', '--two-plane-video')
             if args.plane_uploads:
                 run(name + 'plane-uploads', 'web-surfaces', '--plane-uploads')
+            if args.plane_rows:
+                run(name + 'plane-rows', 'web-surfaces', '--plane-rows')
+            if args.plane_blits:
+                run(name + 'plane-blits', 'web-surfaces', '--plane-blits')
             if args.deep_compute:
                 run(name + 'depth', 'atlas', '--deep-compute')
             if not args.skip_map:

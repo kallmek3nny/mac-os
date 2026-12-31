@@ -11,6 +11,7 @@
 #include <chrono>
 #include <algorithm>
 #include <vector>
+#include "IntelGtPlaneUpload.hpp"
 
 static bool exercise(id<MTLCommandQueue> q,id<MTLRenderPipelineState> pipe,bool external,unsigned frames) {
     constexpr unsigned w=515,h=263,pitch=2304;
@@ -88,7 +89,10 @@ static bool exercise(id<MTLCommandQueue> q,id<MTLRenderPipelineState> pipe,bool 
 
 // Run the same moving stripes over separate surfaces and over two planes
 // of a single P010 surface. Keep a gap so the chroma offset is observable.
-static bool paddedVideo(id<MTLCommandQueue> queue,bool sharedPlanes,bool upload=false) {
+enum class Producer { Separate, Direct, Replace, PlaneRows, Blit };
+static bool paddedVideo(id<MTLCommandQueue> queue,Producer producer) {
+    const bool sharedPlanes=producer!=Producer::Separate;
+    const bool upload=sharedPlanes && producer!=Producer::Direct;
     constexpr unsigned pitch=8000,w=1920,h=1080;
     IOSurfaceRef shared=nullptr;
     if (sharedPlanes) {
@@ -145,7 +149,7 @@ static bool paddedVideo(id<MTLCommandQueue> queue,bool sharedPlanes,bool upload=
     std::vector<uint16_t> luma(pitch*h,0x5555u),chroma(pitch*h/2u,0xaaaau);
     std::vector<uint32_t> expected(w*h),readback(w*h);
     std::vector<double> times;
-    // Check the actual IOSurface after each Metal upload, before any GPU
+    // Check the actual IOSurface after each upload, before any GPU
     // sampling. A read through the texture itself could repeat a bad offset.
     auto inspectPlanes=[&](unsigned frame,unsigned written) {
         IOSurfaceRef surface=y.iosurface;
@@ -181,7 +185,7 @@ static bool paddedVideo(id<MTLCommandQueue> queue,bool sharedPlanes,bool upload=
                     for (unsigned j=0;j<w*4u;++j) {
                         const unsigned expectedByte=p<written ? want[off+j] : 0x3cu;
                         if (actual[off+j]==expectedByte) continue;
-                        std::fprintf(stderr,"replaceRegion frame %u after %s: plane %u row %u byte %u got %#x expected %#x\n",
+                        std::fprintf(stderr,"upload frame %u after %s: plane %u row %u byte %u got %#x expected %#x\n",
                             frame,written==1u ? "Y" : "UV",p,row,j,unsigned(actual[off+j]),expectedByte);
                         ok=match=false;
                         break;
@@ -190,6 +194,34 @@ static bool paddedVideo(id<MTLCommandQueue> queue,bool sharedPlanes,bool upload=
             }
         }
         return IOSurfaceUnlock(surface,flags,nullptr)==kIOReturnSuccess && ok;
+    };
+    auto transfer=[&](id<MTLTexture> t,const std::vector<uint16_t> &data) {
+        const auto region=MTLRegionMake2D(0,0,t.width,t.height);
+        if (producer==Producer::PlaneRows) {
+            // Split in the middle of a row group and at an odd column. The
+            // source and destination pitches exceed the active rectangle.
+            const size_t midX=t.width/2u+1u,midY=t.height/2u+1u;
+            const auto *src=reinterpret_cast<const unsigned char *>(data.data());
+            for (size_t top : {size_t(0),midY}) for (size_t left : {size_t(0),midX}) {
+                const size_t off=top*pitch+left*(t.iosurfacePlane ? 4u : 2u);
+                if (!IntelGtPlaneUpload::upload(t,{left,top,left ? t.width-midX : midX,top ? t.height-midY : midY},
+                                                src+off,data.size()*sizeof(uint16_t)-off,pitch)) return false;
+            }
+        } else if (producer==Producer::Blit) {
+            constexpr unsigned row=w*4u;
+            auto buffer=[queue.device newBufferWithLength:row*t.height options:MTLResourceStorageModeShared];
+            if (!buffer || !buffer.contents) return false;
+            for (size_t j=0;j<t.height;++j)
+                std::memcpy(static_cast<unsigned char *>(buffer.contents)+row*j,data.data()+(pitch/2u)*j,row);
+            auto cmd=[queue commandBuffer]; auto blit=[cmd blitCommandEncoder];
+            [blit copyFromBuffer:buffer sourceOffset:0 sourceBytesPerRow:row sourceBytesPerImage:row*t.height
+                      sourceSize:region.size toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:region.origin];
+            [blit endEncoding]; [cmd commit]; [cmd waitUntilCompleted];
+            if (cmd.status!=MTLCommandBufferStatusCompleted) { NSLog(@"Plane blit: %@",cmd.error); return false; }
+        } else {
+            [t replaceRegion:region mipmapLevel:0 withBytes:data.data() bytesPerRow:pitch];
+        }
+        return true;
     };
     for (unsigned f=0;f<16u;++f) @autoreleasepool {
         for (unsigned j=0;j<h;++j) for (unsigned i=0;i<w;++i) {
@@ -200,9 +232,9 @@ static bool paddedVideo(id<MTLCommandQueue> queue,bool sharedPlanes,bool upload=
         }
         if (sharedPlanes && !inspectPlanes(f,0u)) return false;
         if (!sharedPlanes || upload) {
-            [y replaceRegion:MTLRegionMake2D(0,0,w*2u,h*2u) mipmapLevel:0 withBytes:luma.data() bytesPerRow:pitch];
+            if (!transfer(y,luma)) return false;
             if (upload && !inspectPlanes(f,1u)) return false;
-            [uv replaceRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0 withBytes:chroma.data() bytesPerRow:pitch];
+            if (!transfer(uv,chroma)) return false;
             if (upload && !inspectPlanes(f,2u)) return false;
         }
         auto cb=[queue commandBuffer]; auto *pass=[MTLRenderPassDescriptor renderPassDescriptor];
@@ -226,8 +258,9 @@ static bool paddedVideo(id<MTLCommandQueue> queue,bool sharedPlanes,bool upload=
         }
     }
     std::sort(times.begin(),times.end());
-    std::printf("%s: %u exact pixels, median commit to completion %.3f ms\n",
-                upload ? "Plane uploads" : sharedPlanes ? "Two-plane video" : "Padded video",w*h*16u,times[times.size()/2]);
+    const char *label=producer==Producer::PlaneRows ? "Plane rows" : producer==Producer::Blit ? "Plane blits" :
+                      upload ? "Plane uploads" : sharedPlanes ? "Two-plane video" : "Padded video";
+    std::printf("%s: %u exact pixels, median commit to completion %.3f ms\n",label,w*h*16u,times[times.size()/2]);
     return true;
 }
 
@@ -235,9 +268,11 @@ int main(int argc,char **argv) {
     @autoreleasepool {
         id<MTLDevice> device=MTLCreateSystemDefaultDevice();
         id<MTLCommandQueue> q=[device newCommandQueue];
-        if (argc==2 && !std::strcmp(argv[1],"--padded-video")) return q && paddedVideo(q,false) ? 0 : 1;
-        if (argc==2 && !std::strcmp(argv[1],"--two-plane-video")) return q && paddedVideo(q,true) ? 0 : 1;
-        if (argc==2 && !std::strcmp(argv[1],"--plane-uploads")) return q && paddedVideo(q,true,true) ? 0 : 1;
+        if (argc==2 && !std::strcmp(argv[1],"--padded-video")) return q && paddedVideo(q,Producer::Separate) ? 0 : 1;
+        if (argc==2 && !std::strcmp(argv[1],"--two-plane-video")) return q && paddedVideo(q,Producer::Direct) ? 0 : 1;
+        if (argc==2 && !std::strcmp(argv[1],"--plane-uploads")) return q && paddedVideo(q,Producer::Replace) ? 0 : 1;
+        if (argc==2 && !std::strcmp(argv[1],"--plane-rows")) return q && paddedVideo(q,Producer::PlaneRows) ? 0 : 1;
+        if (argc==2 && !std::strcmp(argv[1],"--plane-blits")) return q && paddedVideo(q,Producer::Blit) ? 0 : 1;
         unsigned frames=argc==2 ? unsigned(std::strtoul(argv[1],nullptr,10)) : 128u;
         if (!frames || frames>50000u) return 2;
         NSError *err=nil;

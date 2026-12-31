@@ -113,7 +113,7 @@ class RunnerTests(unittest.TestCase):
                     record['NativeDisplayPipePresentTicks'] += record['NativeDisplayPipeTimed'] * 3000000
             if timeout:
                 raise subprocess.TimeoutExpired(cmd, kwargs['timeout'])
-            if cmd[1] == '--two-plane-video':
+            if cmd[1] in ('--two-plane-video', '--plane-rows', '--plane-blits'):
                 record['NativePairedPlaneReads'] += 16
                 record['NativePairedPlaneBytes'] += 414709760
             if error and len(self.calls) == 1:
@@ -148,6 +148,10 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(self.invoke('--plane-uploads', '--array-transfers'), 0)
         self.assertEqual(self.calls[4:], [('verify-atlas', '--array-transfers'),
                                         ('verify-web-surfaces', '--plane-uploads')])
+        self.assertEqual(self.invoke('--plane-rows', '--plane-blits'), 0)
+        self.assertEqual(self.calls[4:], [('verify-web-surfaces', '--plane-rows'),
+                                        ('verify-web-surfaces', '--plane-blits')])
+        self.assertEqual([r['paired_plane_reads'] for r in self.rows()[-2:]], ['16', '16'])
 
     def test_system_error_with_successful_probe(self):
         self.assertEqual(self.invoke(error=True), 1)
