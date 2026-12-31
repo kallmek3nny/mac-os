@@ -98,6 +98,8 @@ def main():
     parser.add_argument('--plane-uploads', action='store_true', help='inspect both P010 planes after each Metal replaceRegion call')
     parser.add_argument('--plane-rows', action='store_true', help='verify pitched subregion writes through locked IOSurface planes')
     parser.add_argument('--plane-blits', action='store_true', help='verify Metal buffer copies into both planes of a P010 surface')
+    parser.add_argument('--plane-readback', action='store_true', help='check both plane reads against direct IOSurface writes')
+    parser.add_argument('--plane-system-readback', action='store_true', help='diagnose native Metal getBytes on the same independent inputs')
     parser.add_argument('--wake-fps', type=float, metavar='MIN',
                         help='also wake the locked display and require this many actual presentations per second')
     parser.add_argument('--wake-minute', action='store_true',
@@ -143,8 +145,16 @@ def main():
                     status = 124
             seconds = round(time.monotonic() - t0, 3)
             after = dict(zip(names, read()))
-            paired = cmd in (('--two-plane-video',), ('--plane-rows',), ('--plane-blits',))
+            paired = cmd in (('--two-plane-video',), ('--plane-rows',), ('--plane-blits',),
+                             ('--plane-readback',), ('--plane-system-readback',))
             delta, changed = changes(before, after, paired=paired)
+            if status == 0 and cmd[0] in ('--plane-readback', '--plane-system-readback'):
+                evidence = log.read_text(errors='replace')
+                expected = 'Checked' if cmd[0] == '--plane-readback' else 'System'
+                if (f'{expected} plane readback: 66 checked regions' not in evidence or
+                        '33177600 exact pixels' not in evidence):
+                    print(label, 'missing plane readback or rendered pixel evidence', flush=True)
+                    status = 7
             if long_wake and status == 0 and not sustained_minute(log.read_text(errors='replace'), args.wake_fps):
                 print(label, 'incomplete presentation evidence or a 10-second window below target', flush=True)
                 status = 9
@@ -193,6 +203,10 @@ def main():
                 run(name + 'plane-rows', 'web-surfaces', '--plane-rows')
             if args.plane_blits:
                 run(name + 'plane-blits', 'web-surfaces', '--plane-blits')
+            if args.plane_readback:
+                run(name + 'plane-readback', 'web-surfaces', '--plane-readback')
+            if args.plane_system_readback:
+                run(name + 'plane-system-readback', 'web-surfaces', '--plane-system-readback')
             if args.deep_compute:
                 run(name + 'depth', 'atlas', '--deep-compute')
             if not args.skip_map:

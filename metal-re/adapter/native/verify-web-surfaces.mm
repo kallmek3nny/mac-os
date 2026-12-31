@@ -90,7 +90,8 @@ static bool exercise(id<MTLCommandQueue> q,id<MTLRenderPipelineState> pipe,bool 
 // Run the same moving stripes over separate surfaces and over two planes
 // of a single P010 surface. Keep a gap so the chroma offset is observable.
 enum class Producer { Separate, Direct, Replace, PlaneRows, Blit };
-static bool paddedVideo(id<MTLCommandQueue> queue,Producer producer) {
+enum class PlaneRead { None, Checked, System };
+static bool paddedVideo(id<MTLCommandQueue> queue,Producer producer,PlaneRead read=PlaneRead::None) {
     const bool sharedPlanes=producer!=Producer::Separate;
     const bool upload=sharedPlanes && producer!=Producer::Direct;
     constexpr unsigned pitch=8000,w=1920,h=1080;
@@ -223,6 +224,37 @@ static bool paddedVideo(id<MTLCommandQueue> queue,Producer producer) {
         }
         return true;
     };
+    // Use the direct producer for both readers. Testing a read via a write
+    // that made the same plane-selection mistake could conceal a bad offset.
+    unsigned regions=0;
+    auto checkRead=[&](id<MTLTexture> tex,const std::vector<uint16_t> &source,unsigned bpp,
+                       IntelGtPlaneUpload::Rect rect) {
+        constexpr size_t stride=7808u,guard=64u;
+        const size_t active=rect.width*bpp,span=stride*rect.height;
+        std::vector<unsigned char> bytes(span+2u*guard,0x9d);
+        auto *out=bytes.data()+guard;
+        if (read==PlaneRead::Checked) {
+            if (!IntelGtPlaneUpload::download(tex,rect,out,span,stride)) return false;
+        } else {
+            [tex getBytes:out bytesPerRow:stride fromRegion:MTLRegionMake2D(rect.x,rect.y,rect.width,rect.height)
+               mipmapLevel:0];
+        }
+        auto intact=[](const unsigned char *start,size_t n) {
+            return std::all_of(start,start+n,[](unsigned char b){return b==0x9d;});
+        };
+        if (!intact(bytes.data(),guard) || !intact(out+span,guard)) return false;
+        const auto *src=reinterpret_cast<const unsigned char *>(source.data());
+        for (size_t row=0;row<rect.height;++row) {
+            const auto *wanted=src+(rect.y+row)*pitch+rect.x*bpp;
+            if (std::memcmp(out+row*stride,wanted,active) || !intact(out+row*stride+active,stride-active)) {
+                std::fprintf(stderr,"Readback plane %zu failed at row %zu, origin %zu,%zu\n",
+                             size_t(tex.iosurfacePlane),row,rect.x,rect.y);
+                return false;
+            }
+        }
+        ++regions;
+        return true;
+    };
     for (unsigned f=0;f<16u;++f) @autoreleasepool {
         for (unsigned j=0;j<h;++j) for (unsigned i=0;i<w;++i) {
             const unsigned a=((i+j+f)&1u),b=((i/7u+f)&1u),c=((j/3u+f)&1u);
@@ -231,6 +263,14 @@ static bool paddedVideo(id<MTLCommandQueue> queue,Producer producer) {
             expected[j*w+i]=0xff000000u|(a*0xff0000u)|(b*0xff00u)|(c*0xffu);
         }
         if (sharedPlanes && !inspectPlanes(f,0u)) return false;
+        if (read!=PlaneRead::None) {
+            if (producer!=Producer::Direct || !checkRead(y,luma,2,{1,3,129,61}) ||
+                !checkRead(uv,chroma,4,{3,1,61,31}) || !checkRead(y,luma,2,{w*2u-1u,h*2u-1u,1,1}) ||
+                !checkRead(uv,chroma,4,{w-1u,h-1u,1,1})) return false;
+            if (!f && (!checkRead(y,luma,2,{0,0,w*2u,h*2u}) || !checkRead(uv,chroma,4,{0,0,w,h})))
+                return false;
+            if (!inspectPlanes(f,2u)) return false;
+        }
         if (!sharedPlanes || upload) {
             if (!transfer(y,luma)) return false;
             if (upload && !inspectPlanes(f,1u)) return false;
@@ -258,6 +298,11 @@ static bool paddedVideo(id<MTLCommandQueue> queue,Producer producer) {
         }
     }
     std::sort(times.begin(),times.end());
+    if (read!=PlaneRead::None) {
+        if (regions!=66) return false;
+        std::printf("%s plane readback: %u checked regions, source and row guards intact\n",
+                    read==PlaneRead::Checked ? "Checked" : "System",regions);
+    }
     const char *label=producer==Producer::PlaneRows ? "Plane rows" : producer==Producer::Blit ? "Plane blits" :
                       upload ? "Plane uploads" : sharedPlanes ? "Two-plane video" : "Padded video";
     std::printf("%s: %u exact pixels, median commit to completion %.3f ms\n",label,w*h*16u,times[times.size()/2]);
@@ -273,6 +318,8 @@ int main(int argc,char **argv) {
         if (argc==2 && !std::strcmp(argv[1],"--plane-uploads")) return q && paddedVideo(q,Producer::Replace) ? 0 : 1;
         if (argc==2 && !std::strcmp(argv[1],"--plane-rows")) return q && paddedVideo(q,Producer::PlaneRows) ? 0 : 1;
         if (argc==2 && !std::strcmp(argv[1],"--plane-blits")) return q && paddedVideo(q,Producer::Blit) ? 0 : 1;
+        if (argc==2 && !std::strcmp(argv[1],"--plane-readback")) return q && paddedVideo(q,Producer::Direct,PlaneRead::Checked) ? 0 : 1;
+        if (argc==2 && !std::strcmp(argv[1],"--plane-system-readback")) return q && paddedVideo(q,Producer::Direct,PlaneRead::System) ? 0 : 1;
         unsigned frames=argc==2 ? unsigned(std::strtoul(argv[1],nullptr,10)) : 128u;
         if (!frames || frames>50000u) return 2;
         NSError *err=nil;

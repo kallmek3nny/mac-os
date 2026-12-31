@@ -102,7 +102,8 @@ class CounterTests(unittest.TestCase):
 
 
 class RunnerTests(unittest.TestCase):
-    def invoke(self, *options, timeout=False, unlock=False, error=False, stalled=False, minute=None, maps=False):
+    def invoke(self, *options, timeout=False, unlock=False, error=False, stalled=False, minute=None, maps=False,
+               readback=None):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         out = Path(temp.name) / 'result'
@@ -136,9 +137,14 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual(kwargs['timeout'], 115)
             if timeout:
                 raise subprocess.TimeoutExpired(cmd, kwargs['timeout'])
-            if cmd[1] in ('--two-plane-video', '--plane-rows', '--plane-blits'):
+            if cmd[1] in ('--two-plane-video', '--plane-rows', '--plane-blits', '--plane-readback',
+                          '--plane-system-readback'):
                 record['NativePairedPlaneReads'] += 16
                 record['NativePairedPlaneBytes'] += 414709760
+            if cmd[1] in ('--plane-readback', '--plane-system-readback'):
+                label = 'Checked' if cmd[1] == '--plane-readback' else 'System'
+                kwargs['stdout'].write(readback if readback is not None else
+                                       f'{label} plane readback: 66 checked regions\n33177600 exact pixels\n')
             if error and len(self.calls) == 1:
                 record['NativeBackingPrepareErrors'] += 1
             return subprocess.CompletedProcess(cmd, 0)
@@ -188,6 +194,16 @@ class RunnerTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             self.invoke('--map-frames')
         self.assertFalse(self.calls)
+
+    def test_plane_readback_requires_independent_cpu_and_gpu_evidence(self):
+        self.assertEqual(self.invoke('--plane-readback', '--plane-system-readback'), 0)
+        self.assertEqual(self.calls[-2:], [('verify-web-surfaces', '--plane-readback'),
+                                          ('verify-web-surfaces', '--plane-system-readback')])
+        self.assertEqual([r['paired_plane_reads'] for r in self.rows()[-2:]], ['16', '16'])
+        for report in ('', '33177600 exact pixels', 'Checked plane readback: 66 checked regions',
+                       'System plane readback: 66 checked regions\n33177600 exact pixels'):
+            self.assertEqual(self.invoke('--plane-readback', readback=report), 1)
+            self.assertEqual(self.rows()[-1]['exit'], '7')
 
     def test_slow_window_cannot_hide_in_passing_average(self):
         for report in ('', minute_log([302, 299, 300, 300, 300, 300])):
