@@ -355,6 +355,7 @@ struct SurfaceTransfer {
 // No mapping, external descriptor or buffer crosses a connection boundary.
 struct BackingStats {
     U64 cached=0, created=0, reused=0, reusedBytes=0, unmapErrors=0, allocationTicks=0;
+    U64 prepared=0, completed=0, prepareErrors=0, completeErrors=0;
 };
 
 struct BackingCache {
@@ -409,6 +410,7 @@ struct Mapping {
     }
 
     BackingCache *recycle;
+    BackingStats *preparedBacking;
     void close() {
         const U64 length=region.bytes;
         region={};
@@ -433,40 +435,65 @@ struct Mapping {
         surfacePlaneSize=0;
         access=nullptr;
         OSSafeReleaseNULL(surface);
+        bool unmapped=false;
         if (mapping) {
-            const auto result=mapping->unmap();
+            unmapped=mapping->unmap()==kIOReturnSuccess;
             mapping->release();
             mapping=nullptr;
-            if (recycle && buffer) {
-                if (result==kIOReturnSuccess) {
+            if (!unmapped && preparedBacking) ++preparedBacking->unmapErrors;
+        }
+        // Drop the client mapping before unwiring. Cached descriptors have
+        // no active preparation and no user mapping. Failed opens also come
+        // through here, including failures before a mapping was created.
+        if (preparedBacking) {
+            auto *stats=preparedBacking;
+            preparedBacking=nullptr;
+            if (buffer->complete(kIODirectionInOut)!=kIOReturnSuccess) {
+                ++stats->completeErrors;
+            } else {
+                ++stats->completed;
+                if (unmapped && recycle && recycle->stats==stats) {
                     recycle->put(buffer,length);
                     buffer=nullptr;
-                } else ++recycle->stats->unmapErrors;
+                }
             }
         }
         recycle=nullptr;
         OSSafeReleaseNULL(buffer);
     }
     bool open(task_t task, U32 length, bool readOnly=false,BackingCache *cache=nullptr) {
-        if (!task || !length || (length&(Page-1)) || buffer || mapping || surface) return false;
+        if (!task || !length || (length&(Page-1)) || buffer || mapping || surface ||
+            preparedBacking || (cache && !cache->stats)) return false;
+        // Only ordinary Metal resources use the persistent VM object path.
+        // XNU allocates a nonpageable shared descriptor via IOMallocAligned.
+        // Keep lists, notifications and the actual GPU arena unchanged.
+        const IOOptionBits options=kIODirectionInOut|kIOMemoryKernelUserShared|
+            (cache ? IOOptionBits(kIOMemoryPageable) : 0u);
         if (cache) buffer=cache->take(length);
         if (!buffer) {
-            buffer=IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,kIODirectionInOut|kIOMemoryKernelUserShared,
-                                                              length,Page);
+            buffer=IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,options,length,Page);
             if (!buffer && cache && cache->count) {
                 cache->clear();
-                buffer=IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,kIODirectionInOut|kIOMemoryKernelUserShared,
-                                                                  length,Page);
+                buffer=IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,options,length,Page);
             }
             if (buffer && cache) ++cache->stats->created;
         }
         if (!buffer) return false;
+        if (cache) {
+            if (buffer->prepare(kIODirectionInOut)!=kIOReturnSuccess) {
+                ++cache->stats->prepareErrors;
+                close();
+                return false;
+            }
+            preparedBacking=cache->stats;
+            ++preparedBacking->prepared;
+        }
         auto *base=static_cast<unsigned char *>(buffer->getBytesNoCopy());
         if (base && buffer->getLength()==length) {
             bzero(base,length);
-            IOOptionBits options=kIOMapAnywhere;
-            if (readOnly) options|=kIOMapReadOnly;
-            mapping=buffer->createMappingInTask(task,0,options,0,length);
+            IOOptionBits mapOptions=kIOMapAnywhere;
+            if (readOnly) mapOptions|=kIOMapReadOnly;
+            mapping=buffer->createMappingInTask(task,0,mapOptions,0,length);
             if (mapping && mapping->getAddressTask()==task && mapping->getLength()==length &&
                 mapping->getAddress() && !(mapping->getAddress()&(Page-1))) {
                 region={base,mapping->getAddress(),length};
@@ -1079,6 +1106,10 @@ void IntelGtNativeTest::publishCounts() {
     setProperty("NativeBackingReused",backing.reused,64);
     setProperty("NativeBackingReusedBytes",backing.reusedBytes,64);
     setProperty("NativeBackingUnmapErrors",backing.unmapErrors,64);
+    setProperty("NativeBackingPrepared",backing.prepared,64);
+    setProperty("NativeBackingCompleted",backing.completed,64);
+    setProperty("NativeBackingPrepareErrors",backing.prepareErrors,64);
+    setProperty("NativeBackingCompleteErrors",backing.completeErrors,64);
     setProperty("NativeBackingAllocationTicks",backing.allocationTicks,64);
     setProperty("NativeSubmitRejects",submitRejects,32);
     setProperty("NativeExecFails",execFails,32);

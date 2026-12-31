@@ -42,7 +42,7 @@ struct IOExternalMethodArguments {
 enum { kIOReturnSuccess, kIOReturnBadArgument, kIOReturnUnsupported, kIOReturnNoResources,
        kIOReturnError, kIOReturnNotReady, kIOReturnNotPermitted, kIOReturnNoMemory, kIOReturnIOError,
        kIOReturnNotPrivileged, kIOReturnAborted };
-enum { kIOMemoryMapperNone=0x800, kIODirectionInOut=1, kIODirectionOut=2, kIOMemoryKernelUserShared=2, kIOMapAnywhere=4, kIOMapReadOnly=8, kIOMapUnique=0x800,
+enum { kIOMemoryMapperNone=0x800, kIODirectionInOut=1, kIODirectionOut=2, kIOMemoryKernelUserShared=2, kIOMemoryPageable=32, kIOMapAnywhere=4, kIOMapReadOnly=8, kIOMapUnique=0x800,
        kIOMemoryPurgeableKeepCurrent=1, kIOMemoryPurgeableNonVolatile=2, kIOMemoryPurgeableVolatile=3, kIOMemoryPurgeableEmpty=4,
        kIOUserNotifyOptionCanDrop=1, THREAD_ABORTSAFE=1, THREAD_AWAKENED=0, kMicrosecondScale=1000, kMillisecondScale=1000000 };
 static const char *const kIOClientPrivilegeAdministrator="admin";
@@ -59,6 +59,7 @@ static IOLock *captureGate;
 static bool captureLocked;
 static unsigned captureUnmaps;
 static bool failUnmap;
+static bool failBackingPrepare,failBackingComplete;
 static void IOLockLock(IOLock *l) { l->lock(); if (l==captureGate) captureLocked=true; }
 static void IOLockUnlock(IOLock *l) { if (l==captureGate) captureLocked=false; l->unlock(); }
 static void IOLockFree(IOLock *l) { delete l; }
@@ -150,6 +151,7 @@ struct IOUserClient : IOService {
     }
 };
 struct IOMemoryMap : OSObject {
+    bool *backingMapped=nullptr;
     task_t task;
     U64 address;
     U32 length;
@@ -169,6 +171,7 @@ struct IOMemoryMap : OSObject {
         return kIOReturnSuccess;
     }
     ~IOMemoryMap() override {
+        if (backingMapped) { assert(*backingMapped); *backingMapped=false; }
         if (mapped) { mapped=false; --mappings; readOnlyMaps-=ro; }
     }
     task_t getAddressTask() const { return task; }
@@ -200,12 +203,25 @@ struct IOMemoryDescriptor : OSObject {
     static IOMemoryDescriptor *withAddressRange(U64,U64,U32,task_t) { return nullptr; }
 };
 struct IOBufferMemoryDescriptor : IOMemoryDescriptor {
+    bool pageable=false, backingMapped=false;
+    IOReturn prepare(U32 dir) override {
+        if (pageable) {
+            assert(dir==kIODirectionInOut && !prepared && !backingMapped);
+            if (failBackingPrepare) return kIOReturnNoResources;
+        }
+        return IOMemoryDescriptor::prepare(dir);
+    }
+    IOReturn complete(U32 dir) override {
+        if (pageable) assert(dir==kIODirectionInOut && prepared==1 && !backingMapped);
+        const auto rc=IOMemoryDescriptor::complete(dir);
+        return pageable && failBackingComplete ? kIOReturnIOError : rc;
+    }
     struct alignas(Page) Block { unsigned char bytes[Page]; };
     Block *pages;
     U32 length;
     explicit IOBufferMemoryDescriptor(U32 n) : pages(new Block[n/Page]),length(n) { assert(n && !(n%Page)); }
     ~IOBufferMemoryDescriptor() override { delete[] pages; }
-    void *getBytesNoCopy() const { return pages; }
+    void *getBytesNoCopy() const { assert(!pageable || prepared==1); return pages; }
     U32 getLength() const override { return length; }
     IOByteCount readBytes(IOByteCount offset, void *dst, IOByteCount bytes) override {
         assert(prepared>0);
@@ -220,13 +236,21 @@ struct IOBufferMemoryDescriptor : IOMemoryDescriptor {
         return bytes;
     }
     static IOBufferMemoryDescriptor *inTaskWithOptions(task_t t,U32 flags,U32 bytes,U32 align) {
-        assert(t==kernel_task && flags==(kIODirectionInOut|kIOMemoryKernelUserShared) && align==Page);
-        return new IOBufferMemoryDescriptor(bytes);
+        assert(t==kernel_task && (flags&~U32(kIOMemoryPageable))==(kIODirectionInOut|kIOMemoryKernelUserShared) && align==Page);
+        auto *buffer=new IOBufferMemoryDescriptor(bytes);
+        buffer->pageable=(flags&kIOMemoryPageable)!=0u;
+        return buffer;
     }
     IOMemoryMap *createMappingInTask(task_t t,U64 address,U32 options,U32 offset,U32 bytes) override {
         assert((t==caller || t==kernel_task) && !address && !offset && length>=bytes && (options&kIOMapAnywhere));
         if (faultMap && !--faultMap) t=(t==caller) ? kernel_task : caller;
-        return new IOMemoryMap(t,reinterpret_cast<uintptr_t>(pages),bytes,options&kIOMapReadOnly,options&kIOMapUnique);
+        auto *map=new IOMemoryMap(t,reinterpret_cast<uintptr_t>(pages),bytes,options&kIOMapReadOnly,options&kIOMapUnique);
+        if (pageable) {
+            assert(prepared==1 && !backingMapped);
+            backingMapped=true;
+            map->backingMapped=&backingMapped;
+        }
+        return map;
     }
 };
 struct IOSurface : OSObject {
@@ -465,10 +489,13 @@ void testService(IntelGtNativeTest &test) {
         assert(!make(one,len,first));
         std::memset(reinterpret_cast<void *>(first.data),0xa5,len);
         auto *held=sh->storage->buffers[0].map.buffer;
+        assert(held->pageable && held->prepared==1 && held->backingMapped);
         drop(one,first);
         assert(!test.poolBytes && test.backing.cached==len+Page && sh->spares.count==1u && mappings==initialMaps);
+        assert(!held->prepared && !held->backingMapped);
         assert(!make(two,len,other) && test.backing.reused==oldHits && test.backing.cached==len+Page);
         assert(!make(one,len,second) && sh->storage->buffers[1].map.buffer==held);
+        assert(held->prepared==1 && held->backingMapped);
         assert(test.backing.reused==oldHits+1u && test.backing.created==oldCreated+2u && !test.backing.cached);
         assert(first.gpu!=second.gpu && first.trace!=second.trace && reinterpret_cast<ResourceState *>(second.shared)->id==2u);
         const auto *payload=reinterpret_cast<const unsigned char *>(second.data);
@@ -504,6 +531,28 @@ void testService(IntelGtNativeTest &test) {
         for (U32 i=0;i<BackingCache::Slots+1u;++i) cache.put(new IOBufferMemoryDescriptor(Page),Page);
         assert(cache.count==BackingCache::Slots && stats.cached==Page*BackingCache::Slots);
         cache.clear(); assert(!cache.count && !cache.bytes && !stats.cached && objects==baseline);
+        // Preparation belongs to a live mapping. An idle spare is unwired;
+        // a failed preparation, client map or completion cannot feed the cache.
+        Mapping m={};
+        assert(m.open(caller,Page) && !m.buffer->pageable && !m.preparedBacking);
+        m.close();
+        assert(m.open(caller,2u*Page,false,&cache));
+        m.recycle=&cache; m.close(); m.close();
+        assert(stats.prepared==1u && stats.completed==1u && cache.count==1u);
+        failBackingPrepare=true;
+        assert(!m.open(caller,2u*Page,false,&cache));
+        failBackingPrepare=false;
+        assert(!cache.count && stats.prepareErrors==1u && stats.completed==1u && !m.buffer && !m.region.cpu);
+        faultMap=1;
+        assert(!m.open(caller,2u*Page,false,&cache));
+        assert(stats.prepared==2u && stats.completed==2u && !cache.count && objects==baseline);
+        assert(m.open(caller,2u*Page,false,&cache));
+        failBackingComplete=true;
+        m.recycle=&cache; m.close(); m.close();
+        failBackingComplete=false;
+        assert(!cache.count && stats.prepared==3u && stats.completed==2u && stats.completeErrors==1u);
+        assert(!m.preparedBacking && !m.buffer && objects==baseline && mappings==3);
+        assert(test.backing.prepared==test.backing.completed && !test.backing.completeErrors && !test.backing.prepareErrors);
     }
     faultMap=1;
     assert(allocate(a)==kIOReturnNoResources && mappings==3 && !a.data);
