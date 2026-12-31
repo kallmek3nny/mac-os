@@ -26,18 +26,21 @@ static int64_t count(io_service_t service, CFStringRef key) {
 
 // Sample actual presentation counters during an ordinary display wake. This
 // can run over SSH without creating a GUI window or changing the lock state.
-static int observeWake(io_service_t service,double minFps=0.0) {
+static int observeWake(io_service_t service,double minFps,bool holdDisplay) {
     const auto startFrames=count(service,CFSTR("NativeDisplayPipePresented"));
     const auto startFlips=count(service,CFSTR("NativeDisplayPipeFlips"));
     const auto failures=count(service,CFSTR("NativeExecFails"));
     if (startFrames<0 || startFlips<0 || failures<0) return 1;
     NSTask *task=[NSTask new];
     task.executableURL=[NSURL fileURLWithPath:@"/usr/bin/caffeinate"];
-    task.arguments=@[@"-u",@"-t",@"3"];
+    // Keep the original short wake for comparisons. The sustained variant
+    // holds a display assertion until after the measured interval, without
+    // changing sleep preferences or switching login sessions.
+    task.arguments=holdDisplay ? @[@"-d",@"-u",@"-t",@"6"] : @[@"-u",@"-t",@"3"];
     std::vector<double> intervals;
     int64_t coalesced=0;
     const double start=CACurrentMediaTime();
-    double previousTime=0;
+    double firstTime=0,previousTime=0;
     int64_t previous=startFrames;
     if (![task launchAndReturnError:nil]) return 2;
     while (CACurrentMediaTime()-start<5.5) {
@@ -46,6 +49,7 @@ static int observeWake(io_service_t service,double minFps=0.0) {
             if (current<previous) return 1;
             if (current>previous) {
                 const double now=CACurrentMediaTime();
+                if (!firstTime) firstTime=now;
                 if (previousTime && current==previous+1) intervals.push_back((now-previousTime)*1000.0);
                 if (current>previous+1) coalesced+=current-previous-1;
                 previous=current;
@@ -59,6 +63,12 @@ static int observeWake(io_service_t service,double minFps=0.0) {
     const auto errors=count(service,CFSTR("NativeExecFails"))-failures;
     std::printf("Wake %.3fs: presented=%lld flips=%lld execution failures=%lld\n",
                 elapsed,previous-startFrames,flips,errors);
+    if (firstTime) {
+        std::printf("Display hold=%d first frame=%.2f ms end gap=%.2f ms active span=%.2f ms\n",
+                    int(holdDisplay),(firstTime-start)*1000.0,(start+elapsed-previousTime)*1000.0,
+                    (previousTime-firstTime)*1000.0);
+    }
+    [task waitUntilExit];
     if (intervals.empty()) return 4;
     std::sort(intervals.begin(),intervals.end());
     const size_t n=intervals.size();
@@ -247,7 +257,8 @@ static int motion(NSWindow *window, io_service_t service) {
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc<2 || argc>3) return 1;
-        if (!std::strcmp(argv[1],"--wake")) {
+        const bool holdDisplay=!std::strcmp(argv[1],"--wake-active");
+        if (holdDisplay || !std::strcmp(argv[1],"--wake")) {
             double minFps=0.0;
             if (argc==3) {
                 char *end=nullptr;
@@ -256,7 +267,7 @@ int main(int argc, char **argv) {
             }
             io_service_t service=IOServiceGetMatchingService(kIOMainPortDefault,IOServiceMatching("IntelGtNativeTest"));
             if (!service) return 1;
-            const int result=observeWake(service,minFps);
+            const int result=observeWake(service,minFps,holdDisplay);
             IOObjectRelease(service);
             return result;
         }

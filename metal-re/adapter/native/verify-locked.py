@@ -29,7 +29,11 @@ def main():
     parser.add_argument('--bin', type=Path, default=Path('build'), help='directory with the four verify-* executables')
     parser.add_argument('--rounds', type=int, default=1, choices=range(1, 61), metavar='1..60')
     parser.add_argument('--skip-map', action='store_true', help='omit the map request for offline testing')
+    parser.add_argument('--wake-fps', type=float, metavar='MIN',
+                        help='also wake the locked display and require this many actual presentations per second')
     args = parser.parse_args()
+    if args.wake_fps is not None and not 0 < args.wake_fps <= 240:
+        parser.error('choose a rate above zero through 240 FPS')
     if os.geteuid() == 0 or os.stat('/dev/console').st_uid != os.geteuid():
         parser.error('run as the logged-in console user')
     if not locked():
@@ -78,6 +82,8 @@ def main():
 
         for i in range(args.rounds):
             name = f'{i:02d}-'
+            if args.wake_fps is not None:
+                run(name + 'wake', 'compositor', '--wake-active', str(args.wake_fps))
             image = directory / (name + 'web.png')
             mode = '--scroll-flat' if i % 2 else '--scroll'
             if run(name + 'web', 'compositor', mode, image) == 0:
@@ -86,7 +92,7 @@ def main():
             run(name + 'planes', 'atlas', '--planes')
             if not args.skip_map:
                 run(name + 'map', 'compositor', '--map-snapshot', directory / (name + 'map.png'))
-    print('Offscreen checks with errors or system counter changes:', failures)
+    print('Checks with errors or system counter changes:', failures)
     return int(failures > 0)
 
 
