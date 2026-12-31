@@ -14,6 +14,7 @@
 #include <cstring>
 #include <unistd.h>
 #include <vector>
+#include "verify-glyph-rows.hpp"
 
 static void pump(double seconds) {
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
@@ -114,11 +115,12 @@ static bool saveImage(NSImage *image,NSString *path) {
 // Include reversals, single-pixel steps, tile boundaries and a long jump.
 static int checkWebFrames(WKWebView *view) {
     constexpr unsigned width=920,height=600;
+    static_assert(width==WebGlyphRows::width && height==WebGlyphRows::height);
     const unsigned offsets[]={0,1,29,30,31,255,256,511,512,513,1024,4199,4200,971,47,0};
     constexpr size_t count=sizeof(offsets)/sizeof(offsets[0]);
     std::vector<std::vector<uint32_t>> reference(count);
     std::vector<uint32_t> frame(width*height);
-    unsigned bad=0;
+    unsigned bad=0,checkedRows=0;
     const double deadline=CACurrentMediaTime()+45.0;
     for (unsigned pass=0;pass<2;++pass) {
         NSString *style=pass ? @"transform:translateZ(0);" : @"";
@@ -159,6 +161,14 @@ static int checkWebFrames(WKWebView *view) {
             CGContextSetBlendMode(ctx,kCGBlendModeCopy);
             CGContextDrawImage(ctx,CGRectMake(0,0,width,height),cg);
             CGContextRelease(ctx);
+            // Pixel agreement alone also accepts a line absent from both images.
+            const auto rows=WebGlyphRows::check(frame.data(),frame.size(),offsets[i]);
+            if (!rows.ok()) {
+                std::fprintf(stderr,"WebKit %s y=%u: %u missing or damaged rows, first line %u\n",
+                             pass ? "composited" : "flat",offsets[i],rows.missing,rows.firstMissing);
+                return 7;
+            }
+            checkedRows+=rows.checked;
             if (!pass) {
                 unsigned ink=0,paper=0;
                 for (auto px:frame) { ink+=((px>>16)&255u)<120u; paper+=((px>>16)&255u)>240u; }
@@ -173,6 +183,7 @@ static int checkWebFrames(WKWebView *view) {
             }
         }
     }
+    std::printf("WebKit: %u complete text rows checked across both paths\n",checkedRows);
     std::printf("WebKit: %zu snapshot pairs, %zu pixels, %u incorrect frames\n",count,count*width*height,bad);
     return bad ? 7 : 0;
 }

@@ -62,8 +62,15 @@ build/libDirect.dylib: replay.cpp transfer-direct.cpp $(FIXED) Makefile
 build/replay-direct: probe-ioaccel.mm build/libDirect.dylib IntelGtConnection.hpp Makefile
 	xcrun clang++ $(TEST_FLAGS) -fobjc-arc -DIGGT_REPLAY $< build/libDirect.dylib $(FRAMEWORKS) -o $@
 
-locked-probes: build/verify-compositor build/verify-atlas build/verify-layer-scroll build/verify-web-surfaces build/verify-clock build/verify-buffers
+locked-probes: build/verify-compositor build/verify-atlas build/verify-layer-scroll build/verify-web-surfaces build/verify-clock build/verify-buffers build/test-glyph-rows
 	./build/verify-clock --self-test
+	./build/test-glyph-rows
+
+build/test-glyph-rows: test-glyph-rows.cpp verify-glyph-rows.hpp Makefile
+	@mkdir -p build
+	xcrun clang++ $(TEST_FLAGS) $< -o $@
+
+build/verify-compositor: verify-glyph-rows.hpp
 
 build/verify-%: verify-%.mm Makefile
 	@mkdir -p build
