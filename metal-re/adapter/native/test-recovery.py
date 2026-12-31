@@ -44,6 +44,74 @@ class RecoveryTest(unittest.TestCase):
             self.assertIsNone(self.step(quarantine=flag))
         self.assertEqual(self.step(quarantine=True), 'quarantined')
 
+    def test_display_requires_a_working_session_and_consistent_counters(self):
+        def sample(presented, failed, flips):
+            return rec.display_sample(dict(NativeDisplayPipePresented=presented,
+                                           NativeDisplayPipePresentFails=failed,
+                                           NativeDisplayPipeFlips=flips))
+        self.assertIsNone(rec.display_sample({}))
+        for values in ((0, 8, 8), (1, None, 10), (1, True, 10), (5, 6, 10), (1, -1, 10)):
+            self.assertIsNone(sample(*values))
+        self.assertEqual(sample(5, 2, 10), (5, 2, 10))
+
+    def test_idle_panel_flips_and_stale_failures_are_harmless(self):
+        for i in range(30):
+            self.assertIsNone(self.step(display=(100, 7, 107)))
+        for i in range(30):
+            self.assertIsNone(self.step(display=(100, 7, 107+i)))
+        for i in range(30):
+            self.assertIsNone(self.step(display=(101+i, 8+i, 140+2*i)))
+
+    def test_repeated_display_failures_need_fresh_evidence(self):
+        for interruption in (dict(display=None), dict(display=(101, 2, 103)),
+                             dict(display=(100, 2, 102)), dict(display=(100, 4, 103)),
+                             dict(display=(100, 0, 100)), dict(display=(100, 3, 103), locked=False)):
+            self.guard = rec.Recovery()
+            for i in range(3):
+                self.assertIsNone(self.step(display=(100, i, 100+i)))
+            self.assertIsNone(self.step(**interruption))
+            self.assertIsNone(self.step(display=(100, 5, 105)))
+        self.guard = rec.Recovery()
+        actions = [self.step(display=(100, i, 100+i)) for i in range(4)]
+        self.assertEqual(actions, [None, None, None, 'display-failed'])
+        self.assertIsNone(self.step(display=(101, 3, 104)))
+        for i in range(4):
+            self.assertIsNone(self.step(display=(101, 4+i, 105+i), translator=False))
+
+    def test_display_restart_checks_fresh_sample_lock_and_arm(self):
+        sampler = rec.DeviceSampler()
+        previous = (100, 3, 103)
+        def attempt():
+            return rec.return_to_default('A', 'display-failed', 0, 100, 0, sampler=sampler, display=previous)
+        with tempfile.TemporaryDirectory() as d, patch.object(rec, 'ROOT', Path(d)), \
+                patch.object(rec, 'boot_id', return_value='A'), patch.object(rec, 'event'), \
+                patch.object(rec, 'locked', return_value=True) as locked, \
+                patch.object(rec.os.path, 'lexists', return_value=False), \
+                patch.object(rec.subprocess, 'run') as run:
+            arm = Path(d) / 'armed-A'
+            arm.touch()
+            self.assertFalse(attempt())
+            sampler.worker = unittest.mock.Mock()
+            sampler.worker.is_alive.return_value = True
+            sampler.result = (None, True, 100, 0, previous)
+            self.assertFalse(attempt())
+            sampler.worker.join.assert_called_once_with(timeout=1)
+            sampler.worker.is_alive.return_value = False
+            for latest in (None, (101, 3, 104), (100, 0, 100), (100, 4, 102)):
+                sampler.result = (None, True, 100, 0, latest)
+                self.assertFalse(attempt())
+            sampler.result = (None, False, 100, 0, previous)
+            self.assertFalse(attempt())
+            sampler.result = (None, True, 100, 0, previous)
+            locked.return_value = False
+            self.assertFalse(attempt())
+            locked.return_value = True
+            run.assert_not_called()
+            self.assertTrue(attempt())
+            self.assertFalse(arm.exists())
+            self.assertFalse(attempt())
+            run.assert_called_once_with(['/sbin/shutdown', '-r', 'now'], check=True, timeout=10)
+
     def test_translator_recovers_before_shutdown(self):
         actions = [self.step(translator=False) for _ in range(15)]
         self.assertEqual(actions[5], 'restart-translator')

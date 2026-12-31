@@ -48,6 +48,18 @@ def service(name):
     return data[0] if len(data) == 1 else {}
 
 
+def display_sample(native):
+    # Flips also include transactions with no presentable surface. Only the
+    # driver's explicit failure counter can establish a failed presentation.
+    values = tuple(native.get('NativeDisplayPipe' + key) for key in ('Presented', 'PresentFails', 'Flips'))
+    if not all(type(v) is int and v >= 0 for v in values):
+        return None
+    presented, failed, flips = values
+    if not presented or presented + failed > flips:
+        return None
+    return values
+
+
 class DeviceSampler:
     """Do not let a stuck GPU registry read block lost-link handling."""
     def __init__(self):
@@ -60,7 +72,8 @@ class DeviceSampler:
             native = service('IntelGtNativeTest')
             self.result = (gt.get('GTRcsComputeTimeoutQuarantined'),
                            native.get('NativeTranslatorConnected'),
-                           native.get('NativeDisplayPipePresented'), native.get('NativeExecFails'))
+                           native.get('NativeDisplayPipePresented'), native.get('NativeExecFails'),
+                           display_sample(native))
         except READ_ERRORS:
             self.result = None
 
@@ -75,17 +88,41 @@ class DeviceSampler:
         self.worker.start()
         return result
 
+    def confirm_display_failure(self, previous):
+        # take() has already launched the next query. Give that one worker a
+        # bounded chance to disprove the failure before requesting a restart.
+        if self.worker is None or previous is None:
+            return False
+        self.worker.join(timeout=1)
+        if self.worker.is_alive() or self.result is None:
+            return False
+        _, translator, _, _, current = self.result
+        return (translator is True and current is not None and current[0] == previous[0] and
+                current[1] >= previous[1] and current[2] >= previous[2])
+
 
 class Recovery:
     """Count consecutive bad observations; a quiet display is healthy."""
     def __init__(self):
         self.gpu_bad = self.shader_bad = self.link_bad = 0
+        self.display_bad = 0
+        self.display = None
         self.restarted = False
 
-    def step(self, *, locked, age, silence, quarantine, translator):
+    def step(self, *, locked, age, silence, quarantine, translator, display=None):
         if not locked or age < 0 or age > MAX_SESSION:
             self.gpu_bad = self.shader_bad = self.link_bad = 0
+            self.display_bad = 0
+            self.display = None
             return None
+        previous, self.display = self.display, display
+        # Require new failed requests in each interval. Missing data, a quiet
+        # panel, counter reset or any successful frame breaks the sequence.
+        if (previous and display and display[0] == previous[0] and
+                0 < display[1] - previous[1] <= display[2] - previous[2]):
+            self.display_bad += 1
+        else:
+            self.display_bad = 0
         self.link_bad = self.link_bad + 1 if silence >= LINK_TIMEOUT else 0
         self.gpu_bad = self.gpu_bad + 1 if quarantine is True else 0
         self.shader_bad = self.shader_bad + 1 if translator is False else 0
@@ -95,6 +132,8 @@ class Recovery:
             return 'quarantined'
         if self.link_bad >= 3:
             return 'lost-link'
+        if self.display_bad >= 3 and translator is True:
+            return 'display-failed'
         if self.shader_bad >= 6 and not self.restarted:
             self.restarted = True
             return 'restart-translator'
@@ -175,15 +214,18 @@ def feed(session):
         os.utime(path, follow_symlinks=False)
 
 
-def return_to_default(session, decision, stamp, presented, errors):
+def return_to_default(session, decision, stamp, presented, errors, *, sampler=None, display=None):
     # The last session check can race a reconnect. Recheck the pulse last.
+    if decision == 'display-failed' and (sampler is None or not sampler.confirm_display_failure(display)):
+        return False
     if os.path.lexists('/var/tmp/iggt-ws-oneshot') or not locked():
         return False
     if not (ROOT / ('armed-' + session)).is_file() or boot_id() != session:
         return False
     if decision == 'lost-link' and pulse_path(session).lstat().st_mtime != stamp:
         return False
-    event('return-to-default', reason=decision, boot=session, presented=presented, errors=errors)
+    event('return-to-default', reason=decision, boot=session, presented=presented, errors=errors,
+          display=display)
     try:
         subprocess.run(['/sbin/shutdown', '-r', 'now'], check=True, timeout=10)
     except (OSError, subprocess.SubprocessError) as error:
@@ -228,15 +270,15 @@ def monitor(session):
                 silence = now - stamp if stamp > start else age - (STARTUP_GRACE - LINK_TIMEOUT)
                 is_locked = locked()
                 sample = sampler.take()
-                quarantine, translator, presented, errors = sample or (None, None, None, None)
+                quarantine, translator, presented, errors, display = sample or (None,) * 5
                 tick = time.monotonic()
                 if tick >= next_log:
                     event('health', boot=session, locked=is_locked, pulse_age=round(now-stamp),
                           sampled=sample is not None, quarantine=quarantine, translator=translator,
-                          presented=presented, errors=errors)
+                          presented=presented, errors=errors, display=display)
                     next_log = tick + 30
                 decision = guard.step(locked=is_locked, age=age, silence=silence,
-                                      quarantine=quarantine, translator=translator)
+                                      quarantine=quarantine, translator=translator, display=display)
                 if not decision or not state.is_file() or not locked():
                     continue
                 if decision == 'restart-translator':
@@ -245,7 +287,7 @@ def monitor(session):
                     continue
                 if tick < next_attempt:
                     continue
-                if return_to_default(session, decision, stamp, presented, errors):
+                if return_to_default(session, decision, stamp, presented, errors, sampler=sampler, display=display):
                     return
                 next_attempt = tick + 30
             except READ_ERRORS as e:
