@@ -139,7 +139,30 @@ static int checkWebFrames(WKWebView *view) {
             while (!finished && CACurrentMediaTime()<deadline) pump(.01);
             return finished && ok;
         };
-        if (!run(markup,240u*30u)) return 3;
+        if (!run(markup,WebGlyphRows::lines*WebGlyphRows::line)) return 3;
+        // Measure the existing text nodes without inserting spans that could
+        // change shaping, line wrapping or compositing. Scroll changes only Y.
+        NSString *measure=@"(()=>{const a=[],r=document.createRange();"
+            "for(const d of document.querySelectorAll('main > div')){const n=d.firstChild;"
+            "for(const w of ['Office','affinity','0123456789','café','Ångström','Ελληνικά','日本語']){"
+            "const i=n.data.indexOf(w);if(i<0)throw Error('missing text');"
+            "r.setStart(n,i);r.setEnd(n,i+w.length);const b=r.getBoundingClientRect();"
+            "a.push(Math.floor(b.left),Math.ceil(b.right));}}return a;})()";
+        __block NSArray *edges=nil;
+        __block bool measured=false;
+        [view evaluateJavaScript:measure completionHandler:^(id value,NSError *error) {
+            if (error) NSLog(@"WebKit text geometry: %@",error);
+            if (!error && [value isKindOfClass:NSArray.class]) edges=value;
+            measured=true;
+        }];
+        while (!measured && CACurrentMediaTime()<deadline) pump(.01);
+        std::vector<WebGlyphRows::Span> bounds(WebGlyphRows::lines*WebGlyphRows::runs);
+        if (!measured || edges.count!=2u*bounds.size()) return 3;
+        for (size_t k=0;k<bounds.size();++k) {
+            id left=edges[k*2u],right=edges[k*2u+1u];
+            if (![left isKindOfClass:NSNumber.class] || ![right isKindOfClass:NSNumber.class]) return 3;
+            bounds[k]={[left unsignedIntValue],[right unsignedIntValue]};
+        }
         for (size_t i=0;i<count;++i) @autoreleasepool {
             NSString *scroll=[NSString stringWithFormat:@"window.scrollTo(0,%u);window.scrollY",offsets[i]];
             if (!run(scroll,offsets[i])) return 5;
@@ -162,10 +185,10 @@ static int checkWebFrames(WKWebView *view) {
             CGContextDrawImage(ctx,CGRectMake(0,0,width,height),cg);
             CGContextRelease(ctx);
             // Pixel agreement alone also accepts a line absent from both images.
-            const auto rows=WebGlyphRows::check(frame.data(),frame.size(),offsets[i]);
+            const auto rows=WebGlyphRows::check(frame.data(),frame.size(),offsets[i],bounds.data(),bounds.size());
             if (!rows.ok()) {
-                std::fprintf(stderr,"WebKit %s y=%u: %u missing or damaged rows, first line %u\n",
-                             pass ? "composited" : "flat",offsets[i],rows.missing,rows.firstMissing);
+                std::fprintf(stderr,"WebKit %s y=%u: %u missing or damaged rows, first line %u run %u\n",
+                             pass ? "composited" : "flat",offsets[i],rows.missing,rows.firstMissing,rows.firstRun);
                 return 7;
             }
             checkedRows+=rows.checked;

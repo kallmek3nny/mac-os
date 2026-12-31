@@ -52,7 +52,7 @@ static bool atlas(id<MTLCommandQueue> queue, id<MTLRenderPipelineState> pipeline
 // A 2D view can have a nonzero base slice even though the shader uses
 // texture2d, not texture2d_array. Read each layer independently of the
 // renderer so writing and sampling the same wrong slice cannot cancel out.
-static bool arrayViews(id<MTLCommandQueue> queue,unsigned width,unsigned height) {
+static bool arrayViews(id<MTLCommandQueue> queue,unsigned width,unsigned height,bool transfers) {
     constexpr unsigned slices=3;
     const unsigned pitch=width*4u, bytes=pitch*height, pixels=width*height;
     const auto all=MTLRegionMake2D(0,0,width,height);
@@ -85,6 +85,44 @@ static bool arrayViews(id<MTLCommandQueue> queue,unsigned width,unsigned height)
     };
     for (unsigned s=0;s<slices;++s)
         if (!verify(pages,s,reference.data()+s*pixels,"source")) return false;
+    if (transfers) {
+        // Read through the parent after each operation. A copy using the
+        // wrong layer at both ends can otherwise look like a correct copy.
+        auto check=[&](const char *op) {
+            bool ok=true;
+            for (unsigned s=0;s<slices;++s)
+                ok=verify(pages,s,reference.data()+s*pixels,op) && ok;
+            return ok;
+        };
+        auto cb=[queue commandBuffer];
+        auto *rp=[MTLRenderPassDescriptor renderPassDescriptor];
+        rp.colorAttachments[0].texture=pages;
+        rp.colorAttachments[0].slice=2;
+        rp.colorAttachments[0].loadAction=MTLLoadActionClear;
+        rp.colorAttachments[0].clearColor=MTLClearColorMake(1,0,1,1);
+        rp.colorAttachments[0].storeAction=MTLStoreActionStore;
+        auto enc=[cb renderCommandEncoderWithDescriptor:rp];
+        [enc endEncoding]; [cb commit]; [cb waitUntilCompleted];
+        if (cb.status!=MTLCommandBufferStatusCompleted) { NSLog(@"Array clear: %@",cb.error); return false; }
+        for (unsigned i=0;i<pixels;++i) reference[2u*pixels+i]=0xffff00ffu;
+        bool ok=check("clear");
+        [flat replaceRegion:all mipmapLevel:0 withBytes:stamp.data() bytesPerRow:pitch];
+        auto copy=[&](id<MTLTexture> src,unsigned from,id<MTLTexture> dst,unsigned to) {
+            auto cmd=[queue commandBuffer]; auto blit=[cmd blitCommandEncoder];
+            [blit copyFromTexture:src sourceSlice:from sourceLevel:0 sourceOrigin:all.origin sourceSize:all.size
+                        toTexture:dst destinationSlice:to destinationLevel:0 destinationOrigin:all.origin];
+            [blit endEncoding]; [cmd commit]; [cmd waitUntilCompleted];
+            if (cmd.status!=MTLCommandBufferStatusCompleted) { NSLog(@"Array blit: %@",cmd.error); return false; }
+            return true;
+        };
+        if (!copy(pages,1,flat,0)) return false;
+        ok=verify(flat,0,reference.data()+pixels,"copy source") && ok;
+        if (!copy(flat,0,pages,2)) return false;
+        std::memcpy(reference.data()+2u*pixels,reference.data()+pixels,bytes);
+        ok=check("copy destination") && ok;
+        std::printf("Array transfers %ux%u: %s, 3 clear and 4 copy checks\n",width,height,ok ? "PASS" : "FAIL");
+        return ok;
+    }
     NSString *source=@"#include <metal_stdlib>\nusing namespace metal;\n"
         "vertex float4 vert(uint i [[vertex_id]]) {float2 p[3]={{-1,-1},{3,-1},{-1,3}};return float4(p[i],0,1);}\n"
         "fragment float4 frag(float4 p [[position]],texture2d<float, access::read> t [[texture(0)]]) {return t.read(uint2(p.xy));}";
@@ -305,10 +343,11 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         id<MTLDevice> dev=MTLCreateSystemDefaultDevice();
         id<MTLCommandQueue> q=[dev newCommandQueue];
-        if (argc==2 && !std::strcmp(argv[1],"--array-views")) {
+        if (argc==2 && (!std::strcmp(argv[1],"--array-views") || !std::strcmp(argv[1],"--array-transfers"))) {
             if (!q) return 2;
-            const bool aligned=arrayViews(q,128,64);
-            const bool padded=arrayViews(q,131,71);
+            const bool transfers=!std::strcmp(argv[1],"--array-transfers");
+            const bool aligned=arrayViews(q,128,64,transfers);
+            const bool padded=arrayViews(q,131,71,transfers);
             return aligned && padded ? 0 : 1;
         }
         if (argc==2 && !std::strcmp(argv[1],"--generate")) return generate(q) ? 0 : 1;

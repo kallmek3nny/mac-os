@@ -45,7 +45,21 @@ class CounterTests(unittest.TestCase):
                 delta, failed = changes(values, dict(values, **{key: 8}))
                 self.assertEqual(delta[key], 3)
                 self.assertEqual(failed, key not in ('DisplayPipePresented', 'Render3DPasses',
-                                                      'ComputeShaders', 'PairedPlaneReads', 'PairedPlaneBytes'))
+                                                      'ComputeShaders', 'PairedPlaneReads', 'PairedPlaneBytes',
+                                                      'BackingPrepared', 'BackingCompleted', 'DisplayPipeTimed',
+                                                      'DisplayPipeWaitTicks', 'DisplayPipeCopyTicks',
+                                                      'DisplayPipeRunTicks', 'DisplayPipePresentTicks'))
+
+    def test_paired_read_must_be_observed_when_available(self):
+        self.assertFalse(changes(BASE, BASE, paired=True)[1])
+        partial = dict(BASE, PairedPlaneReads=5)
+        self.assertTrue(changes(partial, dict(partial, PairedPlaneReads=6), paired=True)[1])
+        before = dict(partial, PairedPlaneBytes=100)
+        self.assertFalse(changes(before, before)[1])
+        self.assertTrue(changes(before, before, paired=True)[1])
+        for count, size in ((6, 100), (5, 200), (6, 200)):
+            after = dict(before, PairedPlaneReads=count, PairedPlaneBytes=size)
+            self.assertEqual(changes(before, after, paired=True)[1], count == 5 or size == 100)
 
     def test_sample_scalars_only(self):
         names = sampler['COUNTERS']
@@ -69,7 +83,7 @@ class CounterTests(unittest.TestCase):
 
 
 class RunnerTests(unittest.TestCase):
-    def invoke(self, *options, timeout=False, unlock=False, error=False):
+    def invoke(self, *options, timeout=False, unlock=False, error=False, stalled=False):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         out = Path(temp.name) / 'result'
@@ -77,7 +91,8 @@ class RunnerTests(unittest.TestCase):
         self.calls = []
         record = {'Native' + key: value for key, value in BASE.items()}
         record.update(NativeSubmissions=1, NativeBackingPrepareErrors=0,
-                      NativePairedPlaneReads=0, NativePairedPlaneBytes=0)
+                      NativePairedPlaneReads=0, NativePairedPlaneBytes=0,
+                      NativeDisplayPipeTimed=0, NativeDisplayPipePresentTicks=0)
 
         def registry(cmd, timeout):
             if 'Root' in cmd:
@@ -88,6 +103,14 @@ class RunnerTests(unittest.TestCase):
 
         def probe(cmd, **kwargs):
             self.calls.append((cmd[0].name, cmd[1]))
+            if cmd[1] in ('--wake-active', '--wake-minute'):
+                minute = cmd[1] == '--wake-minute'
+                self.assertEqual(cmd[2], '30.0')
+                self.assertEqual(kwargs['timeout'], 80 if minute else 60)
+                if not stalled:
+                    record['NativeDisplayPipePresented'] += 1801 if minute else 166
+                    record['NativeDisplayPipeTimed'] += 1792 if minute else 160
+                    record['NativeDisplayPipePresentTicks'] += record['NativeDisplayPipeTimed'] * 3000000
             if timeout:
                 raise subprocess.TimeoutExpired(cmd, kwargs['timeout'])
             if cmd[1] == '--two-plane-video':
@@ -122,11 +145,27 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(rows[-1]['paired_plane_bytes'], '414709760')
         self.assertEqual(rows[-2]['paired_plane_reads'], '0')
         self.assertEqual(rows[-1]['completion_failures'], '')
+        self.assertEqual(self.invoke('--plane-uploads', '--array-transfers'), 0)
+        self.assertEqual(self.calls[4:], [('verify-atlas', '--array-transfers'),
+                                        ('verify-web-surfaces', '--plane-uploads')])
 
     def test_system_error_with_successful_probe(self):
         self.assertEqual(self.invoke(error=True), 1)
         self.assertEqual(self.rows()[0]['prepare_failures'], '1')
         self.assertEqual(self.rows()[0]['exit'], '0')
+
+    def test_wake_uses_actual_presentations_and_batched_timings(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.invoke('--wake-minute')
+        self.assertFalse(self.calls)
+        self.assertEqual(self.invoke('--wake-fps', '30', stalled=True), 1)
+        self.assertEqual(self.calls[0], ('verify-compositor', '--wake-active'))
+        self.assertEqual(self.invoke('--wake-fps', '30', '--wake-minute'), 0)
+        self.assertEqual(self.calls[0], ('verify-compositor', '--wake-minute'))
+        row = self.rows()[0]
+        self.assertEqual(row['presentations'], '1801')
+        self.assertEqual(row['timed_presentations'], '1792')
+        self.assertEqual(int(row['present_total_ticks']), 1792 * 3000000)
 
     def test_stops_on_timeout_or_unlock(self):
         with self.assertRaisesRegex(SystemExit, 'timed out'):

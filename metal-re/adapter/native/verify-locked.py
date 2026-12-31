@@ -24,12 +24,18 @@ METRICS = (
     ('BackingCompleteErrors', 'completion_failures'), ('TotalSkippedDraws', 'skipped_draws'),
     ('ScaledTextures', 'scaled_textures'), ('PairedPlaneReads', 'paired_plane_reads'),
     ('PairedPlaneBytes', 'paired_plane_bytes'),
+    ('BackingPrepared', 'backing_prepared'), ('BackingCompleted', 'backing_completed'),
+    ('DisplayPipePresentFails', 'presentation_failures'),
+    ('DisplayPipeTimed', 'timed_presentations'), ('DisplayPipeWaitTicks', 'present_wait_ticks'),
+    ('DisplayPipeCopyTicks', 'present_copy_ticks'), ('DisplayPipeRunTicks', 'present_run_ticks'),
+    ('DisplayPipePresentTicks', 'present_total_ticks'),
 )
 ERROR_COUNTERS = {'SubmitRejects', 'ExecFails', 'AllocFails', 'BackingUnmapErrors',
-                  'BackingPrepareErrors', 'BackingCompleteErrors', 'TotalSkippedDraws', 'ScaledTextures'}
+                  'BackingPrepareErrors', 'BackingCompleteErrors', 'TotalSkippedDraws', 'ScaledTextures',
+                  'DisplayPipePresentFails'}
 
 
-def changes(before, after):
+def changes(before, after, *, paired=False):
     # Older drivers lack some diagnostics. Keep their CSV cells empty,
     # but fail a disappearing counter or a reset during a measurement.
     delta = {}
@@ -43,6 +49,12 @@ def changes(before, after):
                                         'SubmitRejects', 'ExecFails', 'AllocFails')
         else:
             failed |= value < 0 or (key in ERROR_COUNTERS and value != 0)
+    # Legacy builds can still check pixels. Once the driver publishes either
+    # counter, a fallback to two independent reads must be visible to the test.
+    if paired:
+        reads, size = delta['PairedPlaneReads'], delta['PairedPlaneBytes']
+        if reads is not None or size is not None:
+            failed |= not (reads and size)
     return delta, failed
 
 
@@ -62,10 +74,16 @@ def main():
     parser.add_argument('--deep-compute', action='store_true', help='check standalone 3D dispatches through 4096 layers')
     parser.add_argument('--web-frames', action='store_true', help='compare flat and composited WebKit scroll snapshots')
     parser.add_argument('--array-views', action='store_true', help='verify independent 2D layer selection and attachment writes')
+    parser.add_argument('--array-transfers', action='store_true', help='check layer selection in clear-only passes and copies')
     parser.add_argument('--two-plane-video', action='store_true', help='compare separate padded textures and a two-plane P010 IOSurface')
+    parser.add_argument('--plane-uploads', action='store_true', help='inspect both P010 planes after each Metal replaceRegion call')
     parser.add_argument('--wake-fps', type=float, metavar='MIN',
                         help='also wake the locked display and require this many actual presentations per second')
+    parser.add_argument('--wake-minute', action='store_true',
+                        help='measure --wake-fps over a full minute, with six 10-second windows')
     args = parser.parse_args()
+    if args.wake_minute and args.wake_fps is None:
+        parser.error('--wake-minute requires --wake-fps MIN')
     if args.wake_fps is not None and not 0 < args.wake_fps <= 240:
         parser.error('choose a rate above zero through 240 FPS')
     if os.geteuid() == 0 or os.stat('/dev/console').st_uid != os.geteuid():
@@ -92,19 +110,31 @@ def main():
                 raise SystemExit('console unlocked; stopped before next test')
             before = dict(zip(names, read()))
             t0 = time.monotonic()
+            # The minute probe waits for its 61-second caffeinate assertion.
+            long_wake = cmd[0] == '--wake-minute'
             with (directory / (label + '.log')).open('x') as capture:
                 try:
                     status = subprocess.run([bins / ('verify-' + program), *cmd], cwd=directory,
-                                            stdout=capture, stderr=subprocess.STDOUT, timeout=60).returncode
+                                            stdout=capture, stderr=subprocess.STDOUT, timeout=80 if long_wake else 60).returncode
                 except subprocess.TimeoutExpired:
                     status = 124
             seconds = round(time.monotonic() - t0, 3)
             after = dict(zip(names, read()))
-            delta, changed = changes(before, after)
+            delta, changed = changes(before, after, paired=cmd == ('--two-plane-video',))
             writer.writerow((round(time.time(), 3), label, status, seconds, *delta.values()))
             report.flush()
             os.fsync(report.fileno())
             print(label, 'exit', status, 'seconds', seconds, 'system deltas', delta, flush=True)
+            if cmd[0] in ('--wake-active', '--wake-minute'):
+                if not delta['DisplayPipePresented']:
+                    changed = True
+                timed = delta['DisplayPipeTimed']
+                # The driver publishes cumulative timing samples in batches.
+                # A live presentation counter may include a partial batch.
+                if timed and timed > 0:
+                    ms = {key: round(delta[key] / timed / 1e6, 3) for key in delta
+                          if key.endswith('Ticks') and delta[key] is not None}
+                    print(label, timed, 'timed presentations, mean ms:', ms, flush=True)
             if status < 0 or status == 124:
                 raise SystemExit('test crashed or timed out; stopped before retrying')
             if status or changed:
@@ -114,7 +144,7 @@ def main():
         for i in range(args.rounds):
             name = f'{i:02d}-'
             if args.wake_fps is not None:
-                run(name + 'wake', 'compositor', '--wake-active', str(args.wake_fps))
+                run(name + 'wake', 'compositor', '--wake-minute' if args.wake_minute else '--wake-active', str(args.wake_fps))
             image = directory / (name + 'web.png')
             mode = '--scroll-flat' if i % 2 else '--scroll'
             if run(name + 'web', 'compositor', mode, image) == 0:
@@ -125,9 +155,13 @@ def main():
             run(name + 'planes', 'atlas', '--planes')
             if args.array_views:
                 run(name + 'array-views', 'atlas', '--array-views')
+            if args.array_transfers:
+                run(name + 'array-transfers', 'atlas', '--array-transfers')
             if args.two_plane_video:
                 run(name + 'padded-video', 'web-surfaces', '--padded-video')
                 run(name + 'two-plane-video', 'web-surfaces', '--two-plane-video')
+            if args.plane_uploads:
+                run(name + 'plane-uploads', 'web-surfaces', '--plane-uploads')
             if args.deep_compute:
                 run(name + 'depth', 'atlas', '--deep-compute')
             if not args.skip_map:

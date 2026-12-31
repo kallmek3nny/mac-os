@@ -26,6 +26,8 @@ COUNTERS = (
     'BackingUnmapErrors', 'BackingAllocationTicks',
     'BackingPrepared', 'BackingCompleted', 'BackingPrepareErrors', 'BackingCompleteErrors',
     'PairedPlaneReads', 'PairedPlaneBytes',
+    'DisplayPipeTimed', 'DisplayPipeWaitTicks', 'DisplayPipeCopyTicks', 'DisplayPipeRunTicks',
+    'DisplayPipePresentTicks', 'DisplayPipePresentFails',
 )
 
 

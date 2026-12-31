@@ -88,7 +88,7 @@ static bool exercise(id<MTLCommandQueue> q,id<MTLRenderPipelineState> pipe,bool 
 
 // Run the same moving stripes over separate surfaces and over two planes
 // of a single P010 surface. Keep a gap so the chroma offset is observable.
-static bool paddedVideo(id<MTLCommandQueue> queue,bool sharedPlanes) {
+static bool paddedVideo(id<MTLCommandQueue> queue,bool sharedPlanes,bool upload=false) {
     constexpr unsigned pitch=8000,w=1920,h=1080;
     IOSurfaceRef shared=nullptr;
     if (sharedPlanes) {
@@ -145,6 +145,52 @@ static bool paddedVideo(id<MTLCommandQueue> queue,bool sharedPlanes) {
     std::vector<uint16_t> luma(pitch*h,0x5555u),chroma(pitch*h/2u,0xaaaau);
     std::vector<uint32_t> expected(w*h),readback(w*h);
     std::vector<double> times;
+    // Check the actual IOSurface after each Metal upload, before any GPU
+    // sampling. A read through the texture itself could repeat a bad offset.
+    auto inspectPlanes=[&](unsigned frame,unsigned written) {
+        IOSurfaceRef surface=y.iosurface;
+        const uint32_t flags=written ? kIOSurfaceLockReadOnly : 0u;
+        if (!surface || surface!=uv.iosurface || y.iosurfacePlane!=0 || uv.iosurfacePlane!=1 ||
+            IOSurfaceLock(surface,flags,nullptr)!=kIOReturnSuccess) return false;
+        auto *yp=static_cast<unsigned char *>(IOSurfaceGetBaseAddressOfPlane(surface,0));
+        auto *cp=static_cast<unsigned char *>(IOSurfaceGetBaseAddressOfPlane(surface,1));
+        const auto base=reinterpret_cast<uintptr_t>(IOSurfaceGetBaseAddress(surface));
+        const auto yaddr=reinterpret_cast<uintptr_t>(yp),caddr=reinterpret_cast<uintptr_t>(cp);
+        const auto size=IOSurfaceGetAllocSize(surface);
+        bool ok=base && yp && cp && yaddr>=base && caddr>=yaddr && caddr-yaddr>=pitch*h*2u &&
+                size>=pitch*h && caddr-base<=size-pitch*h;
+        if (ok && !written) {
+            if (!frame) std::printf("P010 plane spacing %zu bytes\n",size_t(caddr-yaddr));
+            if (upload) {
+                std::memset(yp,0x3c,pitch*h*2u);
+                std::memset(cp,0x3c,pitch*h);
+            } else {
+                std::memcpy(yp,luma.data(),pitch*h*2u);
+                std::memcpy(cp,chroma.data(),pitch*h);
+            }
+        } else if (ok) {
+            for (unsigned p=0;p<2u;++p) {
+                const auto *actual=p ? cp : yp;
+                const auto *want=reinterpret_cast<const unsigned char *>(p ? chroma.data() : luma.data());
+                const unsigned rows=p ? h : h*2u;
+                // Compare active bytes only. Both formats have 7680 bytes per row.
+                bool match=true;
+                for (unsigned row=0;row<rows && match;++row) {
+                    const unsigned off=row*pitch;
+                    if (p<written && !std::memcmp(actual+off,want+off,w*4u)) continue;
+                    for (unsigned j=0;j<w*4u;++j) {
+                        const unsigned expectedByte=p<written ? want[off+j] : 0x3cu;
+                        if (actual[off+j]==expectedByte) continue;
+                        std::fprintf(stderr,"replaceRegion frame %u after %s: plane %u row %u byte %u got %#x expected %#x\n",
+                            frame,written==1u ? "Y" : "UV",p,row,j,unsigned(actual[off+j]),expectedByte);
+                        ok=match=false;
+                        break;
+                    }
+                }
+            }
+        }
+        return IOSurfaceUnlock(surface,flags,nullptr)==kIOReturnSuccess && ok;
+    };
     for (unsigned f=0;f<16u;++f) @autoreleasepool {
         for (unsigned j=0;j<h;++j) for (unsigned i=0;i<w;++i) {
             const unsigned a=((i+j+f)&1u),b=((i/7u+f)&1u),c=((j/3u+f)&1u);
@@ -152,29 +198,12 @@ static bool paddedVideo(id<MTLCommandQueue> queue,bool sharedPlanes) {
             chroma[j*(pitch/2)+i*2u]=b*65535u; chroma[j*(pitch/2)+i*2u+1u]=c*65535u;
             expected[j*w+i]=0xff000000u|(a*0xff0000u)|(b*0xff00u)|(c*0xffu);
         }
-        if (sharedPlanes) {
-            // Populate the real plane addresses as a video decoder would.
-            // A texture upload via the same driver cannot be the reference
-            // for verifying that driver's interpretation of the plane base.
-            IOSurfaceRef surface=y.iosurface;
-            if (!surface || surface!=uv.iosurface || y.iosurfacePlane!=0 || uv.iosurfacePlane!=1 ||
-                IOSurfaceLock(surface,0,nullptr)!=kIOReturnSuccess) return false;
-            auto *yp=static_cast<unsigned char *>(IOSurfaceGetBaseAddressOfPlane(surface,0));
-            auto *cp=static_cast<unsigned char *>(IOSurfaceGetBaseAddressOfPlane(surface,1));
-            const auto base=reinterpret_cast<uintptr_t>(IOSurfaceGetBaseAddress(surface));
-            const auto yaddr=reinterpret_cast<uintptr_t>(yp),caddr=reinterpret_cast<uintptr_t>(cp);
-            const auto size=IOSurfaceGetAllocSize(surface);
-            const bool valid=base && yp && cp && yaddr>=base && caddr>=yaddr &&
-                caddr-yaddr>=pitch*h*2u && size>=pitch*h && caddr-base<=size-pitch*h;
-            if (valid) {
-                std::memcpy(yp,luma.data(),pitch*h*2u);
-                std::memcpy(cp,chroma.data(),pitch*h);
-                if (!f) std::printf("P010 plane spacing %zu bytes\n",size_t(caddr-yaddr));
-            }
-            if (IOSurfaceUnlock(surface,0,nullptr)!=kIOReturnSuccess || !valid) return false;
-        } else {
+        if (sharedPlanes && !inspectPlanes(f,0u)) return false;
+        if (!sharedPlanes || upload) {
             [y replaceRegion:MTLRegionMake2D(0,0,w*2u,h*2u) mipmapLevel:0 withBytes:luma.data() bytesPerRow:pitch];
+            if (upload && !inspectPlanes(f,1u)) return false;
             [uv replaceRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0 withBytes:chroma.data() bytesPerRow:pitch];
+            if (upload && !inspectPlanes(f,2u)) return false;
         }
         auto cb=[queue commandBuffer]; auto *pass=[MTLRenderPassDescriptor renderPassDescriptor];
         pass.colorAttachments[0].texture=result; pass.colorAttachments[0].loadAction=MTLLoadActionClear;
@@ -198,7 +227,7 @@ static bool paddedVideo(id<MTLCommandQueue> queue,bool sharedPlanes) {
     }
     std::sort(times.begin(),times.end());
     std::printf("%s: %u exact pixels, median commit to completion %.3f ms\n",
-                sharedPlanes ? "Two-plane video" : "Padded video",w*h*16u,times[times.size()/2]);
+                upload ? "Plane uploads" : sharedPlanes ? "Two-plane video" : "Padded video",w*h*16u,times[times.size()/2]);
     return true;
 }
 
@@ -208,6 +237,7 @@ int main(int argc,char **argv) {
         id<MTLCommandQueue> q=[device newCommandQueue];
         if (argc==2 && !std::strcmp(argv[1],"--padded-video")) return q && paddedVideo(q,false) ? 0 : 1;
         if (argc==2 && !std::strcmp(argv[1],"--two-plane-video")) return q && paddedVideo(q,true) ? 0 : 1;
+        if (argc==2 && !std::strcmp(argv[1],"--plane-uploads")) return q && paddedVideo(q,true,true) ? 0 : 1;
         unsigned frames=argc==2 ? unsigned(std::strtoul(argv[1],nullptr,10)) : 128u;
         if (!frames || frames>50000u) return 2;
         NSError *err=nil;
