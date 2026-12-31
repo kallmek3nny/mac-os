@@ -46,6 +46,27 @@ int main(int argc, char **argv) {
         if (pd!=(i<12u ? 16u+i : 128u+i-12u) || pd>=512u) validPd=false;
     }
     check(validPd && IGGT_FULL_ARENA_PT_COUNT==60u,"legacy and large texture page directories are disjoint");
+    {
+        const IGU64 bus=0x124700000ull;
+        std::vector<IGU64> pages(512u);
+        for (IGU32 i=0;i<512u;++i) pages[i]=(bus+4096ull*i)|0x9bull;
+        const auto initial=pages;
+        check(!igGtFullRemoveTableAliases(nullptr,32u,bus),"Require a bootstrap PT");
+        check(!igGtFullRemoveTableAliases(pages.data(),31u,bus) && pages==initial,"Incomplete bootstrap");
+        check(!igGtFullRemoveTableAliases(pages.data(),32u,bus+1u) && pages==initial,"Misaligned bus address");
+        check(!igGtFullRemoveTableAliases(pages.data(),32u,~IGU64(4095)) && pages==initial,"Wrapped bus range");
+        pages[31]=pages[22];
+        auto broken=pages;
+        check(!igGtFullRemoveTableAliases(pages.data(),32u,bus) && pages==broken,"Second table alias refuses atomically");
+        pages=initial; pages[23]&=~IGU64(1); broken=pages;
+        check(!igGtFullRemoveTableAliases(pages.data(),32u,bus) && pages==broken,"Missing leaf refuses atomically");
+        pages=initial;
+        check(igGtFullRemoveTableAliases(pages.data(),32u,bus),"Isolate all four physical table pages");
+        bool exact=true;
+        for (IGU32 i=0;i<512u;++i)
+            if (pages[i]!=((i>=20u && i<=23u) ? 0ull : initial[i])) exact=false;
+        check(exact,"Keep fence, batch, command state and high-resolution leaves intact");
+    }
     IGU32 *codeHeap = arena.data() + IGGT_FULL_CODE_OFFSET / 4u;
 
     // Install fake custom VS (copy of proven MVP_VS) at +0x10000, custom PS (copy of LIT_TEX_PS) at +0x11000,

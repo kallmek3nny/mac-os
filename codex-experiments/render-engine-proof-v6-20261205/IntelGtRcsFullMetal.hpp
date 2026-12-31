@@ -106,6 +106,27 @@ static inline IGU32 igGtFullArenaPdIndex(IGU32 k) {
     const IGU32 fixed=IGGT_FULL_LARGE_TEX_OFFSET>>21;
     return k<fixed ? IGGT_FULL_ARENA_FIRST_PD+k : (IGGT_FULL_LARGE_TEX_VA>>21)+(k-fixed);
 }
+
+// The bootstrap pool starts out identity mapped. Pages between the fence
+// and batch contain the four page-walk structures, which the hardware walks
+// by bus address. They must not also be writable data in the client PPGTT.
+// Called once during construction, before the first context can use the root.
+static const IGU32 IG_GTFM_TABLE_FIRST = IG_GTRT_FENCE_VA/4096u+1u;
+static const IGU32 IG_GTFM_TABLE_END = IG_GTRT_BATCH_VA/4096u;
+static_assert(IG_GTFM_TABLE_END-IG_GTFM_TABLE_FIRST==4u,"four bootstrap paging structures");
+static inline bool igGtFullRemoveTableAliases(volatile IGU64 *leaves, IGU32 count,
+                                               IGU64 poolBus) {
+    if (!leaves || count!=IG_GTHR_BASE_BYTES/4096u || !poolBus || (poolBus&4095u) ||
+        poolBus>~IGU64(0)-(IG_GTHR_BASE_BYTES-1u)) return false;
+    // Verify the whole bootstrap layout before editing any entry. A second
+    // alias or a partially initialized pool is a construction failure.
+    for (IGU32 i=0;i<count;++i) {
+        const IGU64 pte=leaves[i];
+        if (!(pte&1u) || (pte&~IGU64(4095u))!=poolBus+IGU64(i)*4096u) return false;
+    }
+    for (IGU32 i=IG_GTFM_TABLE_FIRST;i<IG_GTFM_TABLE_END;++i) leaves[i]=0;
+    return true;
+}
 static inline IGU32 igGtFullComputeTexOffset(IGU32 flags) {
     return (flags&IGGT_FULL_COMPUTE_LARGE_TEX) ? IGGT_FULL_LARGE_TEX_OFFSET :
            (flags&IGGT_FULL_COMPUTE_TEX_EXTENDED) ? IGGT_FULL_COMPUTE_TEX_EXT_OFFSET : IGGT_FULL_TEX_OFFSET;

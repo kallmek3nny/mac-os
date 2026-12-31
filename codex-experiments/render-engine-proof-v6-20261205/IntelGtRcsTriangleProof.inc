@@ -777,6 +777,24 @@ void IntelGtBringup::freeClientArenaSlot(UInt32 idx) {
 
 bool IntelGtBringup::allocateFullArena() {
     if (!fCPU || fFullArenaReady) return false;
+    static_assert(Pml4==IG_GTFM_TABLE_FIRST*4096u && Pdp==Pml4+4096u &&
+                  Pd==Pdp+4096u && Pt==Pd+4096u && Pt+4096u==IG_GTRT_BATCH_VA &&
+                  PoolPages==IG_GTHR_BASE_BYTES/4096u,"bootstrap page layout");
+    // The walker still reaches the root and its children through their
+    // physical addresses. Only the unnecessary data aliases are removed.
+    auto *leaves=reinterpret_cast<volatile IGU64 *>(fCPU+Pt);
+    if (!igGtFullRemoveTableAliases(leaves,PoolPages,fBusAddress)) {
+        setProperty("GTRcsFullArenaFailStage","bootstrap-leaves");
+        return false;
+    }
+    barrier();
+    for (UInt32 i=IG_GTFM_TABLE_FIRST;i<IG_GTFM_TABLE_END;++i) {
+        if (leaves[i]) {
+            setProperty("GTRcsFullArenaFailStage","bootstrap-alias");
+            return false;
+        }
+    }
+    setProperty("GTRcsBootstrapTablesIsolated",true);
     volatile UInt64 *pd=reinterpret_cast<volatile UInt64 *>(fCPU+Pd);
     for (UInt32 k=0u; k<IGGT_FULL_ARENA_PT_COUNT; ++k) {
         if (pd[igGtFullArenaPdIndex(k)]!=0ull) {
