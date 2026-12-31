@@ -294,26 +294,148 @@ static int webAndGlass(NSWindow *window, const char *mode, NSString *path) {
 
 // MKMapView can be occluded on a locked desktop. Use the public snapshotter
 // separately, so a successful offscreen result cannot satisfy the pan test.
-static int mapSnapshot(NSString *path) {
-    if (!path) return 1;
+static MKMapSnapshot *mapAt(CLLocationCoordinate2D center) {
     MKMapSnapshotOptions *options=[MKMapSnapshotOptions new];
-    options.region=MKCoordinateRegionMakeWithDistance(CLLocationCoordinate2DMake(37.7749,-122.4194),5000,5000);
+    options.region=MKCoordinateRegionMakeWithDistance(center,5000,5000);
     options.size=NSMakeSize(920,600);
     MKMapSnapshotter *snapshotter=[[MKMapSnapshotter alloc] initWithOptions:options];
-    __block NSImage *result=nil;
+    __block MKMapSnapshot *result=nil;
     __block bool done=false;
     [snapshotter startWithCompletionHandler:^(MKMapSnapshot *snapshot,NSError *error) {
         if (error) NSLog(@"Map snapshot: %@",error);
-        result=snapshot.image; done=true;
+        if (!error) result=snapshot;
+        done=true;
     }];
     const double deadline=CACurrentMediaTime()+20.0;
     while (!done && CACurrentMediaTime()<deadline) pump(0.03);
     if (!done) [snapshotter cancel];
-    return saveImage(result,path) ? 0 : 6;
+    return done ? result : nil;
 }
 
+static int mapSnapshot(NSString *path) {
+    if (!path) return 1;
+    return saveImage(mapAt(CLLocationCoordinate2DMake(37.7749,-122.4194)).image,path) ? 0 : 6;
+}
+
+namespace {
+constexpr int mapW=920,mapH=600;
+using MapPixels=std::vector<uint32_t>;
+
+// Compare the overlapping part of two maps at a fixed scale. Project a fixed
+// geographic point to obtain the expected shift independently of the pixels.
+// Exclude the margins containing the attribution and scale. Allow label changes.
+static bool mapMoved(const MapPixels &before,const MapPixels &after,int dx,bool report) {
+    if (before.size()!=mapW*mapH || after.size()!=before.size() ||
+        dx < -mapW/3 || dx > mapW/3 || (dx>-16 && dx<16)) return false;
+    auto distance=[](uint32_t a,uint32_t b) {
+        int sum=0;
+        for (unsigned s=0;s<24;s+=8) sum+=std::abs(int((a>>s)&255u)-int((b>>s)&255u));
+        return sum;
+    };
+    const int left=32+std::max(0,-dx),right=mapW-32-std::max(0,dx);
+    unsigned good=0;
+    for (int band=0;band<4;++band) {
+        int fixed=0,shifted=0,changed=0;
+        for (int y=44+band*128;y<44+(band+1)*128;++y) {
+            for (int x=left;x<right;++x) {
+                const int i=y*mapW+x;
+                const int delta=distance(before[i],after[i]);
+                fixed+=delta;
+                shifted+=distance(before[i],after[i+dx]);
+                changed+=delta>24;
+            }
+        }
+        const int pixels=(right-left)*128;
+        if (report) std::printf("Map band %d shift %+d: changed %d/%d, mean RGB error fixed %.2f aligned %.2f\n",
+                              band,dx,changed,pixels,double(fixed)/(3*pixels),double(shifted)/(3*pixels));
+        if (changed*20>pixels && shifted*4<fixed*3 && shifted<3*12*pixels) ++good;
+    }
+    return good==4;
+}
+
+static bool mapControls() {
+    MapPixels a(mapW*mapH),b(a.size()),empty(a.size());
+    for (int y=0;y<mapH;++y) for (int x=0;x<mapW;++x) {
+        const int i=y*mapW+x;
+        a[i]=uint32_t(x*73+y*11)*0x010101u;
+        if (x>=48) b[i-48]=a[i];
+    }
+    if (!mapMoved(a,b,-48,false) || !mapMoved(b,a,48,false) || mapMoved(a,b,48,false) ||
+        mapMoved(a,a,-48,false) || mapMoved(empty,empty,48,false) || mapMoved(a,b,0,false)) return false;
+    std::fill(b.begin()+mapW*172,b.begin()+mapW*300,0u);
+    return !mapMoved(a,b,-48,false);
+}
+
+static int mapFrames() {
+    if (!mapControls()) return 1;
+    const auto origin=CLLocationCoordinate2DMake(37.7749,-122.4194);
+    MapPixels last,frame(mapW*mapH);
+    double lastX=0;
+    unsigned comparisons=0;
+    for (double offset : {0.0,0.005,0.010,0.005,0.0}) @autoreleasepool {
+        MKMapSnapshot *snapshot=mapAt(CLLocationCoordinate2DMake(origin.latitude,origin.longitude+offset));
+        NSImage *image=snapshot.image;
+        CGImageRef cg=[image CGImageForProposedRect:nullptr context:nil hints:nil];
+        if (!cg || image.size.width!=mapW || image.size.height!=mapH) return 6;
+        const double x=[snapshot pointForCoordinate:origin].x;
+        if (!std::isfinite(x) || x<0 || x>mapW) return 6;
+        auto space=CGColorSpaceCreateDeviceRGB();
+        auto ctx=CGBitmapContextCreate(frame.data(),mapW,mapH,8,mapW*4u,space,
+            CGBitmapInfo(kCGImageAlphaPremultipliedFirst)|CGBitmapInfo(kCGBitmapByteOrder32Little));
+        CGColorSpaceRelease(space);
+        if (!ctx) return 6;
+        CGContextSetBlendMode(ctx,kCGBlendModeCopy);
+        CGContextDrawImage(ctx,CGRectMake(0,0,mapW,mapH),cg);
+        CGContextRelease(ctx);
+        if (!last.empty()) {
+            const int dx=int(std::lround(x-lastX));
+            if ((comparisons<2 ? dx>=0 : dx<=0) || !mapMoved(last,frame,dx,true)) return 7;
+            ++comparisons;
+        }
+        last=frame;
+        lastX=x;
+    }
+    std::printf("MapKit snapshots: %u projected translations, %u aligned image bands\n",comparisons,comparisons*4);
+    return comparisons==4 ? 0 : 7;
+}
+
+static bool visibleLogin(NSWindow *window) {
+    if (!window.visible || !(window.occlusionState & NSWindowOcclusionStateVisible)) return false;
+    auto root=IORegistryGetRootEntry(kIOMainPortDefault);
+    if (!root) return false;
+    id sessions=CFBridgingRelease(IORegistryEntryCreateCFProperty(root,CFSTR("IOConsoleUsers"),nullptr,0));
+    IOObjectRelease(root);
+    if (![sessions isKindOfClass:NSArray.class]) return false;
+    unsigned active=0;
+    for (NSDictionary *s in sessions) {
+        if (![s isKindOfClass:NSDictionary.class]) return false;
+        if (![s[@"kCGSessionLoginDoneKey"] boolValue]) continue;
+        if ([s[@"CGSSessionScreenIsLocked"] boolValue]) return false;
+        ++active;
+    }
+    return active==1;
+}
+}
+
+@interface MapRenderObserver : NSObject <MKMapViewDelegate>
+@property(nonatomic) unsigned renders;
+@end
+@implementation MapRenderObserver
+- (void)mapViewDidFinishRenderingMap:(MKMapView *)view fullyRendered:(BOOL)complete {
+    (void)view;
+    if (complete) ++_renders;
+}
+@end
+
 static int panMap(NSWindow *window, io_service_t service) {
+    pump(.15);
+    if (!visibleLogin(window)) {
+        std::fprintf(stderr,"MapKit pan unavailable: requires a visible window on an unlocked desktop\n");
+        return 7;
+    }
     MKMapView *map=[[MKMapView alloc] initWithFrame:window.contentView.bounds];
+    MapRenderObserver *observer=[MapRenderObserver new];
+    map.delegate=observer;
     [window.contentView addSubview:map];
     const CLLocationCoordinate2D start=CLLocationCoordinate2DMake(37.7749,-122.4194);
     [map setRegion:MKCoordinateRegionMakeWithDistance(start,5000,5000) animated:NO];
@@ -322,11 +444,16 @@ static int panMap(NSWindow *window, io_service_t service) {
     const auto r=count(service,CFSTR("NativeRender3DPasses"));
     const double t=CACurrentMediaTime();
     unsigned updates=0;
+    const unsigned firstRender=observer.renders;
+    double east=start.longitude;
     for (double dt=0;dt<6.0;dt=CACurrentMediaTime()-t) {
+        if (!window.visible || !(window.occlusionState & NSWindowOcclusionStateVisible) ||
+            (updates%30u==0 && !visibleLogin(window))) return 7;
         const double offset=dt<3.0 ? dt : 6.0-dt;
         [map setCenterCoordinate:CLLocationCoordinate2DMake(start.latitude+0.002*offset,start.longitude+0.005*offset) animated:NO];
         ++updates;
         pump(1./60.);
+        east=std::max(east,map.centerCoordinate.longitude);
     }
     const double elapsed=CACurrentMediaTime()-t;
     const auto frames=count(service,CFSTR("NativeDisplayPipePresented"))-p;
@@ -334,7 +461,12 @@ static int panMap(NSWindow *window, io_service_t service) {
     std::printf("MapKit %.3fs: requested=%u display presentations=%lld render passes=%lld\n",elapsed,updates,frames,passes);
     std::fflush(stdout);
     pump(3.0);
-    return p>=0 && r>=0 && frames>0 && passes>0 ? 0 : 7;
+    const unsigned rendered=observer.renders-firstRender;
+    std::printf("Map view: %u complete renders, eastward travel %.5f degrees, return error %.5f\n",
+                rendered,east-start.longitude,std::abs(map.centerCoordinate.longitude-start.longitude));
+    return visibleLogin(window) && rendered && east-start.longitude>0.010 &&
+           std::abs(map.centerCoordinate.longitude-start.longitude)<0.002 &&
+           p>=0 && r>=0 && frames>0 && passes>0 ? 0 : 7;
 }
 
 static int motion(NSWindow *window, io_service_t service) {
@@ -370,6 +502,12 @@ static int motion(NSWindow *window, io_service_t service) {
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc<2 || argc>3) return 1;
+        if (argc==2 && !std::strcmp(argv[1],"--map-self-test")) return mapControls() ? 0 : 1;
+        if (argc==2 && !std::strcmp(argv[1],"--map-frames")) {
+            [NSApplication sharedApplication];
+            [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+            return mapFrames();
+        }
         const bool minute=!std::strcmp(argv[1],"--wake-minute");
         const bool holdDisplay=minute || !std::strcmp(argv[1],"--wake-active");
         if (holdDisplay || !std::strcmp(argv[1],"--wake")) {
