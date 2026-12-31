@@ -63,6 +63,7 @@ build/replay-direct: probe-ioaccel.mm build/libDirect.dylib IntelGtConnection.hp
 	xcrun clang++ $(TEST_FLAGS) -fobjc-arc -DIGGT_REPLAY $< build/libDirect.dylib $(FRAMEWORKS) -o $@
 
 locked-probes: build/verify-compositor build/verify-atlas build/verify-layer-scroll build/verify-web-surfaces build/verify-clock build/verify-buffers build/test-glyph-rows build/test-plane-upload
+	./build/verify-compositor --map-self-test
 	./build/verify-clock --self-test
 	./build/test-glyph-rows
 	./build/test-plane-upload

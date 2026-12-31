@@ -21,7 +21,22 @@ BASE = dict(DisplayPipePresented=12, Render3DPasses=25, ComputeShaders=10,
             SubmitRejects=3, ExecFails=0, AllocFails=0)
 
 
+def minute_log(counts=(301, 300, 300, 300, 300, 300)):
+    log = 'Wake 60.001s: presented=1801 flips=1801 execution failures=0\n'
+    return log + ''.join(f'Window {10*i}..{10*(i+1)} s: {n} presentations, {n/10:.2f}/s\n'
+                         for i, n in enumerate(counts))
+
+
 class CounterTests(unittest.TestCase):
+    def test_window_evidence(self):
+        check = runner['sustained_minute']
+        text = minute_log()
+        self.assertTrue(check(text, 30))
+        for bad in ('', text + text, text.replace('10..20', '0..10'), text.replace('60.001', '59.999'),
+                    text.replace('flips=1801', 'flips=1800'), text.replace('failures=0', 'failures=1'),
+                    minute_log([301]*6), minute_log([302, 299, 300, 300, 300, 300])):
+            self.assertFalse(check(bad, 30))
+
     def test_old_driver_and_missing_required_fields(self):
         delta, failed = changes(BASE, dict(BASE, Render3DPasses=28))
         self.assertFalse(failed)
@@ -67,13 +82,17 @@ class CounterTests(unittest.TestCase):
         self.assertTrue({key for key, _ in runner['METRICS']} <= set(names))
         record = dict(NativeSubmissions=15, NativeBackingCompleted=16, NativeBackingPrepared=19,
                       NativePairedPlaneBytes=2**34, NativePairedPlaneReads=7, NativeLastRejectProc='omit',
-                      NativeComputeShaders=b'non-numeric')
+                       NativePairedPlaneTrials=8, NativePairedPlaneMapActive=True,
+                       NativePairedDrawLayout=b'not a scalar', NativeComputeShaders=b'non-numeric')
         with patch.object(subprocess, 'check_output', return_value=plistlib.dumps([record])):
             data = dict(zip(names, sampler['sample']()))
         self.assertEqual(data['BackingCompleted'], 16)
         self.assertEqual(data['BackingPrepared'], 19)
         self.assertEqual(data['PairedPlaneBytes'], 2**34)
         self.assertEqual(data['PairedPlaneReads'], 7)
+        self.assertEqual(data['PairedPlaneTrials'], 8)
+        self.assertEqual(data['PairedPlaneMapActive'], 1)
+        self.assertNotIn('PairedDrawLayout', data)
         self.assertIsNone(data['ComputeShaders'])
         self.assertNotIn('LastRejectProc', data)
         for records in ([], [{}], [record, record]):
@@ -83,7 +102,7 @@ class CounterTests(unittest.TestCase):
 
 
 class RunnerTests(unittest.TestCase):
-    def invoke(self, *options, timeout=False, unlock=False, error=False, stalled=False):
+    def invoke(self, *options, timeout=False, unlock=False, error=False, stalled=False, minute=None, maps=False):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         out = Path(temp.name) / 'result'
@@ -104,13 +123,17 @@ class RunnerTests(unittest.TestCase):
         def probe(cmd, **kwargs):
             self.calls.append((cmd[0].name, cmd[1]))
             if cmd[1] in ('--wake-active', '--wake-minute'):
-                minute = cmd[1] == '--wake-minute'
+                long_wake = cmd[1] == '--wake-minute'
                 self.assertEqual(cmd[2], '30.0')
-                self.assertEqual(kwargs['timeout'], 80 if minute else 60)
+                self.assertEqual(kwargs['timeout'], 80 if long_wake else 60)
                 if not stalled:
-                    record['NativeDisplayPipePresented'] += 1801 if minute else 166
-                    record['NativeDisplayPipeTimed'] += 1792 if minute else 160
+                    record['NativeDisplayPipePresented'] += 1801 if long_wake else 166
+                    record['NativeDisplayPipeTimed'] += 1792 if long_wake else 160
                     record['NativeDisplayPipePresentTicks'] += record['NativeDisplayPipeTimed'] * 3000000
+                if long_wake:
+                    kwargs['stdout'].write(minute_log() if minute is None else minute)
+            if cmd[1] == '--map-frames':
+                self.assertEqual(kwargs['timeout'], 115)
             if timeout:
                 raise subprocess.TimeoutExpired(cmd, kwargs['timeout'])
             if cmd[1] in ('--two-plane-video', '--plane-rows', '--plane-blits'):
@@ -124,7 +147,7 @@ class RunnerTests(unittest.TestCase):
         console = Mock()
         console.geteuid.return_value = console.stat.return_value.st_uid = 501
         with patch.dict(runner['main'].__globals__, os=console), \
-                patch.object(sys, 'argv', ['verify-locked', str(out), '--skip-map', *options]), \
+                patch.object(sys, 'argv', ['verify-locked', str(out), *([] if maps else ['--skip-map']), *options]), \
                 patch.object(subprocess, 'check_output', side_effect=registry), \
                 patch.object(subprocess, 'run', side_effect=probe), contextlib.redirect_stdout(io.StringIO()):
             return runner['main']()
@@ -157,6 +180,19 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(self.invoke(error=True), 1)
         self.assertEqual(self.rows()[0]['prepare_failures'], '1')
         self.assertEqual(self.rows()[0]['exit'], '0')
+
+    def test_map_motion_is_explicit_and_does_not_open_a_live_map(self):
+        self.assertEqual(self.invoke('--map-frames', maps=True), 0)
+        self.assertEqual(self.calls[-2:], [('verify-compositor', '--map-snapshot'),
+                                         ('verify-compositor', '--map-frames')])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.invoke('--map-frames')
+        self.assertFalse(self.calls)
+
+    def test_slow_window_cannot_hide_in_passing_average(self):
+        for report in ('', minute_log([302, 299, 300, 300, 300, 300])):
+            self.assertEqual(self.invoke('--wake-fps', '30', '--wake-minute', minute=report), 1)
+            self.assertEqual(self.rows()[0]['exit'], '9')
 
     def test_wake_uses_actual_presentations_and_batched_timings(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

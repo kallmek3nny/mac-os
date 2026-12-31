@@ -10,6 +10,7 @@ import csv
 import os
 from pathlib import Path
 import plistlib
+import re
 import runpy
 import subprocess
 import sys
@@ -65,12 +66,30 @@ def locked():
                for u in users)
 
 
+def sustained_minute(log, minimum):
+    # The registry counter outside the process also covers startup and teardown.
+    # Check the exact measurement window and each bin against the probe itself.
+    totals = re.findall(r'^Wake ([0-9]+\.[0-9]+)s: presented=(\d+) flips=(\d+) execution failures=0$', log, re.M)
+    bins = re.findall(r'^Window (\d+)\.\.(\d+) s: (\d+) presentations,', log, re.M)
+    if len(totals) != 1 or len(bins) != 6:
+        return False
+    seconds, frames, flips = totals[0]
+    if not 60 <= float(seconds) < 61 or int(flips) < int(frames):
+        return False
+    for i, (start, end, count) in enumerate(bins):
+        if (int(start), int(end)) != (10*i, 10*(i+1)) or int(count) < 10*minimum:
+            return False
+    return sum(int(count) for _, _, count in bins) == int(frames)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path, help='new private directory for this run')
     parser.add_argument('--bin', type=Path, default=Path('build'), help='directory with the four verify-* executables')
     parser.add_argument('--rounds', type=int, default=1, choices=range(1, 61), metavar='1..60')
-    parser.add_argument('--skip-map', action='store_true', help='omit the map request for offline testing')
+    maps = parser.add_mutually_exclusive_group()
+    maps.add_argument('--skip-map', action='store_true', help='omit the map request for offline testing')
+    maps.add_argument('--map-frames', action='store_true', help='also verify projected motion across five MapKit snapshots')
     parser.add_argument('--deep-compute', action='store_true', help='check standalone 3D dispatches through 4096 layers')
     parser.add_argument('--web-frames', action='store_true', help='compare flat and composited WebKit scroll snapshots')
     parser.add_argument('--array-views', action='store_true', help='verify independent 2D layer selection and attachment writes')
@@ -82,7 +101,7 @@ def main():
     parser.add_argument('--wake-fps', type=float, metavar='MIN',
                         help='also wake the locked display and require this many actual presentations per second')
     parser.add_argument('--wake-minute', action='store_true',
-                        help='measure --wake-fps over a full minute, with six 10-second windows')
+                        help='require --wake-fps over a full minute and in each of six 10-second windows')
     args = parser.parse_args()
     if args.wake_minute and args.wake_fps is None:
         parser.error('--wake-minute requires --wake-fps MIN')
@@ -114,16 +133,21 @@ def main():
             t0 = time.monotonic()
             # The minute probe waits for its 61-second caffeinate assertion.
             long_wake = cmd[0] == '--wake-minute'
-            with (directory / (label + '.log')).open('x') as capture:
+            timeout = 115 if cmd[0] == '--map-frames' else (80 if long_wake else 60)
+            log = directory / (label + '.log')
+            with log.open('x') as capture:
                 try:
                     status = subprocess.run([bins / ('verify-' + program), *cmd], cwd=directory,
-                                            stdout=capture, stderr=subprocess.STDOUT, timeout=80 if long_wake else 60).returncode
+                                            stdout=capture, stderr=subprocess.STDOUT, timeout=timeout).returncode
                 except subprocess.TimeoutExpired:
                     status = 124
             seconds = round(time.monotonic() - t0, 3)
             after = dict(zip(names, read()))
             paired = cmd in (('--two-plane-video',), ('--plane-rows',), ('--plane-blits',))
             delta, changed = changes(before, after, paired=paired)
+            if long_wake and status == 0 and not sustained_minute(log.read_text(errors='replace'), args.wake_fps):
+                print(label, 'incomplete presentation evidence or a 10-second window below target', flush=True)
+                status = 9
             writer.writerow((round(time.time(), 3), label, status, seconds, *delta.values()))
             report.flush()
             os.fsync(report.fileno())
@@ -173,6 +197,8 @@ def main():
                 run(name + 'depth', 'atlas', '--deep-compute')
             if not args.skip_map:
                 run(name + 'map', 'compositor', '--map-snapshot', directory / (name + 'map.png'))
+            if args.map_frames:
+                run(name + 'map-frames', 'compositor', '--map-frames')
     print('Checks with errors or system counter changes:', failures)
     return int(failures > 0)
 

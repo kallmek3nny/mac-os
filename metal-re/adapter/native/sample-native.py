@@ -29,6 +29,8 @@ COUNTERS = (
     'DisplayPipeTimed', 'DisplayPipeWaitTicks', 'DisplayPipeCopyTicks', 'DisplayPipeRunTicks',
     'DisplayPipePresentTicks', 'DisplayPipePresentFails',
     'MediaClientRefusals',
+    'PairedPlaneTrials', 'PairedPlaneMapped', 'PairedPlaneFallbacks',
+    'PairedPlaneMapTicks', 'PairedPlaneDescriptorTicks', 'PairedPlaneMapActive',
 )
 
 
