@@ -30,6 +30,7 @@ def main():
     parser.add_argument('--rounds', type=int, default=1, choices=range(1, 61), metavar='1..60')
     parser.add_argument('--skip-map', action='store_true', help='omit the map request for offline testing')
     parser.add_argument('--deep-compute', action='store_true', help='check standalone 3D dispatches through 4096 layers')
+    parser.add_argument('--web-frames', action='store_true', help='compare flat and composited WebKit scroll snapshots')
     parser.add_argument('--wake-fps', type=float, metavar='MIN',
                         help='also wake the locked display and require this many actual presentations per second')
     args = parser.parse_args()
@@ -89,6 +90,8 @@ def main():
             mode = '--scroll-flat' if i % 2 else '--scroll'
             if run(name + 'web', 'compositor', mode, image) == 0:
                 run(name + 'layers', 'layer-scroll', image)
+            if args.web_frames:
+                run(name + 'web-frames', 'compositor', '--web-frames')
             run(name + 'surface', 'web-surfaces', '180')
             run(name + 'planes', 'atlas', '--planes')
             if args.deep_compute:

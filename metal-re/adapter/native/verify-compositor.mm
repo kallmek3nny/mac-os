@@ -99,6 +99,74 @@ static bool saveImage(NSImage *image,NSString *path) {
     return true;
 }
 
+// Compare two independent paths in WebKit: scroll a page of transformed
+// text strips, then lay out the same rows flat at the exact same offsets.
+// Include reversals, single-pixel steps, tile boundaries and a long jump.
+static int checkWebFrames(WKWebView *view) {
+    constexpr unsigned width=920,height=600;
+    const unsigned offsets[]={0,1,29,30,31,255,256,511,512,513,1024,4199,4200,971,47,0};
+    constexpr size_t count=sizeof(offsets)/sizeof(offsets[0]);
+    std::vector<std::vector<uint32_t>> reference(count);
+    std::vector<uint32_t> frame(width*height);
+    unsigned bad=0;
+    const double deadline=CACurrentMediaTime()+45.0;
+    for (unsigned pass=0;pass<2;++pass) {
+        NSString *style=pass ? @"transform:translateZ(0);" : @"";
+        NSString *markup=[NSString stringWithFormat:@"(()=>{window.scrollTo(0,0);"
+            "document.body.innerHTML=`<main style='overflow:hidden;contain:paint'>${Array.from({length:240},(_,i)=>"
+            "`<div style='%@height:30px;line-height:30px;font-size:${13+i%%7}px;overflow:hidden;white-space:nowrap;"
+            "padding-left:28px;color:${i%%2?'#074383':'#152451'}'>${i+1}. Office, affinity, 0123456789 — café / Ångström / Ελληνικά / 日本語</div>`"
+            ").join('')}</main>`;return document.body.scrollHeight;})()",style];
+        auto run=[&](NSString *script,unsigned expected) {
+            __block bool finished=false,ok=false;
+            [view evaluateJavaScript:script completionHandler:^(id value,NSError *error) {
+                ok=!error && [value isKindOfClass:NSNumber.class] && [value unsignedIntValue]==expected;
+                if (!ok) NSLog(@"Layout result %@, expected %u: %@",value,expected,error);
+                finished=true;
+            }];
+            while (!finished && CACurrentMediaTime()<deadline) pump(.01);
+            return finished && ok;
+        };
+        if (!run(markup,240u*30u)) return 3;
+        for (size_t i=0;i<count;++i) @autoreleasepool {
+            NSString *scroll=[NSString stringWithFormat:@"window.scrollTo(0,%u);window.scrollY",offsets[i]];
+            if (!run(scroll,offsets[i])) return 5;
+            WKSnapshotConfiguration *cfg=[WKSnapshotConfiguration new];
+            cfg.afterScreenUpdates=YES;
+            __block NSImage *image=nil; __block bool done=false;
+            [view takeSnapshotWithConfiguration:cfg completionHandler:^(NSImage *result,NSError *error) {
+                if (error) NSLog(@"Web frame: %@",error);
+                image=result; done=true;
+            }];
+            while (!done && CACurrentMediaTime()<deadline) pump(.01);
+            CGImageRef cg=[image CGImageForProposedRect:nullptr context:nil hints:nil];
+            if (!done || !cg || CGImageGetWidth(cg)!=width || CGImageGetHeight(cg)!=height) return 6;
+            auto space=CGColorSpaceCreateDeviceRGB();
+            auto ctx=CGBitmapContextCreate(frame.data(),width,height,8,width*4u,space,
+                CGBitmapInfo(kCGImageAlphaPremultipliedFirst)|CGBitmapInfo(kCGBitmapByteOrder32Little));
+            CGColorSpaceRelease(space);
+            if (!ctx) return 6;
+            CGContextSetBlendMode(ctx,kCGBlendModeCopy);
+            CGContextDrawImage(ctx,CGRectMake(0,0,width,height),cg);
+            CGContextRelease(ctx);
+            if (!pass) {
+                unsigned ink=0,paper=0;
+                for (auto px:frame) { ink+=((px>>16)&255u)<120u; paper+=((px>>16)&255u)>240u; }
+                if (ink<5000u || paper<width*height/2u || (i && frame==reference[i-1]) ||
+                    (i+1==count && frame!=reference[0])) return 7;
+                reference[i]=frame;
+            } else {
+                unsigned wrong=0;
+                for (size_t p=0;p<frame.size();++p) wrong+=frame[p]!=reference[i][p];
+                std::printf("WebKit y=%u different=%u/%u\n",offsets[i],wrong,width*height);
+                bad+=wrong!=0u;
+            }
+        }
+    }
+    std::printf("WebKit: %zu snapshot pairs, %zu pixels, %u incorrect frames\n",count,count*width*height,bad);
+    return bad ? 7 : 0;
+}
+
 static int webAndGlass(NSWindow *window, const char *mode, NSString *path) {
     const bool scroll=std::strcmp(mode,"--web")!=0;
     const bool flat=!std::strcmp(mode,"--scroll-flat");
@@ -135,6 +203,7 @@ static int webAndGlass(NSWindow *window, const char *mode, NSString *path) {
     const double end=CACurrentMediaTime()+10.0;
     while (![web.title isEqualToString:@"ready"] && CACurrentMediaTime()<end) pump(0.05);
     if (![web.title isEqualToString:@"ready"]) return 3;
+    if (!std::strcmp(mode,"--web-frames")) return checkWebFrames(web);
     if (scroll) {
         NSString *script=@"const a=document.querySelector('article');a.style.cssText='columns:auto;contain:paint;overflow:hidden';"
            "a.innerHTML=Array.from({length:240},(_,i)=>`<div style='position:relative;transform:translateZ(0);overflow:hidden;"
@@ -274,7 +343,7 @@ int main(int argc, char **argv) {
         const bool scroll=!std::strcmp(argv[1],"--scroll") || !std::strcmp(argv[1],"--scroll-flat") ||
                           !std::strcmp(argv[1],"--scroll-jump") || !std::strcmp(argv[1],"--scroll-bare") ||
                           !std::strcmp(argv[1],"--scroll-unclipped") || !std::strcmp(argv[1],"--scroll-settle");
-        const bool web=scroll || !std::strcmp(argv[1],"--web");
+        const bool web=scroll || !std::strcmp(argv[1],"--web") || !std::strcmp(argv[1],"--web-frames");
         const bool map=!std::strcmp(argv[1],"--map");
         const bool snapshot=!std::strcmp(argv[1],"--map-snapshot");
         if (!web && !snapshot && (argc!=2 || (!map && std::strcmp(argv[1],"--motion")))) return 1;
