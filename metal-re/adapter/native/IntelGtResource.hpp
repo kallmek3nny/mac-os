@@ -175,6 +175,7 @@ struct SurfaceRequest {
     U32 width, height, pitch, bpp, genFormat;
     U32 allocBytes;
     U32 planeIndex;
+    U32 surfaceBytes=0; // Filled only by the live IOSurface lookup.
 };
 
 struct UserPtrRequest {
@@ -322,7 +323,17 @@ struct ResourceMeta {
     U32 mips = 0u;
     U32 depth = 0u;
     U32 surfMeta = 0u;
+    U32 surfaceBytes = 0u;
 };
+
+// A multi-plane 25G342 resource descriptor can identify the complete
+// IOSurface allocation. This is an identity check only: all transfer bounds
+// continue to use length, the mapped span of one plane.
+inline bool matchesResourceBytes(const ResourceMeta &m,U32 reported) {
+    return reported && m.length && (reported==m.length ||
+        (m.isIOSurface && !m.isTileY && m.surfaceBytes>=m.length &&
+         m.surfaceBytes<=PoolBytes && reported==m.surfaceBytes));
+}
 
 // Standard Intel Gen11/Gen12 legacy TileY (128B x 32 rows = 4 KiB per tile, 8 x 16B oword columns).
 inline U64 tileYOffset(U32 byteX, U32 y, U32 pitch) {
@@ -876,6 +887,7 @@ template<class Mapping> struct Storage {
         U64 gpuVA;
         U32 gpuSpan;
         U32 length;
+        U32 surfaceBytes;
         U32 width, height, pitch, bpp, genFormat;
         U32 mips, depth;
         U32 purgeable;
@@ -970,7 +982,7 @@ template<class Mapping> struct Storage {
         if (!id || id>bufferCount) return {};
         const auto &b=buffers[id-1];
         if (!b.transferable || !b.map.region.cpu) return {};
-        return {b.length,b.width,b.height,b.pitch,b.bpp,b.genFormat,true,b.isIOSurface,b.isTileY,b.mips,b.depth};
+        return {b.length,b.width,b.height,b.pitch,b.bpp,b.genFormat,true,b.isIOSurface,b.isTileY,b.mips,b.depth,0u,b.surfaceBytes};
     }
     bool isExternal(U32 id) const {
         if (!id || id>bufferCount) return false;
@@ -1536,6 +1548,7 @@ template<class Mapping> struct Storage {
         b.gpuVA=va;
         b.gpuSpan=length;
         b.length=U32(args.length);
+        b.surfaceBytes=0;
         b.purgeable=2u;
         const U32 baseOpt=args.options&~OptionMask;
         const U32 fmtMip=readReqWord(in,0x80);
@@ -1602,7 +1615,8 @@ template<class Mapping> struct Storage {
         if (!openSurface(b.map,surf,dataPtr,dataUser,actualBytes)) return Result::Unavailable;
         const auto &r=b.map.region;
         if (!r.cpu || !r.user || r.bytes!=Page || (r.user&(Page-1)) || !dataUser ||
-            actualBytes<surf.allocBytes || actualBytes>PoolBytes) {
+            actualBytes<surf.allocBytes || actualBytes>PoolBytes ||
+            (surf.surfaceBytes && (actualBytes>surf.surfaceBytes || surf.surfaceBytes>PoolBytes))) {
             b.map.close();
             return Result::Unavailable;
         }
@@ -1618,6 +1632,7 @@ template<class Mapping> struct Storage {
         b.gpuVA=va;
         b.gpuSpan=alignedSpan;
         b.length=actualBytes;
+        b.surfaceBytes=surf.surfaceBytes;
         b.purgeable=2u;
         b.width=surf.width;
         b.height=surf.height;
@@ -1664,6 +1679,7 @@ template<class Mapping> struct Storage {
         b.gpuVA=va;
         b.gpuSpan=gpuSpan;
         b.length=req.allocBytes;
+        b.surfaceBytes=0;
         b.purgeable=2u;
         b.width=req.width;
         b.height=req.height;

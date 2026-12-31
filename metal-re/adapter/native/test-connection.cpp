@@ -403,6 +403,39 @@ static void testTransfers() {
         states[2]=63u|(95u<<16); states[4]=1u<<18; assert(!copy());
     }
     {
+        // Measured 25G342 buffer copies into Y and UV of one 4K x420
+        // surface. Both references advertise 25925120 bytes, while neither
+        // plane is allowed to write outside its own pitched storage.
+        U32 groups[10+8*22],cmd[46],ss[32]={}; float v[24]={};
+        std::memcpy(groups,blist,sizeof(groups)); std::memcpy(cmd,bcmd,sizeof(cmd));
+        groups[10+3*22]=13u; cmd[25]=0; cmd[26]=64; cmd[28]=0x10000u;
+        auto driver=[&](U32 id,U32 &len)->const unsigned char * {
+            if (id==12u) {len=sizeof(v);return reinterpret_cast<unsigned char *>(v);}
+            if (id==13u) {len=sizeof(ss);return reinterpret_cast<unsigned char *>(ss);}
+            return driver1080(id,len);
+        };
+        for (bool uv : {false,true}) {
+            const U32 h=uv ? 1080u : 2160u, w=uv ? 1920u : 3840u;
+            ResourceMeta image={8000u*h,w,h,8000u,uv ? 4u : 2u,uv ? GenFmtRG16Unorm : GenFmtR16Unorm,
+                                true,true,false,1u,1u,0u,25925120u};
+            auto meta=[&](U32 id)->ResourceMeta {
+                if (id==8u) return {7680u*h,0u,0u,0u,0u,0u,true,false,false};
+                if (id==9u) return image;
+                return {};
+            };
+            groups[10+6*22+6]=7680u*h; groups[10+7*22+6]=image.surfaceBytes;
+            ss[0]=ss[16]=0x20094000u; ss[2]=ss[18]=((h-1u)<<16)|479u;
+            ss[3]=7679u; ss[19]=7999u; v[0]=v[6]=480.0f;
+            v[1]=v[7]=v[9]=v[15]=float(h);
+            auto decode=[&](){return planBlitsEx(groups,sizeof(groups),cmd,sizeof(cmd),meta,driver,plan);};
+            assert(decode() && plan.count==1 && plan.ops[0].rows==h && plan.ops[0].rowBytes==7680u &&
+                   plan.ops[0].dstPitch==8000u && !plan.ops[0].dst.offset);
+            --groups[10+7*22+6]; assert(!decode()); ++groups[10+7*22+6];
+            ss[24]=320u; assert(decode()); ++ss[24]; assert(!decode()); ss[24]=0;
+            image.surfaceBytes=0; assert(!decode());
+        }
+    }
+    {
         // Synthetic replay of the 25G342 512 KiB copy, including the unused
         // extra row in both surface states. Views with offsets start inside
         // the backing but must still fit through the final copied byte.

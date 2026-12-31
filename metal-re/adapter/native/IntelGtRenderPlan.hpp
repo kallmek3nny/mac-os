@@ -906,7 +906,7 @@ bool decodeRtEntryHelper(const Storage<Mapping> &pool, const unsigned char *entr
         if (outErrDetail) *outErrDetail = 0x40000u | ((m.genFormat & 0x1FFu) << 7) | (m.bpp & 0x7Fu);
         return false;
     }
-    if (m.length != rSz) {
+    if (!matchesResourceBytes(m,rSz)) {
         if (outErrDetail) *outErrDetail = 0x50000u | ((m.width & 0xFFu) << 8) | (m.bpp & 0xFFu);
         return false;
     }

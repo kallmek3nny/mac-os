@@ -348,7 +348,7 @@ bool planRenderClear(const unsigned char *entries, U32 groupCount, const unsigne
         }
     }
     if (!meta.transferable || !meta.width || !meta.height || !supportedLinearFormat(meta.genFormat,meta.bpp) ||
-        !rtSz || meta.length!=rtSz ||
+        !matchesResourceBytes(meta,rtSz) ||
         U64(meta.width)*meta.bpp>meta.pitch) return false;
     if (packedTileLayer(meta,rtBaseOff)) {
         if (!tileLayerFits(meta,rtBaseOff)) return false;
@@ -583,7 +583,7 @@ bool decodeBlit3dSurfaceCopyPair(const unsigned char *entries, U32 groupCount,
         else tryDecodeHeapBuf(dstID, dstSz, dstMeta, dstIsHeap);
     }
     if (!srcMeta.transferable || !dstMeta.transferable ||
-        !srcSz || srcMeta.length != srcSz || !dstSz || dstMeta.length != dstSz) return bfail(16u);
+        !matchesResourceBytes(srcMeta,srcSz) || !matchesResourceBytes(dstMeta,dstSz)) return bfail(16u);
 
     auto readTexSshSliceOff = [&](U32 sshOff, const ResourceMeta &tm, U32 &outOff) -> bool {
         if (!ssh || U64(sshOff) + 64u > sshBytes || (readWord(ssh + sshOff + 0u) >> 29) != 1u) return true;
@@ -1023,7 +1023,7 @@ bool planBlitsSubSegment(const unsigned char *entries, U32 groupCount, U32 total
             }
         }
         if (!meta.transferable || (!allowTileY && meta.isTileY) || !meta.length ||
-            !rsz || meta.length!=rsz)
+            !matchesResourceBytes(meta,rsz))
             return false;
         outID=id;
         outMeta=meta;

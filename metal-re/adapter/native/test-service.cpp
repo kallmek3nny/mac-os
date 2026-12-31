@@ -807,6 +807,10 @@ void testService(IntelGtNativeTest &test) {
             setW(0x80,(plane.b<<16)|1u); setW(0x84,fmt); setW(0xe78,0); setW(0xe80,fmt);
             assert(!method(shared,0,sraw,sizeof(sraw),&rep[p],sizeof(rep[p])));
             ids[p]=reinterpret_cast<ResourceState *>(rep[p].shared)->id;
+            const auto mapped=static_cast<IOAccelIntelGtUserClient *>(shared)->storage->metaOf(U32(ids[p]));
+            assert(mapped.surfaceBytes==uvStart+uvSize && mapped.length==plane.sz);
+            assert(matchesResourceBytes(mapped,plane.sz) && matchesResourceBytes(mapped,uvStart+uvSize));
+            assert(!matchesResourceBytes(mapped,uvStart+uvSize-1u) && !matchesResourceBytes(mapped,uvStart+uvSize+1u));
             auto *address=reinterpret_cast<unsigned char *>(rep[p].data);
             assert(address==base+plane.off);
             for (U32 row=0;row<plane.h;++row)

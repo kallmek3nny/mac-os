@@ -1748,8 +1748,9 @@ IOReturn IOAccelIntelGtUserClient::callShared(U32 selector, const IOExternalMeth
                 if (service->poolBytes+service->backing.cached+Page>AllPoolsBudget) return kIOReturnNoResources;
             }
             if (kind==IOSurfaceKind) {
-                auto openSurf=[this,&surfDiag](Mapping &map, const SurfaceRequest &req, unsigned char *&dp, U64 &du, U32 &ab) {
+                auto openSurf=[this,&surfDiag](Mapping &map, SurfaceRequest &req, unsigned char *&dp, U64 &du, U32 &ab) {
                     if (!map.openSurface(owner,req,dp,du,ab,&surfDiag)) return false;
+                    if (map.surface->getPlaneCount()>1u) req.surfaceBytes=U32(map.surfaceUserMap->getLength());
                     map.access=&service->surfaces;
                     return true;
                 };
