@@ -1132,8 +1132,24 @@ int main(int argc, char **argv) {
         check(!igGtRcsFullValidateComputeRequest(&c69, codeHeap), "Reject out-of-range slmSizeEnc > 7");
         c69.slmSizeEnc = 5u; c69.rightExecMask = 0x10000u; // bit 16 exceeds SIMD16!
         check(!igGtRcsFullValidateComputeRequest(&c69, codeHeap), "Reject rightExecMask bits above SIMD16 width");
-        c69.rightExecMask = 0x0FFFu; c69.groupCountZ = 257u;
-        check(!igGtRcsFullValidateComputeRequest(&c69, codeHeap), "Reject groupCountZ > 256");
+        c69.rightExecMask = 0x0FFFu;
+        for (IGU32 z : {257u,288u,312u,320u,4096u}) {
+            c69.groupCountZ=z;
+            check(igGtRcsFullWriteComputeImage(base.data(),IG_GTHR_BASE_BYTES,arena.data(),IGGT_FULL_ARENA_BYTES,
+                                              &c69,0x52435369u,&c69Words),"Compose deep 3D grid");
+            bool exact=false;
+            for (IGU32 i=0;i+14u<c69Words;++i) {
+                if (b69[i]==0x7105000Du && b69[i+7u]==4u && b69[i+10u]==3u && b69[i+11u]==0u &&
+                    b69[i+12u]==z && b69[i+13u]==c69.rightExecMask && b69[i+14u]==c69.bottomExecMask) exact=true;
+            }
+            check(exact,"Walker retains all Z bits, starts at zero and keeps both masks");
+        }
+        c69.groupCountZ=4097u;
+        check(!igGtRcsFullValidateComputeRequest(&c69,codeHeap),"Reject over-policy grid depth");
+        c69.groupCountX=32u; c69.groupCountY=32u; c69.groupCountZ=4096u;
+        check(igGtRcsFullValidateComputeRequest(&c69,codeHeap),"Allow exactly 4194304 groups");
+        c69.groupCountX=33u;
+        check(!igGtRcsFullValidateComputeRequest(&c69,codeHeap),"Depth still counts against maximum grid volume");
 
         // Wave 70: 3DSTATE_SBE [[flat]] (DW3) + [[point_coord]] (DW2) + 3DSTATE_PS_EXTRA oDepth (DW1[27:26]) & HasUAV (DW1[12])!
         auto w70ReqP = std::make_unique<IgGtFullRenderRequest>(cReq);

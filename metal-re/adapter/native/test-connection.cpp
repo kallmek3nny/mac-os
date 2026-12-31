@@ -2033,7 +2033,13 @@ int main() {
             writeU32(ciDyn,0x20c0+24,0u);
             rejectField(28,0u,R::GridX); rejectField(28,4097u,R::GridX);
             rejectField(40,0u,R::GridY); rejectField(40,2049u,R::GridY);
-            rejectField(48,0u,R::GridZ); rejectField(48,257u,R::GridZ);
+            rejectField(48,0u,R::GridZ); rejectField(48,4097u,R::GridZ);
+            for (U32 depth : {256u,257u,288u,312u,320u,4096u}) {
+                writeU32(ciBatch,24+48,depth);
+                assert(planCompute(ciSub,*pool,*cplan) && cplan->valid && cplan->groupCountZ==depth);
+            }
+            rejectField(28,65u,R::GridVolume); // 65 x 16 x 4096
+            writeU32(ciBatch,24+48,1u);
             writeU32(ciBatch,24+28,4096u);
             rejectField(40,1025u,R::GridVolume);
             writeU32(ciBatch,24+28,4u);

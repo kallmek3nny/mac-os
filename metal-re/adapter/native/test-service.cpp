@@ -2010,6 +2010,12 @@ void testService(IntelGtNativeTest &test) {
                     test.gt->lastComputeReq=nullptr;
                     assert(cReq69.groupCountZ==3u && cReq69.slmSizeEnc==4u && cReq69.barrierEnable==1u &&
                            cReq69.rightExecMask==0x00FFu && cReq69.bottomExecMask==0xFFFFu);
+                    test.gt->lastComputeReq=&cReq69;
+                    test.computePlan->groupCountZ=288u;
+                    assert(test.executeCompute(pool) && cReq69.groupCountZ==288u);
+                    test.computePlan->groupCountZ=4097u;
+                    assert(!test.executeCompute(pool) && cReq69.groupCountZ==288u);
+                    test.gt->lastComputeReq=nullptr;
 
                     // Wave 70: executeRender unrolling indexed primitive-restart LINESTRIP (0xFFFF) -> LINELIST
                     // AND forwarding sbePointSpriteMask, sbeConstInterpMask, psHasUav & psComputedDepthMode!

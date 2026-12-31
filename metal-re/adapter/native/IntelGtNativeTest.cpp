@@ -2480,6 +2480,7 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
         return true;
     }
     static_assert(ComputePlan::MaxKernelBytes<=IGGT_TRANS_MAX_SHADER_BYTES,"compute input mailbox");
+    static_assert(ComputePlan::MaxGroupsZ==IGGT_FULL_COMPUTE_MAX_GROUPS_Z,"compute grid depth policy");
     if (!plan.kernelBytes || plan.kernelBytes>sizeof(plan.kernel) ||
         (!plan.bindingCount && !plan.texOut.resID)) return cfail(1u,plan.kernelBytes);
     const U32 simd = plan.simdWidth ? plan.simdWidth : (plan.simd32 ? 32u : (plan.simd16 ? 16u : 8u));
@@ -2491,7 +2492,7 @@ bool IntelGtNativeTest::executeCompute(const Storage<Mapping> &pool, bool runPos
     const U32 dispatchY=fold1d ? plan.threadsPerGroup : plan.groupCountY;
     const U32 dispatchTpg=fold1d ? 1u : plan.threadsPerGroup;
     if (!plan.groupCountX || plan.groupCountX>4096u || !dispatchY || dispatchY>2048u ||
-        !dispatchZ || dispatchZ>256u || U64(plan.groupCountX)*dispatchY*dispatchZ>4194304ull ||
+        !dispatchZ || dispatchZ>ComputePlan::MaxGroupsZ || U64(plan.groupCountX)*dispatchY*dispatchZ>4194304ull ||
         !dispatchTpg || dispatchTpg>128u || plan.slmSizeEnc>7u)
         return cfail(4u,(dispatchTpg<<16)|dispatchY);
 

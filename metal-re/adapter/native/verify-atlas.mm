@@ -154,6 +154,40 @@ static bool wideCompute(id<MTLCommandQueue> q) {
     return correct==w*h && cb.status==MTLCommandBufferStatusCompleted;
 }
 
+// Validate both sides of the old 256-layer cutoff. One lane per group
+// writes a coordinate-dependent word; verify the untouched tail as well.
+static bool deepCompute(id<MTLCommandQueue> q) {
+    NSError *err=nil;
+    NSString *src=@"#include <metal_stdlib>\nusing namespace metal;\n"
+        "kernel void grid(device uint *dst [[buffer(0)]], uint3 g [[threadgroup_position_in_grid]],"
+        " uint lane [[thread_index_in_threadgroup]]) { if (!lane) {"
+        " dst[4*g.z+2*g.y+g.x]=0xac000000u | (g.x<<20) | (g.y<<16) | g.z; }}";
+    id<MTLLibrary> lib=[q.device newLibraryWithSource:src options:nil error:&err];
+    if (!lib) { NSLog(@"Grid library: %@",err); return false; }
+    auto pipe=[q.device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"grid"] error:&err];
+    if (!pipe) { NSLog(@"Grid pipeline: %@",err); return false; }
+    constexpr unsigned words=4u*4096u+64u;
+    id<MTLBuffer> buf=[q.device newBufferWithLength:words*4u options:MTLResourceStorageModeShared];
+    if (!buf || !buf.contents) return false;
+    auto *result=static_cast<uint32_t *>(buf.contents);
+    for (unsigned z : {256u,257u,288u,312u,320u,4096u}) @autoreleasepool {
+        std::memset(result,0x5a,words*4u);
+        auto cb=[q commandBuffer]; auto enc=[cb computeCommandEncoder];
+        [enc setComputePipelineState:pipe]; [enc setBuffer:buf offset:0 atIndex:0];
+        [enc dispatchThreadgroups:MTLSizeMake(2,2,z) threadsPerThreadgroup:MTLSizeMake(64,1,1)];
+        [enc endEncoding]; [cb commit]; [cb waitUntilCompleted];
+        if (cb.status!=MTLCommandBufferStatusCompleted) { NSLog(@"Grid depth %u: %@",z,cb.error); return false; }
+        for (unsigned i=0;i<words;++i) {
+            const uint32_t want=i<4u*z ? 0xac000000u|((i&1u)<<20)|((i&2u)<<15)|(i>>2) : 0x5a5a5a5au;
+            if (result[i]!=want) {
+                std::fprintf(stderr,"Depth %u word %u: got %#x expected %#x\n",z,i,result[i],want); return false;
+            }
+        }
+        std::printf("Grid 2x2x%u: %u exact groups and %u untouched tail words\n",z,z*4u,words-z*4u);
+    }
+    return true;
+}
+
 static bool generate(id<MTLCommandQueue> q) {
     MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
                                            width:128 height:64 mipmapped:YES];
@@ -196,6 +230,7 @@ int main(int argc, char **argv) {
         id<MTLCommandQueue> q=[dev newCommandQueue];
         if (argc==2 && !std::strcmp(argv[1],"--generate")) return generate(q) ? 0 : 1;
         if (argc==2 && !std::strcmp(argv[1],"--compute")) return wideCompute(q) ? 0 : 1;
+        if (argc==2 && !std::strcmp(argv[1],"--deep-compute")) return deepCompute(q) ? 0 : 1;
         if (argc==2 && !std::strcmp(argv[1],"--planes")) return videoPlanes(q) ? 0 : 1;
         NSError *err=nil;
         NSString *src=@"#include <metal_stdlib>\nusing namespace metal;\n"

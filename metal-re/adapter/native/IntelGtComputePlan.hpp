@@ -46,6 +46,7 @@ static_assert(sizeof(ComputeDispatchReject)==12u*sizeof(U32),"dispatch diagnosti
 struct ComputePlan {
     enum : U32 {
         MaxWalkers       = 1024,
+        MaxGroupsZ       = 4096, // GPGPU_WALKER DW12, same policy bound as X
         MaxKernelBytes   = 128 * 1024,
         MaxCurbeDwords   = 64,       // up to 8 GRFs (256B) of cross-thread CURBE (r4..r11)
         MaxIndirectBytes = 16 * 1024,// raw GPGPU_WALKER indirect buffer (cross-thread + per-thread GRFs)
@@ -741,7 +742,7 @@ bool selectComputeWalker(const Submission &s,const Storage<Mapping> &pool,Comput
     // Check dimensions before multiplication and offset before subtraction.
     const auto check = simdMode>2u ? Reject::Simd : slmSizeEnc>7u ? Reject::Slm :
         (!gx || gx>4096u) ? Reject::GridX : (!gy || gy>2048u) ? Reject::GridY :
-        (!gz || gz>256u) ? Reject::GridZ : U64(gx)*gy*gz>4194304ull ? Reject::GridVolume :
+        (!gz || gz>ComputePlan::MaxGroupsZ) ? Reject::GridZ : U64(gx)*gy*gz>4194304ull ? Reject::GridVolume :
         (!tpg || tpg>128u) ? Reject::Threads : iaddr>indirSpan ? Reject::IndirectOffset :
         ilen>indirSpan-iaddr ? Reject::IndirectExtent : ilen<32u ? Reject::IndirectMinimum : Reject::None;
     if (check!=Reject::None) {

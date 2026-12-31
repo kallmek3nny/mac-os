@@ -1759,7 +1759,7 @@ static inline bool igGtRcsFullValidateComputeRequest(const IgGtFullComputeReques
                          : ((req->flags & IGGT_FULL_COMPUTE_SIMD16) ? 0xFFFFu : 0xFFu);
     if (req->groupCountX == 0u || req->groupCountX > 4096u ||
         req->groupCountY == 0u || req->groupCountY > 2048u ||
-        groupZ > 256u ||
+        groupZ > IGGT_FULL_COMPUTE_MAX_GROUPS_Z ||
         static_cast<IGU64>(req->groupCountX) * req->groupCountY * groupZ > 4194304ull ||
         req->threadsPerGroup == 0u || req->threadsPerGroup > 128u ||
         req->slmSizeEnc > 7u || req->barrierEnable > 1u ||

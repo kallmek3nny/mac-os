@@ -394,6 +394,10 @@ struct IgGtFullRenderResponse {
     unsigned int fenceValue;
 };
 
+/* Gen12 inherits GPGPU_WALKER from Mesa gen80.xml: X/Y/Z occupy
+ * DW7/DW10/DW12, each a full uint32. Bound Z like X as a driver policy;
+ * every shape still shares the 4,194,304-group limit. */
+#define IGGT_FULL_COMPUTE_MAX_GROUPS_Z 4096u
 struct IgGtFullComputeRequest {
     unsigned int csCodeOffset;   /* Offset inside CODE arena [0x10000..0xFFFF0] */
     unsigned int csCodeBytes;    /* 16..65536, multiple of 16 */
@@ -431,7 +435,7 @@ struct IgGtFullComputeRequest {
     unsigned int texIn2Format;
     unsigned int texIn2Bti;
     /* Optional 3D dispatch, threadgroup SLM / barrier (IDD DW6), and tail execution masks (Wave 69): */
-    unsigned int groupCountZ;    /* 0 defaults to 1; else 1..256 */
+    unsigned int groupCountZ;    /* 0 defaults to 1; else 1..IGGT_FULL_COMPUTE_MAX_GROUPS_Z */
     unsigned int slmSizeEnc;     /* IDD DW6[20:16] SharedLocalMemorySize (0=0KB, 1=1KB..7=64KB) */
     unsigned int barrierEnable;  /* IDD DW6[21] BarrierEnable (0 or 1) */
     unsigned int rightExecMask;  /* 0 defaults to full SIMD mask; else GPGPU_WALKER DW13 */
