@@ -316,6 +316,40 @@ inline void hashTranslateJob(const IgGtTranslateJob &job, U64 &hLo, U64 &hHi) {
         fnvMix(job.gen11, job.gen11Bytes, hLo, hHi);
 }
 
+// Render and display have independent locks, but may access the same
+// IOSurface descriptor. IOMemoryDescriptor::prepare is not thread safe.
+// This lock covers CPU transfers only, never translation or a GPU wait.
+struct SurfaceAccess {
+    IOLock *lock=nullptr;
+    IOMemoryDescriptor *wired[RenderPlan::MaxResident]={};
+    bool contains(IOMemoryDescriptor *md) const {
+        for (auto *p:wired) if (p==md) return true;
+        return false;
+    }
+};
+
+struct SurfaceTransfer {
+    SurfaceAccess *access;
+    IOMemoryDescriptor *temporary=nullptr;
+    explicit SurfaceTransfer(SurfaceAccess *a) : access(a) {
+        if (access) IOLockLock(access->lock);
+    }
+    SurfaceTransfer(const SurfaceTransfer &)=delete;
+    SurfaceTransfer &operator=(const SurfaceTransfer &)=delete;
+    bool begin(IOMemoryDescriptor *md,IOOptionBits dir) {
+        if (access && access->contains(md)) return true;
+        if (md->prepare(dir)!=kIOReturnSuccess) return false;
+        temporary=md;
+        direction=dir;
+        return true;
+    }
+    ~SurfaceTransfer() {
+        if (temporary) temporary->complete(direction);
+        if (access) IOLockUnlock(access->lock);
+    }
+    IOOptionBits direction=0;
+};
+
 struct Mapping {
     Region region;
     IOBufferMemoryDescriptor *buffer;
@@ -329,6 +363,7 @@ struct Mapping {
     IOMemoryMap *surfaceUserMap;
     U64 surfacePlaneOffset;
     U32 surfacePlaneSize;
+    SurfaceAccess *access;
 
     static bool mdIsPurged(IOMemoryDescriptor *md) {
         if (!md) return true;
@@ -358,6 +393,7 @@ struct Mapping {
         isReadOnly=false;
         surfacePlaneOffset=0;
         surfacePlaneSize=0;
+        access=nullptr;
         OSSafeReleaseNULL(surface);
         if (mapping) {
             mapping->unmap();
@@ -529,15 +565,14 @@ struct Mapping {
         if (!dst || srcPitch<rowBytes || dstPitch<rowBytes) return false;
         const U64 needed=U64(rows-1u)*srcPitch+rowBytes;
         IOMemoryDescriptor *md=nullptr;
-        bool tempPrepare=false;
+        SurfaceTransfer transfer(access);
         U64 physOff=baseOff;
         if (surface) {
             md=surface->getMemoryDescriptor();
             if (surfacePlaneSize && (baseOff>surfacePlaneSize || needed>surfacePlaneSize-baseOff)) return false;
             physOff=surfacePlaneOffset+baseOff;
             if (!md || physOff>md->getLength() || needed>md->getLength()-physOff || mdIsPurged(md)) return false;
-            if (md->prepare(kIODirectionOut)!=kIOReturnSuccess) return false;
-            tempPrepare=true;
+            if (!transfer.begin(md,kIODirectionOut)) return false;
         } else if (surfaceDesc && surfacePrepared) {
             md=surfaceDesc;
             if (baseOff>md->getLength() || needed>md->getLength()-baseOff || mdIsPurged(md)) return false;
@@ -575,7 +610,6 @@ struct Mapping {
             }
 #endif
         }
-        if (tempPrepare) md->complete(kIODirectionOut);
         return ok;
     }
     bool writeExternalRows(U64 baseOff, U32 dstPitch, const unsigned char *src, U32 srcPitch,
@@ -585,15 +619,14 @@ struct Mapping {
         if (!src || srcPitch<rowBytes || dstPitch<rowBytes) return false;
         const U64 needed=U64(rows-1u)*dstPitch+rowBytes;
         IOMemoryDescriptor *md=nullptr;
-        bool tempPrepare=false;
+        SurfaceTransfer transfer(access);
         U64 physOff=baseOff;
         if (surface) {
             md=surface->getMemoryDescriptor();
             if (surfacePlaneSize && (baseOff>surfacePlaneSize || needed>surfacePlaneSize-baseOff)) return false;
             physOff=surfacePlaneOffset+baseOff;
             if (!md || physOff>md->getLength() || needed>md->getLength()-physOff || mdIsPurged(md)) return false;
-            if (md->prepare(kIODirectionInOut)!=kIOReturnSuccess) return false;
-            tempPrepare=true;
+            if (!transfer.begin(md,kIODirectionInOut)) return false;
         } else if (surfaceDesc && surfacePrepared) {
             md=surfaceDesc;
             if (baseOff>md->getLength() || needed>md->getLength()-baseOff || mdIsPurged(md)) return false;
@@ -631,7 +664,6 @@ struct Mapping {
             }
 #endif
         }
-        if (tempPrepare) md->complete(kIODirectionInOut);
         return ok;
     }
     bool readExternalDownsampled(U64 baseOff, U32 srcPitch, U32 srcW, U32 srcH, U32 ds, U32 tbpp,
@@ -641,15 +673,14 @@ struct Mapping {
         const U32 srcRowBytes=srcW*tbpp;
         const U64 needed=U64(srcH-1u)*srcPitch+srcRowBytes;
         IOMemoryDescriptor *md=nullptr;
-        bool tempPrepare=false;
+        SurfaceTransfer transfer(access);
         U64 physOff=baseOff;
         if (surface) {
             md=surface->getMemoryDescriptor();
             if (surfacePlaneSize && (baseOff>surfacePlaneSize || needed>surfacePlaneSize-baseOff)) return false;
             physOff=surfacePlaneOffset+baseOff;
             if (!md || physOff>md->getLength() || needed>md->getLength()-physOff || mdIsPurged(md)) return false;
-            if (md->prepare(kIODirectionOut)!=kIOReturnSuccess) return false;
-            tempPrepare=true;
+            if (!transfer.begin(md,kIODirectionOut)) return false;
         } else if (surfaceDesc && surfacePrepared) {
             md=surfaceDesc;
             if (baseOff>md->getLength() || needed>md->getLength()-baseOff || mdIsPurged(md)) return false;
@@ -714,7 +745,6 @@ struct Mapping {
 #ifndef IGGT_NATIVE_HOST_TEST
         if (kmap) kmap->release();
 #endif
-        if (tempPrepare) md->complete(kIODirectionOut);
         return ok;
     }
 };
@@ -749,6 +779,7 @@ class IntelGtNativeTest final : public IOService {
     IOLock *transGate=nullptr;
     IOLock *vblGate=nullptr;
     IOLock *presentGate=nullptr;
+    SurfaceAccess surfaces;
 #ifndef IGGT_NATIVE_HOST_TEST
     IOWorkLoop *vblWorkLoop=nullptr;
     IONotifier *accelNotify=nullptr;
@@ -793,6 +824,7 @@ class IntelGtNativeTest final : public IOService {
     U32 pooledColors=0, concurrentArenaUses=0;
     U32 residentPasses=0;
     U64 residentLoadSaved=0, residentStoreSaved=0, residentClippedBytes=0;
+    U64 disjointSamples=0, uncertainSamples=0;
     U64 paddedReadBytes=0;
     U32 largeTexturePasses=0, largeComputePasses=0;
     U64 reusedTextureBytes=0, uploadedTextureBytes=0, renderTimeTicks=0, submitTimeTicks=0;
@@ -904,6 +936,7 @@ bool IntelGtNativeTest::start(IOService *provider) {
     transGate=IOLockAlloc();
     vblGate=IOLockAlloc();
     presentGate=IOLockAlloc();
+    surfaces.lock=IOLockAlloc();
 #ifndef IGGT_NATIVE_HOST_TEST
     vblWorkLoop=IOWorkLoop::workLoop();
 #endif
@@ -916,7 +949,7 @@ bool IntelGtNativeTest::start(IOService *provider) {
     scratchJob=static_cast<IgGtTranslateJob *>(IOMallocZero(sizeof(IgGtTranslateJob)));
     renderCodeBuf=static_cast<unsigned char *>(IOMallocZero(RenderCodeBufBytes));
     externalScratch=static_cast<unsigned char *>(IOMallocZero(ExternalScratchBytes));
-    if (!gate || !transGate || !vblGate || !presentGate
+    if (!gate || !transGate || !vblGate || !presentGate || !surfaces.lock
 #ifndef IGGT_NATIVE_HOST_TEST
         || !vblWorkLoop
 #endif
@@ -1017,6 +1050,8 @@ void IntelGtNativeTest::publishCounts() {
     setProperty("NativeResidentLoadSaved",residentLoadSaved,64);
     setProperty("NativeResidentStoreSaved",residentStoreSaved,64);
     setProperty("NativeResidentClippedBytes",residentClippedBytes,64);
+    setProperty("NativeDisjointSamples",disjointSamples,64);
+    setProperty("NativeUncertainSamples",uncertainSamples,64);
     setProperty("NativePaddedReadBytes",paddedReadBytes,64);
     setProperty("NativeTextureReadTicks",textureReadTicks,64);
     setProperty("NativeWritebackTicks",writebackTicks,64);
@@ -1071,6 +1106,7 @@ void IntelGtNativeTest::free() {
     if (computePlan) IOFree(computePlan,sizeof(ComputePlan));
     if (work) IOFree(work,sizeof(Work));
     if (presentGate) IOLockFree(presentGate);
+    if (surfaces.lock) IOLockFree(surfaces.lock);
     if (vblGate) IOLockFree(vblGate);
     if (transGate) IOLockFree(transGate);
     if (gate) IOLockFree(gate);
@@ -1535,7 +1571,9 @@ IOReturn IOAccelIntelGtUserClient::callShared(U32 selector, const IOExternalMeth
             U32 surfDiag=0u;
             if (kind==IOSurfaceKind) {
                 auto openSurf=[this,&surfDiag](Mapping &map, const SurfaceRequest &req, unsigned char *&dp, U64 &du, U32 &ab) {
-                    return map.openSurface(owner,req,dp,du,ab,&surfDiag);
+                    if (!map.openSurface(owner,req,dp,du,ab,&surfDiag)) return false;
+                    map.access=&service->surfaces;
+                    return true;
                 };
                 res=storage->allocateSurface(args.structureInput,args.structureInputSize,args.structureOutput,
                                              args.structureOutputSize,++service->trace,openSurf);
@@ -1722,7 +1760,8 @@ bool IntelGtNativeTest::presentDisplayPipeSurface(task_t task, U32 surfaceID, U3
     bool ok=(base!=nullptr && buffer->getLength()==IGGT_FULL_ARENA_BYTES);
     U32 failStage=ok ? 0u : 5u;
     if (ok) {
-        if (md->prepare(kIODirectionOut)==kIOReturnSuccess) {
+        SurfaceTransfer transfer(&surfaces);
+        if (transfer.begin(md,kIODirectionOut)) {
             const U32 rowBytes=w*bpp;
             const U64 needed=U64(h-1u)*pitch+rowBytes;
             if (pitch==dstArenaPitch) {
@@ -1756,7 +1795,6 @@ bool IntelGtNativeTest::presentDisplayPipeSurface(task_t task, U32 surfaceID, U3
                 }
 #endif
             }
-            md->complete(kIODirectionOut);
         } else {
             ok=false;
             failStage=6u;
@@ -2915,13 +2953,77 @@ static bool planSampledOutput(RenderPlan &plan,const RenderDrawPlan &rt,U32 next
     return false;
 }
 
+// A read-only user pointer can name memory from an IOSurface, even at a
+// different virtual address. Only avoid an owner barrier when both objects
+// are wired and their entire page sets are disjoint. Never map those pages
+// into the GPU. The table is temporary scratch, cleared before any transfers.
+struct ResidentPageCheck {
+    enum : U32 { Slots=8192u, ScratchBytes=Slots*sizeof(U64), MaxBytes=16u*1024u*1024u };
+    U64 *table;
+    SurfaceAccess &access;
+    U32 checked=0u, uncertain=0u, budget=32768u;
+    bool tried=false, ready=false;
+    ResidentPageCheck(unsigned char *scratch,SurfaceAccess &a) : table(reinterpret_cast<U64 *>(scratch)),access(a) {}
+    ResidentPageCheck(const ResidentPageCheck &)=delete;
+    ResidentPageCheck &operator=(const ResidentPageCheck &)=delete;
+    void release(U32 slot) {
+        if (access.wired[slot]) {
+            Guard guard(access.lock);
+            access.wired[slot]->complete(kIODirectionInOut);
+            access.wired[slot]=nullptr;
+        }
+    }
+    ~ResidentPageCheck() { for (U32 i=0;i<RenderPlan::MaxResident;++i) release(i); }
+    bool pages(IOMemoryDescriptor *md,U64 offset,U64 length,bool insert) {
+        if (!md || !length || length>MaxBytes || offset>md->getLength() || length>md->getLength()-offset) return false;
+        while (length) {
+            IOByteCount span=0;
+            const U64 addr=md->getPhysicalSegment(offset,&span,kIOMemoryMapperNone);
+            if (!addr || !span) return false;
+            if (span>length) span=length;
+            if (addr>~U64(0)-(span-1u)) return false;
+            const U64 last=(addr+span-1u)/Page;
+            for (U64 page=addr/Page;page<=last;++page) {
+                if (!budget) return false;
+                --budget;
+                U32 idx=U32((page*0x9e3779b97f4a7c15ull)>>51);
+                U32 n=0;
+                for (;n<32u;++n,idx=(idx+1u)&(Slots-1u)) {
+                    if (!table[idx]) { if (insert) table[idx]=page+1u; break; }
+                    if (table[idx]==page+1u) { if (!insert) return false; break; }
+                }
+                if (n==32u) return false;
+            }
+            offset+=span; length-=span;
+        }
+        return true;
+    }
+    bool disjoint(U32 slot,const Mapping &owner,const Mapping &reader) {
+        if (!table || !budget || slot>=RenderPlan::MaxResident || !owner.surface || owner.access!=&access || !owner.surfacePlaneSize ||
+            reader.surface || !reader.surfacePrepared || !reader.surfaceDesc || !reader.isReadOnly ||
+            reader.surfaceDir!=kIODirectionOut || reader.surfaceDesc->getLength()>MaxBytes) return false;
+        auto *md=owner.surface->getMemoryDescriptor();
+        if (!md || md==reader.surfaceDesc) return false;
+        if (!tried) {
+            tried=true;
+            Guard guard(access.lock);
+            if (access.contains(md) || md->getLength()>MaxBytes || md->prepare(kIODirectionInOut)!=kIOReturnSuccess) return false;
+            access.wired[slot]=md;
+            bzero(table,ScratchBytes);
+            ready=pages(md,owner.surfacePlaneOffset,owner.surfacePlaneSize,true);
+        }
+        return ready && access.wired[slot]==md && pages(reader.surfaceDesc,0u,reader.surfaceDesc->getLength(),false);
+    }
+};
+
 // Prove the full lifetime before delaying any owner write. Only accept a
 // single linear view with no byte-buffer aliases, feedback or side effects.
 // The backing is still loaded on first use and stored at its last writer.
 #ifndef _MSC_VER
 __attribute__((noinline))
 #endif
-static bool residentLifetime(const Storage<Mapping> &pool,RenderPlan &plan,U32 first,U32 &last,U32 &reason) {
+static bool residentLifetime(const Storage<Mapping> &pool,RenderPlan &plan,U32 first,U32 &last,U32 &reason,
+                             ResidentPageCheck *proof) {
     const auto &rt=plan.draws[first];
     const U32 id=rt.targetID;
     const auto &backing=pool.buffers[id-1u];
@@ -2960,7 +3062,15 @@ static bool residentLifetime(const Storage<Mapping> &pool,RenderPlan &plan,U32 f
             if (q.targetID==id || !sameView) {
                 // Stage a pre-pass snapshot through the owner only when the
                 // sampler itself aliases the writer or a view is ambiguous.
-                if (previousWriter!=~0u) plan.residentStores[previousWriter]|=bit;
+                if (previousWriter!=~0u && !(plan.residentStores[previousWriter]&bit)) {
+                    if (proof && resource!=id && !pool.buffers[resource-1u].externalData &&
+                        proof->disjoint(plan.residentCount,backing.map,s)) {
+                        ++proof->checked;
+                        return true;
+                    }
+                    if (proof) ++proof->uncertain;
+                    plan.residentStores[previousWriter]|=bit;
+                }
                 return true;
             }
             return off==rt.targetOffset && w==rt.targetWidth && h==rt.targetHeight &&
@@ -2990,7 +3100,7 @@ static bool residentLifetime(const Storage<Mapping> &pool,RenderPlan &plan,U32 f
 #ifndef _MSC_VER
 __attribute__((noinline))
 #endif
-static void planResidentColors(const Storage<Mapping> &pool,RenderPlan &plan) {
+static void planResidentColors(const Storage<Mapping> &pool,RenderPlan &plan,ResidentPageCheck *proof=nullptr) {
     plan.residentCount=plan.residentEnd=0;
     plan.residentReasons=0u;
     if (plan.resolveCount || plan.drawCount<3u || plan.drawCount>RenderPlan::MaxDraws) return;
@@ -3019,7 +3129,13 @@ static void planResidentColors(const Storage<Mapping> &pool,RenderPlan &plan) {
             }
         }
         U32 last=0, reason=0;
-        if (!residentLifetime(pool,plan,i,last,reason)) { plan.residentReasons|=1u<<reason; continue; }
+        if (proof) proof->tried=proof->ready=false;
+        const bool eligible=residentLifetime(pool,plan,i,last,reason,proof);
+        if (proof && proof->tried) {
+            bzero(proof->table,ResidentPageCheck::ScratchBytes);
+            if (!eligible || !proof->ready) proof->release(plan.residentCount);
+        }
+        if (!eligible) { plan.residentReasons|=1u<<reason; continue; }
         plan.resident[plan.residentCount++]={rt.targetID,i,last,plan.residentEnd,pitch,bytes,{}};
         plan.residentEnd+=(bytes+4095u)&~4095u;
     }
@@ -3716,7 +3832,11 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
     if (!plan.resolveCount) {
         for (U32 i=1;i<plan.drawCount;++i) if (plan.draws[i].passStart) { reuseImages=true; break; }
     }
-    planResidentColors(pool,plan);
+    static_assert(ExternalScratchBytes>=ResidentPageCheck::ScratchBytes,"resident alias scratch");
+    ResidentPageCheck proof(externalScratch,surfaces);
+    planResidentColors(pool,plan,&proof);
+    disjointSamples+=proof.checked;
+    uncertainSamples+=proof.uncertain;
     U32 retainedCount=plan.residentCount,retainedEnd=plan.residentEnd;
 #ifndef IGGT_NATIVE_HOST_TEST
     U32 timingCount=0;

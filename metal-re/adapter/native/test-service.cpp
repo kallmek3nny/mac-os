@@ -42,7 +42,7 @@ struct IOExternalMethodArguments {
 enum { kIOReturnSuccess, kIOReturnBadArgument, kIOReturnUnsupported, kIOReturnNoResources,
        kIOReturnError, kIOReturnNotReady, kIOReturnNotPermitted, kIOReturnNoMemory, kIOReturnIOError,
        kIOReturnNotPrivileged, kIOReturnAborted };
-enum { kIODirectionInOut=1, kIODirectionOut=2, kIOMemoryKernelUserShared=2, kIOMapAnywhere=4, kIOMapReadOnly=8, kIOMapUnique=0x800,
+enum { kIOMemoryMapperNone=0x800, kIODirectionInOut=1, kIODirectionOut=2, kIOMemoryKernelUserShared=2, kIOMapAnywhere=4, kIOMapReadOnly=8, kIOMapUnique=0x800,
        kIOMemoryPurgeableKeepCurrent=1, kIOMemoryPurgeableNonVolatile=2, kIOMemoryPurgeableVolatile=3, kIOMemoryPurgeableEmpty=4,
        kIOUserNotifyOptionCanDrop=1, THREAD_ABORTSAFE=1, THREAD_AWAKENED=0, kMicrosecondScale=1000, kMillisecondScale=1000000 };
 static const char *const kIOClientPrivilegeAdministrator="admin";
@@ -177,6 +177,13 @@ struct IOMemoryDescriptor : OSObject {
     IOOptionBits purgeState=kIOMemoryPurgeableNonVolatile;
     ~IOMemoryDescriptor() override { assert(!prepared); }
     virtual U32 getLength() const { return 0; }
+    U64 testBase=0, testLast=0;
+    virtual U64 getPhysicalSegment(IOByteCount off,IOByteCount *len,IOOptionBits options) {
+        assert(prepared>0 && len && off<getLength() && options==kIOMemoryMapperNone);
+        *len=getLength()-off>Page ? Page : getLength()-off;
+        if (!testBase) return 0;
+        return testLast && off+*len==getLength() ? testLast : testBase+off;
+    }
     virtual IOReturn prepare(U32 dir) { assert(dir==kIODirectionInOut || dir==kIODirectionOut); ++prepared; return kIOReturnSuccess; }
     virtual IOReturn complete(U32 dir) { assert((dir==kIODirectionInOut || dir==kIODirectionOut) && prepared>0); --prepared; return kIOReturnSuccess; }
     virtual IOReturn setPurgeable(IOOptionBits newState, IOOptionBits *oldState) {
@@ -1363,6 +1370,44 @@ void testService(IntelGtNativeTest &test) {
                     planResidentColors(pool,t);
                     assert(t.residentCount==1u && (t.residentStores[0]&1u));
                     alias.map.surfacePlaneOffset=0u; alias.map.surface=nullptr; alias.isExternal=alias.isIOSurface=false;
+                    // A user-pointer reader can share a page with the owner
+                    // even at a different virtual address. Exercise both an
+                    // overlap on its last page and the fail-closed cases.
+                    {
+                        alias.isExternal=true;
+                        auto &m=alias.map;
+                        IOBufferMemoryDescriptor user(Page*2u);
+                        user.prepare(kIODirectionOut);
+                        m.surfaceDesc=&user; m.surfacePrepared=m.isReadOnly=true; m.surfaceDir=kIODirectionOut;
+                        auto *md=res.map.surface->md;
+                        res.map.surfacePlaneSize=n; md->testBase=0x30000000u;
+                        res.map.access=&test.surfaces;
+                        auto barrier=[&](bool expected,U32 budget=32768u) {
+                            assert(!md->prepared);
+                            ResidentPageCheck proof(test.externalScratch,test.surfaces);
+                            proof.budget=budget;
+                            planResidentColors(pool,t,&proof);
+                            assert(t.residentCount==1u && bool(t.residentStores[0]&1u)==expected && (t.residentStores[2]&1u));
+                            assert(proof.checked==U32(!expected) && proof.uncertain==U32(expected));
+                            if (!expected) {
+                                assert(md->prepared==1);
+                                SurfaceTransfer present(&test.surfaces);
+                                assert(present.begin(md,kIODirectionOut) && !present.temporary && md->prepared==1);
+                            }
+                            if (proof.tried) for (U32 i=0;i<ResidentPageCheck::ScratchBytes;++i) assert(!test.externalScratch[i]);
+                        };
+                        user.testBase=0x50000000u; barrier(false);
+                        user.testLast=md->testBase+n-1u; barrier(true);
+                        user.testLast=md->testBase-1u; barrier(true);
+                        user.testLast=md->testBase+n; barrier(false);
+                        user.testLast=0; user.testBase=0; barrier(true);
+                        user.testBase=0x50000000u; barrier(true,1u);
+                        m.isReadOnly=false; barrier(true);
+                        assert(!md->prepared && user.prepared==1);
+                        user.complete(kIODirectionOut);
+                        m.surfaceDesc=nullptr; m.surfacePrepared=false; m.surfaceDir=0u;
+                        alias.isExternal=false; res.map.surfacePlaneSize=0u; res.map.access=nullptr;
+                    }
                     sample.psTexID=repeated; last=original; p=saved;
                     other.isExternal=other.isIOSurface=true; other.map.surface=res.map.surface;
                     planResidentColors(pool,t); assert(!t.residentCount);
