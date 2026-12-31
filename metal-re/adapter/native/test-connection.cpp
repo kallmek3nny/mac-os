@@ -337,6 +337,21 @@ static void testTransfers() {
             return planBlitsEx(groups,sizeof(groups),cmd,sizeof(cmd),meta,driver,plan);
         };
         assert(decode() && plan.count==1u && plan.ops[0].rows==1u && plan.ops[0].length==size);
+        // The same 512 KiB copy failed on a later 25G342 boot. Replay the
+        // observed final words and vary only the low half of the last one.
+        cmd[27]=0xacccu;
+        for (U32 low : {0u,0xc7a6u,0xffffu}) {
+            cmd[28]=low;
+            assert(decode() && plan.count==1u && !plan.isNoOp);
+            const auto &op=plan.ops[0];
+            assert(op.src.id==8u && op.dst.id==9u && !op.src.offset && !op.dst.offset &&
+                   op.rows==1u && op.rowBytes==size && op.length==size);
+        }
+        cmd[28]=0x5c7a6u; assert(!decode()); cmd[28]=0xc7a6u;
+        cmd[26]=0u; assert(!decode());     // overlapping surface states
+        cmd[26]=63u; assert(!decode());    // misaligned destination
+        cmd[26]=128u; assert(!decode());   // past the state buffer
+        cmd[26]=64u;
         states[8]=128u; states[24]=256u; assert(!decode());
         size+=256u;
         assert(decode() && plan.ops[0].src.offset==128u && plan.ops[0].dst.offset==256u);

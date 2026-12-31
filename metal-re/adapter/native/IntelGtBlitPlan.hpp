@@ -555,10 +555,12 @@ bool decodeBlit3dSurfaceCopyPair(const unsigned char *entries, U32 groupCount,
     if (!opType) {
         // Tahoe 25G342 encodes large linear buffer copies as two linear
         // R32G32B32A32_UINT views. DW2 advertises one extra row; the
-        // vertices give the actual extent. Only transfer the referenced rows.
+        // vertices give the actual extent. The operation is the byte at
+        // +54. Identical 512 KiB copies on 25G342 have had both 0 and
+        // 0xc7a6 at +52. Derive offsets and lengths from the checked views
+        // and vertices, independently of that halfword.
         if (!ssh || (srcSshOff&63u) || (dstSshOff&63u) || srcSshOff==dstSshOff ||
-            U64(srcSshOff)+64u>sshBytes || U64(dstSshOff)+64u>sshBytes ||
-            (word(t30001Off,52)&0xffffu)) return bfail(19u);
+            U64(srcSshOff)+64u>sshBytes || U64(dstSshOff)+64u>sshBytes) return bfail(19u);
         copyBpp=formatBpp(GenFmtRGBA32Uint);
         auto linearView=[&](ResourceMeta &m,U32 id,U32 off,U32 &pitch,U32 &base) {
             if (m.width || m.height || m.bpp || m.isTileY || m.isIOSurface || id==batchID ||
