@@ -350,6 +350,42 @@ struct SurfaceTransfer {
     IOOptionBits direction=0;
 };
 
+// Shared clients create and destroy large numbers of equally sized ordinary
+// resources. Keep only the backing object after a successful user unmap.
+// No mapping, external descriptor or buffer crosses a connection boundary.
+struct BackingStats {
+    U64 cached=0, created=0, reused=0, reusedBytes=0, unmapErrors=0, allocationTicks=0;
+};
+
+struct BackingCache {
+    enum : U32 { Slots=24, Limit=16u*1024u*1024u, GlobalLimit=64u*1024u*1024u };
+    struct Entry { IOBufferMemoryDescriptor *buffer; U32 bytes; } entries[Slots]={};
+    U32 count=0, bytes=0;
+    BackingStats *stats=nullptr;
+
+    IOBufferMemoryDescriptor *pop(U32 i) {
+        const Entry e=entries[i];
+        entries[i]=entries[--count];
+        entries[count]={};
+        bytes-=e.bytes; stats->cached-=e.bytes;
+        return e.buffer;
+    }
+    void clear() { while (count) pop(count-1u)->release(); }
+    void put(IOBufferMemoryDescriptor *buffer,U64 length) {
+        if (!stats || !length || length>Limit-bytes || count>=Slots || stats->cached>GlobalLimit-length ||
+            buffer->getLength()!=length) { buffer->release(); return; }
+        entries[count++]={buffer,U32(length)};
+        bytes+=U32(length); stats->cached+=length;
+    }
+    IOBufferMemoryDescriptor *take(U32 length) {
+        for (U32 i=count;i>0u;--i) if (entries[i-1u].bytes==length) {
+            ++stats->reused; stats->reusedBytes+=length;
+            return pop(i-1u);
+        }
+        return nullptr;
+    }
+};
+
 struct Mapping {
     Region region;
     IOBufferMemoryDescriptor *buffer;
@@ -372,7 +408,9 @@ struct Mapping {
                oldState==kIOMemoryPurgeableEmpty;
     }
 
+    BackingCache *recycle;
     void close() {
+        const U64 length=region.bytes;
         region={};
         if (surfaceUserMap) {
             // Never call unmap() on an IOSurface IOMemoryMap: release() drops our retain cleanly
@@ -396,16 +434,32 @@ struct Mapping {
         access=nullptr;
         OSSafeReleaseNULL(surface);
         if (mapping) {
-            mapping->unmap();
+            const auto result=mapping->unmap();
             mapping->release();
             mapping=nullptr;
+            if (recycle && buffer) {
+                if (result==kIOReturnSuccess) {
+                    recycle->put(buffer,length);
+                    buffer=nullptr;
+                } else ++recycle->stats->unmapErrors;
+            }
         }
+        recycle=nullptr;
         OSSafeReleaseNULL(buffer);
     }
-    bool open(task_t task, U32 length, bool readOnly=false) {
+    bool open(task_t task, U32 length, bool readOnly=false,BackingCache *cache=nullptr) {
         if (!task || !length || (length&(Page-1)) || buffer || mapping || surface) return false;
-        buffer=IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,kIODirectionInOut|kIOMemoryKernelUserShared,
-                                                          length,Page);
+        if (cache) buffer=cache->take(length);
+        if (!buffer) {
+            buffer=IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,kIODirectionInOut|kIOMemoryKernelUserShared,
+                                                              length,Page);
+            if (!buffer && cache && cache->count) {
+                cache->clear();
+                buffer=IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,kIODirectionInOut|kIOMemoryKernelUserShared,
+                                                                  length,Page);
+            }
+            if (buffer && cache) ++cache->stats->created;
+        }
         if (!buffer) return false;
         auto *base=static_cast<unsigned char *>(buffer->getBytesNoCopy());
         if (base && buffer->getLength()==length) {
@@ -854,6 +908,7 @@ class IntelGtNativeTest final : public IOService {
 #endif
     U64 trace=0;
     U64 poolBytes=0; // Sum of Storage::used over every Shared client, guarded by gate
+    BackingStats backing;
     U32 cachedScanW=0, cachedScanH=0;
     bool online=false;
 
@@ -883,6 +938,7 @@ class IOAccelIntelGtUserClient final : public IOUserClient {
     Client state={};
     Mapping consumer={}, producer={};
     Storage<Mapping> *storage=nullptr;
+    BackingCache spares;
     IOAccelIntelGtUserClient *shared=nullptr;
     OSAsyncReference64 completion={};
     OSAsyncReference64 vblRef={}, txRef={};
@@ -1018,6 +1074,12 @@ void IntelGtNativeTest::publishCounts() {
     setProperty("NativeShaderCachePatches",cachePatches,32);
     setProperty("NativeAllocFails",allocFails,32);
     setProperty("NativePoolMB",U32(poolBytes>>20),32);
+    setProperty("NativeBackingCachedBytes",backing.cached,64);
+    setProperty("NativeBackingCreated",backing.created,64);
+    setProperty("NativeBackingReused",backing.reused,64);
+    setProperty("NativeBackingReusedBytes",backing.reusedBytes,64);
+    setProperty("NativeBackingUnmapErrors",backing.unmapErrors,64);
+    setProperty("NativeBackingAllocationTicks",backing.allocationTicks,64);
     setProperty("NativeSubmitRejects",submitRejects,32);
     setProperty("NativeExecFails",execFails,32);
     setProperty("NativeScaledTextures",scaledTextures,32);
@@ -1265,6 +1327,7 @@ bool IOAccelIntelGtUserClient::start(IOService *provider) {
     }
     if (state.type==Shared) {
         storage=static_cast<Storage<Mapping> *>(IOMallocZero(sizeof(Storage<Mapping>)));
+        spares.stats=&test->backing;
         if (!storage || !producer.open(owner,sizeof(SharedPages)-Page)) return false;
         state.producerBase=producer.region.user;
         auto *head=reinterpret_cast<U32 *>(consumer.region.cpu);
@@ -1388,6 +1451,7 @@ void IOAccelIntelGtUserClient::closeResources() {
         if (storage) {
             service->poolBytes-=storage->used;
             storage->reset();
+            spares.clear();
             IOFree(storage,sizeof(Storage<Mapping>));
             storage=nullptr;
         }
@@ -1547,7 +1611,19 @@ IOReturn IOAccelIntelGtUserClient::callScanoutCapture(U32 selector, const IOExte
 }
 
 IOReturn IOAccelIntelGtUserClient::callShared(U32 selector, const IOExternalMethodArguments &args) {
-    auto open=[this](Mapping &map, U32 bytes) { return map.open(owner,bytes); };
+    auto open=[this,selector](Mapping &map, U32 bytes) {
+        // Keep command lists independent of ordinary resource allocations.
+        // Include cached descriptors in both wired-memory budgets.
+        if (U64(storage->used)+spares.bytes+bytes>TestBudget ||
+            service->poolBytes+service->backing.cached+bytes>AllPoolsBudget) spares.clear();
+        if (service->poolBytes+service->backing.cached+bytes>AllPoolsBudget) return false;
+        U64 start=0,end=0;
+        clock_get_uptime(&start);
+        const bool ok=map.open(owner,bytes,false,selector==0u ? &spares : nullptr);
+        clock_get_uptime(&end);
+        service->backing.allocationTicks+=end-start;
+        return ok;
+    };
     if (args.scalarInputCount) {
         if (selector==4) {
             if (args.scalarInputCount!=2 || !args.scalarInput || args.structureInputSize ||
@@ -1559,8 +1635,16 @@ IOReturn IOAccelIntelGtUserClient::callShared(U32 selector, const IOExternalMeth
             return kIOReturnBadArgument;
         U64 value=args.scalarInput[0];
         if (selector==7) return status(storage->createList(value,args.structureOutput,args.structureOutputSize,open));
-        if ((selector==1 || selector==8) && !args.structureOutputSize)
+        if ((selector==1 || selector==8) && !args.structureOutputSize) {
+            if (selector==1u && value && value<=storage->bufferCount) {
+                auto &b=storage->buffers[value-1u];
+                if (b.map.region.cpu && b.map.buffer && b.map.mapping && !b.isExternal &&
+                    !b.map.surface && !b.map.surfaceDesc && !b.map.surfaceUserMap &&
+                    b.map.mapping->getAddressTask()==owner && b.map.mapping->getLength()==b.map.region.bytes)
+                    b.map.recycle=&spares;
+            }
             return status(storage->remove(selector==8,value));
+        }
         return kIOReturnUnsupported;
     }
     if (args.scalarOutputCount) return kIOReturnBadArgument;
@@ -1569,6 +1653,11 @@ IOReturn IOAccelIntelGtUserClient::callShared(U32 selector, const IOExternalMeth
         if (args.structureInput && args.structureInputSize==IntelRequestBytes) {
             const U32 kind=readReqWord(args.structureInput,0);
             U32 surfDiag=0u;
+            if (kind==IOSurfaceKind || kind==UserPtrBufferKind || kind==UserPtrKind) {
+                if (U64(storage->used)+spares.bytes+Page>TestBudget ||
+                    service->poolBytes+service->backing.cached+Page>AllPoolsBudget) spares.clear();
+                if (service->poolBytes+service->backing.cached+Page>AllPoolsBudget) return kIOReturnNoResources;
+            }
             if (kind==IOSurfaceKind) {
                 auto openSurf=[this,&surfDiag](Mapping &map, const SurfaceRequest &req, unsigned char *&dp, U64 &du, U32 &ab) {
                     if (!map.openSurface(owner,req,dp,du,ab,&surfDiag)) return false;

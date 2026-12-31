@@ -58,6 +58,7 @@ static IOLock *IOLockAlloc() { return new IOLock; }
 static IOLock *captureGate;
 static bool captureLocked;
 static unsigned captureUnmaps;
+static bool failUnmap;
 static void IOLockLock(IOLock *l) { l->lock(); if (l==captureGate) captureLocked=true; }
 static void IOLockUnlock(IOLock *l) { if (l==captureGate) captureLocked=false; l->unlock(); }
 static void IOLockFree(IOLock *l) { delete l; }
@@ -159,11 +160,13 @@ struct IOMemoryMap : OSObject {
         readOnlyMaps+=ro;
         uniqueMaps+=unique;
     }
-    void unmap() {
+    IOReturn unmap() {
         assert(mapped);
         if (captureGate) { assert(captureLocked); ++captureUnmaps; }
+        if (failUnmap) return kIOReturnIOError;
         if (unique) ++uniqueUnmaps;
         mapped=false; --mappings; readOnlyMaps-=ro;
+        return kIOReturnSuccess;
     }
     ~IOMemoryMap() override {
         if (mapped) { mapped=false; --mappings; readOnlyMaps-=ro; }
@@ -438,6 +441,70 @@ void testService(IntelGtNativeTest &test) {
         return method(shared,0,raw,sizeof(raw),&out,sizeof(out));
     };
     ResourceReply a={},b={};
+    {
+        // Stronger than a size-only hit: poison the last payload byte, drop
+        // the mapping, then require a zeroed allocation with a new handle.
+        const auto oldCreated=test.backing.created,oldHits=test.backing.reused;
+        const auto initialFailures=test.allocFails;
+        const auto baseline=objects;
+        auto *one=openClient(test,Shared);
+        auto *two=openClient(test,Shared);
+        auto *sh=static_cast<IOAccelIntelGtUserClient *>(one);
+        auto make=[&](IOUserClient *client,U32 len,ResourceReply &out) {
+            auto req=r; req.length=len; std::memcpy(raw,&req,sizeof(req));
+            return method(client,0,raw,sizeof(raw),&out,sizeof(out));
+        };
+        auto drop=[](IOUserClient *client,const ResourceReply &obj) {
+            U64 id=reinterpret_cast<ResourceState *>(obj.shared)->id;
+            assert(!method(client,1,nullptr,0,nullptr,0,&id));
+            assert(method(client,1,nullptr,0,nullptr,0,&id)!=kIOReturnSuccess);
+        };
+        constexpr U32 len=65536u;
+        ResourceReply first={},second={},other={};
+        const int initialMaps=mappings;
+        assert(!make(one,len,first));
+        std::memset(reinterpret_cast<void *>(first.data),0xa5,len);
+        auto *held=sh->storage->buffers[0].map.buffer;
+        drop(one,first);
+        assert(!test.poolBytes && test.backing.cached==len+Page && sh->spares.count==1u && mappings==initialMaps);
+        assert(!make(two,len,other) && test.backing.reused==oldHits && test.backing.cached==len+Page);
+        assert(!make(one,len,second) && sh->storage->buffers[1].map.buffer==held);
+        assert(test.backing.reused==oldHits+1u && test.backing.created==oldCreated+2u && !test.backing.cached);
+        assert(first.gpu!=second.gpu && first.trace!=second.trace && reinterpret_cast<ResourceState *>(second.shared)->id==2u);
+        const auto *payload=reinterpret_cast<const unsigned char *>(second.data);
+        for (U32 i=0;i<len;++i) assert(!payload[i]);
+        failUnmap=true;
+        drop(one,second);
+        failUnmap=false;
+        assert(!sh->spares.count && !test.backing.cached && test.backing.unmapErrors==1u);
+        drop(two,other);
+        assert(test.backing.cached==len+Page && !test.poolBytes);
+        faultMap=1;
+        ResourceReply broken={};
+        assert(make(two,len,broken)==kIOReturnNoResources && !broken.data && !test.backing.cached && !test.poolBytes);
+        const auto errors=test.allocFails;
+        const auto oldBudget=test.poolBytes;
+        test.poolBytes=AllPoolsBudget-len;
+        assert(make(one,len,broken)==kIOReturnNoResources && test.poolBytes==AllPoolsBudget-len && !test.backing.cached);
+        assert(test.allocFails==errors+1u);
+        test.poolBytes=oldBudget;
+        assert(!make(one,len,second)); drop(one,second);
+        assert(!make(one,len*2u,second)); drop(one,second);
+        assert(sh->spares.count==2u && test.backing.cached==3u*len+2u*Page);
+        closeClient(one); closeClient(two);
+        assert(!test.backing.cached && !test.poolBytes && objects==baseline && mappings==3);
+        assert(test.allocFails==initialFailures+2u);
+        BackingStats stats={}; BackingCache cache={}; cache.stats=&stats;
+        cache.put(new IOBufferMemoryDescriptor(Page),(1ull<<32)+Page);
+        assert(!stats.cached && objects==baseline);
+        stats.cached=BackingCache::GlobalLimit;
+        cache.put(new IOBufferMemoryDescriptor(Page),Page);
+        assert(!cache.count && objects==baseline);
+        stats.cached=0;
+        for (U32 i=0;i<BackingCache::Slots+1u;++i) cache.put(new IOBufferMemoryDescriptor(Page),Page);
+        assert(cache.count==BackingCache::Slots && stats.cached==Page*BackingCache::Slots);
+        cache.clear(); assert(!cache.count && !cache.bytes && !stats.cached && objects==baseline);
+    }
     faultMap=1;
     assert(allocate(a)==kIOReturnNoResources && mappings==3 && !a.data);
     assert(!allocate(a) && !allocate(b) && a.gpu!=b.gpu && a.trace!=b.trace);

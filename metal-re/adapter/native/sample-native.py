@@ -22,6 +22,8 @@ COUNTERS = (
     'ResidentPasses', 'ResidentLoadSaved', 'ResidentStoreSaved',
     'PaddedReadBytes', 'ResidentReasons',
     'ResidentClippedBytes', 'DisjointSamples', 'UncertainSamples', 'DispatchRejectIndex',
+    'BackingCachedBytes', 'BackingCreated', 'BackingReused', 'BackingReusedBytes',
+    'BackingUnmapErrors', 'BackingAllocationTicks',
 )
 
 
