@@ -3497,7 +3497,11 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             bool cok=true;
             if (co.targetIsTileY) {
                 const U32 alignedH=(co.height+31u)&~31u;
-                if ((bpp==1u || bpp==2u || bpp==4u || bpp==8u || bpp==16u) &&
+                if (packedTileLayer(pool.metaOf(co.targetID),co.targetOffset)) {
+                    for (U32 y=0;y<co.height && cok;++y)
+                        cok=pool.writeTileYRect(co.targetID,0,co.pitch,0u,co.targetOffset/co.pitch+y,
+                                                externalScratch,rowBytes,rowBytes,1u,nullptr,0u);
+                } else if ((bpp==1u || bpp==2u || bpp==4u || bpp==8u || bpp==16u) &&
                     co.pitch<=ExternalScratchBytes && (co.pitch%16u)==0u) {
                     unsigned char ow[16]={};
                     if (bpp==16u) {
@@ -4123,6 +4127,8 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
 
         const U32 rtBpp=first.targetBpp ? first.targetBpp : 4u;
         const bool rtTileY=first.targetIsTileY;
+        const bool packedRt=rtTileY && packedTileLayer(pool.metaOf(first.targetID),first.targetOffset);
+        const bool packedRt1=rt1TileY && packedTileLayer(pool.metaOf(first.rt1ID),first.rt1Offset);
         const U32 rtSurfMeta=rtTileY ? (first.targetSurfMeta ? first.targetSurfMeta : 0x80005100u) : 0u;
         const U32 rtLod=rtTileY ? (rtSurfMeta & 0xFu) : 0u;
         const U32 rtMipsM1=rtTileY ? ((rtSurfMeta >> 16) & 0xFu) : 0u;
@@ -4140,7 +4146,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         U64 resourceOffset=first.targetOffset+U64(copyY)*resourcePitch+copyX*rtBpp;
         U32 arenaOffset=IGGT_FULL_COLOR_OFFSET+copyY*arenaPitch+copyX*rtBpp;
         if (rtTileY) {
-            const bool partial=copyW<first.targetWidth || copyH<first.targetHeight;
+            const bool partial=!packedRt && (copyW<first.targetWidth || copyH<first.targetHeight);
             if (partial) {
                 const U32 left=(copyX*rtBpp)&~127u;
                 const U32 right=((copyX+copyW)*rtBpp+127u)&~127u;
@@ -4239,7 +4245,11 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
         // Defer the color LOAD until all sampled images and any chunk split
         // have been determined. The backing is unchanged during staging.
         if (passRt1 && !isCont && (!doClearRt1 || (rt1TileY && (rt1TotalMips > 1u || rt1Lod > 0u)))) {
-            if (rt1TileY) {
+            if (packedRt1) {
+                if (!pool.transferLayer(first.rt1ID,first.rt1Offset,base+auxOffset,rt1TotalBytes,false)) {
+                    rfail(11u,first.rt1ID); ok=false; break;
+                }
+            } else if (rt1TileY) {
                 if (!pool.readData(first.rt1ID,first.rt1Offset,
                                    base+auxOffset,rt1TotalBytes,first.rt1IsHeapBacking)) { rfail(11u,first.rt1ID); ok=false; break; }
             } else {
@@ -4832,7 +4842,9 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                     }
                     if (ok && !pairedNext) ok=pool.readData(s.id,s.offset,pixels,span,s.isHeapBacking);
                 } else if (img.tileY) {
-                    ok=pool.readData(s.id,s.offset,pixels,img.pitch*img.rows,s.isHeapBacking);
+                    const bool packed=!(s.samplerFlags&IGGT_SAMPLER_FLAG_3D) && packedTileLayer(pool.metaOf(s.id),s.offset);
+                    ok=packed ? pool.transferLayer(s.id,s.offset,pixels,img.pitch*img.rows,false)
+                              : pool.readData(s.id,s.offset,pixels,img.pitch*img.rows,s.isHeapBacking);
                 } else if (img.scale==1u) {
                     ok=s.isTileY ? pool.readTileYToLinear(s.id,s.offset,s.pitch,pixels,img.pitch,img.width,img.height,s.bpp,
                                                           externalScratch,ExternalScratchBytes,s.isHeapBacking)
@@ -4943,8 +4955,10 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             ++residentPasses;
         }
         if (ok && loadColor) {
-            if (!pool.readRows(first.targetID,resourceOffset,resourcePitch,base+arenaOffset,arenaPitch,
-                               copyRowBytes,copyRows,first.targetIsHeapBacking)) { rfail(11u,first.targetID); ok=false; break; }
+            const bool loaded=packedRt ? pool.transferLayer(first.targetID,first.targetOffset,base+arenaOffset,rtTotalBytes,false)
+                : pool.readRows(first.targetID,resourceOffset,resourcePitch,base+arenaOffset,arenaPitch,
+                                copyRowBytes,copyRows,first.targetIsHeapBacking);
+            if (!loaded) { rfail(11u,first.targetID); ok=false; break; }
             attachmentLoadBytes+=U64(copyRowBytes)*copyRows;
         }
         // Keep a complete image for later samplers, but return only the
@@ -4997,8 +5011,9 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 rfail(15u,U32(rkr));
             } else {
                 if (isLastChunk) {
-                    if (storeColor) ok=pool.writeRows(first.targetID,resourceOffset,resourcePitch,base+arenaOffset,arenaPitch,
-                                      copyRowBytes,copyRows,first.targetIsHeapBacking);
+                    if (storeColor) ok=packedRt ? pool.transferLayer(first.targetID,first.targetOffset,base+arenaOffset,rtTotalBytes,true)
+                        : pool.writeRows(first.targetID,resourceOffset,resourcePitch,base+arenaOffset,arenaPitch,
+                                         copyRowBytes,copyRows,first.targetIsHeapBacking);
                     if (!ok) rfail(16u,first.targetID);
                     else if (storeColor) {
                         attachmentStoreBytes+=U64(copyRowBytes)*copyRows;
@@ -5008,7 +5023,9 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                         }
                     }
                     if (ok && passRt1) {
-                        if (rt1TileY) {
+                        if (packedRt1) {
+                            ok=pool.transferLayer(first.rt1ID,first.rt1Offset,base+auxOffset,rt1TotalBytes,true);
+                        } else if (rt1TileY) {
                             ok=pool.writeData(first.rt1ID,first.rt1Offset,
                                               base+auxOffset,rt1TotalBytes,first.rt1IsHeapBacking);
                         } else {

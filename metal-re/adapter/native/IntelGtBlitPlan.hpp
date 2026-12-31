@@ -56,16 +56,18 @@ inline bool singleLayerOffset(const unsigned char *ss,const ResourceMeta &m,U32 
     if ((dw0>>29)!=1u || !(dw0&(1u<<28)) || !layer) return true;
     const U32 dims=readWord(ss+8u), layout=readWord(ss+12u), lod=readWord(ss+20u);
     const U32 rowCount=(readWord(ss+4u)&0x7fffu)*4u;
-    if (m.isIOSurface || m.mips!=1u || !m.height || !m.width || !m.bpp ||
-        (layout>>21) || (dw4&0x3ffb8u) || (lod&0xfee000ffu) ||
+    // A sampled view has depth and extent zero. A slice attachment from
+    // the same allocation carries the parent's depth and view extent.
+    const U32 depth=layout>>21,extent=(dw4>>7)&0x7ffu;
+    if (m.isIOSurface || m.mips!=1u || !m.height || !m.width || !m.bpp || layer>=m.depth ||
+        depth!=extent || (depth && depth+1u!=m.depth) || (dw4&0x38u) || (lod&0xfee000ffu) ||
         (dims&0x3fffu)+1u!=m.width || ((dims>>16)&0x3fffu)+1u!=m.height ||
         (layout&0x3ffffu)+1u!=m.pitch || m.pitch>MaxTexturePitch ||
         U64(m.width)*m.bpp>m.pitch || formatBpp((dw0>>18)&0x1ffu)!=m.bpp ||
         ((dw0>>12)&3u)!=(m.isTileY ? 3u : 0u) || readWord(ss+32u) || readWord(ss+36u)) return false;
-    const U32 rows=m.isTileY ? (m.height+31u)&~31u : m.height;
-    if (rowCount<rows || (m.isTileY && ((rowCount&31u) || (m.pitch&127u)))) return false;
+    if (rowCount<m.height) return false;
     const U64 start=U64(layer)*rowCount*m.pitch;
-    if (start>m.length || U64(rows)*m.pitch>m.length-start) return false;
+    if (start>m.length || (m.isTileY ? !tileLayerFits(m,U32(start)) : U64(m.height)*m.pitch>m.length-start)) return false;
     offset=U32(start);
     return true;
 }
@@ -348,7 +350,9 @@ bool planRenderClear(const unsigned char *entries, U32 groupCount, const unsigne
     if (!meta.transferable || !meta.width || !meta.height || !supportedLinearFormat(meta.genFormat,meta.bpp) ||
         !rtSz || meta.length!=rtSz ||
         U64(meta.width)*meta.bpp>meta.pitch) return false;
-    if (meta.isTileY) {
+    if (packedTileLayer(meta,rtBaseOff)) {
+        if (!tileLayerFits(meta,rtBaseOff)) return false;
+    } else if (meta.isTileY) {
         if ((meta.pitch & 127u) || (rtBaseOff & 4095u) || rtBaseOff>meta.length ||
             U64((meta.height+31u)&~31u)*meta.pitch>meta.length-rtBaseOff) return false;
     } else {
@@ -405,7 +409,15 @@ bool planRenderClear(const unsigned char *entries, U32 groupCount, const unsigne
     op.dst={rtID,rtBaseOff};
     op.dstIsHeapBacking=rtIsHeap;
     op.fill=fillDword;
-    if (meta.isTileY) {
+    if (packedTileLayer(meta,rtBaseOff)) {
+        const U64 row=U64(meta.width)*meta.bpp;
+        if (!row || (row&3u) || row*meta.height>BlitPlan::MaxTransferBytes) return false;
+        op.dst.offset=0u;
+        op.dstIsTileY=true;
+        op.dstTileY=rtBaseOff/meta.pitch;
+        op.rowBytes=U32(row); op.dstPitch=meta.pitch;
+        op.rows=meta.height; op.length=U32(row)*op.rows;
+    } else if (meta.isTileY) {
         // Uniform 32-bit solid pattern is invariant under Intel TileY permutation!
         const U64 total=U64((meta.height+31u)&~31u)*meta.pitch;
         if (!total || total>BlitPlan::MaxTransferBytes || (total%32u)!=0u) return false;
@@ -695,8 +707,25 @@ bool decodeBlit3dSurfaceCopyPair(const unsigned char *entries, U32 groupCount,
     const U64 rowBytes = U64(copyW) * copyBpp;
     const U64 total = rowBytes * copyH;
     if (!rowBytes || rowBytes > srcPitch || rowBytes > dstPitch || total > BlitPlan::MaxTransferBytes) return bfail(12u);
+    // A 25G342 RECTLIST blit can flatten a 2D array vertically. It uses
+    // the padded source or destination Y coordinate instead of DW4. Keep
+    // the X bound at the active width and reject any slice crossing.
+    auto validRows=[&](const ResourceMeta &m,U32 state,U32 off,U32 y) {
+        if (U64(y)+copyH<=m.height) return true;
+        if (!m.isTileY || m.isIOSurface || m.mips!=1u || m.depth<2u || off ||
+            !ssh || U64(state)+64u>sshBytes || (state&63u)) return false;
+        const auto *ss=ssh+state;
+        const U32 dw0=readWord(ss),dims=readWord(ss+8u),layout=readWord(ss+12u);
+        const U32 w=(dims&0x3fffu)+1u,h=((dims>>16)&0x3fffu)+1u;
+        if ((dw0>>28)!=2u || ((dw0>>12)&3u)!=3u || ((dw0>>18)&511u)!=m.genFormat ||
+            (layout&0x3ffffu)+1u!=m.pitch || (layout>>21) || readWord(ss+16u) ||
+            readWord(ss+32u) || readWord(ss+36u) || w<m.width || w>m.pitch/m.bpp || h%m.depth) return false;
+        const U32 stride=h/m.depth;
+        return stride>=m.height && stride<=((m.height+31u)&~31u) && !(stride&3u) &&
+               U64((h+31u)&~31u)*m.pitch<=m.length && U64(y)+copyH<=h && y%stride+copyH<=m.height;
+    };
     if (opType == 3u || opType == 2u) {
-        if (sx + copyW > srcMeta.width || uSy0 + copyH > srcMeta.height) return bfail(12u);
+        if (sx + copyW > srcMeta.width || !validRows(srcMeta,srcSshOff,srcBufOff,uSy0)) return bfail(12u);
         if (!srcIsTileY) {
             const U64 sStart = U64(srcBufOff) + U64(uSy0) * srcPitch + U64(sx) * copyBpp;
             const U64 sEnd = sStart + U64(copyH - 1u) * srcPitch + rowBytes;
@@ -708,7 +737,7 @@ bool decodeBlit3dSurfaceCopyPair(const unsigned char *entries, U32 groupCount,
         if (bStart > srcMeta.length || bEnd > srcMeta.length) return bfail(12u);
     }
     if (opType == 3u || opType == 1u) {
-        if (dx + copyW > dstMeta.width || uDy0 + copyH > dstMeta.height) return bfail(12u);
+        if (dx + copyW > dstMeta.width || !validRows(dstMeta,dstSshOff,dstBufOff,uDy0)) return bfail(12u);
         if (!dstIsTileY) {
             const U64 dStart = U64(dstBufOff) + U64(uDy0) * dstPitch + U64(dx) * copyBpp;
             const U64 dEnd = dStart + U64(copyH - 1u) * dstPitch + rowBytes;

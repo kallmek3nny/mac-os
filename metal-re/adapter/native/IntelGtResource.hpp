@@ -333,6 +333,45 @@ inline U64 tileYOffset(U32 byteX, U32 y, U32 pitch) {
     return (U64(tileIdx) << 12) + (U64(inTileCol) << 9) + (U64(inTileRow) << 4) + (byteX & 15u);
 }
 
+// The 25G342 131x71 three-layer texture uses 72 rows per layer, with
+// only the complete allocation rounded to a multiple of 32 rows. A byte
+// offset here describes a logical row, not a contiguous physical subimage.
+inline bool packedTileLayer(const ResourceMeta &m,U32 offset) {
+    return m.isTileY && m.depth>1u && m.mips==1u && m.pitch &&
+           ((m.height&31u) || offset%(U64(m.pitch)*32u));
+}
+
+inline bool tileLayerFits(const ResourceMeta &m,U32 offset) {
+    if (!m.pitch || (m.pitch&127u) || m.pitch>MaxTexturePitch || !m.height ||
+        m.height>MaxTextureDim || offset%m.pitch) return false;
+    return ((U64(offset/m.pitch)+m.height+31u)&~31ull)*m.pitch<=m.length;
+}
+
+// Rebase a packed 2D layer into the tile-aligned GPU arena. Each oword
+// column contains 32 consecutive 16-byte rows. Split at BOTH tile edges,
+// and never write the arena's final padding rows back to another layer.
+inline bool transferTileLayer(const ResourceMeta &m,U32 offset,unsigned char *backing,
+                              unsigned char *arena,U32 capacity,bool store) {
+    if (!backing || !arena || !packedTileLayer(m,offset) || !tileLayerFits(m,offset) ||
+        m.isIOSurface || U64((m.height+31u)&~31u)*m.pitch>capacity) return false;
+    const U32 start=offset/m.pitch;
+    if (!store) __builtin_memset(arena,0,((m.height+31u)&~31u)*m.pitch);
+    for (U32 y=0u;y<m.height;) {
+        U32 n=32u-(y&31u);
+        const U32 other=32u-((start+y)&31u);
+        if (n>other) n=other;
+        if (n>m.height-y) n=m.height-y;
+        for (U32 x=0u;x<m.pitch;x+=16u) {
+            auto *layer=backing+tileYOffset(x,start+y,m.pitch);
+            auto *tile=arena+tileYOffset(x,y,m.pitch);
+            if (store) __builtin_memcpy(layer,tile,n*16u);
+            else __builtin_memcpy(tile,layer,n*16u);
+        }
+        y+=n;
+    }
+    return true;
+}
+
 // Kernel-safe (-mkernel / -fno-builtin / -mno-sse) unaligned word-copy primitives.
 inline void tileYCopy16(unsigned char * __restrict__ dst, const unsigned char * __restrict__ src) {
     U64 lo, hi;
@@ -937,6 +976,9 @@ template<class Mapping> struct Storage {
         if (!id || id>bufferCount) return false;
         const auto &b=buffers[id-1];
         return b.transferable && b.map.region.cpu && b.isExternal;
+    }
+    bool transferLayer(U32 id,U32 offset,unsigned char *arena,U32 capacity,bool store) const {
+        return !isExternal(id) && transferTileLayer(metaOf(id),offset,bytesOf(id),arena,capacity,store);
     }
     unsigned char *bytesOf(U32 id) const {
         if (!sizeOf(id)) return nullptr;

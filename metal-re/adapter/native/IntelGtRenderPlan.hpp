@@ -911,7 +911,8 @@ bool decodeRtEntryHelper(const Storage<Mapping> &pool, const unsigned char *entr
         return false;
     }
     if (m.isTileY) {
-        if ((m.pitch & 127u) || baseOff > m.length || U64(mArenaRows) * m.pitch > m.length - baseOff) {
+        if (packedTileLayer(m,baseOff) ? !tileLayerFits(m,baseOff) :
+            ((m.pitch & 127u) || baseOff > m.length || U64(mArenaRows) * m.pitch > m.length - baseOff)) {
             if (outErrDetail) *outErrDetail = 0x60001u;
             return false;
         }

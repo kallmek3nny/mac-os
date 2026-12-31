@@ -13,6 +13,38 @@ static void writeReqWord(unsigned char *raw, U32 off, U32 val) {
     std::memcpy(raw+off,&val,sizeof(val));
 }
 
+static void testPackedLayer() {
+    // Physical 25G342 131x71 BGRA8 array: three layers, 72 rows apart.
+    constexpr U32 pitch=640u, stride=72u, rows=71u, len=224u*pitch, bytes=96u*pitch;
+    ResourceMeta meta={len,131u,rows,pitch,4u,GenFmtBGRA8Unorm,true,false,true,1u,3u};
+    U32 state[16]={0x33017000u,0x8a000012u,0x460082u,0x40027fu,0x80100u};
+    U32 off=0;
+    auto decode=[&](){return singleLayerOffset(reinterpret_cast<unsigned char *>(state),meta,off);};
+    assert(decode() && off==2u*stride*pitch && tileLayerFits(meta,off));
+    --meta.length; assert(!decode()); ++meta.length;
+    state[4]^=0x100u; assert(!decode()); state[4]^=0x100u;
+    state[1]=17; assert(!decode()); state[1]=0xc6000012u;
+    state[3]=0x27fu; state[4]=0x80000u;
+    assert(decode() && off==2u*stride*pitch);
+    static unsigned char backing[len],arena[bytes];
+    for (U32 layer : {0u,1u,2u}) {
+        const U32 y0=layer*stride;
+        state[4]=layer<<18;
+        assert(decode() && off==y0*pitch);
+        for (U32 y=0;y<224u;++y) for(U32 x=0;x<pitch;++x)
+            backing[tileYOffset(x,y,pitch)]=static_cast<unsigned char>(y+17u*x);
+        assert(!transferTileLayer(meta,off,backing,arena,bytes-1,false));
+        assert(!transferTileLayer(meta,off+1u,backing,arena,bytes,true));
+        assert(transferTileLayer(meta,off,backing,arena,bytes,false));
+        for (U32 y=0;y<96u;++y) for(U32 x=0;x<pitch;++x)
+            assert(arena[tileYOffset(x,y,pitch)]==(y<rows ? ((y+y0+17u*x)&255u) : 0u));
+        std::memset(arena,0xa5,sizeof(arena));
+        assert(transferTileLayer(meta,off,backing,arena,bytes,true));
+        for (U32 y=0;y<224u;++y) for(U32 x=0;x<pitch;++x)
+            assert(backing[tileYOffset(x,y,pitch)]==((y>=y0 && y<y0+rows) ? 0xa5u : ((y+17u*x)&255u)));
+    }
+}
+
 static void testTransfers() {
     // The two synthetic handles deliberately differ from their list indices.
     U32 list[98]={2,0,1,0x80000188,3,0,0,228,4,4};
@@ -359,6 +391,16 @@ static void testTransfers() {
             assert(copy() && plan.ops[0].src.offset==stride && plan.ops[0].dst.offset==2u*stride);
             states[8]=states[24]=0u;
         }
+        // A real RECTLIST copy flattens the layers and selects the second
+        // by Y rather than attaching a DW4 layer to either surface state.
+        states[0]=(1u<<29)|(GenFmtBGRA8Unorm<<18)|0x17000u;
+        states[1]=0xc6000000u; states[2]=63u|(95u<<16); states[3]=pitch-1u;
+        rect[7]=rect[15]=64.0f; rect[23]=32.0f;
+        assert(copy() && plan.ops[0].srcTileY==32u && plan.ops[0].dstTileY==0u);
+        rect[7]=rect[15]=65.0f; rect[23]=33.0f; assert(!copy());
+        rect[7]=rect[15]=64.0f; rect[23]=32.0f;
+        states[2]=63u|(94u<<16); assert(!copy());
+        states[2]=63u|(95u<<16); states[4]=1u<<18; assert(!copy());
     }
     {
         // Synthetic replay of the 25G342 512 KiB copy, including the unused
@@ -1879,6 +1921,7 @@ static void testGen11Translate() {
 }
 
 int main() {
+    testPackedLayer();
     testTransfers();
     testGen11Translate();
     alignas(Page) SharedPages pages;
