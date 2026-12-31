@@ -21,6 +21,7 @@ COUNTERS = (
     'PooledColors', 'RenderedSampleBytes', 'AttachmentLoadBytes', 'AttachmentStoreBytes', 'ConcurrentArenaUses',
     'ResidentPasses', 'ResidentLoadSaved', 'ResidentStoreSaved',
     'PaddedReadBytes', 'ResidentReasons',
+    'ResidentClippedBytes', 'DisjointSamples', 'UncertainSamples', 'DispatchRejectIndex',
 )
 
 

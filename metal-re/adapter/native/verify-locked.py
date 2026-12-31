@@ -29,6 +29,7 @@ def main():
     parser.add_argument('--bin', type=Path, default=Path('build'), help='directory with the four verify-* executables')
     parser.add_argument('--rounds', type=int, default=1, choices=range(1, 61), metavar='1..60')
     parser.add_argument('--skip-map', action='store_true', help='omit the map request for offline testing')
+    parser.add_argument('--deep-compute', action='store_true', help='check standalone 3D dispatches through 4096 layers')
     parser.add_argument('--wake-fps', type=float, metavar='MIN',
                         help='also wake the locked display and require this many actual presentations per second')
     args = parser.parse_args()
@@ -90,6 +91,8 @@ def main():
                 run(name + 'layers', 'layer-scroll', image)
             run(name + 'surface', 'web-surfaces', '180')
             run(name + 'planes', 'atlas', '--planes')
+            if args.deep_compute:
+                run(name + 'depth', 'atlas', '--deep-compute')
             if not args.skip_map:
                 run(name + 'map', 'compositor', '--map-snapshot', directory / (name + 'map.png'))
     print('Checks with errors or system counter changes:', failures)

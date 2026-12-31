@@ -7,6 +7,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <ImageIO/ImageIO.h>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 int main(int argc,char **argv) {
@@ -57,18 +58,35 @@ int main(int argc,char **argv) {
             layer.contents=(__bridge id)strip; [page addSublayer:layer]; CGImageRelease(strip);
         }
         CGImageRelease(image); [CATransaction commit];
-        unsigned failed=0;
+        unsigned failed=0,checked=0;
         for (unsigned frame=0;frame<=rows*(copies-1u);++frame) @autoreleasepool {
+            // Keep every original full-page checkpoint. Between them vary the
+            // offset within each strip so glyphs cross both clipping edges.
+            const unsigned offset=frame*row+((frame%rows)*7u)%row;
             [CATransaction begin]; [CATransaction setDisableActions:YES];
-            page.frame=CGRectMake(0,-CGFloat(frame*row),w,h*copies); [CATransaction commit];
+            page.frame=CGRectMake(0,-CGFloat(offset),w,h*copies); [CATransaction commit];
             if (!draw(actual)) return 6;
-            // Only complete repeats have the same viewport as the baseline.
-            if (frame%rows) continue;
-            unsigned different=0;
-            for (size_t i=0;i<actual.size();++i) different+=original[i]!=actual[i];
-            std::printf("scroll=%u pixels, mismatches=%u/%u\n",frame*row,different,w*h);
+            unsigned different=0,first=w*h;
+            // With this flipped layer tree Metal row zero contains the
+            // bottom PNG row. At offset 37 it contains PNG row 36 (flat
+            // Metal row 563). Move backwards in the readback, wrapping at h.
+            const unsigned shift=h-offset%h;
+            for (unsigned y=0;y<h;++y) {
+                const auto *want=original.data()+((y+shift)%h)*w;
+                const auto *got=actual.data()+y*w;
+                if (!std::memcmp(want,got,w*sizeof(*got))) continue;
+                for (unsigned x=0;x<w;++x) if (want[x]!=got[x]) {
+                    if (!different) first=y*w+x;
+                    ++different;
+                }
+            }
+            if (different && failed<8u)
+                std::fprintf(stderr,"frame=%u scroll=%u first=(%u,%u) different=%u\n",frame,offset,first%w,first/w,different);
+            if (!(frame%rows)) std::printf("scroll=%u pixels, mismatches=%u/%u\n",offset,different,w*h);
             failed+=different!=0;
+            ++checked;
         }
+        std::printf("Checked %u frames, %llu pixel comparisons, %u incorrect frames\n",checked,1ull*w*h*checked,failed);
         return failed ? 7 : 0;
     }
 }
