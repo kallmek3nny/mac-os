@@ -693,6 +693,24 @@ struct Mapping {
         }
         return ok;
     }
+    // Both plane offsets refer to the same IOSurface descriptor. Check
+    // both views before the first read, then hold one preparation across
+    // the two copies. No padding beyond either plane's last pixel is read.
+    bool readPlanePair(U64 off,U32 bytes,unsigned char *dst,const Mapping &other,
+                       U64 off2,U32 bytes2,unsigned char *dst2) const {
+        if (!surface || surface!=other.surface || !access || access!=other.access ||
+            !dst || !dst2 || !bytes || !bytes2 || off>surfacePlaneSize || bytes>surfacePlaneSize-off ||
+            off2>other.surfacePlaneSize || bytes2>other.surfacePlaneSize-off2) return false;
+        SurfaceTransfer transfer(access);
+        auto *md=surface->getMemoryDescriptor();
+        if (!md || mdIsPurged(md)) return false;
+        const U64 len=md->getLength();
+        if (surfacePlaneOffset>len || surfacePlaneSize>len-surfacePlaneOffset ||
+            other.surfacePlaneOffset>len || other.surfacePlaneSize>len-other.surfacePlaneOffset) return false;
+        const U64 a=surfacePlaneOffset+off,b=other.surfacePlaneOffset+off2;
+        if (!(a+bytes<=b || b+bytes2<=a) || !transfer.begin(md,kIODirectionOut)) return false;
+        return md->readBytes(a,dst,bytes)==bytes && md->readBytes(b,dst2,bytes2)==bytes2;
+    }
     bool writeExternalRows(U64 baseOff, U32 dstPitch, const unsigned char *src, U32 srcPitch,
                            U32 rowBytes, U32 rows) const {
         if (isReadOnly) return false;
@@ -907,12 +925,15 @@ class IntelGtNativeTest final : public IOService {
     U64 residentLoadSaved=0, residentStoreSaved=0, residentClippedBytes=0;
     U64 disjointSamples=0, uncertainSamples=0;
     U64 paddedReadBytes=0;
+    U64 pairedPlaneReads=0,pairedPlaneBytes=0;
     U32 largeTexturePasses=0, largeComputePasses=0;
     U64 reusedTextureBytes=0, uploadedTextureBytes=0, renderTimeTicks=0, submitTimeTicks=0;
     U32 lastExecFailSite=0, lastExecFailDetail=0;
     U32 displayPipeFlips=0, displayPipePresented=0, displayPipeVbls=0;
     U32 displayPipeVblReqs=0, displayPipeTxReqs=0, displayPipeTxNotifies=0;
     U32 displayPipeSelMask=0, displayPipeRejects=0, displayPipeLastReject=0;
+    struct PresentTime { U64 wait=0, copy=0, run=0; } displayTime;
+    U64 displayPresentTicks=0, displayPresentFails=0;
     U32 vblPeriodUs=6937u;
     U32 rt1BootMode=1u;
     bool stencilBootEnabled=true;
@@ -945,7 +966,8 @@ class IntelGtNativeTest final : public IOService {
     bool execute(const Storage<Mapping> &pool);
     bool executeCompute(const Storage<Mapping> &pool, bool runPostBlit=true, bool runPreBlit=true);
     bool executeRender(const Storage<Mapping> &pool);
-    bool presentDisplayPipeSurface(task_t task, U32 surfaceID, U32 *outErr=nullptr);
+    bool presentDisplayPipeSurface(task_t task,U32 surfaceID,U32 priorFlips,PresentTime &cost,U32 *outErr);
+    void publishDisplayCountsLocked();
     void publishCounts();
 public:
     bool start(IOService *provider) override;
@@ -1084,6 +1106,12 @@ bool IntelGtNativeTest::start(IOService *provider) {
     }
 #endif
     publishCounts();
+    {
+        Guard guard(vblGate);
+        setProperty("NativeDisplayPipeFlips",displayPipeFlips,32);
+        setProperty("NativeDisplayPipePresented",displayPipePresented,32);
+        publishDisplayCountsLocked();
+    }
     registerService();
     return true;
 }
@@ -1146,11 +1174,17 @@ void IntelGtNativeTest::publishCounts() {
     setProperty("NativeDisjointSamples",disjointSamples,64);
     setProperty("NativeUncertainSamples",uncertainSamples,64);
     setProperty("NativePaddedReadBytes",paddedReadBytes,64);
+    setProperty("NativePairedPlaneReads",pairedPlaneReads,64);
+    setProperty("NativePairedPlaneBytes",pairedPlaneBytes,64);
     setProperty("NativeTextureReadTicks",textureReadTicks,64);
     setProperty("NativeWritebackTicks",writebackTicks,64);
     setProperty("NativeTotalSkippedDraws",skippedDraws,32);
-    setProperty("NativeDisplayPipeFlips",displayPipeFlips,32);
-    setProperty("NativeDisplayPipePresented",displayPipePresented,32);
+}
+
+// The queue can hold gate across an entire GPU submission. Keep display
+// notifications off that lock. All writers of these counters hold vblGate;
+// a queue snapshot must never publish an older frame number over a new one.
+void IntelGtNativeTest::publishDisplayCountsLocked() {
     setProperty("NativeDisplayPipeVbls",displayPipeVbls,32);
     setProperty("NativeDisplayPipeVblReqs",displayPipeVblReqs,32);
     setProperty("NativeDisplayPipeTxReqs",displayPipeTxReqs,32);
@@ -1158,6 +1192,14 @@ void IntelGtNativeTest::publishCounts() {
     setProperty("NativeDisplayPipeSelMask",displayPipeSelMask,32);
     setProperty("NativeDisplayPipeRejects",displayPipeRejects,32);
     setProperty("NativeDisplayPipeLastReject",displayPipeLastReject,32);
+    // These cumulative timings cover successful presents only. Use the
+    // matching sample count: the live frame count advances between updates.
+    setProperty("NativeDisplayPipeWaitTicks",displayTime.wait,64);
+    setProperty("NativeDisplayPipeCopyTicks",displayTime.copy,64);
+    setProperty("NativeDisplayPipeRunTicks",displayTime.run,64);
+    setProperty("NativeDisplayPipePresentTicks",displayPresentTicks,64);
+    setProperty("NativeDisplayPipePresentFails",displayPresentFails,64);
+    setProperty("NativeDisplayPipeTimed",displayPipePresented,32);
 }
 
 void IntelGtNativeTest::stop(IOService *provider) {
@@ -1169,7 +1211,10 @@ void IntelGtNativeTest::stop(IOService *provider) {
 #endif
     if (gate) {
         Guard guard(gate);
-        online=false;
+        if (vblGate) {
+            Guard vguard(vblGate);
+            online=false;
+        } else online=false;
         if (transGate) {
             Guard tguard(transGate);
             jobPending=false;
@@ -1287,9 +1332,8 @@ bool IOAccelIntelGtUserClient::start(IOService *provider) {
     test->retain();
     service=test;
     if (state.type==DisplayPipe) {
-        // Strict lock hierarchy (vblWorkLoop -> gate -> transGate, vblGate leaf):
-        // register vblTimer on vblWorkLoop OUTSIDE test->gate to eliminate AB-BA deadlock
-        // against fireVblNow() (which runs on vblWorkLoop and acquires test->gate).
+        // Register outside the queue lock. Timer callbacks only take vblGate,
+        // which stays a leaf throughout display-client startup and teardown.
 #ifndef IGGT_NATIVE_HOST_TEST
         IOTimerEventSource *timer=IOTimerEventSource::timerEventSource(this,&IOAccelIntelGtUserClient::onVblTimer);
         if (!timer || !test->vblWorkLoop || test->vblWorkLoop->addEventSource(timer)!=kIOReturnSuccess) {
@@ -1807,20 +1851,10 @@ void IOAccelIntelGtUserClient::fireVblNow() {
     };
     sendAsyncResult64WithOptions(refCopy,kIOReturnSuccess,w,6,0);
     releaseAsyncReference64(refCopy);
-    U32 vblCount=0;
     {
         Guard vguard(service->vblGate);
-        vblCount=++service->displayPipeVbls;
-    }
-#ifdef IGGT_NATIVE_HOST_TEST
-    (void)vblCount;
-    const bool pubVbl=true;
-#else
-    const bool pubVbl=(vblCount<=4u || (vblCount & 255u)==0u);
-#endif
-    if (pubVbl) {
-        Guard guard(service->gate);
-        service->publishCounts();
+        const U32 vblCount=++service->displayPipeVbls;
+        if (vblCount<=4u || (vblCount & 255u)==0u) service->publishDisplayCountsLocked();
     }
 }
 
@@ -1845,7 +1879,7 @@ inline unsigned char f16BitsToUnorm8(U32 h) {
     return static_cast<unsigned char>(floatToUnorm8(v,false));
 }
 
-bool IntelGtNativeTest::presentDisplayPipeSurface(task_t task, U32 surfaceID, U32 *outErr) {
+bool IntelGtNativeTest::presentDisplayPipeSurface(task_t task,U32 surfaceID,U32 priorFlips,PresentTime &cost,U32 *outErr) {
     auto perr=[&](U32 code) -> bool { if (outErr) *outErr=code; return false; };
     if (outErr) *outErr=0u;
     if (!task || !surfaceID) return perr(1u);
@@ -1870,7 +1904,11 @@ bool IntelGtNativeTest::presentDisplayPipeSurface(task_t task, U32 surfaceID, U3
         return perr(0x30000000u | ((planes & 0xFu) << 24) | ((bpp & 0xFu) << 20) | (w & 0xFFFFu));
     }
     // Wave 119: Dedicated presentGate + presentReq so WindowServer DisplayPipe flips NEVER block on service->gate!
+    U64 t0=0,t1=0;
+    clock_get_uptime(&t0);
     Guard pguard(presentGate);
+    clock_get_uptime(&t1);
+    cost.wait=t1-t0;
     if (!online || !gt) { surf->release(); return perr(4u); }
     SInt32 slot=-1;
     IOMemoryDescriptor *arena=acquirePrivateArena(slot);
@@ -1879,6 +1917,7 @@ bool IntelGtNativeTest::presentDisplayPipeSurface(task_t task, U32 surfaceID, U3
     auto *base=buffer ? static_cast<unsigned char *>(buffer->getBytesNoCopy()) : nullptr;
     bool ok=(base!=nullptr && buffer->getLength()==IGGT_FULL_ARENA_BYTES);
     U32 failStage=ok ? 0u : 5u;
+    clock_get_uptime(&t0);
     if (ok) {
         SurfaceTransfer transfer(&surfaces);
         if (transfer.begin(md,kIODirectionOut)) {
@@ -1921,7 +1960,9 @@ bool IntelGtNativeTest::presentDisplayPipeSurface(task_t task, U32 surfaceID, U3
         }
     }
     if (ok) {
-        if (displayPipeFlips<4u && bpp==4u) {
+        clock_get_uptime(&t1);
+        cost.copy=t1-t0;
+        if (priorFlips<4u && bpp==4u && w>16u && h>16u) {
             const auto *px=reinterpret_cast<const U32 *>(base+IGGT_FULL_COLOR_OFFSET);
             const U32 rowDw=dstArenaPitch/4u;
             const U32 p00=px[16u*rowDw+16u];
@@ -2003,17 +2044,15 @@ bool IntelGtNativeTest::presentDisplayPipeSurface(task_t task, U32 surfaceID, U3
         presentReq->presentHeight=dstH;
         presentReq->drawCount=0u;
         IgGtFullRenderResponse resp={};
-#ifndef IGGT_NATIVE_HOST_TEST
-        U64 pt0=0, pt1=0;
-        const bool doPProf=(displayPipeFlips==100u || (displayPipeFlips>0u && (displayPipeFlips & 127u)==0u));
-        if (doPProf) clock_get_uptime(&pt0);
-#endif
+        clock_get_uptime(&t0);
         ok=(gt->runFullRenderPass(*presentReq,resp,slot,true)==kIOReturnSuccess && resp.presented==1u);
+        clock_get_uptime(&t1);
+        cost.run=t1-t0;
 #ifndef IGGT_NATIVE_HOST_TEST
+        const bool doPProf=(priorFlips==100u || (priorFlips>0u && (priorFlips & 127u)==0u));
         if (doPProf && ok) {
-            clock_get_uptime(&pt1);
             U64 pns=0;
-            absolutetime_to_nanoseconds(pt1-pt0,&pns);
+            absolutetime_to_nanoseconds(cost.run,&pns);
             setProperty("NativeProfPresentRunUs",U32(pns/1000u),32);
         }
 #endif
@@ -2027,13 +2066,18 @@ bool IntelGtNativeTest::presentDisplayPipeSurface(task_t task, U32 surfaceID, U3
 }
 
 IOReturn IOAccelIntelGtUserClient::callDisplayPipe(U32 selector, IOExternalMethodArguments &args) {
-    if (!available()) return kIOReturnNotReady;
-    if (selector<32u) service->displayPipeSelMask|=(1u<<selector);
+    U32 priorFlips=0;
+    {
+        Guard vguard(service->vblGate);
+        if (!available()) return kIOReturnNotReady;
+        if (selector<32u) service->displayPipeSelMask|=(1u<<selector);
+        priorFlips=service->displayPipeFlips;
+    }
     auto dpReject=[&](IOReturn kr, U32 tag) -> IOReturn {
-        Guard guard(service->gate);
+        Guard vguard(service->vblGate);
         ++service->displayPipeRejects;
         service->displayPipeLastReject=((selector & 0xFFu)<<24) | ((tag & 0xFFu)<<16) | (args.structureInputSize & 0xFFFFu);
-        service->publishCounts();
+        service->publishDisplayCountsLocked();
         return kr;
     };
     if (selector==0) {
@@ -2187,39 +2231,35 @@ IOReturn IOAccelIntelGtUserClient::callDisplayPipe(U32 selector, IOExternalMetho
         bcopy(in+0x00,&dirtyBits,8);
         const U32 txID=readWord(in+0x10);
         bcopy(in+0x100,&notifyCookie,8);
-        bool presented=false;
         U32 surfID=0u, presentErr=0u;
         const U32 p0Type=readWord(in+0x18), p0Surf=readWord(in+0x20);
         const U32 p1Type=readWord(in+0x58), p1Surf=readWord(in+0x60);
-        if ((dirtyBits & 1u)!=0u && p0Type==1u && p0Surf!=0u) {
-            surfID=p0Surf;
-            presented=service->presentDisplayPipeSurface(owner,surfID,&presentErr);
-        } else if ((dirtyBits & 2u)!=0u && p1Type==1u && p1Surf!=0u) {
-            surfID=p1Surf;
-            presented=service->presentDisplayPipeSurface(owner,surfID,&presentErr);
-        }
-        U32 flipNow=0u;
+        if ((dirtyBits & 1u)!=0u && p0Type==1u && p0Surf!=0u) surfID=p0Surf;
+        else if ((dirtyBits & 2u)!=0u && p1Type==1u && p1Surf!=0u) surfID=p1Surf;
+        IntelGtNativeTest::PresentTime cost;
+        const bool presented=surfID && service->presentDisplayPipeSurface(owner,surfID,priorFlips,cost,&presentErr);
+        U64 done=0;
+        clock_get_uptime(&done);
         {
             Guard vguard(service->vblGate);
-            flipNow=++service->displayPipeFlips;
-            if (presented) ++service->displayPipePresented;
+            const U32 flipNow=++service->displayPipeFlips;
+            if (presented) {
+                ++service->displayPipePresented;
+                service->displayTime.wait+=cost.wait;
+                service->displayTime.copy+=cost.copy;
+                service->displayTime.run+=cost.run;
+                service->displayPresentTicks+=done-performTs;
+            } else if (surfID) ++service->displayPresentFails;
             service->setProperty("NativeDisplayPipePresented",service->displayPipePresented,32);
             service->setProperty("NativeDisplayPipeFlips",flipNow,32);
-        }
-#ifdef IGGT_NATIVE_HOST_TEST
-        (void)flipNow;
-        const bool pubFlip=true;
-#else
-        const bool pubFlip=(presentErr!=0u || flipNow<=16u || (flipNow & 127u)==0u);
-#endif
-        if (pubFlip) {
-            Guard guard(service->gate);
-            if (surfID) service->setProperty("NativeDisplayPipeLastSurfID",surfID,32);
-            service->setProperty("NativeDisplayPipeLastDirty",U32(dirtyBits),32);
-            service->setProperty("NativeDisplayPipeLastP0",((p0Type & 0xFu)<<28)|(p0Surf & 0x0FFFFFFFu),32);
-            service->setProperty("NativeDisplayPipeLastP1",((p1Type & 0xFu)<<28)|(p1Surf & 0x0FFFFFFFu),32);
-            if (presentErr) service->setProperty("NativeDisplayPipeLastPresentErr",presentErr,32);
-            service->publishCounts();
+            if (presentErr || flipNow<=16u || !(flipNow&127u)) {
+                if (surfID) service->setProperty("NativeDisplayPipeLastSurfID",surfID,32);
+                service->setProperty("NativeDisplayPipeLastDirty",U32(dirtyBits),32);
+                service->setProperty("NativeDisplayPipeLastP0",((p0Type & 0xFu)<<28)|(p0Surf & 0x0FFFFFFFu),32);
+                service->setProperty("NativeDisplayPipeLastP1",((p1Type & 0xFu)<<28)|(p1Surf & 0x0FFFFFFFu),32);
+                if (presentErr) service->setProperty("NativeDisplayPipeLastPresentErr",presentErr,32);
+            }
+            if (presentErr || flipNow<=16u || !(flipNow&15u)) service->publishDisplayCountsLocked();
         }
         if (notifyCookie!=0u) {
             U64 now=0;
@@ -3039,6 +3079,18 @@ static bool planDrawTextures(RenderPlan &plan, const RenderDrawPlan &draw, U32 c
         if (!large || start || reduce==end) return false;
         images[reduce].scale*=2u;
     }
+}
+
+// Use the same linear layout for both the single upload and the paired
+// transfer. A padded final row ends at its last active byte.
+static U32 planeReadSpan(const RenderPlan::StagedTex &img) {
+    const auto &s=img.src;
+    if (img.scale!=1u || img.tileY || s.isTileY || img.pitch!=s.pitch || !img.pitch ||
+        !img.rows || img.rows!=s.height || img.width!=s.width || !img.width || !s.bpp ||
+        (s.samplerFlags&(IGGT_SAMPLER_FLAG_1D_ARRAY|IGGT_SAMPLER_FLAG_3D))) return 0u;
+    const U64 active=U64(img.width)*s.bpp,span=U64(img.pitch)*img.rows;
+    if (active>img.pitch || span<524288u || span>IGGT_FULL_LARGE_TEX_BYTES) return 0u;
+    return U32(span-img.pitch+active);
 }
 
 // Look ahead for an exact, single-level 2D view. A miss only costs a normal
@@ -4744,6 +4796,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
             hasUav|=src.psHasUav;
             U64 readStart=0;
             if (savedStagedTexCnt<stagedTexCnt) clock_get_uptime(&readStart);
+            bool pairedNext=false;
             for (U32 k=savedStagedTexCnt;k<stagedTexCnt;++k) {
                 const auto &img=stagedTex[k];
                 plan.execLastSamplePass[k]=pStart;
@@ -4753,14 +4806,31 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                 U64 inputStart=0;
                 if (img.pitch*img.rows>=524288u && inputCount<RenderPlan::MaxTimings) clock_get_uptime(&inputStart);
 #endif
-                const U32 activeBytes=img.width*s.bpp;
-                if (img.scale==1u && !s.isTileY && img.pitch==s.pitch && s.pitch>activeBytes &&
-                    U64(s.pitch)*img.rows>=524288u && !(s.samplerFlags&(IGGT_SAMPLER_FLAG_1D_ARRAY|IGGT_SAMPLER_FLAG_3D))) {
-                    // The final row is allowed to end immediately after its
-                    // last pixel. Never assume the trailing padding exists.
-                    const U32 span=(img.rows-1u)*s.pitch+activeBytes;
-                    ok=pool.readData(s.id,s.offset,pixels,span,s.isHeapBacking);
-                    if (ok) paddedReadBytes+=span;
+                const U32 span=planeReadSpan(img);
+                if (pairedNext) {
+                    // The preceding copy populated this slot. Keep per-view
+                    // accounting and sampler lifetime identical to two reads.
+                    pairedNext=false;
+                } else if (span) {
+                    if (k+1u<stagedTexCnt && pool.isExternal(s.id)) {
+                        const auto &next=stagedTex[k+1u]; const auto &t=next.src;
+                        const U32 otherSpan=planeReadSpan(next);
+                        if (otherSpan && pool.isExternal(t.id)) {
+                            const auto &a=pool.buffers[s.id-1u]; const auto &b=pool.buffers[t.id-1u];
+                            if (a.isIOSurface && b.isIOSurface && !a.externalData && !b.externalData &&
+                                a.map.surface && a.map.surface==b.map.surface &&
+                                a.map.surfacePlaneOffset!=b.map.surfacePlaneOffset &&
+                                U64(s.offset)+span<=a.length && U64(t.offset)+otherSpan<=b.length) {
+                                ok=a.map.readPlanePair(s.offset,span,pixels,b.map,t.offset,otherSpan,
+                                                       base+texArenaOff+next.offset);
+                                if (ok) {
+                                    pairedNext=true; ++pairedPlaneReads;
+                                    pairedPlaneBytes+=U64(span)+otherSpan;
+                                }
+                            }
+                        }
+                    }
+                    if (ok && !pairedNext) ok=pool.readData(s.id,s.offset,pixels,span,s.isHeapBacking);
                 } else if (img.tileY) {
                     ok=pool.readData(s.id,s.offset,pixels,img.pitch*img.rows,s.isHeapBacking);
                 } else if (img.scale==1u) {
@@ -4775,6 +4845,7 @@ bool IntelGtNativeTest::executeRender(const Storage<Mapping> &pool) {
                                           pixels,img.pitch,img.width,img.height,externalScratch,ExternalScratchBytes,s.isHeapBacking);
                 }
                 if (!ok) { rfail(14u,(s.width<<16)|s.height); break; }
+                if (span && s.pitch>img.width*s.bpp) paddedReadBytes+=span;
                 if (pool.isExternal(s.id)) externalTextureBytes+=U64(img.pitch)*img.rows;
 #ifndef IGGT_NATIVE_HOST_TEST
                 if (inputStart) {

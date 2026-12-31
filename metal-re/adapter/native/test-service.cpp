@@ -56,11 +56,17 @@ static int vblEvents, txEvents;
 static U64 lastTxCookie, lastVblCb, lastVblRc;
 static IOLock *IOLockAlloc() { return new IOLock; }
 static IOLock *captureGate;
+static IOLock *trackedQueueGate;
+static unsigned queueGateEntries;
 static bool captureLocked;
 static unsigned captureUnmaps;
 static bool failUnmap;
 static bool failBackingPrepare,failBackingComplete;
-static void IOLockLock(IOLock *l) { l->lock(); if (l==captureGate) captureLocked=true; }
+static void IOLockLock(IOLock *l) {
+    if (l==trackedQueueGate) ++queueGateEntries;
+    l->lock();
+    if (l==captureGate) captureLocked=true;
+}
 static void IOLockUnlock(IOLock *l) { if (l==captureGate) captureLocked=false; l->unlock(); }
 static void IOLockFree(IOLock *l) { delete l; }
 static int IOLockSleep(IOLock *, void *, int) { return THREAD_AWAKENED; }
@@ -180,6 +186,7 @@ struct IOMemoryMap : OSObject {
 };
 struct IOMemoryDescriptor : OSObject {
     int prepared=0;
+    unsigned prepareCalls=0,completeCalls=0;
     IOOptionBits purgeState=kIOMemoryPurgeableNonVolatile;
     ~IOMemoryDescriptor() override { assert(!prepared); }
     virtual U32 getLength() const { return 0; }
@@ -190,8 +197,8 @@ struct IOMemoryDescriptor : OSObject {
         if (!testBase) return 0;
         return testLast && off+*len==getLength() ? testLast : testBase+off;
     }
-    virtual IOReturn prepare(U32 dir) { assert(dir==kIODirectionInOut || dir==kIODirectionOut); ++prepared; return kIOReturnSuccess; }
-    virtual IOReturn complete(U32 dir) { assert((dir==kIODirectionInOut || dir==kIODirectionOut) && prepared>0); --prepared; return kIOReturnSuccess; }
+    virtual IOReturn prepare(U32 dir) { assert(dir==kIODirectionInOut || dir==kIODirectionOut); ++prepareCalls; ++prepared; return kIOReturnSuccess; }
+    virtual IOReturn complete(U32 dir) { assert((dir==kIODirectionInOut || dir==kIODirectionOut) && prepared>0); ++completeCalls; --prepared; return kIOReturnSuccess; }
     virtual IOReturn setPurgeable(IOOptionBits newState, IOOptionBits *oldState) {
         if (oldState) *oldState=purgeState;
         if (newState!=kIOMemoryPurgeableKeepCurrent) purgeState=newState;
@@ -761,6 +768,44 @@ void testService(IntelGtNativeTest &test) {
     U64 sid=surfResID;
     assert(!method(shared,1,nullptr,0,nullptr,0,&sid) && mappings==mapsBeforeSurf &&
            kSurf->refs==1 && !kSurf->md->prepared);
+    {
+        // Open both planes through the user-client ABI. A test that assigns
+        // surfacePlaneOffset by hand cannot catch a wrong userspace address.
+        constexpr U32 pitch=320u, ySize=32u*pitch, uvSize=16u*pitch;
+        constexpr U32 gap=4096u, uvStart=ySize+gap;
+        auto *video=new IOSurface(128,32,pitch,2,uvStart+uvSize,caller);
+        video->planeCount=2;
+        video->planes[0]={128,32,pitch,2,0,ySize};
+        video->planes[1]={64,16,pitch,4,uvStart,uvSize};
+        surfRoot->table[48]=video;
+        auto *base=static_cast<unsigned char *>(video->md->getBytesNoCopy());
+        std::memset(base,0x3c,uvStart+uvSize);
+        ResourceReply rep[2]={};
+        U64 ids[2]={};
+        for (U32 p : {1u,0u}) {
+            const auto &plane=video->planes[p];
+            const U32 fmt=p ? GenFmtRG16Unorm : GenFmtR16Unorm;
+            setW(8,(plane.h<<16)|plane.w); setW(0x20,(plane.b<<24)|0x101u);
+            setW(0x40,48u); setW(0x44,p); setW(0x70,pitch);
+            setW(0x80,(plane.b<<16)|1u); setW(0x84,fmt); setW(0xe78,0); setW(0xe80,fmt);
+            assert(!method(shared,0,sraw,sizeof(sraw),&rep[p],sizeof(rep[p])));
+            ids[p]=reinterpret_cast<ResourceState *>(rep[p].shared)->id;
+            auto *address=reinterpret_cast<unsigned char *>(rep[p].data);
+            assert(address==base+plane.off);
+            for (U32 row=0;row<plane.h;++row)
+                std::memset(address+row*pitch,p ? 0x9d : 0x55,plane.w*plane.b);
+        }
+        assert(ids[0]!=ids[1] && rep[0].gpu!=rep[1].gpu);
+        for (U32 i=0;i<uvStart+uvSize;++i) {
+            const bool uv=i>=uvStart;
+            const bool active=(uv || i<ySize) && (i-(uv ? uvStart : 0u))%pitch<256u;
+            assert(base[i]==(active ? (uv ? 0x9d : 0x55) : 0x3c));
+        }
+        for (U64 id : ids) assert(!method(shared,1,nullptr,0,nullptr,0,&id));
+        assert(video->refs==1 && !video->md->prepared && mappings==mapsBeforeSurf);
+        surfRoot->table.erase(48);
+        video->release();
+    }
     IOSurfaceRoot::instance=nullptr;
     kSurf->release();
     surfRoot->release();
@@ -799,9 +844,16 @@ void testService(IntelGtNativeTest &test) {
         IOExternalMethodArguments a3v={};
         a3v.asyncWakePort=52; a3v.asyncReferenceCount=3; a3v.asyncReference=vblRefs;
         a3v.structureInput=nIn; a3v.structureInputSize=sizeof(nIn);
+        // The VBL timer and transaction completion cannot wait for a queue
+        // that may be translating or running an entire multi-pass frame.
+        trackedQueueGate=test.gate;
+        { Guard control(test.gate); }
+        assert(queueGateEntries==1);
+        queueGateEntries=0;
         assert(dp->externalMethod(3,&a3v)==kIOReturnSuccess);
         static_cast<IOAccelIntelGtUserClient *>(dp)->triggerVblForTest();
         assert(vblEvents==1 && lastVblCb==vblCb && lastVblRc==vblRc && test.properties["NativeDisplayPipeVbls"]==1);
+        assert(!queueGateEntries);
         U32 nType=1u; std::memcpy(nIn+16,&nType,4);
         U64 txRefs[]={62,63,64};
         IOExternalMethodArguments a3t={};
@@ -816,6 +868,36 @@ void testService(IntelGtNativeTest &test) {
         // sel=8 transactionEnd with real IOSurface (id=47) + notifyCookie
         auto *dpRoot=new IOSurfaceRoot;
         auto *dpSurf=new IOSurface(64,32,256,4,8192,caller);
+        {
+            // Two input planes, read in reverse order, with an unaligned
+            // start, different pitches and no padding on their final rows.
+            Mapping y={},uv={};
+            y.access=uv.access=&test.surfaces;
+            y.surface=uv.surface=dpSurf;
+            y.surfacePlaneOffset=15; y.surfacePlaneSize=160;
+            uv.surfacePlaneOffset=4096; uv.surfacePlaneSize=83;
+            auto *md=dpSurf->md;
+            auto *raw=static_cast<unsigned char *>(md->getBytesNoCopy());
+            for (U32 i=0;i<8192;++i) raw[i]=static_cast<unsigned char>(i*29u+i/4096u);
+            unsigned char first[82]={},second[157]={};
+            auto copy=[&](){return uv.readPlanePair(2,81,first,y,4,156,second);};
+            assert(copy() && md->prepareCalls==1 && md->completeCalls==1 && !md->prepared);
+            assert(!std::memcmp(first,raw+4098,81) && !first[81]);
+            assert(!std::memcmp(second,raw+19,156) && !second[156]);
+            --y.surfacePlaneSize; assert(!copy()); ++y.surfacePlaneSize;
+            --uv.surfacePlaneSize; assert(!copy()); ++uv.surfacePlaneSize;
+            uv.surfacePlaneOffset=~0ull; assert(!copy()); uv.surfacePlaneOffset=4096;
+            auto *other=new IOSurface(64,32,256,4,8192,caller);
+            y.surface=other; assert(!copy()); y.surface=dpSurf; other->release();
+            md->purgeState=kIOMemoryPurgeableEmpty; assert(!copy());
+            md->purgeState=kIOMemoryPurgeableNonVolatile;
+            assert(!md->prepared && md->prepareCalls==1u && md->completeCalls==1u);
+            assert(md->prepare(kIODirectionInOut)==kIOReturnSuccess);
+            test.surfaces.wired[0]=md;
+            assert(copy() && md->prepared==1 && md->prepareCalls==2u && md->completeCalls==1u);
+            test.surfaces.wired[0]=nullptr;
+            md->complete(kIODirectionInOut);
+        }
         // A clipped update with equal strides must preserve the pixels between rows.
         {
             Mapping map={}; map.surface=dpSurf;
@@ -844,10 +926,16 @@ void testService(IntelGtNativeTest &test) {
         assert(method(dp,8,txArgs,sizeof(txArgs),nullptr,0)==kIOReturnSuccess);
         assert(txEvents==1 && lastTxCookie==cookie && test.properties["NativeDisplayPipeFlips"]==1 &&
                test.properties["NativeDisplayPipePresented"]==1 && !dpSurf->md->prepared);
+        const U64 firstTicks=test.properties.at("NativeDisplayPipePresentTicks");
+        assert(firstTicks>=3 && test.properties.at("NativeDisplayPipeTimed")==1 &&
+               test.properties.at("NativeDisplayPipeWaitTicks")==1 && test.properties.at("NativeDisplayPipeCopyTicks")==1 &&
+               test.properties.at("NativeDisplayPipeRunTicks")==1 && !test.properties.at("NativeDisplayPipePresentFails"));
         // Purged IOSurface on DisplayPipe must still complete cleanly without panicking (presented=0)
         dpSurf->md->purgeState=kIOMemoryPurgeableEmpty;
         assert(method(dp,8,txArgs,sizeof(txArgs),nullptr,0)==kIOReturnSuccess);
         assert(test.properties["NativeDisplayPipeFlips"]==2 && test.properties["NativeDisplayPipePresented"]==1 && !dpSurf->md->prepared);
+        assert(test.properties.at("NativeDisplayPipePresentTicks")==firstTicks &&
+               test.properties.at("NativeDisplayPipeTimed")==1 && test.properties.at("NativeDisplayPipePresentFails")==1);
         // Full-pitch 1920x1080 IOSurface exercises the single-readBytes fast path cleanly!
         auto *dp1080=new IOSurface(1920,1080,7680,4,1920u*1080u*4u,caller);
         dpRoot->table[48]=dp1080;
@@ -873,6 +961,17 @@ void testService(IntelGtNativeTest &test) {
         assert(test.properties["NativeDisplayPipeFlips"]==4 && test.properties["NativeDisplayPipePresented"]==3 &&
                hdrCap.colorFormat==IGGT_SURF_FMT_RGBA16_FLOAT && hdrCap.width==1920u && hdrCap.height==4u &&
                test.gt->lastPresentColor0==0x38003C00u && !dpHdr->md->prepared);
+        assert(!queueGateEntries && txEvents==4);
+        trackedQueueGate=nullptr;
+        assert(test.properties.at("NativeDisplayPipeTimed")==3 && test.properties.at("NativeDisplayPipePresentFails")==1 &&
+               test.properties.at("NativeDisplayPipePresentTicks")>=firstTicks+6 &&
+               test.properties.at("NativeDisplayPipeWaitTicks")==3 && test.properties.at("NativeDisplayPipeCopyTicks")==3 &&
+               test.properties.at("NativeDisplayPipeRunTicks")==3);
+        // A general queue snapshot must have no display counter writer.
+        test.properties.erase("NativeDisplayPipePresented");
+        test.properties.erase("NativeDisplayPipeFlips");
+        test.publishCounts();
+        assert(!test.properties.count("NativeDisplayPipePresented") && !test.properties.count("NativeDisplayPipeFlips"));
         // sel=9 transactionWait
         unsigned char wArgs[0x0c]={};
         assert(method(dp,9,wArgs,sizeof(wArgs),nullptr,0)==kIOReturnSuccess);
@@ -1550,6 +1649,12 @@ void testService(IntelGtNativeTest &test) {
                     d.psTexGenFormat=GenFmtR16Unorm;
                     assert(planDrawTextures(t,d,IGGT_FULL_LARGE_TEX_BYTES,images,bytes));
                     assert(images==1u && t.execStagedTex[0].pitch==8000u && bytes==8000u*2160u);
+                    auto img=t.execStagedTex[0];
+                    assert(planeReadSpan(img)==2159u*8000u+7680u);
+                    img.scale=2u; assert(!planeReadSpan(img)); img.scale=1u;
+                    img.src.isTileY=true; assert(!planeReadSpan(img)); img.src.isTileY=false;
+                    img.pitch=7680u; assert(!planeReadSpan(img)); img.pitch=8000u;
+                    img.src.samplerFlags|=IGGT_SAMPLER_FLAG_3D; assert(!planeReadSpan(img));
                 }
                 drp->draws[1].passStart=false;
 

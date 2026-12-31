@@ -809,6 +809,10 @@ bool decodeRtEntryHelper(const Storage<Mapping> &pool, const unsigned char *entr
         if (rtSurf && rtSsOff != ~0u) {
             const U32 vdw0 = readWord(rtSurf + rtSsOff + 0u);
             const U32 vdw5 = readWord(rtSurf + rtSsOff + 20u);
+            if (!singleLayerOffset(rtSurf+rtSsOff,m,baseOff)) {
+                if (outErrDetail) *outErrDetail=0x60003u;
+                return false;
+            }
             const U32 vFmt = (vdw0 >> 18) & 0x1FFu;
             if ((vdw0 >> 29) == 1u && formatBpp(vFmt) == m.bpp &&
                 isRenderSurfaceFormatSupported(vFmt, m.bpp))
@@ -1739,6 +1743,7 @@ inline void bindDrawPsTexHelper(const Storage<Mapping> &pool, const unsigned cha
                         // hardware TileY mipmaps from DW0/DW5, SURFTYPE_3D from DW0/DW1/DW3,
                         // and SURFTYPE_1D SurfaceArray=1 (e.g. SkyLight/CoreDisplay RGB gamma LUT)!
                         if (tb.surfOff<=surfBytes && surfBytes-tb.surfOff>=64u) {
+                            if (!singleLayerOffset(surf+tb.surfOff,tm,toff)) continue;
                             const U32 vdw0 = readWord(surf + tb.surfOff + 0u);
                             const U32 vdw1 = readWord(surf + tb.surfOff + 4u);
                             const U32 vdw3 = readWord(surf + tb.surfOff + 12u);

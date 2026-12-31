@@ -45,6 +45,31 @@ inline U32 readWord(const unsigned char *p) {
     return word;
 }
 
+// Gen11 RENDER_SURFACE_STATE (Mesa gen110.xml): a single 2D layer may
+// start at Minimum Array Element (DW4[28:18]) within its backing. QPitch
+// (DW1[14:0]) counts groups of four rows. Draws, clears and copies must
+// agree on the byte address and apply the layer index exactly once.
+inline bool singleLayerOffset(const unsigned char *ss,const ResourceMeta &m,U32 &offset) {
+    const U32 dw0=readWord(ss), dw4=readWord(ss+16u);
+    const U32 layer=(dw4>>18)&0x7ffu;
+    offset=0u;
+    if ((dw0>>29)!=1u || !(dw0&(1u<<28)) || !layer) return true;
+    const U32 dims=readWord(ss+8u), layout=readWord(ss+12u), lod=readWord(ss+20u);
+    const U32 rowCount=(readWord(ss+4u)&0x7fffu)*4u;
+    if (m.isIOSurface || m.mips!=1u || !m.height || !m.width || !m.bpp ||
+        (layout>>21) || (dw4&0x3ffb8u) || (lod&0xfee000ffu) ||
+        (dims&0x3fffu)+1u!=m.width || ((dims>>16)&0x3fffu)+1u!=m.height ||
+        (layout&0x3ffffu)+1u!=m.pitch || m.pitch>MaxTexturePitch ||
+        U64(m.width)*m.bpp>m.pitch || formatBpp((dw0>>18)&0x1ffu)!=m.bpp ||
+        ((dw0>>12)&3u)!=(m.isTileY ? 3u : 0u) || readWord(ss+32u) || readWord(ss+36u)) return false;
+    const U32 rows=m.isTileY ? (m.height+31u)&~31u : m.height;
+    if (rowCount<rows || (m.isTileY && ((rowCount&31u) || (m.pitch&127u)))) return false;
+    const U64 start=U64(layer)*rowCount*m.pitch;
+    if (start>m.length || U64(rows)*m.pitch>m.length-start) return false;
+    offset=U32(start);
+    return true;
+}
+
 inline float readFloat(const unsigned char *p) {
     float v;
     __builtin_memcpy(&v,p,sizeof(v));
@@ -285,16 +310,20 @@ bool planRenderClear(const unsigned char *entries, U32 groupCount, const unsigne
     ResourceMeta meta=metaOf(rtID);
     U32 rtBaseOff=0u;
     bool rtIsHeap=false;
-    if (!meta.transferable && !meta.isIOSurface) {
-        const U32 instRef=word(56,12), dynRef=word(56,16), sshRef=word(56,20);
+    const U32 sshRef=word(56,20), rtSurfOff=word(88,36);
+    const U32 sshID=validResRef(entries,groupCount,sshRef) ? resRefID(entries,sshRef) : 0u;
+    U32 sshBytes=0u;
+    const unsigned char *ssh=sshID ? driverOf(sshID,sshBytes) : nullptr;
+    const bool hasState=ssh && !(rtSurfOff&63u) && U64(rtSurfOff)+64u<=sshBytes;
+    if (meta.transferable) {
+        if (hasState && !singleLayerOffset(ssh+rtSurfOff,meta,rtBaseOff)) return false;
+    } else if (!meta.isIOSurface) {
+        const U32 instRef=word(56,12), dynRef=word(56,16);
         const U32 instID=validResRef(entries,groupCount,instRef) ? resRefID(entries,instRef) : 0u;
         const U32 dynID =validResRef(entries,groupCount,dynRef)  ? resRefID(entries,dynRef)  : 0u;
-        const U32 sshID =validResRef(entries,groupCount,sshRef)  ? resRefID(entries,sshRef)  : 0u;
-        const U32 rtSurfOff=word(88,36);
-        U32 sshBytes=0u, backingLen=0u;
-        const unsigned char *ssh=sshID ? driverOf(sshID,sshBytes) : nullptr;
-        if (rtID!=instID && rtID!=dynID && rtID!=sshID && ssh && (rtSurfOff&63u)==0u &&
-            U64(rtSurfOff)+64u<=sshBytes && driverOf(rtID,backingLen) && backingLen && backingLen==rtSz) {
+        U32 backingLen=0u;
+        if (rtID!=instID && rtID!=dynID && rtID!=sshID && hasState &&
+            driverOf(rtID,backingLen) && backingLen && backingLen==rtSz) {
             const U32 dw0=readWord(ssh+rtSurfOff+0u), st=dw0>>29;
             const U32 sFmt=(dw0>>18)&0x1FFu, sTile=(dw0>>12)&3u;
             const U32 dw2=readWord(ssh+rtSurfOff+8u), dw3=readWord(ssh+rtSurfOff+12u);
@@ -546,6 +575,10 @@ bool decodeBlit3dSurfaceCopyPair(const unsigned char *entries, U32 groupCount,
 
     auto readTexSshSliceOff = [&](U32 sshOff, const ResourceMeta &tm, U32 &outOff) -> bool {
         if (!ssh || U64(sshOff) + 64u > sshBytes || (readWord(ssh + sshOff + 0u) >> 29) != 1u) return true;
+        // Preserve the existing DW8 byte-offset path for ordinary copies.
+        // A selected array layer cannot also carry another base offset.
+        if (!singleLayerOffset(ssh+sshOff,tm,outOff)) return false;
+        if (outOff) return true;
         const U32 lo = readWord(ssh + sshOff + 32u), hi = readWord(ssh + sshOff + 36u);
         if (hi != 0u || lo > tm.length) return false;
         if (tm.isTileY && (lo & 4095u) != 0u) return false;

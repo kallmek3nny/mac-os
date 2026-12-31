@@ -311,6 +311,56 @@ static void testTransfers() {
     bcmd[28]=0x30000;
     assert(planBlitsEx(blist,sizeof(blist),bcmd,sizeof(bcmd),meta1080,driver1080,plan));
     {
+        // A clear-only pass and a RECTLIST copy bypass the draw decoder.
+        // Replay the same single-layer views through both transfer paths.
+        U32 clears[10+7*22],clearCmd[44],copies[10+8*22],copyCmd[46],states[32]={};
+        std::memcpy(clears,clist,sizeof(clears)); std::memcpy(clearCmd,ccmd,sizeof(clearCmd));
+        std::memcpy(copies,blist,sizeof(copies)); std::memcpy(copyCmd,bcmd,sizeof(copyCmd));
+        clears[10+2*22]=copies[10+3*22]=13u;
+        clearCmd[31]=64u; copyCmd[25]=0u; copyCmd[26]=64u;
+        float rect[24]={64,32,1,1,0,0,64,32, 0,32,0,1,0,0,0,32, 0,0,0,0,0,0,0,0};
+        constexpr U32 pitch=256u, stride=64u*pitch;
+        U32 size=2u*stride+32u*pitch;
+        bool tiled=false;
+        auto meta=[&](U32 id)->ResourceMeta {
+            if (id==8u || id==9u) return {size,64u,32u,pitch,4u,GenFmtBGRA8Unorm,true,false,tiled,1u,3u};
+            return {};
+        };
+        auto driver=[&](U32 id,U32 &len)->const unsigned char * {
+            if (id==12u) { len=sizeof(rect); return reinterpret_cast<unsigned char *>(rect); }
+            if (id==13u) { len=sizeof(states); return reinterpret_cast<unsigned char *>(states); }
+            return driverOf(id,len);
+        };
+        auto clear=[&](){
+            clears[10+6*22+6]=size;
+            return planBlitsEx(clears,sizeof(clears),clearCmd,sizeof(clearCmd),meta,driver,plan);
+        };
+        auto copy=[&](){
+            copies[10+6*22+6]=copies[10+7*22+6]=size;
+            return planBlitsEx(copies,sizeof(copies),copyCmd,sizeof(copyCmd),meta,driver,plan);
+        };
+        for (bool tile : {false,true}) {
+            tiled=tile;
+            for (U32 k : {0u,16u}) {
+                states[k]=(1u<<29)|(1u<<28)|(GenFmtBGRA8Unorm<<18)|(tile ? 0x3000u : 0u);
+                states[k+1u]=16u; states[k+2u]=63u|(31u<<16); states[k+3u]=pitch-1u;
+                states[k+4u]=(k ? 2u : 1u)<<18;
+            }
+            assert(clear() && plan.count==1u && plan.ops[0].dst.offset==2u*stride && plan.ops[0].length==8192u);
+            assert(copy() && plan.count==1u && plan.ops[0].src.offset==stride && plan.ops[0].dst.offset==2u*stride);
+            copies[10+7*22]=8u; // Same texture, two disjoint layers.
+            assert(copy()); states[20]=states[4]; assert(!copy()); states[20]=2u<<18;
+            copies[10+7*22]=9u;
+            --size; assert(!clear() && !copy()); ++size;
+            states[17]=0; assert(!clear() && !copy()); states[17]=16u;
+            states[24]=stride; assert(!clear() && !copy()); states[24]=0u;
+            states[4]=3u<<18; assert(!copy() && clear());
+            states[4]=states[20]=0u; states[8]=stride; states[24]=2u*stride;
+            assert(copy() && plan.ops[0].src.offset==stride && plan.ops[0].dst.offset==2u*stride);
+            states[8]=states[24]=0u;
+        }
+    }
+    {
         // Synthetic replay of the 25G342 512 KiB copy, including the unused
         // extra row in both surface states. Views with offsets start inside
         // the backing but must still fit through the final copied byte.
@@ -2694,6 +2744,55 @@ int main() {
         assert(dr.samplerFilter==0u && dr.samplerAddrMode==2u &&
                dr.samplerFlags==(0x01u | 0x02u | 0x04u | 0x08u | (4u << 4u)));
         assert(dr.isHwVertexFetch && dr.hwElemCount==2u && dr.hwElemMask==0x43u && dr.hwVbStride==20u && dr.isIndexed);
+        {
+            // A texture2d shader reading a single layer of an array still
+            // sees a 2D view. The original allocation contains three slices.
+            constexpr U32 rows=64u, pitch=512u, slice=rows*pitch;
+            const U32 pages=addBuf(3u*slice,false,true,true,128u,rows,pitch,4u,GenFmtBGRA8Unorm);
+            auto &image=pool->buffers[pages-1u];
+            image.mips=1u; image.depth=3u;
+            U32 group[44]={};
+            group[0]=rBatchID; group[22]=pages; group[28]=image.length; group[40]=3u;
+            const auto *entries=reinterpret_cast<const unsigned char *>(group);
+            U32 heap[96]={};
+            const auto *states=reinterpret_cast<const unsigned char *>(heap);
+            heap[1]=256u;
+            auto *ss=heap+64u;
+            ss[0]=(1u<<29)|(1u<<28)|(GenFmtBGRA8Unorm<<18)|0x17000u;
+            ss[1]=rows/4u; ss[2]=127u|((rows-1u)<<16); ss[3]=pitch-1u;
+            ss[4]=2u<<18;
+            auto &view=rplan->draws[1];
+            auto sample=[&]() {
+                zeroDrawPlanMeta(view);
+                const RenderPlan::SurfBind ref={1u,8u,256u,0u};
+                bindDrawPsTexHelper(*pool,entries,states,sizeof(heap),nullptr,0u,0u,~0u,~0u,~0u,1u,
+                                    rBatchID,rInstID,rDynID,rSurfID,&ref,1u,nullptr,0u,nullptr,0u,view);
+                return view.psTexID==pages;
+            };
+            U32 id=0,off=0,err=0;bool isHeap=false;ResourceMeta meta={};
+            auto render=[&](){
+                group[28]=image.length;
+                return decodeRtEntryHelper(*pool,entries,0u,rBatchID,0u,8u,256u,0u,states,sizeof(heap),
+                    rInstID,rDynID,rSurfID,true,false,id,meta,off,isHeap,&err);
+            };
+            assert(sample() && view.psTexOffset==2u*slice && view.psTexWidth==128u && view.psTexHeight==rows);
+            assert(render() && off==2u*slice && id==pages && !isHeap);
+            ss[4]=1u<<18;
+            assert(sample() && view.psTexOffset==slice && render() && off==slice);
+            ss[4]=0;
+            assert(sample() && !view.psTexOffset && render() && !off);
+            ss[4]=2u<<18;
+            --image.length; assert(!sample() && !render()); ++image.length;
+            ss[1]=0u; assert(!sample() && !render());
+            ss[1]=8u; assert(!sample() && !render());
+            ss[1]=rows/4u; ss[4]=3u<<18; assert(!sample() && !render());
+            ss[4]=2u<<18; ss[3]=pitch-2u; assert(!sample() && !render());
+            ss[3]=pitch-1u; ss[4]=1u<<18; ss[1]=24u;
+            assert(sample() && view.psTexOffset==96u*pitch && render() && off==96u*pitch);
+            ss[1]=0x7fffu; ss[4]=0x7ffu<<18; assert(!sample() && !render());
+            image.isIOSurface=true; ss[1]=rows/4u; ss[4]=1u<<18;
+            assert(!sample() && !render()); image.isIOSurface=false;
+        }
         {
             // Move all three state heaps, leave stale valid entries at their
             // old offsets, then change only the surface base back to zero.
