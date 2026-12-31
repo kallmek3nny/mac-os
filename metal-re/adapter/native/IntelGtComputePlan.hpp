@@ -37,7 +37,7 @@ struct ComputeInheritedState {
 struct ComputeDispatchReject {
     enum Check : U32 {
         None, Simd, Slm, GridX, GridY, GridZ, GridVolume, Threads,
-        IndirectOffset, IndirectExtent, IndirectMinimum
+        IndirectOffset, IndirectExtent, IndirectMinimum, ChainedDepth
     } check;
     U32 walker, gx, gy, gz, threads, length, offset, span, simd, slm, header;
 };
@@ -47,6 +47,7 @@ struct ComputePlan {
     enum : U32 {
         MaxWalkers       = 1024,
         MaxGroupsZ       = 4096, // GPGPU_WALKER DW12, same policy bound as X
+        MaxChainedGroupsZ = 256,
         MaxKernelBytes   = 128 * 1024,
         MaxCurbeDwords   = 64,       // up to 8 GRFs (256B) of cross-thread CURBE (r4..r11)
         MaxIndirectBytes = 16 * 1024,// raw GPGPU_WALKER indirect buffer (cross-thread + per-thread GRFs)
@@ -97,6 +98,7 @@ struct ComputePlan {
     U32  rejectDump[64]; // Raw state behind an unmatched compute texture token (valid when rejectDumpWords != 0)
     U32  rejectDumpWords;
     U32  totalWalkers;
+    bool standalone;
     bool hasPreBlit;
     BlitPlan preBlit;
     bool hasPostBlit;
@@ -313,6 +315,7 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
     out.dispatchReject.check=ComputeDispatchReject::None;
     out.rejectDumpWords = 0u;
     out.totalWalkers = 0u;
+    out.standalone = false;
     out.hasPreBlit = false;
     out.preBlit.count=0u; out.preBlit.isNoOp=false;
     out.hasPostBlit = false;
@@ -530,6 +533,10 @@ bool planCompute(const Submission &s, const Storage<Mapping> &pool, ComputePlan 
         return true;
     }
     out.totalWalkers=walkerCount;
+    // Deep dispatches passed standalone coordinate checks. A newly admitted
+    // chain timed out on the physical RCS. Keep the original depth bound for
+    // all chains and mixed command slices, including their indexed rechecks.
+    out.standalone=walkerCount==1u && !subBegin && subEnd==~0u && !out.hasPreBlit && !out.hasPostBlit;
     return selectComputeWalker(s,pool,out,walkerIndex);
 }
 
@@ -743,6 +750,7 @@ bool selectComputeWalker(const Submission &s,const Storage<Mapping> &pool,Comput
     const auto check = simdMode>2u ? Reject::Simd : slmSizeEnc>7u ? Reject::Slm :
         (!gx || gx>4096u) ? Reject::GridX : (!gy || gy>2048u) ? Reject::GridY :
         (!gz || gz>ComputePlan::MaxGroupsZ) ? Reject::GridZ : U64(gx)*gy*gz>4194304ull ? Reject::GridVolume :
+        (!out.standalone && gz>ComputePlan::MaxChainedGroupsZ) ? Reject::ChainedDepth :
         (!tpg || tpg>128u) ? Reject::Threads : iaddr>indirSpan ? Reject::IndirectOffset :
         ilen>indirSpan-iaddr ? Reject::IndirectExtent : ilen<32u ? Reject::IndirectMinimum : Reject::None;
     if (check!=Reject::None) {

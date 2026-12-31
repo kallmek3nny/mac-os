@@ -2039,6 +2039,7 @@ int main() {
                 assert(planCompute(ciSub,*pool,*cplan) && cplan->valid && cplan->groupCountZ==depth);
             }
             rejectField(28,65u,R::GridVolume); // 65 x 16 x 4096
+            assert(!planCompute(ciSub,*pool,*cplan,0u,0u,1u) && cplan->dispatchReject.check==R::ChainedDepth);
             writeU32(ciBatch,24+48,1u);
             writeU32(ciBatch,24+28,4096u);
             rejectField(40,1025u,R::GridVolume);
@@ -2177,6 +2178,12 @@ int main() {
             writeU32(ciBatch,116+48,0u);
             assert(!selectComputeWalker(pbSub,*pool,*cplan,1u) && cplan->dispatchReject.walker==1u &&
                    cplan->dispatchReject.check==ComputeDispatchReject::GridZ && cplan->dispatchReject.threads==64u);
+            writeU32(ciBatch,116+48,288u);
+            assert(planCompute(pbSub,*pool,*cplan,0u) && !cplan->standalone && cplan->totalWalkers==2u);
+            assert(!selectComputeWalker(pbSub,*pool,*cplan,1u) && !cplan->valid &&
+                   cplan->dispatchReject.check==ComputeDispatchReject::ChainedDepth && cplan->dispatchReject.walker==1u);
+            writeU32(ciBatch,116+48,256u);
+            assert(selectComputeWalker(pbSub,*pool,*cplan,1u) && cplan->groupCountZ==256u);
             writeU32(ciBatch,116+48,1u);
             assert(!planCompute(pbSub,*pool,*cplan,2u)); // out-of-range walkerIndex must refuse
             assert(cplan->dispatchReject.check==ComputeDispatchReject::None);
