@@ -9,6 +9,7 @@ import re
 import stat
 import subprocess
 import sys
+import threading
 import time
 
 
@@ -18,6 +19,7 @@ INTERVAL = 5
 LINK_TIMEOUT = 120
 STARTUP_GRACE = 240
 MAX_SESSION = 3 * 3600
+READ_ERRORS = (OSError, ValueError, subprocess.SubprocessError, plistlib.InvalidFileException)
 
 
 def output(*args):
@@ -44,6 +46,34 @@ def locked():
 def service(name):
     data = plistlib.loads(output('/usr/sbin/ioreg', '-ar', '-c', name, '-d1'))
     return data[0] if len(data) == 1 else {}
+
+
+class DeviceSampler:
+    """Do not let a stuck GPU registry read block lost-link handling."""
+    def __init__(self):
+        self.worker = None
+        self.result = None
+
+    def _sample(self):
+        try:
+            gt = service('IntelGtBringup')
+            native = service('IntelGtNativeTest')
+            self.result = (gt.get('GTRcsComputeTimeoutQuarantined'),
+                           native.get('NativeTranslatorConnected'),
+                           native.get('NativeDisplayPipePresented'), native.get('NativeExecFails'))
+        except READ_ERRORS:
+            self.result = None
+
+    def take(self):
+        # At most one worker can be blocked. Each completed observation can
+        # contribute at most one count to a fault threshold.
+        if self.worker is not None and self.worker.is_alive():
+            return None
+        result = self.result
+        self.result = None
+        self.worker = threading.Thread(target=self._sample, daemon=True)
+        self.worker.start()
+        return result
 
 
 class Recovery:
@@ -81,6 +111,11 @@ def check_root():
 
 def event(name, **values):
     print(json.dumps(dict(time=int(time.time()), event=name, **values)), flush=True)
+    if name in ('return-to-default', 'shutdown-failed', 'health'):
+        try:
+            os.fsync(sys.stdout.fileno())
+        except (OSError, ValueError):
+            pass
 
 
 def pulse_path(session):
@@ -140,6 +175,26 @@ def feed(session):
         os.utime(path, follow_symlinks=False)
 
 
+def return_to_default(session, decision, stamp, presented, errors):
+    # The last session check can race a reconnect. Recheck the pulse last.
+    if os.path.lexists('/var/tmp/iggt-ws-oneshot') or not locked():
+        return False
+    if not (ROOT / ('armed-' + session)).is_file() or boot_id() != session:
+        return False
+    if decision == 'lost-link' and pulse_path(session).lstat().st_mtime != stamp:
+        return False
+    event('return-to-default', reason=decision, boot=session, presented=presented, errors=errors)
+    try:
+        subprocess.run(['/sbin/shutdown', '-r', 'now'], check=True, timeout=10)
+    except (OSError, subprocess.SubprocessError) as error:
+        # Keep the arm in place so a failed request can be retried after a
+        # fresh interval. Do not force a restart over an active desktop.
+        event('shutdown-failed', kind=type(error).__name__)
+        return False
+    disarm(session)
+    return True
+
+
 def monitor(session):
     args = output('/usr/sbin/sysctl', '-n', 'kern.bootargs').decode().split()
     if 'iggt-native-test=1' not in args:
@@ -148,6 +203,8 @@ def monitor(session):
     state = ROOT / ('armed-' + session)
     pulse = pulse_path(session)
     guard = Recovery()
+    sampler = DeviceSampler()
+    next_log = next_attempt = 0
     wake = None
     event('ready', boot=session)
     try:
@@ -170,29 +227,28 @@ def monitor(session):
                 # Allow networking and SSH to finish starting at boot.
                 silence = now - stamp if stamp > start else age - (STARTUP_GRACE - LINK_TIMEOUT)
                 is_locked = locked()
-                gt = service('IntelGtBringup')
-                native = service('IntelGtNativeTest')
+                sample = sampler.take()
+                quarantine, translator, presented, errors = sample or (None, None, None, None)
+                tick = time.monotonic()
+                if tick >= next_log:
+                    event('health', boot=session, locked=is_locked, pulse_age=round(now-stamp),
+                          sampled=sample is not None, quarantine=quarantine, translator=translator,
+                          presented=presented, errors=errors)
+                    next_log = tick + 30
                 decision = guard.step(locked=is_locked, age=age, silence=silence,
-                                      quarantine=gt.get('GTRcsComputeTimeoutQuarantined'),
-                                      translator=native.get('NativeTranslatorConnected'))
+                                      quarantine=quarantine, translator=translator)
                 if not decision or not state.is_file() or not locked():
                     continue
                 if decision == 'restart-translator':
                     event(decision)
                     subprocess.run(['/bin/launchctl', 'kickstart', '-k', SHADER], timeout=8, check=False)
                     continue
-                if decision == 'lost-link' and pulse.lstat().st_mtime != stamp:
+                if tick < next_attempt:
                     continue
-                # Do not race the startup watchdog, an administrative disarm,
-                # or a user unlocking the machine after a delayed sample.
-                if os.path.lexists('/var/tmp/iggt-ws-oneshot') or not state.is_file() or not locked():
-                    continue
-                event('return-to-default', reason=decision, boot=session,
-                      presented=native.get('NativeDisplayPipePresented'), errors=native.get('NativeExecFails'))
-                disarm(session)
-                subprocess.run(['/sbin/shutdown', '-r', 'now'], check=True, timeout=10)
-                return
-            except (OSError, ValueError, subprocess.SubprocessError, plistlib.InvalidFileException) as e:
+                if return_to_default(session, decision, stamp, presented, errors):
+                    return
+                next_attempt = tick + 30
+            except READ_ERRORS as e:
                 # Failed diagnostics are not a positive reason to reboot.
                 guard = Recovery()
                 event('observation-failed', kind=type(e).__name__)

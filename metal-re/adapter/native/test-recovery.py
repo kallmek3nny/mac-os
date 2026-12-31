@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Replay fault and disconnect sequences without changing the host."""
 import importlib.util
+import os
 from pathlib import Path
+import subprocess
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -67,6 +70,62 @@ class RecoveryTest(unittest.TestCase):
                 rec.queue_next('C', 501)
             rec.consume_next('D')
             self.assertEqual(arm.call_count, 1)
+
+    def test_stuck_gpu_does_not_block_link_or_multiply_workers(self):
+        release = threading.Event()
+        entered = threading.Event()
+        def stuck(name):
+            entered.set()
+            release.wait(2)
+            return {}
+        sampler = rec.DeviceSampler()
+        with patch.object(rec, 'service', side_effect=stuck) as probe:
+            try:
+                self.assertIsNone(sampler.take())
+                self.assertTrue(entered.wait(1))
+                worker = sampler.worker
+                actions = []
+                for age in (120, 125, 130):
+                    self.assertIsNone(sampler.take())
+                    self.assertIs(worker, sampler.worker)
+                    actions.append(self.step(silence=age, quarantine=None, translator=None))
+                self.assertEqual(actions, [None, None, 'lost-link'])
+                self.assertEqual(probe.call_count, 1)
+            finally:
+                release.set()
+                sampler.worker.join(2)
+
+    def test_reconnect_and_failed_shutdown_keep_protection(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(rec, 'ROOT', Path(d)), \
+                patch.object(rec, 'boot_id', return_value='A'), patch.object(rec, 'event'), \
+                patch.object(rec, 'locked', return_value=True) as locked, \
+                patch.object(rec.os.path, 'lexists', return_value=False) as marker, \
+                patch.object(rec.subprocess, 'run') as run:
+            arm = Path(d) / 'armed-A'
+            arm.touch()
+            p = rec.pulse_path('A')
+            p.touch()
+            stamp = p.stat().st_mtime
+            def reboot():
+                return rec.return_to_default('A', 'lost-link', stamp, None, None)
+            locked.return_value = False
+            self.assertFalse(reboot())
+            locked.return_value = True
+            marker.return_value = True
+            self.assertFalse(reboot())
+            marker.return_value = False
+            os.utime(p, (stamp+5, stamp+5))
+            self.assertFalse(reboot())
+            run.assert_not_called()
+            stamp = p.stat().st_mtime
+            run.side_effect = subprocess.CalledProcessError(1, '/sbin/shutdown')
+            self.assertFalse(reboot())
+            self.assertTrue(arm.is_file())
+            run.side_effect = None
+            self.assertTrue(reboot())
+            self.assertFalse(arm.exists())
+            self.assertFalse(reboot())
+            self.assertEqual(run.call_count, 2)
 
 
 if __name__ == '__main__':
