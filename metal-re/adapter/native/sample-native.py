@@ -24,6 +24,8 @@ COUNTERS = (
     'ResidentClippedBytes', 'DisjointSamples', 'UncertainSamples', 'DispatchRejectIndex',
     'BackingCachedBytes', 'BackingCreated', 'BackingReused', 'BackingReusedBytes',
     'BackingUnmapErrors', 'BackingAllocationTicks',
+    'BackingPrepared', 'BackingCompleted', 'BackingPrepareErrors', 'BackingCompleteErrors',
+    'PairedPlaneReads', 'PairedPlaneBytes',
 )
 
 

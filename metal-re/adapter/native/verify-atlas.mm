@@ -49,6 +49,83 @@ static bool atlas(id<MTLCommandQueue> queue, id<MTLRenderPipelineState> pipeline
     return cb.status==MTLCommandBufferStatusCompleted && correct==2048u;
 }
 
+// A 2D view can have a nonzero base slice even though the shader uses
+// texture2d, not texture2d_array. Read each layer independently of the
+// renderer so writing and sampling the same wrong slice cannot cancel out.
+static bool arrayViews(id<MTLCommandQueue> queue,unsigned width,unsigned height) {
+    constexpr unsigned slices=3;
+    const unsigned pitch=width*4u, bytes=pitch*height, pixels=width*height;
+    const auto all=MTLRegionMake2D(0,0,width,height);
+    auto *desc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                      width:width height:height mipmapped:NO];
+    desc.storageMode=MTLStorageModeShared;
+    desc.usage=MTLTextureUsageShaderRead|MTLTextureUsageRenderTarget|MTLTextureUsagePixelFormatView;
+    id<MTLTexture> flat=[queue.device newTextureWithDescriptor:desc];
+    desc.textureType=MTLTextureType2DArray;
+    desc.arrayLength=slices;
+    id<MTLTexture> pages=[queue.device newTextureWithDescriptor:desc];
+    if (!flat || !pages) return false;
+    std::vector<uint32_t> reference(pixels*slices),actual(pixels),stamp(pixels);
+    for (unsigned i=0;i<pixels;++i) stamp[i]=0xffea0000u|((i*37u)&0xffffu);
+    for (unsigned s=0;s<slices;++s) {
+        for (unsigned i=0;i<pixels;++i)
+            reference[s*pixels+i]=0xff000000u|((s+1u)<<20)|((i*31u)&0xffffu);
+        [pages replaceRegion:all mipmapLevel:0 slice:s withBytes:reference.data()+s*pixels
+                 bytesPerRow:pitch bytesPerImage:bytes];
+    }
+    auto verify=[&](id<MTLTexture> t,unsigned s,const uint32_t *expected,const char *op) {
+        std::memset(actual.data(),0xa5,bytes);
+        [t getBytes:actual.data() bytesPerRow:pitch bytesPerImage:bytes fromRegion:all mipmapLevel:0 slice:s];
+        for (unsigned i=0;i<pixels;++i) if (actual[i]!=expected[i]) {
+            std::fprintf(stderr,"%s %ux%u layer %u pixel %u: got %#x expected %#x\n",
+                         op,width,height,s,i,actual[i],expected[i]);
+            return false;
+        }
+        return true;
+    };
+    for (unsigned s=0;s<slices;++s)
+        if (!verify(pages,s,reference.data()+s*pixels,"source")) return false;
+    NSString *source=@"#include <metal_stdlib>\nusing namespace metal;\n"
+        "vertex float4 vert(uint i [[vertex_id]]) {float2 p[3]={{-1,-1},{3,-1},{-1,3}};return float4(p[i],0,1);}\n"
+        "fragment float4 frag(float4 p [[position]],texture2d<float, access::read> t [[texture(0)]]) {return t.read(uint2(p.xy));}";
+    NSError *error=nil;
+    auto lib=[queue.device newLibraryWithSource:source options:nil error:&error];
+    if (!lib) { NSLog(@"Array shader: %@",error); return false; }
+    auto *pd=[MTLRenderPipelineDescriptor new];
+    pd.vertexFunction=[lib newFunctionWithName:@"vert"];
+    pd.fragmentFunction=[lib newFunctionWithName:@"frag"];
+    pd.colorAttachments[0].pixelFormat=flat.pixelFormat;
+    auto pipe=[queue.device newRenderPipelineStateWithDescriptor:pd error:&error];
+    if (!pipe) { NSLog(@"Array pipeline: %@",error); return false; }
+    auto draw=[&](id<MTLTexture> src,id<MTLTexture> dst,unsigned layer) {
+        auto cb=[queue commandBuffer];
+        auto *rp=[MTLRenderPassDescriptor renderPassDescriptor];
+        rp.colorAttachments[0].texture=dst;
+        rp.colorAttachments[0].slice=layer;
+        rp.colorAttachments[0].loadAction=MTLLoadActionLoad;
+        rp.colorAttachments[0].storeAction=MTLStoreActionStore;
+        auto enc=[cb renderCommandEncoderWithDescriptor:rp];
+        [enc setRenderPipelineState:pipe]; [enc setFragmentTexture:src atIndex:0];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [enc endEncoding]; [cb commit]; [cb waitUntilCompleted];
+        if (cb.status!=MTLCommandBufferStatusCompleted) { NSLog(@"Array draw: %@",cb.error); return false; }
+        return true;
+    };
+    bool ok=true;
+    for (unsigned s : {0u,2u,1u,0u}) {
+        id<MTLTexture> view=[pages newTextureViewWithPixelFormat:pages.pixelFormat textureType:MTLTextureType2D
+                                                          levels:NSMakeRange(0,1) slices:NSMakeRange(s,1)];
+        if (!view || !draw(view,flat,0)) return false;
+        ok=verify(flat,0,reference.data()+s*pixels,"sample") && ok;
+    }
+    [flat replaceRegion:all mipmapLevel:0 withBytes:stamp.data() bytesPerRow:pitch];
+    if (!draw(flat,pages,2u)) return false;
+    for (unsigned s=0;s<slices;++s)
+        ok=verify(pages,s,s==2u ? stamp.data() : reference.data()+s*pixels,"render") && ok;
+    std::printf("2D texture views %ux%u: %s, 4 samples and 3 attachment checks\n",width,height,ok ? "PASS" : "FAIL");
+    return ok;
+}
+
 static bool blit(id<MTLCommandQueue> q) {
     MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
                                            width:128 height:64 mipmapped:YES];
@@ -228,6 +305,12 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         id<MTLDevice> dev=MTLCreateSystemDefaultDevice();
         id<MTLCommandQueue> q=[dev newCommandQueue];
+        if (argc==2 && !std::strcmp(argv[1],"--array-views")) {
+            if (!q) return 2;
+            const bool aligned=arrayViews(q,128,64);
+            const bool padded=arrayViews(q,131,71);
+            return aligned && padded ? 0 : 1;
+        }
         if (argc==2 && !std::strcmp(argv[1],"--generate")) return generate(q) ? 0 : 1;
         if (argc==2 && !std::strcmp(argv[1],"--compute")) return wideCompute(q) ? 0 : 1;
         if (argc==2 && !std::strcmp(argv[1],"--deep-compute")) return deepCompute(q) ? 0 : 1;

@@ -16,6 +16,36 @@ import sys
 import time
 
 
+METRICS = (
+    ('DisplayPipePresented', 'presentations'), ('Render3DPasses', 'render_passes'),
+    ('ComputeShaders', 'compute_shaders'), ('SubmitRejects', 'rejects'),
+    ('ExecFails', 'execution_failures'), ('AllocFails', 'allocation_failures'),
+    ('BackingUnmapErrors', 'unmap_failures'), ('BackingPrepareErrors', 'prepare_failures'),
+    ('BackingCompleteErrors', 'completion_failures'), ('TotalSkippedDraws', 'skipped_draws'),
+    ('ScaledTextures', 'scaled_textures'), ('PairedPlaneReads', 'paired_plane_reads'),
+    ('PairedPlaneBytes', 'paired_plane_bytes'),
+)
+ERROR_COUNTERS = {'SubmitRejects', 'ExecFails', 'AllocFails', 'BackingUnmapErrors',
+                  'BackingPrepareErrors', 'BackingCompleteErrors', 'TotalSkippedDraws', 'ScaledTextures'}
+
+
+def changes(before, after):
+    # Older drivers lack some diagnostics. Keep their CSV cells empty,
+    # but fail a disappearing counter or a reset during a measurement.
+    delta = {}
+    failed = False
+    for key, _ in METRICS:
+        a, b = before.get(key), after.get(key)
+        value = None if a is None or b is None else b - a
+        delta[key] = value
+        if value is None:
+            failed |= a != b or key in ('DisplayPipePresented', 'Render3DPasses', 'ComputeShaders',
+                                        'SubmitRejects', 'ExecFails', 'AllocFails')
+        else:
+            failed |= value < 0 or (key in ERROR_COUNTERS and value != 0)
+    return delta, failed
+
+
 def locked():
     data = subprocess.check_output(['ioreg', '-a', '-n', 'Root', '-d', '1'], timeout=5)
     users = plistlib.loads(data).get('IOConsoleUsers', [])
@@ -31,6 +61,8 @@ def main():
     parser.add_argument('--skip-map', action='store_true', help='omit the map request for offline testing')
     parser.add_argument('--deep-compute', action='store_true', help='check standalone 3D dispatches through 4096 layers')
     parser.add_argument('--web-frames', action='store_true', help='compare flat and composited WebKit scroll snapshots')
+    parser.add_argument('--array-views', action='store_true', help='verify independent 2D layer selection and attachment writes')
+    parser.add_argument('--two-plane-video', action='store_true', help='compare separate padded textures and a two-plane P010 IOSurface')
     parser.add_argument('--wake-fps', type=float, metavar='MIN',
                         help='also wake the locked display and require this many actual presentations per second')
     args = parser.parse_args()
@@ -52,8 +84,7 @@ def main():
     failures = 0
     with (directory / 'results.csv').open('x', encoding='ascii', newline='') as report:
         writer = csv.writer(report)
-        writer.writerow(('epoch', 'test', 'exit', 'seconds', 'presentations', 'render_passes',
-                         'compute_shaders', 'rejects', 'execution_failures', 'allocation_failures'))
+        writer.writerow(('epoch', 'test', 'exit', 'seconds', *(name for _, name in METRICS)))
 
         def run(label, program, *cmd):
             nonlocal failures
@@ -69,16 +100,14 @@ def main():
                     status = 124
             seconds = round(time.monotonic() - t0, 3)
             after = dict(zip(names, read()))
-            keys = ('DisplayPipePresented', 'Render3DPasses', 'ComputeShaders', 'SubmitRejects',
-                    'ExecFails', 'AllocFails')
-            delta = [after[k] - before[k] if None not in (before[k], after[k]) else None for k in keys]
-            writer.writerow((round(time.time(), 3), label, status, seconds, *delta))
+            delta, changed = changes(before, after)
+            writer.writerow((round(time.time(), 3), label, status, seconds, *delta.values()))
             report.flush()
             os.fsync(report.fileno())
-            print(label, 'exit', status, 'seconds', seconds, 'system deltas', dict(zip(keys, delta)), flush=True)
+            print(label, 'exit', status, 'seconds', seconds, 'system deltas', delta, flush=True)
             if status < 0 or status == 124:
                 raise SystemExit('test crashed or timed out; stopped before retrying')
-            if status or any(v is None or v < 0 for v in delta) or any(delta[-3:]):
+            if status or changed:
                 failures += 1
             return status
 
@@ -94,6 +123,11 @@ def main():
                 run(name + 'web-frames', 'compositor', '--web-frames')
             run(name + 'surface', 'web-surfaces', '180')
             run(name + 'planes', 'atlas', '--planes')
+            if args.array_views:
+                run(name + 'array-views', 'atlas', '--array-views')
+            if args.two_plane_video:
+                run(name + 'padded-video', 'web-surfaces', '--padded-video')
+                run(name + 'two-plane-video', 'web-surfaces', '--two-plane-video')
             if args.deep_compute:
                 run(name + 'depth', 'atlas', '--deep-compute')
             if not args.skip_map:
